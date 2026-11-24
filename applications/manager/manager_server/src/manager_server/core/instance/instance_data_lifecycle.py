@@ -140,6 +140,15 @@ async def sync_data_to_gateway_on_register(
 
     try:
         results["agent_resources"] = await push_agent_resources_sync_to_gateway(handler, jid)
+        agent_result = results["agent_resources"] or {}
+        if agent_result.get("success_flag") is False:
+            # 软失败不中断 bootstrap（其余配置仍需下发），但失败明细必须以 error
+            # 级别显式暴露，避免「网关缺 agent 资源却表现为初始化成功」。
+            logger.error(
+                "[GatewayBootstrap] agent resource sync incomplete cluster_id=%s failed=%s",
+                jid,
+                (agent_result.get("result") or {}).get("failed"),
+            )
     except Exception:
         logger.warning(
             "[GatewayBootstrap] agent resource sync failed cluster_id=%s",
