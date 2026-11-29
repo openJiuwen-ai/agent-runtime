@@ -65,6 +65,11 @@ from .session_manager.config_store import (
 from .session_manager.facade import SessionManagerFacade
 from .session_manager.handlers import register_handlers
 from .session_manager.orchestrator import SessionOrchestrator
+from .session_manager.periodic_refresh import (
+    PERIODIC_REFRESH_INTERVAL_SEC,
+    PERIODIC_REFRESH_MAX_DELAY_SEC,
+    PeriodicRefresher,
+)
 from .session_manager.state import SessionState
 from .session_manager.sweeper import SessionSweeper
 from .visualization_api import register_visualization_api
@@ -92,6 +97,9 @@ TICK_TIMEOUTS = {
     # sys_eval：LLM timeout(默认 60s,eval_llm_timeout 可调但须小于此值)
     # + 规则计算 + 采样窗口读,120 留余量
     "sys_eval": 120,
+    # periodic_refresh：一次 config_refresh 编排(全量 DB 读 + 逐 scope 推送
+    # + 候选集软摘除,多为 redis 快操作;按 scope/Pod 规模留余量)
+    "periodic_refresh": 300,
 }
 
 
@@ -224,6 +232,13 @@ class OrchestratorSystemContext(SystemContext):
             telemetry=telemetry,
         )
         self.sm_sweeper = SessionSweeper(sm_state, self.rm_facade)
+        # 定期强制刷新(默认禁用:trigger 空串时构造不解析时区、不注册 job)
+        self.periodic_refresher = PeriodicRefresher(
+            self.sm_config_store,
+            sm_state,
+            trigger=self.arc.periodic_refresh_time,
+            tz_name=self.arc.periodic_refresh_tz,
+        )
         self.rm_sweeper = ResourceSweeper(
             rm_state,
             self.k8s,
@@ -302,6 +317,16 @@ class OrchestratorSystemContext(SystemContext):
                 tick_timeout_sec=TICK_TIMEOUTS["sys_eval"],
             ),
         ]
+        # 定期强制刷新(可选 job:env 配置触发时刻后才注册,默认禁用;
+        # 单 leader 逐拍到点判定,忙时窗口内重试,超窗放弃当次)
+        if arc.periodic_refresh_time:
+            jobs.append(self.create_single_leader_job(
+                name="periodic_refresh",
+                on_tick=self.periodic_refresher.refresh_once,
+                interval_sec=PERIODIC_REFRESH_INTERVAL_SEC,
+                lock_key=job_lock_key("periodic_refresh"),
+                tick_timeout_sec=TICK_TIMEOUTS["periodic_refresh"],
+            ))
         return jobs
 
     # -------------------------------------------------------------- 生命周期
@@ -347,6 +372,14 @@ class OrchestratorSystemContext(SystemContext):
         # drain → 同槽 HINCRBY 批量聚合;失败留到下轮(计数只延后不丢)
         self._telemetry_task = asyncio.create_task(
             self._telemetry_flush_loop(), name="eval-telemetry-flush"
+        )
+        self.logger.info(
+            "periodic refresh: %s",
+            "disabled"
+            if not self.arc.periodic_refresh_time else
+            "trigger=%s tz=%s window_sec=%s"
+            % (self.arc.periodic_refresh_time, self.arc.periodic_refresh_tz,
+               PERIODIC_REFRESH_MAX_DELAY_SEC),
         )
         self.logger.info(
             "config summary: mode=%s namespace=%s sweep=%ss autoscale=%ss "
@@ -396,6 +429,7 @@ class OrchestratorSystemContext(SystemContext):
             "rm_reconcile": self.arc.reconcile_interval,
             "sys_sample": self.arc.eval_sample_interval,
             "sys_eval": self.arc.eval_interval,
+            "periodic_refresh": PERIODIC_REFRESH_INTERVAL_SEC,
         }
 
     async def _telemetry_flush_loop(self) -> None:
@@ -418,7 +452,7 @@ class OrchestratorSystemContext(SystemContext):
                 await self.eval_state.bump_counters(scope_id, deltas)
 
     async def jobs_snapshot(self) -> list[dict[str, Any]]:
-        """诊断用：7 个后台任务的间隔/超时/计数器/当前 leader（/visualization/overview）。"""
+        """诊断用：全部后台任务（含可选的 periodic_refresh）的间隔/超时/计数器/当前 leader（/visualization/overview）。"""
         intervals = self._job_intervals()
         out: list[dict[str, Any]] = []
         for job in self._jobs:

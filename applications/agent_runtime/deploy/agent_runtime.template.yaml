@@ -203,6 +203,17 @@ spec:
               value: "<<AGENT_RUNTIME_EVAL_LLM_MAX_TOKENS>>"
             - name: AGENT_RUNTIME_EVAL_LLM_DISABLE_THINKING
               value: "<<AGENT_RUNTIME_EVAL_LLM_DISABLE_THINKING>>"
+            # ---- 定期强制刷新（2026-11；空 = 禁用）----
+            # 每日在各触发时刻触发一轮 config_refresh：全 scope AgentServer
+            # Pod 优雅日落重建（老 Pod 即刻不接新会话、存量会话排空后回收，
+            # min_idle 重建新 Pod）。逗号分隔可配多个时刻（如 01:00,13:00，
+            # 每时刻独立一轮）；忙（上轮日落未排空）1h 窗口内逐拍重试，超窗
+            # 放弃该时刻当次；时区默认 Asia/Shanghai（镜像缺 tzdata 时退
+            # 固定 UTC+8，等价无夏令时）
+            - name: AGENT_RUNTIME_PERIODIC_REFRESH_TIME
+              value: "<<AGENT_RUNTIME_PERIODIC_REFRESH_TIME>>"
+            - name: AGENT_RUNTIME_PERIODIC_REFRESH_TZ
+              value: "<<AGENT_RUNTIME_PERIODIC_REFRESH_TZ>>"
             # stdout 主形态：关闭容器内文件 handler（console 保留；日志采集走
             # stdout——容器文件在 pod 重启/漂移后丢失且无处导出）
             - name: OPENJIUWEN_RUNTIME_LOG_FILE
