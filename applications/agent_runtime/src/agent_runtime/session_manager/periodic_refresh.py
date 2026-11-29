@@ -23,7 +23,10 @@ autoscale 再按各 scope 的 min_idle 用缓存 pod_spec 重建。效果 = 一�
 - 忙（上一轮日落的 Pod 仍在排空等待回收，409）或其它失败 → 不落标记，
   窗口内逐拍重试；
 - 超过该时刻 + ``PERIODIC_REFRESH_MAX_DELAY_SEC`` → 放弃当次（定时动作
-  拖离计划时刻太远，执行意义下降），记一条 WARNING，次日再试。
+  拖离计划时刻太远，执行意义下降），记一条 WARNING，次日再试。窗口按
+  **归属日**计算：23:00 后的时刻其 1h 窗口跨零点，重试归属前一日（标记
+  与告警的日期键均为 fire_at 的日期）——不会在零点被截断，也不会把次日
+  自己的触发误判「已执行」。
 
 时刻语义：``HH:MM`` 为 ``tz_name`` 时区的墙钟时间（默认 Asia/Shanghai）。
 禁用 = trigger 空串（main 不注册本 job，构造也不解析时区）。
@@ -127,38 +130,45 @@ class PeriodicRefresher:
         self._tz: tzinfo | None = (
             None if self._disabled else resolve_tz(tz_name))
         self._now = now_fn or (lambda: datetime.now(self._tz))
-        # 进程内「已放弃当次」日志去重（执行幂等仍以 Redis 标记为准）
+        # 进程内日志去重（执行幂等仍以 Redis 标记为准）：
+        # - 超窗放弃：每 (归属日, 时刻) 至多一条 WARNING（按归属日清理防无界）
+        # - 忙重试：每 (归属日, 时刻) 首次 WARNING、后续 DEBUG
         self._missed_logged: set[tuple[date, str]] = set()
+        self._busy_logged: set[tuple[date, str]] = set()
 
     async def refresh_once(self) -> None:
         """单 leader job 每拍：逐时刻判定 → 触发 config_refresh → 落标记。"""
         if self._disabled:
             return
         now = self._now()
-        today = now.date()
         for slot in self._slots:
             fire_at = now.replace(
                 hour=slot[0], minute=slot[1], second=0, microsecond=0)
+            # 归属日判定：时刻尚未到（now < fire_at）时，前一日同槽位可能仍在
+            # 重试窗口内（23:xx 失败跨零点后 1h 内）——归属到前一日继续走
+            # 触发/超窗判定；前一日也超窗则本拍无事可做（超窗告警由超窗拍
+            # 打出）。**标记/告警的日期键一律用 fire_at 的日期（归属日）**：
+            # 若用 now 的日期，00:1x 的跨零点重试会把当日自己的触发误判
+            # 「已执行」，把隔天漏跑固化。
             if now < fire_at:
-                continue
+                fire_at -= timedelta(days=1)
+            day = fire_at.date()
             if (now - fire_at).total_seconds() > PERIODIC_REFRESH_MAX_DELAY_SEC:
-                await self._log_missed_once(today, slot)
+                await self._log_missed_once(day, slot)
                 continue
-            if await self._ran_slot(slot, today):
+            if await self._ran_slot(slot, day):
                 continue
             try:
                 result = await self._config_store.config_refresh(None)
             except ConfigSyncBusy as exc:
                 # 上一轮日落仍在排空回收（或并发 config_sync 在飞）——不落
                 # 标记，窗口内逐拍重试；忙是全局的，本拍其余时刻一并等下拍
-                logger.warning(
-                    "periodic refresh busy (previous sunset still draining or "
-                    "a config_sync in flight), retrying next tick: %s", exc)
+                self._log_busy(day, slot, exc)
                 return
             except Exception:  # noqa: BLE001 - 失败不落标记,窗口内下一拍重试
                 logger.exception("periodic refresh failed, will retry next tick")
                 return
-            await self._mark_ran(slot, today)
+            await self._mark_ran(slot, day)
             logger.info(
                 "periodic refresh ok: slot=%s scopes_refreshed=%s "
                 "pods_sunset=%s",
@@ -169,17 +179,37 @@ class PeriodicRefresher:
 
     # -------------------------------------------------------------- 内部
 
-    async def _log_missed_once(self, today: date, slot: tuple[int, int]) -> None:
-        """该时刻超窗放弃当日执行：每 (日期, 时刻) 至多一条 WARNING。"""
-        key = (today, _slot_label(slot))
+    def _log_busy(self, day: date, slot: tuple[int, int], exc: Exception) -> None:
+        """忙重试留痕：每 (归属日, 时刻) 首次 WARNING、后续 DEBUG。
+
+        1h 窗口内逐拍重试可达 ~60 拍，多副本 leader 漂移还会各打一份——
+        首条足够定位，其余降噪。归属日跨零点稳定（23:45 失败与次日 00:1x
+        重试同属一日），天然只告警一次。
+        """
+        label = _slot_label(slot)
+        message = ("periodic refresh busy (previous sunset still draining or "
+                   "a config_sync in flight), retrying next tick: %s" % exc)
+        if (day, label) in self._busy_logged:
+            logger.debug(message)
+            return
+        self._busy_logged.add((day, label))
+        logger.warning(message)
+
+    async def _log_missed_once(self, day: date, slot: tuple[int, int]) -> None:
+        """该时刻超窗放弃当日执行：每 (归属日, 时刻) 至多一条 WARNING。"""
+        key = (day, _slot_label(slot))
         if key in self._missed_logged:
             return
         self._missed_logged.add(key)
-        if not await self._ran_slot(slot, today):
+        # 去重键按归属日清理（长跑进程防无界累积；跨零点归属日可能为昨日，
+        # 保留 ≥ 当日归属的全部键）
+        self._missed_logged = {
+            k for k in self._missed_logged if k[0] >= day}
+        if not await self._ran_slot(slot, day):
             logger.warning(
                 "periodic refresh window (slot %s + %ss) passed without a "
                 "successful run; giving up this slot until tomorrow: date=%s",
-                _slot_label(slot), PERIODIC_REFRESH_MAX_DELAY_SEC, today,
+                _slot_label(slot), PERIODIC_REFRESH_MAX_DELAY_SEC, day,
             )
 
     async def _ran_slot(

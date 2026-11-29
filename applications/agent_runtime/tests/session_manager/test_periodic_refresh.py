@@ -53,11 +53,60 @@ def _slot(h: int, m: int) -> tuple[int, int]:
 
 
 async def test_not_yet_due_no_call(sm_state):
-    """触发时刻之前：即使整拍都在跑也绝不调用。"""
+    """触发时刻之前：即使整拍都在跑也绝不调用（守卫 now < fire_at 真正
+    执行——时刻未到时走「前一日归属」判定，前一日已超窗 → 零调用）。"""
     store = _StubStore()
-    refresher = _make(sm_state, store, now=datetime(2026, 11, 28, 23, 59, 30))
+    refresher = _make(sm_state, store, now=datetime(2026, 11, 28, 23, 58, 30),
+                      trigger="23:59")
     await refresher.refresh_once()
     assert store.calls == 0
+
+
+# ---------------------------------------------------------------- 跨零点窗口
+
+
+async def test_cross_midnight_retry_window_continues(sm_state):
+    """23:45 触发失败跨零点：00:10 仍在 1h 窗口内 → 重试成功且标记归属
+    前一日；当日 23:45 自己的触发不被前一日标记误拦（不隔天漏跑）。"""
+    store = _StubStore(exc=ConfigSyncBusy("draining"))
+    night = _make(sm_state, store, now=datetime(2026, 11, 28, 23, 45, 10),
+                  trigger="23:45")
+    await night.refresh_once()          # 当拍忙失败，不落标记
+    assert store.calls == 1
+
+    store.exc = None
+    after = _make(sm_state, store, now=datetime(2026, 11, 29, 0, 10, 0),
+                  trigger="23:45")
+    await after.refresh_once()          # 跨零点仍在窗口内 → 重试成功
+    assert store.calls == 2
+    assert await after._ran_slot(
+        _slot(23, 45), datetime(2026, 11, 28).date()) is True   # 归属前一日
+    assert await after._ran_slot(
+        _slot(23, 45), datetime(2026, 11, 29).date()) is False  # 当日未误标
+
+    evening = _make(sm_state, store, now=datetime(2026, 11, 29, 23, 45, 30),
+                    trigger="23:45")
+    await evening.refresh_once()        # 当日自己的 23:45 照常触发
+    assert store.calls == 3
+    assert await evening._ran_slot(
+        _slot(23, 45), datetime(2026, 11, 29).date()) is True
+
+
+async def test_cross_midnight_window_expired_warns_previous_day(
+        sm_state, caplog):
+    """23:45 失败且跨零点后超窗（00:50 > 00:45）：零调用 + 一条归属前一日的
+    WARNING——静默漏跑零告警的回归锚点。"""
+    store = _StubStore()
+    r = _make(sm_state, store, now=datetime(2026, 11, 29, 0, 50, 0),
+              trigger="23:45")
+    with caplog.at_level("WARNING"):
+        await r.refresh_once()
+        await r.refresh_once()
+    assert store.calls == 0
+    warns = [x for x in caplog.records if "window" in x.message]
+    assert len(warns) == 1
+    assert "slot 23:45" in warns[0].message
+    assert "2026-11-28" in warns[0].message   # 归属前一日
 
 
 async def test_fires_once_then_marker_blocks_same_day(sm_state):
