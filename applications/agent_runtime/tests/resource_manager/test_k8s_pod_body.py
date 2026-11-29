@@ -892,7 +892,10 @@ def test_build_pod_body_enforce_mounts_secret_only_into_main_container():
 
 
 @pytest.mark.parametrize("uid", [None, 1000])
-def test_private_material_helpers_preserve_image_uid_and_unrelated_volumes(uid):
+def test_private_material_helpers_preserve_image_uid_and_unrelated_volumes(
+    uid, monkeypatch
+):
+    monkeypatch.setenv("AGENT_RUNTIME_LINK_MTLS_SYNC_SIDECAR", "on")
     link = LinkMTLSConfig(
         mode=LinkMTLSMode.ENFORCE,
         identity=MTLSDeploymentIdentity("deployment", "binding", 1),
