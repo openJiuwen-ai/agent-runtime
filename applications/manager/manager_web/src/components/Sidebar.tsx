@@ -148,6 +148,20 @@ export function Sidebar() {
       icon: icon('M12 3l8 4v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V7l8-4z'),
     },
     {
+      key: 'execution-guard-templates',
+      pathPrefix: '/execution-guard-templates',
+      href: '/execution-guard-templates',
+      label: t('nav.executionGuardrails'),
+      icon: icon('M12 9v2m0 4h.01M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z'),
+    },
+    {
+      key: 'advanced-config-templates',
+      pathPrefix: '/advanced-config-templates',
+      href: '/advanced-config-templates',
+      label: t('nav.advancedConfigTemplates'),
+      icon: icon('M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4'),
+    },
+    {
       key: 'embedding-templates',
       pathPrefix: '/embedding-templates',
       href: '/embedding-templates',
