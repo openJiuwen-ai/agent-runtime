@@ -398,7 +398,8 @@ export function ServiceConfigTemplateModal({ open, template, onClose, onSaved }:
         }
       >
         <div className="runtime-template-form">
-          {defaultTemplatePicker}
+          {/* TODO: 暂时隐藏新建时「读取默认配置」区域，恢复时改回 {defaultTemplatePicker} */}
+          {false && defaultTemplatePicker}
           <fieldset ref={fieldsRef} className="runtime-template-form__fields" disabled={saving || loadingDefaults}>
             <section className="runtime-template-section">
               <GroupLabel>{t('serviceConfigTemplate.basicInfo')}</GroupLabel>

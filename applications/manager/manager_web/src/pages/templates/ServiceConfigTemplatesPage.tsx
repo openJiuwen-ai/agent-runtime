@@ -228,34 +228,35 @@ export function ServiceConfigTemplatesPage({
     reader.readAsText(file, 'UTF-8');
   };
 
-  const handleImportDefault = () => {
-    if (importing) return;
-    void (async () => {
-      setImporting(true);
-      try {
-        const parsed = await ServiceConfigTemplateApi.getDefaultRawdata();
-        await importParsedConfig(parsed);
-      } catch (err) {
-        if (err instanceof ApiError && err.status === 404) {
-          toast('danger', t('serviceConfigTemplate.importDefaultMissing'));
-        } else {
-          toast(
-            'danger',
-            t('serviceConfigTemplate.importFailed', {
-              detail:
-                err instanceof ApiError
-                  ? err.detail
-                  : err instanceof Error
-                    ? err.message
-                    : String(err),
-            }),
-          );
-        }
-      } finally {
-        setImporting(false);
-      }
-    })();
-  };
+  // TODO: 与「导入默认配置」按钮一并恢复
+  // const handleImportDefault = () => {
+  //   if (importing) return;
+  //   void (async () => {
+  //     setImporting(true);
+  //     try {
+  //       const parsed = await ServiceConfigTemplateApi.getDefaultRawdata();
+  //       await importParsedConfig(parsed);
+  //     } catch (err) {
+  //       if (err instanceof ApiError && err.status === 404) {
+  //         toast('danger', t('serviceConfigTemplate.importDefaultMissing'));
+  //       } else {
+  //         toast(
+  //           'danger',
+  //           t('serviceConfigTemplate.importFailed', {
+  //             detail:
+  //               err instanceof ApiError
+  //                 ? err.detail
+  //                 : err instanceof Error
+  //                   ? err.message
+  //                   : String(err),
+  //           }),
+  //         );
+  //       }
+  //     } finally {
+  //       setImporting(false);
+  //     }
+  //   })();
+  // };
 
   const toggleEnabled = async (row: ServiceConfigTemplate, enabled: boolean) => {
     if (togglingId) return;
@@ -329,14 +330,15 @@ export function ServiceConfigTemplatesPage({
             >
               {importing ? t('common.loading') : t('serviceConfigTemplate.import')}
             </button>
-            <button
+            {/* TODO: 暂时隐藏「导入默认配置」，恢复时取消注释即可 */}
+            {/* <button
               className="btn sm"
               disabled={importing}
               title={t('serviceConfigTemplate.importDefaultHint')}
               onClick={handleImportDefault}
             >
               {importing ? t('common.loading') : t('serviceConfigTemplate.importDefault')}
-            </button>
+            </button> */}
             <button
               className="btn primary sm"
               onClick={() => {
