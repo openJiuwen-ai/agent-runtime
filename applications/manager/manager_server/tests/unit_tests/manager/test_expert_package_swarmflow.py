@@ -1,10 +1,15 @@
-# Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+# Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
 
-"""Expert package template Swarmflow 企业策略列（JSON）的模型、出参与持久化。"""
+"""Expert package template 的 swarmflow 列废弃回归。
+
+swarmflow 企业策略已迁至集群级 ``team_swarmflow_policy``（配额管理页），
+expert_package_template 不再读写该配置：请求体拒绝 swarmflow 键、出参不再
+携带该字段；DB 列保留（存量库不迁移、不删除），``swarmflow`` 列的存量数据
+视为无效遗留。
+"""
 
 from __future__ import annotations
 
-import json
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -28,7 +33,6 @@ from sqlalchemy import (
 from manager_server.core.template.expert_package_template import (
     ExpertPackageTemplateService,
     row_to_out,
-    swarmflow_from_row,
 )
 from manager_server.infrastructure.utils import utc_now
 from manager_server.models.table_init import (
@@ -41,14 +45,6 @@ from manager_server.schemas.template_schemas import (
     ExpertPackageTemplateUpdateBody,
 )
 
-_SWARMFLOW = {
-    "allowed": False,
-    "default_enabled": True,
-    "max_workflows": 2,
-    "agents_per_run": 3,
-    "max_agents_total": 4,
-    "swarmflow_budget": 1000,
-}
 _PACKAGES = [{"kind": "agent_group", "asset_id": "presentation-generation", "version": ""}]
 
 _TYPES = {
@@ -102,62 +98,35 @@ def _row(swarmflow: object | None) -> SimpleNamespace:
     )
 
 
-def test_swarmflow_from_row_variants() -> None:
-    assert swarmflow_from_row(_row(_SWARMFLOW)).model_dump() == _SWARMFLOW
-    assert swarmflow_from_row(_row(json.dumps(_SWARMFLOW))).model_dump() == _SWARMFLOW
-    assert swarmflow_from_row(_row(None)) is None
-    assert swarmflow_from_row(_row("not-json")) is None
-    assert swarmflow_from_row(_row([1, 2])) is None
-    # 键白名单外 / 违反取值约束的脏数据按未配置处理
-    assert swarmflow_from_row(_row({"foo": 1})) is None
-    assert swarmflow_from_row(_row({"max_workflows": 0})) is None
-
-
-def test_row_to_out_includes_swarmflow() -> None:
-    out = row_to_out(_row(_SWARMFLOW))
-    assert out.swarmflow.model_dump() == _SWARMFLOW
-    assert row_to_out(_row(None)).swarmflow is None
-
-
-def test_expert_package_template_def_has_swarmflow_column() -> None:
-    columns = {column.name: column for column in EXPERT_PACKAGE_TEMPLATE_TABLE_DEF.columns}
-    column = columns["swarmflow"]
-    assert column.data_type == "json"
-    assert column.nullable is True
-
-
-def test_create_and_update_body_accept_swarmflow() -> None:
+def test_bodies_ignore_swarmflow() -> None:
+    # 迁移后请求体里的 swarmflow 键被忽略（Body 沿用既有 ignore 语义，不收紧为 forbid），
+    # 不再进入落库与出参
     create = ExpertPackageTemplateCreateBody.model_validate(
-        {"template_name": "ep", "packages": _PACKAGES, "swarmflow": _SWARMFLOW}
+        {
+            "template_name": "ep",
+            "packages": _PACKAGES,
+            "swarmflow": {"allowed": False},
+        }
     )
-    assert create.swarmflow.model_dump() == _SWARMFLOW
-    update = ExpertPackageTemplateUpdateBody.model_validate({"swarmflow": _SWARMFLOW})
-    assert update.model_dump(exclude_unset=True)["swarmflow"] == _SWARMFLOW
+    assert "swarmflow" not in create.model_dump()
+    update = ExpertPackageTemplateUpdateBody.model_validate({"swarmflow": {"allowed": False}})
+    assert "swarmflow" not in update.model_dump(exclude_unset=True)
 
 
-def test_swarmflow_body_rejects_unknown_keys_and_bad_values() -> None:
-    def _create(swarmflow: object) -> None:
-        ExpertPackageTemplateCreateBody.model_validate(
-            {"template_name": "ep", "packages": _PACKAGES, "swarmflow": swarmflow}
-        )
+def test_row_to_out_drops_swarmflow() -> None:
+    out = row_to_out(_row({"allowed": False}))
+    assert "swarmflow" not in out.model_dump()
+    assert not hasattr(out, "swarmflow")
 
-    with pytest.raises(ValidationError):
-        _create({"foo": 1})
-    with pytest.raises(ValidationError):
-        _create({"max_workflows": 0})
-    with pytest.raises(ValidationError):
-        _create({"max_agents_total": -1})
-    with pytest.raises(ValidationError):
-        _create({"swarmflow_budget": 10**9})
-    # 字符串布尔值在写入侧归一化为真实 bool，杜绝「显示与生效相反」
-    coerced = ExpertPackageTemplateCreateBody.model_validate(
-        {"template_name": "ep", "packages": _PACKAGES, "swarmflow": {"allowed": "false"}}
-    )
-    assert coerced.swarmflow.allowed is False
+
+def test_expert_package_template_def_keeps_swarmflow_column() -> None:
+    # DB 列保留不删：存量库不需要迁移，写入路径已不再触碰该列
+    columns = {column.name for column in EXPERT_PACKAGE_TEMPLATE_TABLE_DEF.columns}
+    assert "swarmflow" in columns
 
 
 @pytest.mark.asyncio
-async def test_service_persists_swarmflow(tmp_path, monkeypatch) -> None:
+async def test_service_persists_without_swarmflow(tmp_path, monkeypatch) -> None:
     monkeypatch.setattr(
         "manager_server.core.template.expert_package_template."
         "update_template_on_referencing_gateways",
@@ -170,24 +139,22 @@ async def test_service_persists_swarmflow(tmp_path, monkeypatch) -> None:
 
     created = await service.create(
         ExpertPackageTemplateCreateBody.model_validate(
-            {"template_name": "ep", "packages": _PACKAGES, "swarmflow": _SWARMFLOW}
+            {"template_name": "ep", "packages": _PACKAGES}
         )
     )
-    assert created.swarmflow.model_dump() == _SWARMFLOW
+    assert "swarmflow" not in created.model_dump()
     fetched = await service.get(created.template_id)
-    assert fetched.swarmflow.model_dump() == _SWARMFLOW
+    assert "swarmflow" not in fetched.model_dump()
 
     await service.update(
         created.template_id,
         ExpertPackageTemplateUpdateBody.model_validate(
-            {
-                "swarmflow": {**_SWARMFLOW, "swarmflow_budget": 2000},
-                "expected_revision": created.revision,
-            }
+            {"template_name": "ep-2", "expected_revision": created.revision}
         ),
     )
     updated = await service.get(created.template_id)
-    assert updated.swarmflow.swarmflow_budget == 2000
+    assert updated.template_name == "ep-2"
+    assert "swarmflow" not in updated.model_dump()
 
 
 @pytest.mark.asyncio

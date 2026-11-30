@@ -9,6 +9,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 
 from manager_server.core.quota import (
     TeamQuotaPolicyService,
+    TeamSwarmflowPolicyService,
     WorkspaceQuotaPolicyService,
     WorkspaceQuotaUsageService,
 )
@@ -18,6 +19,7 @@ from manager_server.routers.auth_guards import require_permission
 from manager_server.schemas.common_schemas import ResponseModel
 from manager_server.schemas.quota_schemas import (
     TeamQuotaPolicyUpsertBody,
+    TeamSwarmflowPolicyUpsertBody,
     WorkspaceQuotaEffectiveQuery,
     WorkspaceQuotaPolicyCreateBody,
     WorkspaceQuotaPolicyListQuery,
@@ -204,6 +206,10 @@ def _team_quota_svc(handler: DBHandler) -> TeamQuotaPolicyService:
     return TeamQuotaPolicyService(handler)
 
 
+def _team_swarmflow_svc(handler: DBHandler) -> TeamSwarmflowPolicyService:
+    return TeamSwarmflowPolicyService(handler)
+
+
 @quota_router.get(
     "/{jiuwenclaw_id}/team-quota/policies",
     response_model=ResponseModel,
@@ -277,4 +283,61 @@ async def list_team_quota_usage(
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ResponseModel(code=200, message="success", data=data)
+
+
+@quota_router.get(
+    "/{jiuwenclaw_id}/team-swarmflow/policies",
+    response_model=ResponseModel,
+)
+async def list_team_swarmflow_policies(
+    jiuwenclaw_id: str,
+    user: _ReadQuota,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    data = await _team_swarmflow_svc(handler).list_policies(cluster_id=jiuwenclaw_id)
+    return ResponseModel(code=200, message="success", data=data)
+
+
+@quota_router.put(
+    "/{jiuwenclaw_id}/team-swarmflow/policy",
+    response_model=ResponseModel,
+)
+async def upsert_team_swarmflow_policy(
+    jiuwenclaw_id: str,
+    body: TeamSwarmflowPolicyUpsertBody,
+    user: _WriteQuota,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    try:
+        data = await _team_swarmflow_svc(handler).upsert(
+            cluster_id=jiuwenclaw_id,
+            policy_id=body.policy_id,
+            policy_name=body.policy_name,
+            policy_desc=body.policy_desc,
+            match_expr=body.match_expr,
+            priority=body.priority,
+            swarmflow=body.swarmflow.model_dump() if body.swarmflow is not None else None,
+            enabled=body.enabled,
+            actor_id=_actor(user),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ResponseModel(code=200, message="success", data=data)
+
+
+@quota_router.delete(
+    "/{jiuwenclaw_id}/team-swarmflow/policies/{policy_id}",
+    response_model=ResponseModel,
+)
+async def delete_team_swarmflow_policy(
+    jiuwenclaw_id: str,
+    policy_id: str,
+    user: _WriteQuota,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    try:
+        await _team_swarmflow_svc(handler).delete(policy_id, cluster_id=jiuwenclaw_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ResponseModel(code=200, message="success", data={"ok": True})
 

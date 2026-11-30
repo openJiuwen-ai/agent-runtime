@@ -9,6 +9,7 @@ from .workspace_quota_policy import (
     select_effective_policy,
 )
 from .team_quota_policy import TeamQuotaPolicyService
+from .team_swarmflow_policy import TeamSwarmflowPolicyService
 from .workspace_quota_usage import WorkspaceQuotaUsageService
 
 __all__ = (
@@ -16,6 +17,7 @@ __all__ = (
     "SOURCE_APPROVAL",
     "SOURCE_MANUAL",
     "TeamQuotaPolicyService",
+    "TeamSwarmflowPolicyService",
     "WorkspaceQuotaPolicyService",
     "WorkspaceQuotaUsageService",
     "select_effective_policy",

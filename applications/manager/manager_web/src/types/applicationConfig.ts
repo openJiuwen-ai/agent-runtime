@@ -206,6 +206,44 @@ export interface TeamQuotaPolicyListResult {
   total: number;
 }
 
+export interface TeamSwarmflowPayload {
+  allowed: boolean;
+  default_enabled: boolean;
+  max_workflows: number;
+  agents_per_run?: number | null;
+  max_agents_total?: number | null;
+  swarmflow_budget?: number | null;
+}
+
+export interface TeamSwarmflowPolicy {
+  cluster_id: string;
+  policy_id: string;
+  policy_name: string;
+  policy_desc?: string | null;
+  match_expr: WorkspaceQuotaMatchExpr;
+  priority: number;
+  swarmflow: TeamSwarmflowPayload | null;
+  source?: string;
+  enabled: boolean;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface TeamSwarmflowPolicyUpsertBody {
+  policy_id?: string | null;
+  policy_name?: string;
+  policy_desc?: string | null;
+  match_expr?: WorkspaceQuotaMatchExpr;
+  priority?: number;
+  swarmflow: TeamSwarmflowPayload | null;
+  enabled?: boolean;
+}
+
+export interface TeamSwarmflowPolicyListResult {
+  items: TeamSwarmflowPolicy[];
+  total: number;
+}
+
 export interface ListItemsResult<T> {
   items: T[];
 }

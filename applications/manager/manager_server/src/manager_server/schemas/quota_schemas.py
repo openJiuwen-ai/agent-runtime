@@ -7,6 +7,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, Field
 
 from manager_server.schemas.common_schemas import INT32_MAX
+from manager_server.schemas.template_schemas import SwarmflowConfig
 
 
 class WorkspaceQuotaEffectiveQuery(BaseModel):
@@ -95,4 +96,18 @@ class TeamQuotaPolicyUpsertBody(BaseModel):
     max_teams_per_user: int = Field(default=5, ge=1, le=1000)
     max_teammates_per_team: int = Field(default=5, ge=1, le=1000)
     max_teams_per_org: int = Field(default=0, ge=0, le=1000)
+    enabled: bool = True
+
+
+class TeamSwarmflowPolicyUpsertBody(BaseModel):
+    """团队 swarmflow 策略：swarmflow 载荷复用专家包模板的键白名单校验。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    policy_id: str | None = Field(default=None, max_length=64)
+    policy_name: str = Field(default="team-swarmflow", max_length=128)
+    policy_desc: str | None = Field(default=None, max_length=512)
+    match_expr: Any = None
+    priority: int = Field(default=0, ge=0, le=INT32_MAX)
+    swarmflow: SwarmflowConfig | None = None
     enabled: bool = True

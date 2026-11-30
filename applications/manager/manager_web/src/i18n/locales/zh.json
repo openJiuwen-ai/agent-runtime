@@ -706,6 +706,42 @@
         "orgsTitle": "组织占用",
         "orgUnlimited": "不限制"
       }
+    },
+    "teamSwarmflow": {
+      "title": "Swarmflow 配置",
+      "subtitle": "按匹配范围配置本集群 Swarmflow 的启用门禁、并发与预算上限；不配置时沿用引擎默认",
+      "tabs": {
+        "policy": "策略管理"
+      },
+      "new": "新建策略",
+      "edit": "编辑策略",
+      "policyName": "策略名称",
+      "policyDesc": "策略描述",
+      "priority": "优先级",
+      "priorityHint": "越大越优先。优先级相同时，最后保存的策略生效，新建和编辑都会刷新。无命中则走实例默认（config.yaml）。",
+      "effectiveTitle": "生效策略",
+      "effectiveRule": "已启用且匹配当前主体的策略里，优先级数字大的生效；无匹配条件的策略充当集群默认。全部未命中时 Swarmflow 沿用引擎默认。",
+      "matchExpr": "匹配范围",
+      "fullMatch": "全匹配（集群默认）",
+      "allowed": "允许使用 Swarmflow",
+      "allowedHint": "关闭后，命中该策略的主体无法启用 Swarmflow（强制关闭优先于任何会话偏好）。",
+      "defaultEnabled": "新会话默认启用",
+      "defaultEnabledHint": "会话未显式选择时的默认启用状态。",
+      "maxWorkflows": "同时运行工作流上限",
+      "maxWorkflowsHint": "单会话内并行 Swarmflow 工作流数量的第一层上限。",
+      "agentsPerRun": "单工作流 Agent 数上限",
+      "agentsPerRunHint": "一次 Swarmflow 运行可拉起的 Agent 数量；留空表示沿用引擎默认。",
+      "maxAgentsTotal": "Agent 总量硬上限",
+      "maxAgentsTotalHint": "所有工作流合计可拉起 Agent 数量的硬上限；留空表示沿用引擎默认。",
+      "swarmflowBudget": "Token 预算",
+      "swarmflowBudgetHint": "本会话 Swarmflow 运行的总 Token 预算；留空表示沿用引擎默认。",
+      "unsetPlaceholder": "留空=沿用引擎默认",
+      "updatedAt": "更新时间",
+      "invalidPriority": "优先级须为整数",
+      "invalidPayload": "上限须为整数，且在允许范围内；可选字段留空表示沿用引擎默认",
+      "fieldRequired": "请填写{{field}}",
+      "deleteTitle": "删除策略",
+      "deleteMessage": "删除后，原本命中这条策略的主体会改走下一条命中规则或引擎默认。确定删除？"
     }
   },
   "instanceConfig": {
@@ -1040,18 +1076,7 @@
     "referenceHint": "点击查看引用了该模板的 Agent模板",
     "fieldRequired": "请填写{{field}}",
     "deleteConfirm": "确认删除该专家包模板？",
-    "conflictStale": "专家包已被他人修改，请重新打开编辑后再保存。",
-    "swarmflowTitle": "Swarmflow 配置",
-    "swarmflowAllowed": "允许使用 Swarmflow",
-    "swarmflowAllowedHint": "企业能力门禁，关闭时客户端不能强制开启",
-    "swarmflowDefaultEnabled": "默认启用",
-    "swarmflowDefaultEnabledHint": "新会话缺省选择，仅在企业允许时有效",
-    "swarmflowMaxWorkflows": "最大工作流数（同一 Leader）",
-    "swarmflowAgentsPerRun": "单工作流并发（可选）",
-    "swarmflowAgentsPerRunHint": "留空沿用引擎默认",
-    "swarmflowMaxAgentsTotal": "Agent 总并发",
-    "swarmflowBudget": "预算上限（可选）",
-    "swarmflowBudgetHint": "留空不设上限"
+    "conflictStale": "专家包已被他人修改，请重新打开编辑后再保存。"
   },
   "skillWhitelistTemplate": {
     "title": "预置技能",
@@ -2139,7 +2164,9 @@
       "teamQuotaTitle": "团队配额",
       "teamQuotaText": "设置团队数量上限和团队成员规模。",
       "noteTitle": "集群配置工作台",
-      "noteBody": "本页汇总当前集群的准入、运行资源和 Agent 资源。进度以已保存且有效的配置为准；实际可用还需要使用范围相互匹配、组件连接正常，并通过用户面对话验证。"
+      "noteBody": "本页汇总当前集群的准入、运行资源和 Agent 资源。进度以已保存且有效的配置为准；实际可用还需要使用范围相互匹配、组件连接正常，并通过用户面对话验证。",
+      "teamSwarmflowTitle": "Swarmflow 配置",
+      "teamSwarmflowText": "设置 Swarmflow 门禁、并发与预算上限。"
     },
     "heading": {
       "runtimeTitle": "当前集群的运行资源",

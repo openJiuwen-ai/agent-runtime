@@ -78,6 +78,7 @@ export function ClusterConfigWorkbenchPage({ instanceId }: { instanceId: string 
     { id: 'logging', title: t('redesign.workbench.loggingTitle'), text: t('redesign.workbench.loggingText') },
     // 定时任务配额入口暂隐藏（与 ClusterOtherSettingsPanel 一致）
     { id: 'team-quota', title: t('redesign.workbench.teamQuotaTitle'), text: t('redesign.workbench.teamQuotaText') },
+    { id: 'team-swarmflow', title: t('redesign.workbench.teamSwarmflowTitle'), text: t('redesign.workbench.teamSwarmflowText') },
   ];
   return (
     <div className="flex min-w-0 flex-col gap-4">
