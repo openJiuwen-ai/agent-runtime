@@ -170,7 +170,8 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
   };
 
   const optionalInt = (raw: string, key: 'agentsPerRun' | 'maxAgentsTotal' | 'swarmflowBudget') => {
-    update(key, raw === '' ? null : Number.NaN);
+    // 允许暂空（null = 沿用引擎默认）；非法输入暂存 NaN，保存时统一校验拦截
+    update(key, raw === '' ? null : Number(raw));
   };
 
   const optionalInvalid = (value: number | null, key: keyof typeof SWARMFLOW_BOUNDS) => {
