@@ -4,10 +4,9 @@ import { LogMaskingTab } from './LogMaskingTab';
 import { ContentMaskingTab } from './ContentMaskingTab';
 import { LoggingTab } from './LoggingTab';
 import { AuditLogTab } from './AuditLogTab';
-import { CronPolicyTab } from './CronPolicyTab';
 import { OtherConfigTab } from './OtherConfigTab';
 
-type ConfigTabKey = 'logMasking' | 'contentMasking' | 'logging' | 'auditLog' | 'cronPolicy' | 'other';
+type ConfigTabKey = 'logMasking' | 'contentMasking' | 'logging' | 'auditLog' | 'other';
 
 interface Props {
   instanceId: string;
@@ -17,10 +16,15 @@ export function InstanceConfigPanel({ instanceId }: Props) {
   const { t } = useTranslation();
   const { path, params, navigate } = useRouter();
   const requestedTabRaw = params.get('configTab');
-  // 旧链接 configTab=advanced → 其他配置
-  const requestedTab = requestedTabRaw === 'advanced' ? 'other' : requestedTabRaw;
+  // 旧链接：advanced → 其他配置；cronPolicy（入口暂隐藏）→ 日志脱敏
+  const requestedTab =
+    requestedTabRaw === 'advanced'
+      ? 'other'
+      : requestedTabRaw === 'cronPolicy'
+        ? 'logMasking'
+        : requestedTabRaw;
   const tab: ConfigTabKey = (
-    ['contentMasking', 'logging', 'auditLog', 'cronPolicy', 'other'] as string[]
+    ['contentMasking', 'logging', 'auditLog', 'other'] as string[]
   ).includes(requestedTab || '')
     ? (requestedTab as ConfigTabKey)
     : 'logMasking';
@@ -35,7 +39,6 @@ export function InstanceConfigPanel({ instanceId }: Props) {
     { key: 'contentMasking', label: t('instanceConfig.tabs.contentMasking') },
     { key: 'logging', label: t('instanceConfig.tabs.logging') },
     { key: 'auditLog', label: t('instanceConfig.tabs.auditLog') },
-    { key: 'cronPolicy', label: t('instanceConfig.tabs.cronPolicy') },
     { key: 'other', label: t('instanceConfig.tabs.other') },
   ];
 
@@ -58,7 +61,6 @@ export function InstanceConfigPanel({ instanceId }: Props) {
         {tab === 'contentMasking' && <ContentMaskingTab instanceId={instanceId} />}
         {tab === 'logging' && <LoggingTab instanceId={instanceId} />}
         {tab === 'auditLog' && <AuditLogTab instanceId={instanceId} />}
-        {tab === 'cronPolicy' && <CronPolicyTab instanceId={instanceId} />}
         {tab === 'other' && <OtherConfigTab instanceId={instanceId} />}
       </div>
     </div>

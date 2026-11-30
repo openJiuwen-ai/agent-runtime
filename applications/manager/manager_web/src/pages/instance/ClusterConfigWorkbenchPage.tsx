@@ -75,7 +75,7 @@ export function ClusterConfigWorkbenchPage({ instanceId }: { instanceId: string 
   const optionalSettings = [
     { id: 'log-masking', title: t('redesign.workbench.logMaskingTitle'), text: t('redesign.workbench.logMaskingText') },
     { id: 'logging', title: t('redesign.workbench.loggingTitle'), text: t('redesign.workbench.loggingText') },
-    { id: 'cron-quota', title: t('redesign.workbench.cronQuotaTitle'), text: t('redesign.workbench.cronQuotaText') },
+    // 定时任务配额入口暂隐藏（与 ClusterOtherSettingsPanel 一致）
     { id: 'team-quota', title: t('redesign.workbench.teamQuotaTitle'), text: t('redesign.workbench.teamQuotaText') },
   ];
   return (
