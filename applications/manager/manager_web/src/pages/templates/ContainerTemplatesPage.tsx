@@ -111,17 +111,22 @@ export function ContainerTemplatesPage() {
           void reload();
           bumpGuideRevision();
         } catch (err) {
-          toast(
-            'danger',
-            t('serviceConfigTemplate.importFailed', {
-              detail:
-                err instanceof ApiError
-                  ? err.detail
-                  : err instanceof Error
-                    ? err.message
-                    : String(err),
-            }),
-          );
+          if (err instanceof SyntaxError) {
+            console.debug('container template import JSON parse failed', err);
+            toast('danger', t('errors.invalidJson'));
+          } else {
+            toast(
+              'danger',
+              t('serviceConfigTemplate.importFailed', {
+                detail:
+                  err instanceof ApiError
+                    ? err.detail
+                    : err instanceof Error
+                      ? err.message
+                      : String(err),
+              }),
+            );
+          }
         } finally {
           setImporting(false);
         }

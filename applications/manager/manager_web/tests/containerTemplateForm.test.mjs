@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createServer } from 'vite';
 const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
 try {
-  const { containerTemplateForm, containerTemplateBody } = await server.ssrLoadModule('/src/utils/containerTemplateForm.ts');
+  const { containerTemplateForm, containerTemplateBody, FormI18nError, formI18nMessage } = await server.ssrLoadModule('/src/utils/containerTemplateForm.ts');
   const source = () => ({
     template_name: 'Deployment container', container_id: 'restore-container', name: 'agent', description: 'default',
     image: 'example/agent:1', image_pull_policy: 'IfNotPresent', enabled: false,
@@ -76,8 +76,26 @@ try {
     const row = source(); const form = containerTemplateForm(row); form.env_text = 'KEY=  value=x  \nOTHER=\n# note';
     assert.deepEqual(containerTemplateBody(form, row).env, [{ name: 'KEY', value: '  value=x  ' }, { name: 'OTHER', value: '' }]);
     for (const [key, value] of [['ports_json', '{}'], ['args_json', '[1]'], ['env_text', 'missing_equals'], ['run_as_user', '-1'], ['cpu_limit', '2banana'], ['memory_request', '123'], ['probe_port', '99999'], ['security_extra_json', '[]']]) {
-      assert.throws(() => containerTemplateBody({ ...containerTemplateForm(row), [key]: value }, row), Error);
+      assert.throws(() => containerTemplateBody({ ...containerTemplateForm(row), [key]: value }, row), FormI18nError);
     }
+  });
+  test('client validation errors carry i18n keys instead of engine messages', () => {
+    const row = source();
+    const t = (key, params = {}) => `${key}:${JSON.stringify(params)}`;
+    assert.throws(
+      () => containerTemplateBody({ ...containerTemplateForm(row), security_extra_json: '“”' }, row),
+      (err) => {
+        assert.ok(err instanceof FormI18nError);
+        assert.equal(err.key, 'containerTemplate.invalidJson');
+        assert.equal(formI18nMessage(err, t), 'containerTemplate.invalidJson:{"label":"securityContext"}');
+        assert.equal(String(err.message).includes('Unexpected'), false);
+        return true;
+      },
+    );
+    assert.throws(
+      () => containerTemplateBody({ ...containerTemplateForm(row), cpu_limit: '2banana' }, row),
+      (err) => err instanceof FormI18nError && err.key === 'containerTemplate.invalidResourceQuantity',
+    );
   });
   test('metadata survives without mutating source or sending legacy container upserts', () => {
     const row = source(); row.data.config_sync = { source_template_id: 'source', containers: [{ container_id: 'old' }] };

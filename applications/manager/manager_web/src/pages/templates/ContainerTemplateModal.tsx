@@ -6,7 +6,7 @@ import { ApiError, ContainerTemplateApi, type DeploymentContainerPreview, type D
 import { toast } from '../../stores/uiStore';
 import type { ContainerTemplate, ContainerTemplateCreateBody } from '../../types';
 import { findUnsafeTextField } from '../../utils/safeText';
-import { containerTemplateForm, buildContainerTemplateBody, type ContainerTemplateForm } from '../../utils/containerTemplateForm';
+import { containerTemplateForm, buildContainerTemplateBody, formI18nMessage, type ContainerTemplateForm } from '../../utils/containerTemplateForm';
 import { templateValidationMessage } from '../../utils/templateValidation';
 import { ContainerTemplateFields } from './ContainerTemplateFields';
 import './ServiceConfigTemplateModal.css';
@@ -122,7 +122,7 @@ export function ContainerTemplateModal({ open, template, copyFrom, onClose, onSa
       body = buildContainerTemplateBody(form, source);
       body.description = form.description.trim() || null;
     } catch (error) {
-      toast('warn', (error as Error).message);
+      toast('warn', formI18nMessage(error, t) ?? (error as Error).message);
       return;
     }
     setSaving(true);

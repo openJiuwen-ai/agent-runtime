@@ -206,17 +206,22 @@ export function ServiceConfigTemplatesPage({
           const parsed = JSON.parse(text) as unknown;
           await importParsedConfig(parsed);
         } catch (err) {
-          toast(
-            'danger',
-            t('serviceConfigTemplate.importFailed', {
-              detail:
-                err instanceof ApiError
-                  ? err.detail
-                  : err instanceof Error
-                    ? err.message
-                    : String(err),
-            }),
-          );
+          if (err instanceof SyntaxError) {
+            console.debug('service config import JSON parse failed', err);
+            toast('danger', t('errors.invalidJson'));
+          } else {
+            toast(
+              'danger',
+              t('serviceConfigTemplate.importFailed', {
+                detail:
+                  err instanceof ApiError
+                    ? err.detail
+                    : err instanceof Error
+                      ? err.message
+                      : String(err),
+              }),
+            );
+          }
         } finally {
           setImporting(false);
         }

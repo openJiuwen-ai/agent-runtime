@@ -21,7 +21,8 @@ export function JsonField({ label, hint, value, onChange, placeholder, rows = 6,
     try {
       JSON.parse(jsonText);
     } catch (e) {
-      error = (e as Error).message;
+      console.debug('JsonField parse failed', e);
+      error = t('errors.invalidJson');
     }
   }
   const showExampleTag = isExamplePrefixed(value);
@@ -71,7 +72,8 @@ export function useInvalidJsonChecker() {
       JSON.parse(v);
       return null;
     } catch (e) {
-      return t('errors.invalidJson', { detail: (e as Error).message });
+      console.debug('JSON validation failed', e);
+      return t('errors.invalidJson');
     }
   };
 }
