@@ -1,0 +1,26 @@
+.cluster-create-header-actions {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 12px;
+}
+
+.wizard-workspace [hidden] { display: none !important; }
+.cluster-entry-methods { display: grid; gap: 12px; padding: 24px; }
+.cluster-entry-method { display: flex; align-items: center; gap: 14px; width: 100%; padding: 20px 16px; text-align: left; border: 1px solid var(--border); border-radius: 10px; background: var(--card); color: var(--text); }
+.cluster-entry-method:hover { border-color: var(--accent); background: var(--accent-subtle); }
+.cluster-entry-method > span:nth-child(2) { flex: 1; min-width: 0; }
+.cluster-entry-method strong { display: block; font-size: 15px; color: var(--text-strong); }
+.cluster-entry-method small { display: block; margin-top: 6px; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.cluster-entry-method__icon { display: grid; place-items: center; width: 36px; height: 36px; flex: 0 0 36px; color: var(--accent); background: var(--accent-subtle); border-radius: 9px; font-size: 20px; }
+
+@media (max-width: 760px) {
+  .cluster-create-header-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    width: 100%;
+  }
+}

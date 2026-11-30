@@ -96,7 +96,6 @@ spec:
         app: jiuwenswarm-manager-server
     spec:
       serviceAccountName: jiuwenswarm-manager-server-sa
-      securityContext:
       volumes:
         - name: web-probe-ca
           configMap:

@@ -17,6 +17,7 @@ interface Props {
 /** 运行中任务元信息轮询间隔 / 日志增量轮询间隔。 */
 const META_POLL_INTERVAL_MS = 3000;
 const LOG_POLL_INTERVAL_MS = 2000;
+const CLUSTER_REGISTRATION_POLL_LIMIT = 20;
 /** 距底超过该像素视为用户上滚，暂停自动滚底。 */
 const AUTO_SCROLL_THRESHOLD_PX = 40;
 
@@ -229,7 +230,8 @@ function DeploymentLogViewer({
 }
 
 export function DeploymentDetailPage({ deploymentId }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
+  const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
   const { navigate } = useRouter();
   const task = useAsync(() => DeploymentApi.get(deploymentId), [deploymentId]);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -237,6 +239,9 @@ export function DeploymentDetailPage({ deploymentId }: Props) {
   const detail: DeploymentTaskDetail | null = task.data;
   const status = String(detail?.status ?? '').toLowerCase();
   const active = !isTerminal(status);
+  const deployed = status === 'success' && (detail?.action || detail?.params.action || 'up') !== 'down';
+  const registering = deployed && !detail?.instance_jid && !detail?.progress?.auto_register;
+  const [registrationTimedOut, setRegistrationTimedOut] = useState(false);
   const { reload: reloadTask } = task;
 
   /** 运行中/排队任务每 3s 刷新元信息（终态停止）。 */
@@ -247,6 +252,22 @@ export function DeploymentDetailPage({ deploymentId }: Props) {
     }, META_POLL_INTERVAL_MS);
     return () => window.clearInterval(timer);
   }, [active, reloadTask]);
+
+  // The runner records success before it links the automatically registered cluster.
+  useEffect(() => {
+    setRegistrationTimedOut(false);
+    if (!registering) return;
+    let attempts = 0;
+    const timer = window.setInterval(() => {
+      if (++attempts > CLUSTER_REGISTRATION_POLL_LIMIT) {
+        window.clearInterval(timer);
+        setRegistrationTimedOut(true);
+        return;
+      }
+      void reloadTask();
+    }, META_POLL_INTERVAL_MS);
+    return () => window.clearInterval(timer);
+  }, [registering, reloadTask]);
 
   if (task.loading && !task.data) {
     return <div className="text-sm text-muted">{t('common.loading')}</div>;
@@ -349,23 +370,22 @@ export function DeploymentDetailPage({ deploymentId }: Props) {
         {progress.auto_register && (
           <div className="text-xs text-muted break-all">{progress.auto_register}</div>
         )}
-        {status === 'success' && detail.instance_jid && (
-          <div className="flex flex-wrap items-center gap-2">
+        {deployed && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+          <p className="text-sm text-muted" role="status">{detail.instance_jid
+            ? tr('集群已出现在集群管理，可在那里继续配置。', 'The cluster is available in Cluster management. Continue setup there.')
+            : registering && !registrationTimedOut
+              ? tr('部署已完成，正在将集群添加到集群管理。', 'Deployment finished. Adding the cluster to Cluster management.')
+              : tr('部署已完成，尚未确认集群登记。请在集群管理中查看。', 'Deployment finished. Cluster registration is not confirmed yet. Check Cluster management.')}</p>
+          {(detail.instance_jid || !registering || registrationTimedOut) && (
             <button
-              className="btn sm primary"
-              title={t('deployments.detail.gotoSetupHint', { defaultValue: '按已保存配置定位下一步：准入 / 运行资源 / Agent 绑定 / 检查' })}
-              onClick={() => navigate(`/instances/${encodeURIComponent(detail.instance_jid!)}/setup`)}
-            >
-              {t('deployments.detail.gotoSetup', { defaultValue: '继续配置集群' })} →
-            </button>
-            <button
+              type="button"
               className="btn sm"
-              onClick={() => navigate(`/instances/${encodeURIComponent(detail.instance_jid!)}/cluster-config`)}
+              onClick={() => navigate(detail.instance_jid ? `/instances?${new URLSearchParams({ search: detail.instance_jid })}` : '/instances')}
             >
-              {t('redesign.clusterWorkbench', { defaultValue: '配置工作台' })}
+              {tr('前往集群管理', 'Go to Cluster management')} →
             </button>
-          </div>
-        )}
+          )}
+        </div>}
       </div>
 
       <div className="card flex flex-col gap-3 min-w-0">
