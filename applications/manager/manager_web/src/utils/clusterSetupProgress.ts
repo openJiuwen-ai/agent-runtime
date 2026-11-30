@@ -1,6 +1,7 @@
-import type { InstanceDetail } from '../types';
-import type { InstanceAgentResource, InstanceGrant, InstanceServiceResource } from '../services/api';
+import type { InstanceDetail, InstanceSummary } from '../types';
+import type { AgentDefinition, InstanceAgentResource, InstanceGrant, InstanceServiceResource } from '../services/api';
 import { allComponentsConnected } from './overview';
+import { isValidHttpUrl } from './url';
 
 export type ClusterSetupSection = 'access' | 'service-resources' | 'agent-resources' | 'status';
 
@@ -24,25 +25,28 @@ export function activeAdmissionRules(rows: InstanceGrant[], now = Date.now()): I
   return active.filter(row => row.login_policy === 'allow' && !denied.has(`${row.subject_type}:${row.subject_id}`));
 }
 
-export interface ClusterSetupProgress {
-  instance: InstanceDetail;
+export interface ClusterSetupProgress<T extends InstanceSummary = InstanceDetail> {
+  instance: T;
   admission: { users: number; orgs: number; total: number };
   runtime: { total: number };
   agents: { total: number; items: InstanceAgentResource[] };
-  /** All three kinds of bindings exist. This does not validate scope intersection or a conversation. */
+  /** Required configuration is present. This does not validate scope intersection or a conversation. */
   configurationComplete: boolean;
   connected: boolean;
   nextSection: ClusterSetupSection;
   completedConfigurations: number;
+  pairCount?: number;
 }
 
-export function deriveClusterSetupProgress(input: {
-  instance: InstanceDetail;
+type ClusterSetupInput<T extends InstanceSummary> = {
+  instance: T;
   users: InstanceGrant[];
   orgs: InstanceGrant[];
   agents: InstanceAgentResource[];
   runtimes: InstanceServiceResource[];
-}, now = Date.now()): ClusterSetupProgress {
+};
+
+export function deriveClusterSetupProgress<T extends InstanceSummary>(input: ClusterSetupInput<T>, now = Date.now()): ClusterSetupProgress<T> {
   const users = activeAdmissionRules(input.users, now).length;
   const orgs = activeAdmissionRules(input.orgs, now).length;
   const agents = input.agents.filter(row => isActiveConfiguration(row, now));
@@ -62,5 +66,45 @@ export function deriveClusterSetupProgress(input: {
     connected: allComponentsConnected(input.instance),
     nextSection,
     completedConfigurations,
+  };
+}
+
+/** Disabled/missing templates and missing Agent/runtime pairs cannot complete setup. */
+export function verifyClusterSetupProgress<T extends InstanceSummary>(input: ClusterSetupInput<T> & {
+  agentTemplates: { template_id: string; enabled: boolean }[];
+  runtimeTemplates: { template_id: string; enabled: boolean }[];
+  definitions: Pick<AgentDefinition, 'agent_config_template_id' | 'runtime_template_id'>[];
+}, now = Date.now()): ClusterSetupProgress<T> & { pairCount: number } {
+  const agentIds = new Set(input.agentTemplates.filter(row => row.enabled).map(row => row.template_id));
+  const runtimeIds = new Set(input.runtimeTemplates.filter(row => row.enabled).map(row => row.template_id));
+  const agents = input.agents.filter(row => isActiveConfiguration(row, now) && agentIds.has(row.ref_template_id));
+  const runtimes = input.runtimes.filter(row => isActiveConfiguration(row, now) && runtimeIds.has(row.ref_template_id));
+  const activeAgentIds = new Set(agents.map(row => row.ref_template_id));
+  const activeRuntimeIds = new Set(runtimes.map(row => row.ref_template_id));
+  const pairCount = input.definitions.filter(row => activeAgentIds.has(row.agent_config_template_id) && activeRuntimeIds.has(row.runtime_template_id)).length;
+  const progress = deriveClusterSetupProgress({ ...input, agents, runtimes }, now);
+  const agentComplete = agents.length > 0 && pairCount > 0;
+  return {
+    ...progress,
+    pairCount,
+    configurationComplete: progress.configurationComplete && agentComplete,
+    completedConfigurations: [progress.admission.total > 0, runtimes.length > 0, agentComplete].filter(Boolean).length,
+    nextSection: progress.nextSection === 'status' && !agentComplete ? 'agent-resources' : progress.nextSection,
+  };
+}
+
+/** Completion reflects saved configuration and connectivity, not a successful conversation. */
+export function completedClusterSetupStages(progress: ClusterSetupProgress<InstanceSummary>): Record<1 | 2 | 3 | 4 | 5, boolean> {
+  const instance = progress.instance;
+  const connectedServices = Boolean(instance.jiuwenclaw_id && instance.jiuwenclaw_name.trim()
+    && /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(instance.namespace) && instance.namespace.length <= 63
+    && isValidHttpUrl(instance.gateway_host) && isValidHttpUrl(instance.runtime_host));
+  const agentConfigured = progress.agents.total > 0 && (progress.pairCount === undefined || progress.pairCount > 0);
+  return {
+    1: connectedServices,
+    2: progress.admission.total > 0,
+    3: progress.runtime.total > 0,
+    4: agentConfigured,
+    5: connectedServices && progress.configurationComplete && progress.connected,
   };
 }

@@ -1,4 +1,3 @@
-import { allComponentsConnected } from '../../utils/overview';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { InstanceApi } from '../../services/api';
@@ -21,11 +20,10 @@ import { toast } from '../../stores/uiStore';
 import { ApiError } from '../../services/api';
 import { ImportClusterModal } from './modal/ImportClusterModal';
 import { useGuideAutoOpen } from '../../hooks/useGuideAutoOpen';
-import { useClustersGuideStatus } from '../../hooks/useGuideStatus';
-import { bumpGuideRevision } from '../../stores/guideStore';
+import { bumpGuideRevision, useGuideStore } from '../../stores/guideStore';
 import { WorkspaceNote } from '../../components/WorkspaceNote';
-import { WarnBadge, type WarnBadgeLink } from '../../components/WarnBadge';
-import { ClusterCardStats } from './ClusterCardStats';
+import { ClusterCard } from './ClusterCard';
+import { loadClusterSetupCatalog } from '../../services/clusterSetup';
 
 type ViewMode = 'brief' | 'list';
 
@@ -261,9 +259,9 @@ function ViewModeToggle({
 }
 
 export function InstanceListPage() {
-  const { navigate } = useRouter();
+  const { navigate, params } = useRouter();
   const { t } = useTranslation();
-  const { searchInput, setSearchInput, searchQuery } = useListSearch();
+  const { searchInput, setSearchInput, searchQuery } = useListSearch(700, params.get('search') || '');
   const [gatewayStatusFilter, setGatewayStatusFilter] = useState<string>('');
   const [runtimeStatusFilter, setRuntimeStatusFilter] = useState<string>('');
   const [page, setPage] = useState(1);
@@ -273,8 +271,11 @@ export function InstanceListPage() {
   const [viewMode, setViewMode] = useState<ViewMode>(() => readViewMode());
   const [importOpen, setImportOpen] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
+  const [configurationRevision, setConfigurationRevision] = useState(0);
+  const guideRevision = useGuideStore(state => state.revision);
+  const catalog = useAsync(() => viewMode === 'brief' ? loadClusterSetupCatalog() : Promise.resolve(null), [viewMode, configurationRevision, guideRevision]);
 
-  /** 引导跳转：其他页面点「未创建集群」跳过来时自动打开新建弹框 */
+  /** 从配置引导进入新建集群。 */
   useGuideAutoOpen('instanceCreate', () => navigate('/configuration-wizard?from=cluster'));
 
   const sortOptions = useMemo(
@@ -339,27 +340,8 @@ export function InstanceListPage() {
   );
 
   const refresh = () => {
+    setConfigurationRevision(value => value + 1);
     void instances.reload();
-  };
-
-  /** 各集群引导告警（未配置准入用户/组织、Agent、运行时），用于卡片右上角叹号 */
-  const clusterIds = useMemo(
-    () => (instances.data?.items ?? []).map((it) => it.jiuwenclaw_id),
-    [instances.data],
-  );
-  const alertsByInstance = useClustersGuideStatus(clusterIds);
-  const clusterAlertLinks = (instanceId: string): WarnBadgeLink[] => {
-    const labels: Record<string, string> = {
-      accessUsers: t('instanceDetail.accessPanel.instance.users'),
-      accessOrgs: t('instanceDetail.accessPanel.instance.orgs'),
-      agentResource: t('instanceDetail.resourcePanel.tabs.agent'),
-      poolResource: t('instanceDetail.resourcePanel.tabs.serviceResource'),
-    };
-    return (alertsByInstance[instanceId] ?? []).map((a) => ({
-      label: t('guide.missingItem', { item: labels[a.labelKey] ?? a.labelKey }),
-      to: a.to,
-      openTarget: a.openTarget,
-    }));
   };
 
   const handleRefresh = async () => {
@@ -376,6 +358,7 @@ export function InstanceListPage() {
           }),
         );
       }
+      setConfigurationRevision(value => value + 1);
       await instances.reload();
     } finally {
       setRefreshing(false);
@@ -385,39 +368,6 @@ export function InstanceListPage() {
   const handleViewModeChange = (mode: ViewMode) => {
     setViewMode(mode);
     localStorage.setItem(VIEW_MODE_STORAGE_KEY, mode);
-  };
-
-  const renderClusterCard = (instance: InstanceSummary) => {
-    const connected = allComponentsConnected(instance);
-    const alertLinks = clusterAlertLinks(instance.jiuwenclaw_id);
-    return (
-      <article className="card cluster-card" key={instance.jiuwenclaw_id}>
-        <div className="cluster-card__head">
-          <div className="cluster-card__identity min-w-0">
-            <div className="cluster-card__identity-icon" aria-hidden="true">⌁</div>
-            <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <h2 className="truncate text-base font-semibold">{instance.jiuwenclaw_name}</h2>
-            </div>
-            <p className="mono mt-1 truncate text-xs text-muted">{instance.jiuwenclaw_id} · {instance.namespace || 'default'}</p>
-            </div>
-          </div>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
-            {alertLinks.length > 0 && (
-              <WarnBadge className="opacity-100" links={alertLinks} />
-            )}
-            <span className={`pill sm ${connected ? 'ok' : 'warn'}`}>{connected ? t('redesign.connected') : t('redesign.inspect')}</span>
-          </div>
-        </div>
-        <ClusterCardStats instanceId={instance.jiuwenclaw_id} />
-        {!connected && <div className="cluster-card__notice"><span className="statusDot" />{t('redesign.clusterNeedsInspection')}</div>}
-        <div className="cluster-card__actions">
-          <button type="button" className="btn" onClick={() => navigate(`/instances/${instance.jiuwenclaw_id}/cluster-config`)}>{t('redesign.clusterWorkbench')}</button>
-          <button type="button" className="btn primary" onClick={() => navigate(`/instances/${instance.jiuwenclaw_id}/setup`)}>{t('redesign.continueClusterSetup')}</button>
-          <div className="cluster-card__management-actions"><ClusterManagementActions compact size="md" instanceId={instance.jiuwenclaw_id} name={instance.jiuwenclaw_name} namespace={instance.namespace} onDeleted={refresh} /></div>
-        </div>
-      </article>
-    );
   };
 
   return (
@@ -446,14 +396,7 @@ export function InstanceListPage() {
             <button className="btn sm" onClick={() => setImportOpen(true)}>
               {t('topology.import')}
             </button>
-            <button
-              className="btn primary sm"
-              title={t('deployments.action.upHint')}
-              onClick={() => navigate('/deployments/new')}
-            >
-              + {t('topology.deployCluster')}
-            </button>
-            <button className="btn sm" onClick={() => navigate('/configuration-wizard?from=cluster')}>
+            <button className="btn primary sm" onClick={() => navigate('/configuration-wizard?from=cluster')}>
               + {t('redesign.createCluster')}
             </button>
           </div>
@@ -485,7 +428,7 @@ export function InstanceListPage() {
             <div className="card"><Empty text={t('common.empty')} /></div>
           ) : (
             <div className="cluster-card-grid">
-              {(instances.data?.items ?? []).map(it => renderClusterCard(it))}
+              {(instances.data?.items ?? []).map(instance => <ClusterCard key={instance.jiuwenclaw_id} instance={instance} catalog={catalog} revision={`${guideRevision}:${configurationRevision}`} onChanged={refresh} />)}
             </div>
           )}
 

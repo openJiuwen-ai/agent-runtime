@@ -1,36 +1,17 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { StatusBadge } from '../../components/StatusBadge';
-import { useAsync } from '../../hooks/useAsync';
-import { AgentDefinitionApi, AgentTemplateApi, ApiError, InstanceAgentResourceApi, InstanceApi, InstanceBindingApi, InstanceServiceResourceApi, ServiceConfigTemplateApi } from '../../services/api';
-import { deriveClusterSetupProgress, isActiveConfiguration } from '../../utils/clusterSetupProgress';
+import type { useClusterSetupProgress } from '../../hooks/useClusterSetupProgress';
+import { ApiError, InstanceApi } from '../../services/api';
 import type { GuidedClusterStage } from '../../utils/clusterWizard';
-import { collectPages } from '../../utils/overview';
 import { WizardStepHeading } from './WizardStepHeading';
 
-export function WizardVerificationStep({ instanceId, revision, onStage, onFinish }: { instanceId: string; revision: number; onStage: (step: GuidedClusterStage) => void; onFinish: () => void }) {
+export function WizardVerificationStep({ check, onStage, onFinish }: { check: ReturnType<typeof useClusterSetupProgress>; onStage: (step: GuidedClusterStage) => void; onFinish: () => void }) {
   const { i18n } = useTranslation();
   const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
   const [probing, setProbing] = useState(false);
   const [error, setError] = useState('');
   const [message, setMessage] = useState('');
-  const check = useAsync(async () => {
-    const [instance, users, orgs, agents, runtimes, definitions, agentTemplates, runtimeTemplates] = await Promise.all([
-      InstanceApi.get(instanceId), InstanceBindingApi.listUsers(instanceId), InstanceBindingApi.listOrgs(instanceId),
-      collectPages((page, page_size) => InstanceAgentResourceApi.listInstanceAgentResources(instanceId, { page, page_size })),
-      collectPages((page, page_size) => InstanceServiceResourceApi.listInstanceResources(instanceId, { page, page_size })),
-      collectPages((page, page_size) => AgentDefinitionApi.list({ page, page_size })),
-      collectPages((page, page_size) => AgentTemplateApi.list({ page, page_size })),
-      collectPages((page, page_size) => ServiceConfigTemplateApi.list({ page, page_size })),
-    ]);
-    const enabledAgentIds = new Set(agentTemplates.filter(row => row.enabled).map(row => row.template_id));
-    const enabledRuntimeIds = new Set(runtimeTemplates.filter(row => row.enabled).map(row => row.template_id));
-    const activeAgents = agents.filter(row => isActiveConfiguration(row) && enabledAgentIds.has(row.ref_template_id));
-    const activeRuntimes = runtimes.filter(row => isActiveConfiguration(row) && enabledRuntimeIds.has(row.ref_template_id));
-    const progress = deriveClusterSetupProgress({ instance, users: users.items, orgs: orgs.items, agents: activeAgents, runtimes: activeRuntimes });
-    const pairCount = definitions.filter(row => activeAgents.some(agent => agent.ref_template_id === row.agent_config_template_id) && activeRuntimes.some(runtime => runtime.ref_template_id === row.runtime_template_id)).length;
-    return { ...progress, pairCount, activeAgents, activeRuntimes, definitions };
-  }, [instanceId, revision]);
   const data = check.data;
 
   async function probe() {

@@ -61,7 +61,7 @@ export function ClusterConfigWorkbenchPage({ instanceId }: { instanceId: string 
       title: t('redesign.workbench.agentTitle'),
       text: t('redesign.workbench.agentText'),
       summary: t('redesign.workbench.agentSummary', { count: data.agents.total }),
-      complete: data.agents.total > 0,
+      complete: data.agents.total > 0 && (data.pairCount === undefined || data.pairCount > 0),
     },
     {
       section: 'status',

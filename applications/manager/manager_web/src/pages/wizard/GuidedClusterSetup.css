@@ -1,6 +1,7 @@
 .guided-cluster [hidden] { display: none !important; }
 .guided-cluster .wizard-main { min-width: 0; }
 .guided-cluster .wizard-steps { position: sticky; top: 16px; }
+.guided-cluster .wizard-step.is-complete .wizard-step__num { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--card)); font-weight: 700; }
 .guided-cluster__back { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
 .guided-cluster__back > span { color: var(--muted); font-size: 12px; }
 .wizard-verification__checks { display: grid; gap: 12px; margin-top: 24px; }

@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../auth/AuthContext';
 import { useAsync } from '../hooks/useAsync';
-import { useRouter } from '../router';
+import { useNavigationGuard, useRouter } from '../router';
 import { AgentTemplateApi, ApiError, InstanceApi, ServiceConfigTemplateApi } from '../services/api';
 import { toast } from '../stores/uiStore';
 import { bumpGuideRevision } from '../stores/guideStore';
@@ -10,6 +10,11 @@ import { templateReturnPath } from '../utils/agentFlowContext';
 import { guidedClusterStage, guidedClusterWizardPath, legacyClusterWizardPath } from '../utils/clusterWizard';
 import { GuidedClusterSetup } from './wizard/GuidedClusterSetup';
 import { WizardStepHeading } from './wizard/WizardStepHeading';
+import { DeploymentTaskForm } from './deployment/DeploymentTaskForm';
+import { WizardDeploymentStatus } from './wizard/WizardDeploymentStatus';
+import { clusterDeploymentWizardPath, type ClusterEntryMethod } from '../utils/clusterEntry';
+import { completeClusterEntry } from '../services/clusterEntry';
+import { allComponentsConnected } from '../utils/overview';
 import {
   clearClusterCreationDraft, clusterCreationDraftKey, clusterCreationHosts,
   emptyClusterCreationDraft, readClusterCreationDraft, saveClusterCreationDraft,
@@ -18,13 +23,15 @@ import {
 } from '../utils/clusterCreationDraft';
 import { isValidHttpUrl } from '../utils/url';
 import { findUnsafeTextField } from '../utils/safeText';
+import './ConfigurationWizardPage.css';
 
 /** A saved instance ID in the URL makes the guided flow resumable without recreating it. */
 export function ConfigurationWizardPage() {
   const { navigate, params } = useRouter();
   const { user } = useAuth();
   const { i18n } = useTranslation();
-  const legacyTarget = legacyClusterWizardPath(params);
+  const deploymentId = params.get('deployment');
+  const legacyTarget = deploymentId ? null : legacyClusterWizardPath(params);
   const template = params.get('template') || params.get('templateId') || '';
   const returnTo = params.has('returnTo') ? templateReturnPath(params.get('returnTo')) : '';
   const draftKey = clusterCreationDraftKey(user?.user_id || '', template, returnTo);
@@ -36,14 +43,14 @@ export function ConfigurationWizardPage() {
   if (legacyTarget) return <div className="card">{i18n.language.startsWith('zh') ? '正在恢复这个集群的配置…' : 'Restoring this cluster configuration…'}</div>;
   const instanceId = params.get('instance');
   const stage = guidedClusterStage(params.get('stage'));
-  if (instanceId && stage) return <GuidedClusterSetup key={instanceId} instanceId={instanceId} stage={stage} />;
+  if (!deploymentId && instanceId && stage) return <GuidedClusterSetup key={instanceId} instanceId={instanceId} stage={stage} />;
   return <ClusterCreationForm key={draftKey} draftKey={draftKey} template={template} returnTo={returnTo} />;
 }
 
 function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: string; template: string; returnTo: string }) {
   const { t, i18n } = useTranslation();
   const { user } = useAuth();
-  const { navigate } = useRouter();
+  const { navigate, params } = useRouter();
   const zh = i18n.language.startsWith('zh');
   const tr = (cn: string, en: string) => zh ? cn : en;
   const [draft, setDraft] = useState<ClusterCreationDraft>(() => {
@@ -51,10 +58,22 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
     catch { return { ...emptyClusterCreationDraft }; }
   });
   const [saving, setSaving] = useState(false);
+  const saveInProgress = useRef(false);
+  const updateSaving = (busy: boolean) => { saveInProgress.current = busy; setSaving(busy); };
+  const [method, setMethod] = useState<ClusterEntryMethod | null>(null);
+  const deploymentId = params.get('deployment') || '';
   const [error, setError] = useState('');
   const requestInFlight = useRef(false);
   const mounted = useRef(true);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useNavigationGuard(() => !saveInProgress.current);
+  useEffect(() => {
+    const preventLoss = (event: BeforeUnloadEvent) => {
+      if (saveInProgress.current) event.preventDefault();
+    };
+    window.addEventListener('beforeunload', preventLoss);
+    return () => window.removeEventListener('beforeunload', preventLoss);
+  }, []);
   const templateState = useAsync(() => template ? AgentTemplateApi.get(template) : Promise.resolve(null), [template]);
   const deploymentDefaults = useAsync(() => ServiceConfigTemplateApi.deploymentDefaults(), []);
   const deployedNamespace = deploymentDefaults.data?.namespaces?.length === 1 ? deploymentDefaults.data.namespaces[0] : '';
@@ -78,7 +97,7 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
     { key: 'runtime' as const, label: tr('Runtime 管理地址', 'Runtime management URL'), required: true },
   ];
   const flow = [
-    [tr('连接已有服务', 'Connect existing services'), tr('确认部署命名空间和服务地址', 'Confirm the deployment namespace and endpoints')],
+    [tr('接入服务', 'Connect services'), tr('连接已有服务或部署新集群', 'Connect existing services or deploy a new cluster')],
     [tr('集群准入', 'Cluster admission'), tr('允许哪些用户或组织进入', 'Choose who can enter')],
     [tr('运行资源', 'Runtime resources'), tr('绑定运行时模板并设置适用范围', 'Bind a runtime template and set its scope')],
     [tr('Agent 绑定', 'Agent bindings'), tr('选择模板并设置使用范围', 'Select templates and their access scope')],
@@ -104,37 +123,54 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
     const unsafe = findUnsafeTextField([{ label: t('instanceForm.name'), value: draft.name }, { label: t('instanceForm.description'), value: draft.description }]);
     if (unsafe) { setError(t('instanceForm.unsafeText', { field: unsafe })); return; }
     requestInFlight.current = true;
-    setSaving(true);
+    updateSaving(true);
     setError('');
     try {
       const created = await InstanceApi.create({
         jiuwenclaw_name: draft.name.trim(), description: draft.description.trim() || undefined,
         namespace, space_id: 'default', created_by: user?.user_id || 'manager',
         gateway_host: hosts.gateway.trim(), runtime_host: hosts.runtime.trim(),
+        data: { manager_setup: { method: 'connect' } },
       });
       try { clearClusterCreationDraft(sessionStorage, draftKey); } catch { /* Creation has already succeeded. */ }
       bumpGuideRevision();
-      toast('success', tr('服务实例已登记，继续配置集群准入。', 'Service instance registered. Continue with cluster admission.'));
+      toast('success', tr('集群已创建。', 'Cluster created.'));
       const context = new URLSearchParams();
       if (template) context.set('template', template);
       if (returnTo) context.set('returnTo', returnTo);
-      if (mounted.current) navigate(guidedClusterWizardPath(created.jiuwenclaw_id, 2, context), { replace: true });
+      let next: 1 | 2 = 1;
+      if (allComponentsConnected(created)) {
+        try { await completeClusterEntry(created.jiuwenclaw_id, 'connect'); next = 2; }
+        catch { /* Resume the saved instance rather than repeating creation if marking fails. */ }
+      }
+      if (mounted.current) {
+        updateSaving(false);
+        navigate(guidedClusterWizardPath(created.jiuwenclaw_id, next, context), { replace: true });
+      }
     } catch (cause) {
-      setError(tr('注册集群失败：', 'Could not register cluster: ') + (cause instanceof ApiError ? cause.detail : (cause as Error).message));
+      setError(tr('新建集群失败：', 'Could not create cluster: ') + (cause instanceof ApiError ? cause.detail : (cause as Error).message));
     } finally {
       requestInFlight.current = false;
-      setSaving(false);
+      updateSaving(false);
     }
   };
+
+  const changeMethodAction = (
+    <button type="button" className="btn sm" disabled={saving} onClick={() => setMethod(null)}>
+      {tr('更换接入方式', 'Change connection method')}
+    </button>
+  );
 
   return <div className="wizard-workspace">
     <div className="page-header wizard-header">
       <div>
         <button type="button" className="btn ghost sm" disabled={saving} onClick={() => navigate('/instances')}>← {tr('集群管理', 'Clusters')}</button>
-        <h1 className="page-title mt-3">{tr('注册集群', 'Register cluster')}</h1>
-        <p className="page-subtitle">{tr('连接已经启动的服务，登记部署信息后继续配置集群准入和资源绑定。', 'Connect services that are already running, then configure cluster admission and resource bindings.')}</p>
+        <h1 className="page-title mt-3">{tr('新建集群', 'Create cluster')}</h1>
+        <p className="page-subtitle">{tr('连接已有服务或部署新集群，接入后继续配置准入与资源。', 'Connect existing services or deploy a new cluster, then configure admission and resources.')}</p>
       </div>
-      <span className="tag">{tr('第 1 步 · 接入服务', 'Step 1 · Connect services')}</span>
+      <div className="cluster-create-header-actions">
+        <span className="tag">{tr('第 1 步 · 接入服务', 'Step 1 · Connect services')}</span>
+      </div>
     </div>
     {template && <section className="card mb-4 flex flex-wrap items-center justify-between gap-3">
       <div><strong>{tr('待绑定 Agent 模板', 'Agent template to bind')} · {templateState.data?.template_name || template}</strong><p className="mt-1 text-sm text-muted">{templateState.error || (templateState.loading ? tr('正在读取模板…', 'Loading template…') : !templateState.data?.enabled ? tr('模板已停用，请先在模板管理中启用。', 'Enable this template in Agent template management first.') : tr('此模板会保留到 Agent 绑定步骤，创建后仍按准入、运行资源、Agent 绑定的顺序继续。', 'The template will remain selected for the Agent binding step. Continue through admission and runtime resources first.'))}</p></div>
@@ -149,7 +185,22 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
         <p className="mt-4 text-xs leading-5 text-muted">{tr('创建成功后，每一步都在当前集群内完成。已保存的配置可随时从集群管理重新进入。', 'After creation, every step stays within the cluster. Saved settings can always be reopened from Clusters.')}</p>
       </aside>
       <main className="wizard-main">
-        <WizardStepHeading step={tr('第 1 步 · 接入服务', 'Step 1 · Connect services')} title={tr('连接已有服务', 'Connect existing services')} description={tr('填写已启动服务的部署信息。保存后继续配置集群准入和资源绑定。', 'Enter the deployment details of your running services, then configure admission and resource bindings.')} actions={<span className="text-xs text-muted">{tr('草稿自动保留在当前标签页', 'Draft saved in this tab')}</span>} />
+        {!deploymentId && !method && <>
+          <WizardStepHeading step={tr('第 1 步 · 接入服务', 'Step 1 · Connect services')} title={tr('选择接入方式', 'Choose a connection method')} />
+          <section className="card cluster-entry-methods" aria-label={tr('接入方式', 'Connection methods')}>
+            <button type="button" className="cluster-entry-method" onClick={() => setMethod('connect')}><span className="cluster-entry-method__icon" aria-hidden="true">↗</span><span><strong>{tr('连接已有服务', 'Connect existing services')}</strong><small>{tr('服务已启动，填写实际部署信息后接入管理。', 'Services are running. Connect them using their deployment details.')}</small></span><span aria-hidden="true">→</span></button>
+            <button type="button" className="cluster-entry-method" onClick={() => setMethod('deploy')}><span className="cluster-entry-method__icon" aria-hidden="true">＋</span><span><strong>{tr('部署新集群', 'Deploy a new cluster')}</strong><small>{tr('还没有服务？发起部署，连接正常后继续配置。', 'Start a deployment and continue setup when services are connected.')}</small></span><span aria-hidden="true">→</span></button>
+          </section>
+        </>}
+        {deploymentId ? <WizardDeploymentStatus key={deploymentId} deploymentId={deploymentId} onLeave={() => navigate('/instances')} onContinue={id => navigate(guidedClusterWizardPath(id, 2, params), { replace: true })} /> : <>
+        {method === 'deploy' && <>
+          <WizardStepHeading step={tr('第 1 步 · 接入服务', 'Step 1 · Connect services')} title={tr('部署新集群', 'Deploy a new cluster')} description={tr('发起部署后接入方式将锁定，任务进度会显示在当前页面。', 'Submitting a task locks this method. Track deployment progress on this page.')} actions={changeMethodAction} />
+          <DeploymentTaskForm setup onBusyChange={updateSaving} onLeave={() => navigate('/instances')} onCreated={id => {
+            navigate(clusterDeploymentWizardPath(id, params), { replace: true });
+          }} />
+        </>}
+        <div hidden={method !== 'connect'}>
+        <WizardStepHeading step={tr('第 1 步 · 接入服务', 'Step 1 · Connect services')} title={tr('连接已有服务', 'Connect existing services')} description={tr('填写已启动服务的部署信息，保存并连接成功后，接入方式将锁定。', 'Enter the deployment details. This method locks once saved and connected.')} actions={changeMethodAction} />
         <form className="card wizard-card" onSubmit={event => void create(event)}>
           <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
             <div className="wizard-form-grid">
@@ -171,8 +222,10 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
             </div>
           </fieldset>
           {error && <p className="mt-4 text-sm text-danger break-words" role="alert">{error}</p>}
-          <div className="wizard-actions"><button type="button" className="btn" disabled={saving} onClick={() => navigate('/instances')}>{tr('暂时离开', 'Leave for now')}</button><button type="submit" className="btn primary" disabled={saving || templateUnavailable}>{saving ? tr('保存中…', 'Saving…') : tr('保存并配置集群准入', 'Save and configure admission')} →</button></div>
+          <div className="wizard-actions"><button type="button" className="btn" disabled={saving} onClick={() => navigate('/instances')}>{tr('暂时离开', 'Leave for now')}</button><button type="submit" className="btn primary" disabled={saving || templateUnavailable}>{saving ? tr('保存并检查中…', 'Saving and checking…') : tr('保存并检查连接', 'Save and check connections')} →</button></div>
         </form>
+        </div>
+        </>}
       </main>
     </div>
   </div>;
