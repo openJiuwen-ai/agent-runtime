@@ -1,0 +1,108 @@
+# coding: utf-8
+# Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
+
+import gzip
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+
+import pytest
+
+from openjiuwen_runtime.foundation.log.handler import CompressedRotatingFileHandler
+
+
+def _make_handler(tmp_path, *, backup_count=2, delay=False):
+    handler = CompressedRotatingFileHandler(
+        str(tmp_path / "app.log"),
+        maxBytes=10**9,
+        backupCount=backup_count,
+        encoding="utf-8",
+        delay=delay,
+    )
+    handler._pool = ThreadPoolExecutor(max_workers=1)
+    return handler
+
+
+def test_rollover_offloads_compression_and_reopens_stream(tmp_path):
+    handler = _make_handler(tmp_path)
+    started = threading.Event()
+    release = threading.Event()
+    real_compress = handler._compress_async
+
+    def blocked_compress(*args, **kwargs):
+        started.set()
+        release.wait(5)
+        real_compress(*args, **kwargs)
+
+    handler._compress_async = blocked_compress
+    handler.stream.write("before\n")
+    handler.stream.flush()
+
+    started_at = time.monotonic()
+    handler.doRollover()
+    elapsed = time.monotonic() - started_at
+
+    assert elapsed < 1.0, "rollover must not wait for gzip"
+    assert started.wait(2), "compression should run on the worker"
+    gz = tmp_path / "app.log.1.gz"
+    assert not gz.exists(), "compression is still blocked on the worker"
+
+    handler.stream.write("after\n")
+    handler.stream.flush()
+    assert (tmp_path / "app.log").read_text(encoding="utf-8").strip() == "after"
+
+    release.set()
+    handler._pool.shutdown(wait=True)
+    try:
+        assert gz.exists()
+        assert gzip.decompress(gz.read_bytes()).decode("utf-8").strip() == "before"
+        assert not list(tmp_path.glob("*.rotating"))
+    finally:
+        handler.close()
+
+
+def test_rollover_uses_fast_compression_level_and_cleans_tmp(tmp_path):
+    handler = _make_handler(tmp_path)
+    try:
+        handler.stream.write("payload")
+        handler.stream.flush()
+        handler.doRollover()
+        handler._pool.shutdown(wait=True)
+
+        gz = tmp_path / "app.log.1.gz"
+        raw = gz.read_bytes()
+        assert gzip.decompress(raw) == b"payload"
+        assert raw[8] == 4, "gzip XFL=4 marks compresslevel 1 (fastest)"
+        assert not list(tmp_path.glob("*.rotating"))
+    finally:
+        handler.close()
+
+
+def test_backup_count_retains_latest_and_cleans_tmp(tmp_path):
+    handler = _make_handler(tmp_path, backup_count=2)
+    try:
+        for text in ("one", "two", "three"):
+            handler.stream.write(text)
+            handler.stream.flush()
+            handler.doRollover()
+            time.sleep(0.02)
+        handler._pool.shutdown(wait=True)
+
+        assert gzip.decompress((tmp_path / "app.log.1.gz").read_bytes()) == b"three"
+        assert gzip.decompress((tmp_path / "app.log.2.gz").read_bytes()) == b"two"
+        assert not (tmp_path / "app.log.3.gz").exists()
+        assert not list(tmp_path.glob("*.rotating"))
+    finally:
+        handler.close()
+
+
+def test_rollover_without_existing_file_reopens_stream(tmp_path):
+    handler = _make_handler(tmp_path, delay=True)
+    try:
+        handler.doRollover()
+        handler._pool.shutdown(wait=True)
+
+        assert (tmp_path / "app.log").exists()
+        assert not list(tmp_path.glob("*.rotating"))
+    finally:
+        handler.close()
