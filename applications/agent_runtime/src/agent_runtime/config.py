@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 
 # SM/RM 键域带 Redis Cluster hash tag（{xxx}）：cluster 下模块键域同槽，多键 Lua
@@ -118,6 +119,27 @@ def _env_redis_lua(name: str) -> bool:
     )
 
 
+def _env_periodic_time(name: str) -> str:
+    """AGENT_RUNTIME_PERIODIC_REFRESH_TIME 专用解析：空/off → 空串（禁用）；
+    否则严格校验逗号分隔的 HH:MM 列表（每日可配多个触发时刻，如
+    "01:00,13:00"），归一化为零填充、去重、升序。不沿用 _env_* 的静默
+    回退——触发时刻配错若被静默吞掉，运维会以为已生效而实际从不触发。"""
+    raw = (os.getenv(name) or "").strip()
+    if not raw or raw.lower() == "off":
+        return ""
+    slots: set[tuple[int, int]] = set()
+    for part in raw.split(","):
+        text = part.strip()
+        match = re.fullmatch(r"(\d{1,2}):(\d{2})", text)
+        if not match or int(match[1]) > 23 or int(match[2]) > 59:
+            raise ValueError(
+                f"invalid {name}={os.getenv(name)!r}: expect comma-separated "
+                "HH:MM list (e.g. 01:00,13:00), empty or 'off' to disable"
+            )
+        slots.add((int(match[1]), int(match[2])))
+    return ",".join("%02d:%02d" % slot for slot in sorted(slots))
+
+
 @dataclass(frozen=True)
 class AgentRuntimeConfig:
     """本服务自有配置。"""
@@ -158,6 +180,11 @@ class AgentRuntimeConfig:
                                                # GLM-5.3 需 ~16k);常规模型输出仅
                                                # 数百 token,抬高零日常成本
     eval_pod_budget: int = 0                   # 集群 AgentServer Pod 预算；0=预算规则关闭
+    # 定期强制刷新（2026-11；docs/feature/2026-11-periodic-refresh.md）
+    # 空串 = 禁用（默认，不注册 job）。配置后每日在各触发时刻触发一轮
+    # config_refresh：全 scope Pod 优雅日落重建
+    periodic_refresh_time: str = ""            # "HH:MM[,HH:MM...]"（触发时区墙钟时间）
+    periodic_refresh_tz: str = "Asia/Shanghai"  # local|UTC|IANA 名（需镜像带 tzdata）
 
     @classmethod
     def from_env(cls) -> "AgentRuntimeConfig":
@@ -188,4 +215,8 @@ class AgentRuntimeConfig:
             eval_llm_max_tokens=_env_int(
                 "AGENT_RUNTIME_EVAL_LLM_MAX_TOKENS", 16384),
             eval_pod_budget=_env_int("AGENT_RUNTIME_EVAL_POD_BUDGET", 0),
+            periodic_refresh_time=_env_periodic_time(
+                "AGENT_RUNTIME_PERIODIC_REFRESH_TIME"),
+            periodic_refresh_tz=(os.getenv("AGENT_RUNTIME_PERIODIC_REFRESH_TZ")
+                                 or "Asia/Shanghai").strip(),
         )

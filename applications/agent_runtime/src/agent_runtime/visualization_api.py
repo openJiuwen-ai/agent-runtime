@@ -179,6 +179,8 @@ async def _overview(request: Request, sysctx: Any) -> dict[str, Any]:
             "eval_interval": arc.eval_interval,
             "eval_llm_enabled": bool(arc.eval_llm_base_url and arc.eval_llm_model),
             "eval_pod_budget": arc.eval_pod_budget,
+            "periodic_refresh_time": arc.periodic_refresh_time,
+            "periodic_refresh_tz": arc.periodic_refresh_tz,
             "kubeconfig": arc.kubeconfig,
             "service_host": getattr(settings, "host", None),
             "service_port": getattr(settings, "port", None),

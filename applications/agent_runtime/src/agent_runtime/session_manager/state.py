@@ -101,6 +101,10 @@ class SMKeys:
         """config_sync 串行化分布式锁（SET NX EX，场景 M）。"""
         return f"{self.prefix}:lock:config_sync"
 
+    def periodic_refresh_runs(self) -> str:
+        """HASH: 定期强制刷新各触发时刻的最近执行日（field=HH:MM, value=ISO 日期；跨副本/跨重启幂等判据）。"""
+        return f"{self.prefix}:periodic_refresh:runs"
+
 
 class SessionState:
     """SM 运行态读写门面：持 redis client + Lua 脚本，SM 各组件经它访问 Redis。

@@ -149,6 +149,8 @@ SM 侧 ctx,级联管理全部生命周期(框架 App 的 lifespan 只认一个 c
 | eval_llm_model | `AGENT_RUNTIME_EVAL_LLM_MODEL` | 空 | 模型名 |
 | eval_llm_timeout | `AGENT_RUNTIME_EVAL_LLM_TIMEOUT` | 60.0 | < TICK_TIMEOUTS.sys_eval=120 |
 | eval_pod_budget | `AGENT_RUNTIME_EVAL_POD_BUDGET` | 0 | 集群 Pod 预算;0=预算规则关闭 |
+| periodic_refresh_time | `AGENT_RUNTIME_PERIODIC_REFRESH_TIME` | 空(禁用) | 定期强制刷新(2026-11):每日在各触发时刻触发一轮 config_refresh=全 scope Pod 优雅日落重建。`HH:MM[,HH:MM...]`(触发时区墙钟,**逗号列表可配多个时刻**如 01:00,13:00,归一化去重升序);**非法值(任一条坏/空段)启动 raise**。每时刻独立 Redis HASH 标记(runs,成功才落)跨副本/跨重启不重跑;单拍至多一次;忙(上轮日落未排空)1h 窗口内逐拍重试,超窗放弃该时刻当日 |
+| periodic_refresh_tz | `AGENT_RUNTIME_PERIODIC_REFRESH_TZ` | Asia/Shanghai | 触发时区:local(容器墙钟,未配 TZ 即 UTC)/UTC/IANA 名;IANA 需镜像带 tzdata,缺数据时默认时区退固定 UTC+8(等价无夏令时),其余 raise |
 
 常量:`SM_KEY_PREFIX="session_manager"`、`RM_KEY_PREFIX="resource_manager"`、`SERVICE_PREFIX="/api/session"`。
 
