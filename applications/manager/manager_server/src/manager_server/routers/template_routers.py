@@ -25,7 +25,11 @@ from manager_server.core.template.a2a_access_policy_template import (
 from manager_server.core.template.a2a_outbound_template import A2AOutboundTemplateService
 from manager_server.core.template.a2a_discovery import A2ADiscoveryError, create_candidate
 from manager_server.core.template.a2a_discovery_settings import A2ADiscoverySettingsService
-from manager_server.core.template.errors import TemplateInUseError
+from manager_server.core.template.errors import TemplateInUseError, TemplateValidationError
+from manager_server.core.template.runtime_validation import (
+    maybe_classify_value_error,
+    validation_http_detail,
+)
 from manager_server.core.template.embedding_template import (
     EmbeddingTemplateService,
 )
@@ -90,6 +94,7 @@ from manager_server.schemas.template_schemas import (
     ExtensionConfigTemplateCreateBody,
     ExtensionConfigTemplateListQuery,
     ExtensionConfigTemplateUpdateBody,
+    ModelTemplateConnectionTestBody,
     ModelTemplateCreateBody,
     ModelTemplateListQuery,
     ModelTemplateUpdateBody,
@@ -173,11 +178,17 @@ def _agent_template_svc(handler: DBHandler) -> AgentTemplateService:
 
 
 def _http_from_value_error(exc: ValueError) -> HTTPException:
-    """ValueError → 400；TemplateInUseError 保留 code/count 供前端本地化。"""
+    """ValueError → 400；可本地化错误保留 code 供前端映射。"""
     if isinstance(exc, TemplateInUseError):
         return HTTPException(
             status_code=400,
             detail={"code": exc.code, "message": str(exc), "count": exc.count},
+        )
+    classified = maybe_classify_value_error(exc)
+    if isinstance(classified, TemplateValidationError):
+        return HTTPException(
+            status_code=400,
+            detail=validation_http_detail(classified),
         )
     return HTTPException(status_code=400, detail=str(exc))
 
@@ -520,6 +531,17 @@ async def create_model_template(
     return ResponseModel(code=200, message="success", data=data.model_dump())
 
 
+@templates_router.post("/model-templates/test-connection", response_model=ResponseModel)
+async def test_model_template_connection_draft(
+    body: ModelTemplateConnectionTestBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    """用当前表单草稿探测 API Base / Key（不必先保存）。"""
+    svc = _model_template_svc(handler)
+    data = await svc.test_connection_draft(body)
+    return ResponseModel(code=200, message="success", data=data.model_dump())
+
+
 @templates_router.get("/model-templates", response_model=ResponseModel)
 async def list_model_templates(
     handler: Annotated[DBHandler, Depends(get_db_handler)],
@@ -579,6 +601,21 @@ async def delete_model_template(
     return ResponseModel(
         code=200, message="success", data={"deleted": True, "template_id": template_id}
     )
+
+
+@templates_router.post(
+    "/model-templates/{template_id}/test-connection", response_model=ResponseModel
+)
+async def test_model_template_connection(
+    template_id: TemplateIdPath,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    """用已保存模板探测 API Base / Key 连通性。"""
+    svc = _model_template_svc(handler)
+    data = await svc.test_connection(template_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="model template not found")
+    return ResponseModel(code=200, message="success", data=data.model_dump())
 
 
 # --- embedding_template ---

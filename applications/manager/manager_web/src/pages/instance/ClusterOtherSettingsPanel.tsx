@@ -8,7 +8,6 @@ import { LogMaskingTab } from './instanceConfigPanel/LogMaskingTab';
 import { ContentMaskingTab } from './instanceConfigPanel/ContentMaskingTab';
 import { LoggingTab } from './instanceConfigPanel/LoggingTab';
 import { AuditLogTab } from './instanceConfigPanel/AuditLogTab';
-import { CronPolicyTab } from './instanceConfigPanel/CronPolicyTab';
 import { OtherConfigTab } from './instanceConfigPanel/OtherConfigTab';
 import { WorkspaceQuotaPanel } from './instanceQuotaPanel/WorkspaceQuotaPanel';
 import { TeamQuotaPanel } from './instanceQuotaPanel/TeamQuotaPanel';
@@ -138,7 +137,7 @@ export function ClusterOtherSettingsPanel({ instanceId }: { instanceId: string }
       { id: 'audit-log', title: tr('高级审计日志', 'Advanced audit logging'), description: tr('配置结构化安全审计日志的字段与运行标识。', 'Configure structured security audit fields and runtime identifiers.'), unavailable: adminOnly, content: admin && <AuditLogTab instanceId={instanceId} /> },
     ] },
     { id: 'quotas', title: tr('配额管理', 'Quotas'), description: tr('按使用对象限制资源用量，策略和用量在同一配置区内查看。', 'Set usage limits by scope and inspect policies and usage in place.'), items: [
-      { id: 'cron-quota', title: tr('定时任务配额', 'Scheduled task quota'), description: tr('限制每位用户在 Web 面板中启用且未过期的任务数量；0 表示不允许继续启用新任务。', 'Limit active, unexpired tasks per user in the Web panel; 0 blocks enabling additional tasks.'), unavailable: adminOnly, content: admin && <CronPolicyTab instanceId={instanceId} /> },
+      // 定时任务配额 UI 暂隐藏：后端 cron-policy 仍保留，恢复时加回 cron-quota + CronPolicyTab
       { id: 'workspace-quota', title: tr('用户空间配额', 'Workspace quotas'), description: tr('按用户、组织或 Agent 范围设置空间容量、提醒阈值和使用上限。', 'Set capacity, warning thresholds and limits by user, organization or Agent scope.'), unavailable: quotaOnly || (!workspaceEnabled ? tr('用户空间配额未启用', 'Workspace quotas are disabled') : undefined), content: quotaRead && workspaceEnabled && <WorkspaceQuotaPanel instanceId={instanceId} /> },
       { id: 'team-quota', title: tr('团队配额', 'Team quotas'), description: tr('设置每用户、每组织的团队数量上限，以及每个团队的成员规模。', 'Limit teams per user or organization and members per team.'), unavailable: quotaOnly, content: quotaRead && <TeamQuotaPanel instanceId={instanceId} /> },
     ] },
