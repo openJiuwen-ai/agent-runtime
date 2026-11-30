@@ -6,8 +6,7 @@
 .cluster-workbench-option:hover { border-color: var(--accent); background: var(--accent-subtle); }
 .cluster-workbench-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .cluster-workbench-option strong { font-size: 13px; font-weight: 600; line-height: 1.5; }
-.cluster-workbench-option .text-muted { font-size: 12px; line-height: 1.6; }
-.cluster-workbench-option > span:last-child { margin-top: auto; color: var(--accent); font-size: 14px; }
+.cluster-workbench-option > .text-muted { margin-top: auto; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .cluster-readiness { min-width: 0; display: flex; flex-direction: column; }
 .cluster-readiness > .card-header { margin-bottom: 0; gap: 8px; flex-wrap: wrap; }
 .cluster-readiness__section { padding: 8px 0; border-bottom: 1px solid var(--border); }

@@ -1,10 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createServer } from 'vite';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
-const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
+const cacheDir = await mkdtemp(join(tmpdir(), 'cluster-progress-test-'));
+const server = await createServer({ cacheDir, optimizeDeps: { noDiscovery: true, include: [] }, configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
 try {
-  const { activeAdmissionRules, deriveClusterSetupProgress, isActiveConfiguration } = await server.ssrLoadModule('/src/utils/clusterSetupProgress.ts');
+  const { activeAdmissionRules, deriveClusterSetupProgress, isActiveConfiguration, verifyClusterSetupProgress, completedClusterSetupStages } = await server.ssrLoadModule('/src/utils/clusterSetupProgress.ts');
   const now = Date.parse('2026-11-02T12:00:00Z');
   const instance = { jiuwenclaw_id: 'one', gateway_status: 'pending', runtime_status: 'pending' };
   const allow = { enabled: true, expires_at: null, subject_type: 'user', subject_id: 'user-one', login_policy: 'allow' };
@@ -43,6 +47,54 @@ try {
     assert.equal(progress.nextSection, 'service-resources');
     assert.equal(progress.configurationComplete, false);
   });
+
+  const savedInstance = { ...instance, jiuwenclaw_name: 'Saved cluster', namespace: 'team-a', gateway_host: 'http://gateway:19000', runtime_host: 'http://runtime:8091', gateway_status: 'online', runtime_status: 'online' };
+  const configured = {
+    instance: savedInstance, users: [allow], orgs: [],
+    agents: [{ ...binding, ref_template_id: 'agent' }], runtimes: [{ ...binding, ref_template_id: 'runtime' }],
+    agentTemplates: [{ template_id: 'agent', enabled: true }], runtimeTemplates: [{ template_id: 'runtime', enabled: true }],
+    definitions: [{ agent_config_template_id: 'agent', runtime_template_id: 'runtime' }],
+  };
+
+  test('an online cluster stays incomplete until admission, runtime and an Agent pair are saved', () => {
+    for (const patch of [{ users: [] }, { runtimes: [] }, { agents: [] }, { definitions: [] }]) {
+      const progress = verifyClusterSetupProgress({ ...configured, ...patch }, now);
+      assert.equal(progress.connected, true);
+      assert.equal(progress.configurationComplete, false);
+      assert.equal(completedClusterSetupStages(progress)[5], false);
+    }
+    assert.equal(verifyClusterSetupProgress({ ...configured, definitions: [] }, now).nextSection, 'agent-resources');
+    const complete = verifyClusterSetupProgress(configured, now);
+    assert.equal(complete.pairCount, 1);
+    assert.deepEqual(completedClusterSetupStages(complete), { 1: true, 2: true, 3: true, 4: true, 5: true });
+  });
+
+  test('completion checks reject disabled templates, expired resources and unrelated Agent pairs', () => {
+    for (const patch of [
+      { agentTemplates: [{ template_id: 'agent', enabled: false }] },
+      { runtimeTemplates: [{ template_id: 'runtime', enabled: false }] },
+      { agents: [{ ...configured.agents[0], expires_at: '2026-11-02T11:00:00Z' }] },
+      { runtimes: [{ ...configured.runtimes[0], enabled: false }] },
+      { definitions: [{ agent_config_template_id: 'agent', runtime_template_id: 'different-runtime' }] },
+    ]) {
+      const progress = verifyClusterSetupProgress({ ...configured, ...patch }, now);
+      assert.equal(progress.configurationComplete, false);
+      assert.equal(completedClusterSetupStages(progress)[5], false);
+    }
+  });
+
+  test('sidebar completion is independent of visited steps and requires saved connection settings', () => {
+    const progress = verifyClusterSetupProgress({ ...configured, users: [] }, now);
+    assert.deepEqual(completedClusterSetupStages(progress), { 1: true, 2: false, 3: true, 4: true, 5: false });
+    for (const patch of [{ namespace: '' }, { namespace: 'invalid namespace' }, { gateway_host: '' }, { runtime_host: 'ftp://runtime' }]) {
+      const flags = completedClusterSetupStages(verifyClusterSetupProgress({ ...configured, instance: { ...savedInstance, ...patch } }, now));
+      assert.equal(flags[1], false);
+      assert.equal(flags[5], false);
+    }
+    const disconnected = completedClusterSetupStages(verifyClusterSetupProgress({ ...configured, instance: { ...savedInstance, runtime_status: 'offline' } }, now));
+    assert.deepEqual(disconnected, { 1: true, 2: true, 3: true, 4: true, 5: false });
+  });
 } finally {
   await server.close();
+  await rm(cacheDir, { recursive: true, force: true });
 }
