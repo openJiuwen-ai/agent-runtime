@@ -40,9 +40,13 @@ _TEMPLATE_REF_SLOTS: tuple[str, ...] = (
 
 MODEL_TEMPLATE_SLOTS: frozenset[str] = frozenset(_MODEL_TEMPLATE_SLOTS)
 TEMPLATE_REF_SLOTS: frozenset[str] = frozenset(_TEMPLATE_REF_SLOTS)
+# default_model 允许多选，供用户面切换对话模型；其余模型槽仍为单值。
 SINGLE_VALUE_TEMPLATE_REF_SLOTS: frozenset[str] = frozenset(
     (
-        *_MODEL_TEMPLATE_SLOTS,
+        "video_model",
+        "audio_model",
+        "vision_model",
+        "image_gen_model",
         EMBEDDING_MODEL_SLOT,
         PERMISSIONS_SLOT,
         EXECUTION_GUARD_SLOT,

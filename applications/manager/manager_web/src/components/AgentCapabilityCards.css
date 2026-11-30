@@ -1,7 +1,9 @@
 .agent-capabilities { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .agent-capabilities__heading, .agent-capability-card__header { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
 .agent-capabilities__heading > :first-child, .agent-capability-card__heading { min-width: 0; flex: 1; }
-.agent-capability-card { min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+.agent-capability-card { min-width: 0; max-width: 100%; display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+/* 多选触发器：长模型名（含 UUID）不得撑破卡片/对话框 */
+.agent-capability-card .select { min-width: 0; max-width: 100%; }
 .agent-capability-card__heading strong { font-size: 13px; font-weight: 600; color: var(--text-strong); }
 .agent-capability-card__heading p { margin-top: 5px; font-size: 12px; color: var(--muted); line-height: 1.6; }
 .agent-capability-card__link { flex-shrink: 0; white-space: nowrap; }

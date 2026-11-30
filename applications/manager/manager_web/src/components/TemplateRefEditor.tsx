@@ -163,10 +163,13 @@ function CheckboxSelect({
     const maxH = 224;
     const spaceBelow = window.innerHeight - r.bottom;
     const openUp = spaceBelow < Math.min(maxH, 160) && r.top > spaceBelow;
+    // 与触发器同宽，并限制不超过视口，避免长模型名把菜单撑出对话框
+    const width = Math.max(0, Math.min(r.width, window.innerWidth - r.left - 16));
     el.style.inset = 'auto';
     el.style.margin = '0';
     el.style.left = `${r.left}px`;
-    el.style.width = `${r.width}px`;
+    el.style.width = `${width}px`;
+    el.style.maxWidth = `${width}px`;
     el.style.maxHeight = `${maxH}px`;
     if (openUp) {
       el.style.bottom = `${window.innerHeight - r.top + 4}px`;
@@ -239,21 +242,21 @@ function CheckboxSelect({
   const items = [...orphanIds.map((id) => ({ template_id: id, label: id })), ...options];
 
   return (
-    <div className="relative">
+    <div className="relative w-full min-w-0 max-w-full">
       <button
         ref={triggerRef}
         type="button"
-        className="select flex h-10 w-full cursor-pointer items-center justify-between gap-2 pr-3 text-left"
+        className="select flex h-10 w-full min-w-0 max-w-full cursor-pointer items-center justify-between gap-2 overflow-hidden pr-3 text-left"
         onClick={toggleOpen}
         aria-expanded={open}
         aria-label={label}
       >
-        <span className={selected.length ? 'truncate' : 'text-muted truncate'}>{display}</span>
+        <span className={`min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap ${selected.length ? '' : 'text-muted'}`} title={selected.length ? display : undefined}>{display}</span>
         <SelectChevron open={open} />
       </button>
       <div
         ref={setPopoverEl}
-        className="dropdown-menu-surface fixed z-[80] max-h-56 overflow-auto"
+        className="dropdown-menu-surface fixed z-[80] max-h-56 w-full min-w-0 overflow-x-hidden overflow-y-auto"
       >
         {items.length === 0 ? (
           <div className="px-3 py-2 text-xs text-muted">{emptyMessage}</div>
@@ -261,14 +264,15 @@ function CheckboxSelect({
           items.map((opt) => (
             <label
               key={opt.template_id}
-              className="dropdown-menu-option flex items-center gap-2"
+              className="dropdown-menu-option flex min-w-0 max-w-full items-center gap-2 overflow-hidden"
             >
               <input
                 type="checkbox"
+                className="shrink-0"
                 checked={selected.includes(opt.template_id)}
                 onChange={() => toggle(opt.template_id)}
               />
-              <span className="truncate">{opt.label}</span>
+              <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap" title={opt.label}>{opt.label}</span>
             </label>
           ))
         )}
@@ -353,7 +357,7 @@ export function TemplateRefEditor({
   const optionalHint = tr('按需添加模型、技能、工具与扩展能力。', 'Add models, skills, tools and extensions as needed.');
 
   const slotDescription: Record<TemplateRefEditorSlot, string> = {
-    default_model: tr('选择 Agent 对话和推理使用的默认模型。', 'Choose the default model for Agent conversations and reasoning.'),
+    default_model: tr('选择 Agent 对话和推理可用的模型，可多选；用户面可在这些模型间切换，列表第一项为启动默认。', 'Select one or more models for Agent conversations and reasoning. Users can switch among them; the first item is the startup default.'),
     video_model: tr('为视频理解任务选择模型。', 'Choose a model for video understanding.'),
     audio_model: tr('为音频理解任务选择模型。', 'Choose a model for audio understanding.'),
     vision_model: tr('为图像理解任务选择模型。', 'Choose a model for image understanding.'),

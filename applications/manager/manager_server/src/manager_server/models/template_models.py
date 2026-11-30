@@ -42,6 +42,13 @@ MODEL_TEMPLATE_TABLE_DEF = TableDefinition(
     ],
     indexes=[
         IndexDefinition(["template_id"], unique=True),
+        # MariaDB/MySQL 列多为 *_ci collation，本唯一索引即大小写不敏感。
+        # PG/SQLite 默认大小写敏感，另由 table_init 补 LOWER(template_name) 函数唯一索引。
+        IndexDefinition(
+            ["template_name"],
+            unique=True,
+            name="uq_model_template_name_ci",
+        ),
     ],
 )
 

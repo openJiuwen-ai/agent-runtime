@@ -205,7 +205,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
             onChange={(v) => update('description', v)}
           />
         </div>
-        <div className="md:col-span-2">
+        <div className="md:col-span-2 min-w-0">
           <TemplateRefEditor
             key={template?.template_id ?? 'new'}
             resourceLinksInNewTab

@@ -14,6 +14,7 @@ from manager_server.core.template import model_template as model_mod
 from manager_server.core.template.execution_guard_template import ExecutionGuardTemplateService
 from manager_server.core.template.model_template import (
     MODEL_TEMPLATE_STORED_RETRY_COUNT,
+    ModelTemplateNameDuplicated,
     ModelTemplateService,
 )
 from manager_server.core.template.push_template_to_gateway import (
@@ -32,26 +33,71 @@ from manager_server.schemas.template_schemas import (
 class _MemoryHandler:
     def __init__(self, row: SimpleNamespace | None = None) -> None:
         self.row = row
+        self.rows: list[SimpleNamespace] = [row] if row is not None else []
         self.created: list[tuple[str, dict]] = []
         self.updated: list[tuple[str, dict, dict]] = []
         self.deleted: list[tuple[str, dict]] = []
 
+    def _assert_name_unique(
+        self, name: str, *, skip_template_id: str | None = None
+    ) -> None:
+        """模拟库级大小写不敏感唯一索引。"""
+        from sqlalchemy.exc import IntegrityError
+
+        key = str(name or "").strip().casefold()
+        for row in self.rows:
+            if skip_template_id and str(getattr(row, "template_id", "") or "") == skip_template_id:
+                continue
+            if str(getattr(row, "template_name", "") or "").strip().casefold() == key:
+                raise IntegrityError("stmt", {}, Exception("Duplicate entry"))
+
     async def create(self, table: str, payload: dict) -> SimpleNamespace:
+        self._assert_name_unique(str(payload.get("template_name") or ""))
         self.created.append((table, payload))
         data = dict(payload)
-        data.setdefault("id", 1)
+        data.setdefault("id", len(self.rows) + 1)
         self.row = SimpleNamespace(**data)
+        self.rows.append(self.row)
         return self.row
 
     async def get(self, table: str, filters: dict) -> SimpleNamespace | None:
+        template_id = filters.get("template_id")
+        if template_id is not None:
+            for row in self.rows:
+                if str(getattr(row, "template_id", "") or "") == str(template_id):
+                    self.row = row
+                    return row
+            return None
         return self.row
+
+    async def list_records(
+        self, table: str, filters: dict, limit: int = 0, offset: int = 0, order_by=None
+    ) -> list[SimpleNamespace]:
+        del table, filters, order_by
+        end = offset + limit if limit else None
+        return list(self.rows[offset:end])
 
     async def update(self, table: str, filters: dict, payload: dict) -> SimpleNamespace | None:
         self.updated.append((table, filters, payload))
-        base = vars(self.row).copy() if self.row is not None else {}
+        row = await self.get(table, filters)
+        if row is None:
+            return None
+        if "template_name" in payload:
+            self._assert_name_unique(
+                str(payload.get("template_name") or ""),
+                skip_template_id=str(getattr(row, "template_id", "") or ""),
+            )
+        base = vars(row).copy()
         base.update(payload)
-        self.row = SimpleNamespace(**base)
-        return self.row
+        updated = SimpleNamespace(**base)
+        self.row = updated
+        for idx, current in enumerate(self.rows):
+            if current is row or str(getattr(current, "template_id", "")) == str(
+                getattr(row, "template_id", "")
+            ):
+                self.rows[idx] = updated
+                break
+        return updated
 
     async def delete(self, table: str, filters: dict) -> bool:
         self.deleted.append((table, filters))
@@ -189,6 +235,91 @@ async def test_model_create_stores_fixed_retry_count() -> None:
     assert "retry_count" not in parsed.model_fields_set
     out = await ModelTemplateService(_MemoryHandler()).create(parsed)
     assert out.retry_count == MODEL_TEMPLATE_STORED_RETRY_COUNT
+
+
+@pytest.mark.asyncio
+async def test_model_create_rejects_duplicate_name_case_insensitive() -> None:
+    row = _model_row()
+    row.template_name = "Sales"
+    handler = _MemoryHandler(row)
+    service = ModelTemplateService(handler)
+    body = ModelTemplateCreateBody.model_validate(
+        {
+            "template_name": " sALES ",
+            "api_base": "https://models.example.com/v1",
+            "api_key": "secret-2",
+            "model_id": "other-model",
+            "model_provider": "OpenAI",
+        }
+    )
+    with pytest.raises(ModelTemplateNameDuplicated):
+        await service.create(body)
+
+
+@pytest.mark.asyncio
+async def test_model_create_maps_integrity_error_to_duplicated(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from sqlalchemy.exc import IntegrityError
+
+    handler = _MemoryHandler()
+
+    async def _boom(table: str, payload: dict):
+        del table, payload
+        raise IntegrityError("INSERT", {}, Exception("Duplicate entry"))
+
+    monkeypatch.setattr(handler, "create", _boom)
+    service = ModelTemplateService(handler)
+    body = ModelTemplateCreateBody.model_validate(
+        {
+            "template_name": "唯一名",
+            "api_base": "https://models.example.com/v1",
+            "api_key": "secret",
+            "model_id": "m1",
+            "model_provider": "OpenAI",
+        }
+    )
+    with pytest.raises(ModelTemplateNameDuplicated):
+        await service.create(body)
+
+
+@pytest.mark.asyncio
+async def test_model_update_rejects_duplicate_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _update(_handler, _kind, _template_id, updates, **_kwargs) -> None:
+        del _handler, _kind, _template_id, updates, _kwargs
+
+    async def _counts(*_args, **_kwargs) -> dict[str, int]:
+        return {}
+
+    monkeypatch.setattr(model_mod, "update_template_on_referencing_gateways", _update)
+    monkeypatch.setattr(model_mod, "count_agent_template_reference_counts", _counts)
+
+    primary = _model_row()
+    other = SimpleNamespace(
+        **{
+            **vars(primary),
+            "id": 2,
+            "template_id": "model-2",
+            "template_name": "另一模型",
+        }
+    )
+    handler = _MemoryHandler(primary)
+    handler.rows.append(other)
+    service = ModelTemplateService(handler)
+
+    with pytest.raises(ModelTemplateNameDuplicated):
+        await service.update(
+            "model-2",
+            ModelTemplateUpdateBody.model_validate({"template_name": "模型"}),
+        )
+
+    # 改回自己当前名称应允许。
+    out = await service.update(
+        "model-1",
+        ModelTemplateUpdateBody.model_validate({"template_name": "模型"}),
+    )
+    assert out is not None
+    assert out.template_name == "模型"
 
 
 @pytest.mark.asyncio

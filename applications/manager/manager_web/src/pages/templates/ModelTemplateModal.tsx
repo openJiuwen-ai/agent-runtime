@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ConfigRefreshCostHint } from '../../components/ConfigRefreshCostHint';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import { JsonField, tryParseJson, useInvalidJsonChecker } from '../../components/JsonField';
 import { LimitedTextInput } from '../../components/LimitedTextInput';
@@ -151,7 +152,12 @@ export function ModelTemplateModal({ open, template, copyFrom, onClose, onSaved 
   const [saving, setSaving] = useState(false);
   const [testing, setTesting] = useState(false);
   const [typeOpen, setTypeOpen] = useState(false);
+  const [validationFailure, setValidationFailure] = useState<{
+    detail: string;
+    body: ModelTemplateCreateBody | ModelTemplateUpdateBody;
+  } | null>(null);
   const typeRef = useRef<HTMLDivElement>(null);
+  const saveProbeId = useRef(0);
 
   useEffect(() => {
     if (!open) return;
@@ -178,6 +184,8 @@ export function ModelTemplateModal({ open, template, copyFrom, onClose, onSaved 
     setForm(next);
     markClean(next);
     setTypeOpen(false);
+    setValidationFailure(null);
+    saveProbeId.current += 1;
   }, [open, template, copyFrom, markClean]);
 
   useEffect(() => {
@@ -203,7 +211,29 @@ export function ModelTemplateModal({ open, template, copyFrom, onClose, onSaved 
     }));
   };
 
-  const submit = async () => {
+  const persist = async (body: ModelTemplateCreateBody | ModelTemplateUpdateBody) => {
+    setSaving(true);
+    try {
+      const saved = template
+        ? await ModelTemplateApi.update(template.template_id, body)
+        : await ModelTemplateApi.create({ ...body, enabled: true } as ModelTemplateCreateBody);
+      toast('success', t('success.saved'));
+      onSaved(saved);
+    } catch (e) {
+      const code = e instanceof ApiError
+        ? (e.raw as { detail?: { code?: string } } | undefined)?.detail?.code
+        : undefined;
+      if (code === 'model_template_name_duplicated') {
+        toast('warn', t('modelTemplate.nameDuplicated'));
+        return;
+      }
+      toast('danger', t('errors.saveFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const buildSaveBody = (): ModelTemplateCreateBody | ModelTemplateUpdateBody | null => {
     const requiredChecks: { label: string; invalid: boolean }[] = [
       { label: t('modelTemplate.templateName'), invalid: !form.template_name.trim() },
       { label: t('modelTemplate.modelProvider'), invalid: !form.model_provider.trim() },
@@ -214,11 +244,11 @@ export function ModelTemplateModal({ open, template, copyFrom, onClose, onSaved 
     const missing = requiredChecks.find((item) => item.invalid);
     if (missing) {
       toast('warn', t('modelTemplate.fieldRequired', { field: missing.label }));
-      return;
+      return null;
     }
     if (!isValidHttpUrl(form.api_base)) {
       toast('warn', t('modelTemplate.apiBaseInvalid'));
-      return;
+      return null;
     }
     const unsafeField = findUnsafeTextField([
       { label: t('modelTemplate.templateName'), value: form.template_name },
@@ -228,34 +258,32 @@ export function ModelTemplateModal({ open, template, copyFrom, onClose, onSaved 
     ]);
     if (unsafeField) {
       toast('warn', t('modelTemplate.unsafeText', { field: unsafeField }));
-      return;
+      return null;
     }
     if (!Number.isInteger(form.timeout) || form.timeout < 1 || form.timeout > INT32_MAX) {
       toast('warn', t('modelTemplate.timeoutMin'));
-      return;
+      return null;
     }
     const paramErr = checkJson(form.parameters);
     if (paramErr) {
       toast('danger', paramErr);
-      return;
+      return null;
     }
     const headersErr = checkJson(form.headers);
     if (headersErr) {
       toast('danger', headersErr);
-      return;
+      return null;
     }
     const parsedHeaders = parseHeadersObject(form.headers);
     if (parsedHeaders === undefined) {
       toast('warn', t('modelTemplate.headersMustBeObject'));
-      return;
+      return null;
     }
-
-    const modelTypeList = form.model_type.filter(Boolean);
 
     const body: ModelTemplateCreateBody | ModelTemplateUpdateBody = {
       template_name: form.template_name.trim(),
       description: form.description.trim() || null,
-      model_type: modelTypeList,
+      model_type: form.model_type.filter(Boolean),
       api_base: form.api_base.trim(),
       api_key: form.api_key,
       model_id: form.model_id.trim(),
@@ -270,87 +298,53 @@ export function ModelTemplateModal({ open, template, copyFrom, onClose, onSaved 
     } else if (nextData) {
       body.data = nextData;
     }
-
-    setSaving(true);
-    try {
-      const saved = template
-        ? await ModelTemplateApi.update(template.template_id, body)
-        : await ModelTemplateApi.create({ ...body, enabled: true } as ModelTemplateCreateBody);
-      toast('success', t('success.saved'));
-      onSaved(saved);
-    } catch (e) {
-      toast('danger', t('errors.saveFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }));
-    } finally {
-      setSaving(false);
-    }
+    return body;
   };
 
-  const testConnection = async () => {
-    if (testing || saving) return;
-    const requiredChecks: { label: string; invalid: boolean }[] = [
-      { label: t('modelTemplate.modelProvider'), invalid: !form.model_provider.trim() },
-      { label: t('modelTemplate.modelId'), invalid: !form.model_id.trim() },
-      { label: t('modelTemplate.apiBase'), invalid: !form.api_base.trim() },
-      { label: t('modelTemplate.apiKey'), invalid: !form.api_key.trim() },
-    ];
-    const missing = requiredChecks.find((item) => item.invalid);
-    if (missing) {
-      toast('warn', t('modelTemplate.fieldRequired', { field: missing.label }));
-      return;
-    }
-    if (!isValidHttpUrl(form.api_base)) {
-      toast('warn', t('modelTemplate.apiBaseInvalid'));
-      return;
-    }
-    const headersErr = checkJson(form.headers);
-    if (headersErr) {
-      toast('danger', headersErr);
-      return;
-    }
-    const parsedHeaders = parseHeadersObject(form.headers);
-    if (parsedHeaders === undefined) {
-      toast('warn', t('modelTemplate.headersMustBeObject'));
-      return;
-    }
-    const nextData = buildTemplateData(template?.data, parsedHeaders);
+  const submit = async () => {
+    if (saving || testing) return;
+    const body = buildSaveBody();
+    if (!body) return;
+
+    const probeId = ++saveProbeId.current;
     setTesting(true);
+    setValidationFailure(null);
     try {
       const result = await ModelTemplateApi.testConnectionDraft({
-        api_base: form.api_base.trim(),
-        api_key: form.api_key,
-        model_id: form.model_id.trim(),
-        model_provider: form.model_provider.trim(),
-        timeout: Number.isInteger(form.timeout) && form.timeout > 0 ? form.timeout : 15,
-        verify_ssl: form.verify_ssl,
-        data: nextData,
+        api_base: body.api_base!,
+        api_key: body.api_key!,
+        model_id: body.model_id!,
+        model_provider: body.model_provider!,
+        timeout: Number.isInteger(body.timeout) && (body.timeout ?? 0) > 0 ? body.timeout : 15,
+        verify_ssl: body.verify_ssl,
+        data: body.data ?? null,
       });
+      if (probeId !== saveProbeId.current) return;
       if (!result.ok) {
         const detail = connectionTestFailureDetail(result, t);
-        toast(
-          'danger',
-          detail
-            ? t('modelTemplate.testFailedWithDetail', { detail })
-            : t('modelTemplate.testFailed'),
-          9000,
-        );
+        setValidationFailure({
+          detail: detail
+            || t('modelTemplate.testFailed'),
+          body,
+        });
         return;
       }
-      toast('success', t('modelTemplate.testOk'));
+      await persist(body);
     } catch (e) {
-      const detail = (e instanceof ApiError ? e.detail : '').trim();
-      toast(
-        'danger',
-        detail
-          ? t('modelTemplate.testFailedWithDetail', { detail })
-          : t('modelTemplate.testFailed'),
-        9000,
-      );
+      if (probeId !== saveProbeId.current) return;
+      const detail = (e instanceof ApiError ? e.detail : '').trim()
+        || (e instanceof Error ? e.message.trim() : '');
+      setValidationFailure({
+        detail: detail || t('modelTemplate.testFailed'),
+        body,
+      });
     } finally {
-      setTesting(false);
+      if (probeId === saveProbeId.current) setTesting(false);
     }
   };
 
   return (
+    <>
     <Modal
       open={open}
       title={template ? t('modelTemplate.edit') : t('modelTemplate.new')}
@@ -360,11 +354,12 @@ export function ModelTemplateModal({ open, template, copyFrom, onClose, onSaved 
       footer={
         <>
           <ModalCancelButton />
-          <button className="btn" onClick={() => void testConnection()} disabled={saving || testing}>
-            {testing ? t('modelTemplate.testingConnection') : t('modelTemplate.testConnection')}
-          </button>
-          <button className="btn primary" onClick={submit} disabled={saving || testing}>
-            {saving ? t('common.loading') : t('common.save')}
+          <button className="btn primary" onClick={() => void submit()} disabled={saving || testing}>
+            {saving
+              ? t('common.loading')
+              : testing
+                ? t('modelTemplate.testingConnection')
+                : t('common.save')}
           </button>
         </>
       }
@@ -508,5 +503,25 @@ export function ModelTemplateModal({ open, template, copyFrom, onClose, onSaved 
       </div>
       {template && <ConfigRefreshCostHint scope="template" />}
     </Modal>
+    <ConfirmDialog
+      open={validationFailure !== null}
+      title={t('modelTemplate.validationBeforeSaveTitle')}
+      message={t('modelTemplate.validationBeforeSaveMessage')}
+      detail={
+        validationFailure
+          ? t('modelTemplate.testFailedWithDetail', { detail: validationFailure.detail })
+          : undefined
+      }
+      confirmText={t('modelTemplate.continueSave')}
+      cancelText={t('modelTemplate.returnToEdit')}
+      onConfirm={() => {
+        if (!validationFailure) return;
+        const { body } = validationFailure;
+        setValidationFailure(null);
+        void persist(body);
+      }}
+      onClose={() => setValidationFailure(null)}
+    />
+    </>
   );
 }
