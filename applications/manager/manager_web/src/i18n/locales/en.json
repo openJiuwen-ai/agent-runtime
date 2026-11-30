@@ -1700,7 +1700,7 @@
     "customConfig": "Custom configuration (JSON array, optional)",
     "customConfigHint": "Enter an array of JSON objects for AgentServer. Agents referencing this template share the configuration. Leave blank or enter [] to clear it.",
     "customConfigInvalid": "Enter a JSON array whose elements are objects.",
-    "uploadLocalSkill": "Upload local Skill",
+    "uploadLocalSkill": "Allow local Skill upload",
     "uploadLocalSkillHint": "When enabled, Agents using this Agent template can upload local Skill packages.",
     "searchPlaceholder": "Search template ID, name, description",
     "updatedAt": "UPDATED AT",

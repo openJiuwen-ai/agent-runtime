@@ -214,9 +214,9 @@ export function AgentTemplateModal({ open, template, onClose, onSaved }: Props) 
             optionalContent={(
               <section className="agent-capability-card" data-testid="agent-template-upload-local-skill">
                 <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <div className="label mb-0">{t('agentTemplate.uploadLocalSkill')}</div>
-                    <p className="mt-1 text-xs text-muted">{t('agentTemplate.uploadLocalSkillHint')}</p>
+                  <div className="agent-capability-card__heading">
+                    <strong>{t('agentTemplate.uploadLocalSkill')}</strong>
+                    <p>{t('agentTemplate.uploadLocalSkillHint')}</p>
                   </div>
                   <Switch
                     checked={form.upload_local_skill}
