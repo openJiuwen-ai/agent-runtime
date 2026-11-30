@@ -706,6 +706,42 @@
         "orgsTitle": "Organization occupancy",
         "orgUnlimited": "No cap"
       }
+    },
+    "teamSwarmflow": {
+      "title": "Swarmflow quotas",
+      "subtitle": "Configure cluster Swarmflow gates, concurrency and budget caps by match scope; engine defaults apply when unset",
+      "tabs": {
+        "policy": "Policy management"
+      },
+      "new": "New policy",
+      "edit": "Edit policy",
+      "policyName": "Policy name",
+      "policyDesc": "Policy description",
+      "priority": "Priority",
+      "priorityHint": "Higher wins. On ties the policy saved last takes effect; creating or editing refreshes it. With no match, the instance default (config.yaml) applies.",
+      "effectiveTitle": "Effective policy",
+      "effectiveRule": "Among enabled policies matching the current subject, the one with the largest priority number wins. Policies without match conditions act as the cluster default. When nothing matches, Swarmflow falls back to engine defaults.",
+      "matchExpr": "Match scope",
+      "fullMatch": "Full match (cluster default)",
+      "allowed": "Allow Swarmflow",
+      "allowedHint": "When off, subjects matching this policy cannot enable Swarmflow (forced-off overrides any session preference).",
+      "defaultEnabled": "Enabled by default for new sessions",
+      "defaultEnabledHint": "Default enablement state when a session makes no explicit choice.",
+      "maxWorkflows": "Concurrent workflow cap",
+      "maxWorkflowsHint": "First-level cap on concurrently running Swarmflow workflows within a session.",
+      "agentsPerRun": "Agents per run cap",
+      "agentsPerRunHint": "Agents a single Swarmflow run may spawn; leave empty for engine default.",
+      "maxAgentsTotal": "Total agent hard cap",
+      "maxAgentsTotalHint": "Hard cap on total agents across runs; leave empty for engine default.",
+      "swarmflowBudget": "Token budget",
+      "swarmflowBudgetHint": "Total token budget for Swarmflow runs in a session; leave empty for engine default.",
+      "unsetPlaceholder": "Empty = engine default",
+      "updatedAt": "Updated at",
+      "invalidPriority": "Priority must be an integer",
+      "invalidPayload": "Caps must be integers within range; optional fields may be left empty for engine defaults",
+      "fieldRequired": "Please fill in {{field}}",
+      "deleteTitle": "Delete policy",
+      "deleteMessage": "After deletion, subjects matching this policy fall through to the next matching rule or engine defaults. Delete?"
     }
   },
   "instanceConfig": {
@@ -1040,18 +1076,7 @@
     "referenceHint": "Open the Agent templates that reference this template",
     "fieldRequired": "Fill in {{field}}",
     "deleteConfirm": "Delete this expert package template?",
-    "conflictStale": "This expert package was changed elsewhere. Reopen it, then save again.",
-    "swarmflowTitle": "Swarmflow Configuration",
-    "swarmflowAllowed": "Allow Swarmflow",
-    "swarmflowAllowedHint": "Enterprise capability gate; the client cannot force-enable it when off",
-    "swarmflowDefaultEnabled": "Enabled by default",
-    "swarmflowDefaultEnabledHint": "Default for new sessions; only effective when allowed",
-    "swarmflowMaxWorkflows": "Max workflows (per leader)",
-    "swarmflowAgentsPerRun": "Agents per run (optional)",
-    "swarmflowAgentsPerRunHint": "Leave empty for the engine default",
-    "swarmflowMaxAgentsTotal": "Total concurrent agents",
-    "swarmflowBudget": "Budget cap (optional)",
-    "swarmflowBudgetHint": "Leave empty for no cap"
+    "conflictStale": "This expert package was changed elsewhere. Reopen it, then save again."
   },
   "skillWhitelistTemplate": {
     "title": "Prebuilt skills",
@@ -2135,7 +2160,9 @@
       "teamQuotaTitle": "Team quotas",
       "teamQuotaText": "Limit team counts and members per team.",
       "noteTitle": "Cluster configuration workspace",
-      "noteBody": "This page summarizes admission, runtime resources and Agent resources for this cluster. Progress reflects saved active settings. Actual use also requires matching scopes, healthy components and a verified conversation."
+      "noteBody": "This page summarizes admission, runtime resources and Agent resources for this cluster. Progress reflects saved active settings. Actual use also requires matching scopes, healthy components and a verified conversation.",
+      "teamSwarmflowTitle": "Swarmflow quotas",
+      "teamSwarmflowText": "Set Swarmflow gates, concurrency and budget caps."
     },
     "heading": {
       "runtimeTitle": "Runtime resources for this cluster",

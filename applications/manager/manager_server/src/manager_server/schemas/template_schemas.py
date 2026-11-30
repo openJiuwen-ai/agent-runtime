@@ -1209,7 +1209,6 @@ class ExpertPackageTemplateCreateBody(SafeTextMixin):
     template_name: str = Field(..., min_length=1, max_length=128)
     description: str | None = Field(default=None, max_length=512)
     packages: list[ExpertPackageItem] = Field(..., min_length=1)
-    swarmflow: SwarmflowConfig | None = None
     enabled: bool = True
 
     @model_validator(mode="after")
@@ -1224,7 +1223,6 @@ class ExpertPackageTemplateUpdateBody(SafeTextMixin):
     template_name: str | None = Field(default=None, min_length=1, max_length=128)
     description: str | None = Field(default=None, max_length=512)
     packages: list[ExpertPackageItem] | None = Field(default=None, min_length=1)
-    swarmflow: SwarmflowConfig | None = None
     enabled: bool | None = None
     expected_revision: int | None = Field(
         default=None,
@@ -1258,7 +1256,6 @@ class ExpertPackageTemplateOut(BaseModel):
     template_name: str
     description: str | None
     packages: list[ExpertPackageItem]
-    swarmflow: SwarmflowConfig | None = None
     enabled: bool
     revision: int = 0
     reference_count: int = 0

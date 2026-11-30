@@ -86,8 +86,34 @@ TEAM_QUOTA_POLICY_TABLE_DEF = TableDefinition(
     ],
 )
 
+TEAM_SWARMFLOW_POLICY_TABLE_DEF = TableDefinition(
+    table_name="team_swarmflow_policy",
+    columns=[
+        ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
+        ColumnDefinition("policy_id", "string", length=64, nullable=False, unique=True),
+        ColumnDefinition("policy_name", "string", length=128, nullable=False, default=""),
+        ColumnDefinition("policy_desc", "string", length=512, nullable=True),
+        ColumnDefinition("match_expr", "json", nullable=True),
+        ColumnDefinition("priority", "integer", nullable=False, default=0),
+        ColumnDefinition("swarmflow", "json", nullable=True),
+        ColumnDefinition("source", "string", length=32, nullable=False, default="manual"),
+        ColumnDefinition("enabled", "boolean", nullable=False, default=True),
+        ColumnDefinition("data", "json", nullable=True),
+        ColumnDefinition("created_at", "datetime", nullable=False),
+        ColumnDefinition("created_by", "string", length=64, nullable=True),
+        ColumnDefinition("updated_at", "datetime", nullable=False),
+        ColumnDefinition("updated_by", "string", length=64, nullable=True),
+    ],
+    indexes=[
+        IndexDefinition(["cluster_id"]),
+        IndexDefinition(["enabled", "priority"], name="idx_team_swarmflow_policy_pri"),
+    ],
+)
+
 QUOTA_TABLE_DEFINITIONS = (
     WORKSPACE_QUOTA_POLICY_TABLE_DEF,
     WORKSPACE_QUOTA_USAGE_TABLE_DEF,
     TEAM_QUOTA_POLICY_TABLE_DEF,
+    TEAM_SWARMFLOW_POLICY_TABLE_DEF,
 )

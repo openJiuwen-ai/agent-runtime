@@ -6,7 +6,7 @@ try {
   const {clusterPagePath,clusterNavigationGroup,canonicalClusterSection,canonicalClusterPath,clusterSetupSections}=await server.ssrLoadModule('/src/utils/clusterNavigation.ts');
   test('six primary tabs remain independent and related pages select their owner',()=>{
     for (const tab of ['cluster-config',...clusterSetupSections,'other-settings']) assert.equal(clusterNavigationGroup(tab),tab);
-    for (const tab of ['config','workspace-quota','team-quota','token-quota','cost','audit']) assert.equal(clusterNavigationGroup(tab),'other-settings');
+    for (const tab of ['config','workspace-quota','team-quota','team-swarmflow','token-quota','cost','audit']) assert.equal(clusterNavigationGroup(tab),'other-settings');
   });
   test('old URLs resolve without changing the intended module or cluster',()=>{
     assert.equal(canonicalClusterSection(undefined,false),'cluster-config');
@@ -34,6 +34,7 @@ try {
       ['config', 'auditLog', 'audit-log'], ['config', 'cronPolicy', 'log-masking'],
       ['config', 'other', 'other'], ['config', 'advanced', 'other'],
       ['workspace-quota', '', 'workspace-quota'], ['team-quota', '', 'team-quota'],
+      ['team-swarmflow', '', 'team-swarmflow'],
       ['token-quota', '', 'log-masking'], ['cost', '', 'log-masking'], ['audit', '', 'log-masking'],
     ];
     for (const [section, configTab, setting] of mappings) {

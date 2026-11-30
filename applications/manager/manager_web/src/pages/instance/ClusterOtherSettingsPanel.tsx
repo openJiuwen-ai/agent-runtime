@@ -11,6 +11,7 @@ import { AuditLogTab } from './instanceConfigPanel/AuditLogTab';
 import { OtherConfigTab } from './instanceConfigPanel/OtherConfigTab';
 import { WorkspaceQuotaPanel } from './instanceQuotaPanel/WorkspaceQuotaPanel';
 import { TeamQuotaPanel } from './instanceQuotaPanel/TeamQuotaPanel';
+import { SwarmflowPanel } from './instanceQuotaPanel/SwarmflowPanel';
 import './ClusterOtherSettingsPanel.css';
 
 type Setting = { id: ClusterSettingSection; title: string; description: string; unavailable?: string; content?: ReactNode };
@@ -140,6 +141,7 @@ export function ClusterOtherSettingsPanel({ instanceId }: { instanceId: string }
       // 定时任务配额 UI 暂隐藏：后端 cron-policy 仍保留，恢复时加回 cron-quota + CronPolicyTab
       { id: 'workspace-quota', title: tr('用户空间配额', 'Workspace quotas'), description: tr('按用户、组织或 Agent 范围设置空间容量、提醒阈值和使用上限。', 'Set capacity, warning thresholds and limits by user, organization or Agent scope.'), unavailable: quotaOnly || (!workspaceEnabled ? tr('用户空间配额未启用', 'Workspace quotas are disabled') : undefined), content: quotaRead && workspaceEnabled && <WorkspaceQuotaPanel instanceId={instanceId} /> },
       { id: 'team-quota', title: tr('团队配额', 'Team quotas'), description: tr('设置每用户、每组织的团队数量上限，以及每个团队的成员规模。', 'Limit teams per user or organization and members per team.'), unavailable: quotaOnly, content: quotaRead && <TeamQuotaPanel instanceId={instanceId} /> },
+      { id: 'team-swarmflow', title: tr('Swarmflow 配置', 'Swarmflow quotas'), description: tr('按用户、组织或 Agent 范围设置 Swarmflow 的启用门禁与并发、预算上限；不配置时沿用引擎默认。', 'Set Swarmflow enablement gates and concurrency or budget caps by user, organization or Agent scope; engine defaults apply when unset.'), unavailable: quotaOnly, content: quotaRead && <SwarmflowPanel instanceId={instanceId} /> },
     ] },
     { id: 'other-config', title: tr('其他配置', 'Other'), description: tr('集群级杂项配置，与日志和配额无关的默认偏好等。', 'Cluster-level miscellaneous settings such as default preferences.'), items: [
       { id: 'other', title: tr('默认语言', 'Default language'), description: tr('设置用户面的默认界面语言，用户仍可自行切换。', 'Set the default interface language for the user console. Users can still choose their own language.'), unavailable: adminOnly, content: admin && <OtherConfigTab instanceId={instanceId} /> },

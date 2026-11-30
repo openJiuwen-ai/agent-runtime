@@ -65,6 +65,9 @@ import type {
   TeamQuotaPolicyListResult,
   TeamQuotaPolicyUpsertBody,
   TeamQuotaUsageListResult,
+  TeamSwarmflowPolicy,
+  TeamSwarmflowPolicyListResult,
+  TeamSwarmflowPolicyUpsertBody,
   A2AOutboundTemplate,
   A2ADiscoveryCandidate,
   A2ADiscoverySettings,
@@ -2075,6 +2078,23 @@ export const TeamQuotaApi = {
     ),
   listUsage: (instanceId: string) =>
     http<TeamQuotaUsageListResult>(`${instanceBase(instanceId)}/team-quota/usage`),
+};
+
+export const TeamSwarmflowApi = {
+  list: (instanceId: string) =>
+    http<TeamSwarmflowPolicyListResult>(
+      `${instanceBase(instanceId)}/team-swarmflow/policies`
+    ),
+  upsert: (instanceId: string, body: TeamSwarmflowPolicyUpsertBody) =>
+    http<TeamSwarmflowPolicy>(`${instanceBase(instanceId)}/team-swarmflow/policy`, {
+      method: 'PUT',
+      body,
+    }),
+  remove: (instanceId: string, policyId: string) =>
+    http<void>(
+      `${instanceBase(instanceId)}/team-swarmflow/policies/${encodeURIComponent(policyId)}`,
+      { method: 'DELETE' },
+    ),
 };
 
 export const AuditLogApi = {

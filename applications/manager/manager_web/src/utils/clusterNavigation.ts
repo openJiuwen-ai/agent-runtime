@@ -3,10 +3,10 @@ import { templateReturnPath } from './agentFlowContext';
 export const clusterSetupSections = ['access', 'service-resources', 'agent-resources', 'status'] as const;
 export type ClusterWorkspaceSection = 'cluster-config' | typeof clusterSetupSections[number] | 'other-settings' | 'config' | 'workspace-quota' | 'team-quota' | 'token-quota' | 'cost' | 'audit';
 export type ClusterNavigationGroup = 'cluster-config' | typeof clusterSetupSections[number] | 'other-settings';
-export const clusterSettingSections = ['log-masking', 'content-masking', 'logging', 'audit-log', 'workspace-quota', 'team-quota', 'other'] as const;
+export const clusterSettingSections = ['log-masking', 'content-masking', 'logging', 'audit-log', 'workspace-quota', 'team-quota', 'team-swarmflow', 'other'] as const;
 export type ClusterSettingSection = typeof clusterSettingSections[number];
 const legacySettingSections: Record<string, ClusterSettingSection> = {
-  'workspace-quota': 'workspace-quota', 'team-quota': 'team-quota',
+  'workspace-quota': 'workspace-quota', 'team-quota': 'team-quota', 'team-swarmflow': 'team-swarmflow',
   'token-quota': 'log-masking', cost: 'log-masking', audit: 'log-masking',
 };
 /** Legacy ``setting`` / ``configTab`` values that still land on a current section. */
