@@ -11,7 +11,6 @@ import { findUnsafeTextField } from '../../utils/safeText';
 import type {
   AdvancedConfigTemplate,
   AdvancedConfigTemplateCreateBody,
-  AdvancedConfigTemplateUpdateBody,
 } from '../../types';
 import {
   ADVANCED_CONFIG_SWITCH_FIELDS,
@@ -24,8 +23,9 @@ import {
 interface Props {
   open: boolean;
   template: AdvancedConfigTemplate | null;
+  copyFrom?: AdvancedConfigTemplate;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (saved: AdvancedConfigTemplate) => void;
 }
 
 const FIELD_MAX_LENGTH = {
@@ -46,7 +46,7 @@ function FieldLabel({ children, required }: { children: ReactNode; required?: bo
   );
 }
 
-export function AdvancedConfigModal({ open, template, onClose, onSaved }: Props) {
+export function AdvancedConfigModal({ open, template, copyFrom, onClose, onSaved }: Props) {
   const { t } = useTranslation();
   const { markClean, isDirty } = useFormDirty(open);
   const [templateName, setTemplateName] = useState('');
@@ -56,18 +56,19 @@ export function AdvancedConfigModal({ open, template, onClose, onSaved }: Props)
 
   useEffect(() => {
     if (!open) return;
-    const nextName = template
-      ? clipField(template.template_name, FIELD_MAX_LENGTH.template_name)
-      : '';
-    const nextDesc = template
-      ? clipField(template.description ?? '', FIELD_MAX_LENGTH.description)
-      : '';
-    const nextSwitches = switchesFromTemplate(template);
+    const source = template ?? copyFrom;
+    const sourceName = clipField(source?.template_name ?? '', FIELD_MAX_LENGTH.template_name);
+    const copySuffix = ' - copy';
+    const nextName = !template && copyFrom
+      ? `${sourceName.slice(0, FIELD_MAX_LENGTH.template_name - copySuffix.length)}${copySuffix}`
+      : sourceName;
+    const nextDesc = clipField(source?.description ?? '', FIELD_MAX_LENGTH.description);
+    const nextSwitches = switchesFromTemplate(source);
     setTemplateName(nextName);
     setDescription(nextDesc);
     setSwitches(nextSwitches);
     markClean({ templateName: nextName, description: nextDesc, switches: nextSwitches });
-  }, [open, template, markClean]);
+  }, [open, template, copyFrom, markClean]);
 
   const updateSwitch = (key: AdvancedConfigSwitchField, value: boolean) => {
     setSwitches((current) => ({ ...current, [key]: value }));
@@ -89,7 +90,7 @@ export function AdvancedConfigModal({ open, template, onClose, onSaved }: Props)
       return;
     }
 
-    const body: AdvancedConfigTemplateCreateBody | AdvancedConfigTemplateUpdateBody = {
+    const body: AdvancedConfigTemplateCreateBody = {
       template_name: templateName.trim(),
       description: description.trim() || null,
       ...switches,
@@ -97,13 +98,15 @@ export function AdvancedConfigModal({ open, template, onClose, onSaved }: Props)
 
     setSaving(true);
     try {
-      if (template) {
-        await AdvancedConfigTemplateApi.update(template.template_id, body);
-      } else {
-        await AdvancedConfigTemplateApi.create({ ...body, enabled: true } as AdvancedConfigTemplateCreateBody);
-      }
+      const saved = template
+        ? await AdvancedConfigTemplateApi.update(template.template_id, body)
+        : await AdvancedConfigTemplateApi.create({
+            ...body,
+            enabled: true,
+            ...(copyFrom?.data == null ? {} : { data: copyFrom.data }),
+          });
       toast('success', t('success.saved'));
-      onSaved();
+      onSaved(saved);
     } catch (e) {
       toast('danger', t('errors.saveFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }));
     } finally {

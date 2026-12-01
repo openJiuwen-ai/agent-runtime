@@ -66,7 +66,7 @@ try {
   });
   await test('template editor loads all resource pages and surfaces failed loads', async () => {
     const { loadTemplateOptions } = await server.ssrLoadModule('/src/services/templateOptions.ts');
-    for (const key of ['EmbeddingTemplateApi', 'ExtensionTemplateApi', 'McpTemplateApi', 'PermissionsTemplateApi', 'ExecutionGuardTemplateApi', 'SkillPrebuiltTemplateApi', 'A2AAccessPolicyTemplateApi', 'ExpertPackageTemplateApi']) {
+    for (const key of ['EmbeddingTemplateApi', 'ExtensionTemplateApi', 'McpTemplateApi', 'PermissionsTemplateApi', 'ExecutionGuardTemplateApi', 'AdvancedConfigTemplateApi', 'SkillPrebuiltTemplateApi', 'A2AAccessPolicyTemplateApi', 'ExpertPackageTemplateApi']) {
       api[key].list = async () => ({ items: [], total: 0, page_size: 100 });
     }
     api.ModelTemplateApi.list = async ({ page, enabled }) => {
@@ -81,10 +81,18 @@ try {
       assert.equal(enabled, true);
       return { items: [{ template_id: `guard-${page}`, template_name: `Guard ${page}` }], total: 2, page_size: 1 };
     };
+    api.AdvancedConfigTemplateApi.list = async ({ page, enabled }) => {
+      assert.equal(enabled, true);
+      return { items: [{ template_id: `advanced-${page}`, template_name: `Advanced ${page}` }], total: 2, page_size: 1 };
+    };
     const options = await loadTemplateOptions();
     assert.deepEqual(options.default_model.map(option => option.template_id), ['model-1', 'model-2']);
     assert.deepEqual(options.expert_package.map(option => option.template_id), ['expert-1', 'expert-2']);
     assert.deepEqual(options.execution_guard.map(option => option.template_id), ['guard-1', 'guard-2']);
+    assert.deepEqual(options.advanced_config.map(option => option.template_id), ['advanced-1', 'advanced-2']);
+    api.AdvancedConfigTemplateApi.list = async () => { throw new Error('Advanced configurations unavailable'); };
+    await assert.rejects(loadTemplateOptions, /Advanced configurations unavailable/);
+    api.AdvancedConfigTemplateApi.list = async () => ({ items: [], total: 0 });
     api.ExpertPackageTemplateApi.list = async () => { throw new Error('Expert packages unavailable'); };
     await assert.rejects(loadTemplateOptions, /Expert packages unavailable/);
     api.ExpertPackageTemplateApi.list = async () => ({ items: [], total: 0 });
