@@ -193,6 +193,10 @@ declare -A DEPLOY_VARS=(
 
     # agent-runtime 三模式部署形态（routing | off | full），默认 full
     ["AGENT_RUNTIME_DEPLOY_MODE"]="full"
+    ["JIUWENSWARM_LINK_MTLS_MODE"]="off"
+    ["AGENT_RUNTIME_LINK_MTLS_SYNC_SIDECAR"]="off"
+    ["AGENT_RUNTIME_LINK_MTLS_CLUSTER_DOMAIN"]="cluster.local"
+    ["LINK_DB_CONNECT_HOST"]=""
     # 沙箱镜像（SANDBOX_TYPE=jiuwenbox 时必填；off/kata 不需要）
     ["JIUWENBOX_IMAGE"]=""
     # jiuwenbox 沙箱监听端口（与 ee 部署约定一致）

@@ -11,7 +11,8 @@ from agent_runtime.resource_manager.k8s import RealK8sPodClient
 
 @pytest.mark.parametrize("mode", ["off", "observe", "enforce"])
 @pytest.mark.parametrize("security", [(0, None), (0, 0), (1000, 1000)])
-def test_canonical_container_settings_survive_certificate_injection(mode, security):
+def test_canonical_container_settings_survive_certificate_injection(mode, security, monkeypatch):
+    monkeypatch.delenv("AGENT_RUNTIME_LINK_MTLS_SYNC_SIDECAR", raising=False)
     sdk = pytest.importorskip("kubernetes_asyncio.client")
 
     uid, group = security
@@ -65,11 +66,11 @@ def test_canonical_container_settings_survive_certificate_injection(mode, securi
     assert pod["hostname"] == "pod-test"
     assert agent["readiness_probe"]["tcp_socket"]["port"] == 8766
     private_copy = uid != 0 or group is not None
-    assert len(pod["containers"]) == (3 if private_copy else 2)
+    assert len(pod["containers"]) == 2
     secret = next(v["secret"] for v in pod["volumes"] if v["secret"])
     assert secret["default_mode"] == (0o444 if private_copy else 0o400)
     if private_copy:
-        helper = pod["containers"][2]
+        helper, = pod["init_containers"]
         assert helper["env_from"] is None and helper["env"] is None
         assert helper["security_context"]["allow_privilege_escalation"] is False
         assert env["JIUWENSWARM_LINK_MTLS_KEY_FILE"].endswith(

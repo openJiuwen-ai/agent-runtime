@@ -87,7 +87,7 @@ def issue_bundle(
             except ValueError:
                 names.append(x509.DNSName(host))
         usages = []
-        if role != "manager":
+        if role not in {"manager", "web-server"}:
             usages.append(ExtendedKeyUsageOID.SERVER_AUTH)
         if role != "agentserver":
             usages.append(ExtendedKeyUsageOID.CLIENT_AUTH)
@@ -220,7 +220,9 @@ def _validate_bundle(bundle, *, now, endpoints, sans):
         usages = set(
             cert.extensions.get_extension_for_class(x509.ExtendedKeyUsage).value
         )
-        expected = {ExtendedKeyUsageOID.SERVER_AUTH} if role != "manager" else set()
+        expected = set()
+        if role not in {"manager", "web-server"}:
+            expected.add(ExtendedKeyUsageOID.SERVER_AUTH)
         if role != "agentserver":
             expected.add(ExtendedKeyUsageOID.CLIENT_AUTH)
         if usages != expected:

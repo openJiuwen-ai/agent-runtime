@@ -935,7 +935,13 @@ def test_build_pod_body_enforce_mounts_secret_only_into_main_container():
 
 
 @pytest.mark.parametrize("uid", [None, 1000])
-def test_private_material_helpers_preserve_image_uid_and_unrelated_volumes(uid):
+@pytest.mark.parametrize("sync_sidecar", [False, True])
+def test_private_material_helpers_preserve_image_uid_and_unrelated_volumes(
+    uid, sync_sidecar, monkeypatch,
+):
+    monkeypatch.delenv("AGENT_RUNTIME_LINK_MTLS_SYNC_SIDECAR", raising=False)
+    if sync_sidecar:
+        monkeypatch.setenv("AGENT_RUNTIME_LINK_MTLS_SYNC_SIDECAR", "on")
     link = LinkMTLSConfig(
         mode=LinkMTLSMode.ENFORCE,
         identity=MTLSDeploymentIdentity("deployment", "binding", 1),
@@ -950,10 +956,13 @@ def test_private_material_helpers_preserve_image_uid_and_unrelated_volumes(uid):
         ),
     )
     spec = pod.kwargs["spec"].kwargs
-    main, box, helper = [c.kwargs for c in spec["containers"]]
+    main, box, *helpers = [c.kwargs for c in spec["containers"]]
+    assert [helper["name"] for helper in helpers] == (
+        ["link-material-sync"] if sync_sidecar else []
+    )
     init = spec["init_containers"][0].kwargs
     assert spec.get("security_context") is None  # do not invent Pod fsGroup/chown
-    for trusted in (init, helper):
+    for trusted in (init, *helpers):
         assert trusted["image"] == main["image"]
         assert trusted["security_context"].kwargs.get("run_as_user") == uid
         assert trusted["security_context"].kwargs["allow_privilege_escalation"] is False

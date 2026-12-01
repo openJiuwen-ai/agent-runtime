@@ -19,6 +19,7 @@ from manager_server.schemas.link_binding_schemas import (
     LinkBindingCreateBody,
     LinkBindingView,
 )
+from manager_server.security.link_mtls import ManagerLinkMTLSConfig
 
 _TABLE = INSTANCE_LINK_BINDING_TABLE_DEF.table_name
 _INSTANCE_TABLE = INSTANCE_INFO_TABLE_DEF.table_name
@@ -57,13 +58,13 @@ def _same_active_binding(
     row: Any,
     body: LinkBindingCreateBody,
     *,
-    gateway_endpoint: str,
-    runtime_endpoint: str,
+    gateway_authorities: tuple[str, ...],
+    runtime_authorities: tuple[str, ...],
 ) -> bool:
     return all(
         (
-            row.mtls_gateway_endpoint == gateway_endpoint,
-            row.mtls_runtime_endpoint == runtime_endpoint,
+            row.mtls_gateway_endpoint in gateway_authorities,
+            row.mtls_runtime_endpoint in runtime_authorities,
             row.mtls_binding_id == body.mtls_binding_id.strip(),
             int(row.mtls_binding_epoch) == body.mtls_binding_epoch,
             str(
@@ -90,37 +91,50 @@ class InstanceLinkBindingService:
         row = await self.handler.get(_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
         return _view(row) if row is not None else None
 
-    async def bind(self, jiuwenclaw_id: str, body: LinkBindingCreateBody) -> LinkBindingView:
+    async def bind(
+        self, jiuwenclaw_id: str, body: LinkBindingCreateBody, *,
+        profile: LinkProfile | None = None,
+    ) -> LinkBindingView:
         instance = await self.handler.get(_INSTANCE_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
         if instance is None:
             raise LookupError("instance not found")
 
-        gateway_endpoint = self._matching_instance_endpoint(
+        try:
+            if profile is None:
+                profile = ManagerLinkMTLSConfig.from_env().profile
+            gateway_aliases = profile.managed_authorities(role="gateway") if profile else ()
+            runtime_aliases = profile.managed_authorities(role="runtime") if profile else ()
+        except LinkProfileError as exc:
+            raise LinkBindingConflict("cannot load the installed deployment profile") from exc
+
+        gateway_endpoint, gateway_authorities = self._matching_instance_endpoint(
             instance,
             column="gateway_host",
             supplied=body.mtls_gateway_endpoint,
+            aliases=gateway_aliases,
         )
-        runtime_endpoint = self._matching_instance_endpoint(
+        runtime_endpoint, runtime_authorities = self._matching_instance_endpoint(
             instance,
             column="runtime_host",
             supplied=body.mtls_runtime_endpoint,
+            aliases=runtime_aliases,
         )
         current = await self.handler.get(_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
         if current is not None and current.status == "bound":
             if _same_active_binding(
                 current,
                 body,
-                gateway_endpoint=gateway_endpoint,
-                runtime_endpoint=runtime_endpoint,
+                gateway_authorities=gateway_authorities,
+                runtime_authorities=runtime_authorities,
             ):
                 return _view(current)
             raise LinkBindingConflict("instance already has an active link binding")
 
         await self._assert_endpoint_available(
-            "mtls_gateway_active_key", gateway_endpoint, jiuwenclaw_id
+            "mtls_gateway_active_key", gateway_authorities, jiuwenclaw_id,
         )
         await self._assert_endpoint_available(
-            "mtls_runtime_active_key", runtime_endpoint, jiuwenclaw_id
+            "mtls_runtime_active_key", runtime_authorities, jiuwenclaw_id,
         )
 
         now = utc_now()
@@ -137,8 +151,8 @@ class InstanceLinkBindingService:
             "protocol_version": _PROTOCOL_VERSION,
             "mtls_gateway_endpoint": gateway_endpoint,
             "mtls_runtime_endpoint": runtime_endpoint,
-            "mtls_gateway_active_key": gateway_endpoint,
-            "mtls_runtime_active_key": runtime_endpoint,
+            "mtls_gateway_active_key": gateway_authorities[0],
+            "mtls_runtime_active_key": runtime_authorities[0],
             "gateway_cert_fingerprint": body.gateway_cert_fingerprint.strip(),
             "runtime_cert_fingerprint": body.runtime_cert_fingerprint.strip(),
             "agentserver_cert_fingerprint": (body.agentserver_cert_fingerprint.strip()),
@@ -220,32 +234,23 @@ class InstanceLinkBindingService:
         """Bind the co-deployed target without changing Manager's instance ID.
 
         This is a narrow bootstrap path for an all-in-one deployment.  It only
-        adopts a profile when both instance endpoints name the exact Gateway
-        and Runtime authorities declared by that profile.  Other instances use
+        adopts a profile when both instance endpoints identify the Gateway and
+        Runtime declared by that profile. Other instances use
         the explicit binding API and retain their independent IDs/materials.
         """
         instance = await self.handler.get(_INSTANCE_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
         if instance is None:
             raise LookupError("instance not found")
         profile_data = profile.current()
-        endpoints = profile_data.get("endpoints", {})
-        for role, column in (
-            ("gateway", "gateway_host"),
-            ("runtime", "runtime_host"),
-        ):
-            configured = _endpoint_authority(getattr(instance, column, ""))
-            declared = _endpoint_authority(endpoints.get(role, ""))
-            if not configured or configured != declared:
-                raise LinkBindingConflict(
-                    f"{column} does not match the installed deployment profile"
-                )
+        gateway_endpoint = self._profile_instance_endpoint(instance, profile, role="gateway")
+        runtime_endpoint = self._profile_instance_endpoint(instance, profile, role="runtime")
         peers = profile_data.get("peers", {})
         try:
             body = LinkBindingCreateBody(
                 mtls_binding_id=profile.mtls_binding_id,
                 mtls_binding_epoch=profile.mtls_binding_epoch,
-                mtls_gateway_endpoint=endpoints["gateway"],
-                mtls_runtime_endpoint=endpoints["runtime"],
+                mtls_gateway_endpoint=gateway_endpoint,
+                mtls_runtime_endpoint=runtime_endpoint,
                 manager_cert_fingerprint=cert_fingerprint(profile.cert_file),
                 gateway_cert_fingerprint=_single_pin(peers, "gateway"),
                 runtime_cert_fingerprint=_single_pin(peers, "runtime"),
@@ -256,26 +261,44 @@ class InstanceLinkBindingService:
             )
         except (KeyError, LinkProfileError, ValueError) as exc:
             raise LinkBindingConflict("installed deployment profile is incomplete") from exc
-        return await self.bind(jiuwenclaw_id, body)
-
-    async def _assert_endpoint_available(
-        self, active_key: str, endpoint: str, jiuwenclaw_id: str
-    ) -> None:
-        row = await self.handler.get(_TABLE, {active_key: endpoint})
-        if row is not None and row.jiuwenclaw_id != jiuwenclaw_id:
-            raise LinkBindingConflict(
-                f"{active_key.removesuffix('_active_key')} is already actively bound"
-            )
+        return await self.bind(jiuwenclaw_id, body, profile=profile)
 
     @staticmethod
-    def _matching_instance_endpoint(instance: Any, *, column: str, supplied: str) -> str:
+    def _profile_instance_endpoint(
+        instance: Any, profile: LinkProfile, *, role: str,
+    ) -> str:
+        column = f"{role}_host"
+        configured = _endpoint_authority(getattr(instance, column, ""))
+        if configured not in profile.managed_authorities(role=role):
+            raise LinkBindingConflict(
+                f"{column} does not match the installed deployment profile"
+            )
+        return configured
+
+    async def _assert_endpoint_available(
+        self, active_key: str, authorities: tuple[str, ...], jiuwenclaw_id: str,
+    ) -> None:
+        # Older rows may use a qualified DNS name as their unique key.
+        for authority in authorities:
+            row = await self.handler.get(_TABLE, {active_key: authority})
+            if row is not None and row.jiuwenclaw_id != jiuwenclaw_id:
+                raise LinkBindingConflict(
+                    f"{active_key.removesuffix('_active_key')} is already actively bound"
+                )
+
+    @staticmethod
+    def _matching_instance_endpoint(
+        instance: Any, *, column: str, supplied: str, aliases: tuple[str, ...],
+    ) -> tuple[str, tuple[str, ...]]:
         configured = _endpoint_authority(getattr(instance, column, ""))
         requested = _endpoint_authority(supplied)
         if not requested:
             raise LinkBindingConflict(f"invalid mTLS endpoint for {column}")
-        if not configured or configured != requested:
+        if configured in aliases and requested in aliases:
+            return configured, aliases
+        if configured != requested:
             raise LinkBindingConflict(f"mTLS endpoint does not match instance {column}")
-        return requested
+        return configured, (configured,)
 
 
 def _endpoint_authority(value: str) -> str:

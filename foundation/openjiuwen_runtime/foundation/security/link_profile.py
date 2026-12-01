@@ -24,7 +24,7 @@ PROFILE_ENV = "JIUWENSWARM_LINK_MTLS_PROFILE"
 # Internal installation layout, not another customer environment variable.
 DEFAULT_IDENTITY_ROOT = Path("/etc/jiuwenswarm/link-mtls")
 PEER_CERT_SCOPE = "jiuwenswarm.peer_certificate"
-ROLES = frozenset({"gateway", "runtime", "agentserver", "manager"})
+ROLES = frozenset({"gateway", "runtime", "agentserver", "manager", "web-server"})
 
 
 class LinkProfileError(ValueError):
@@ -109,6 +109,24 @@ def _authority(value: str) -> str:
             "endpoint authority must be host:port without scheme or path"
         )
     return parsed.netloc.lower()
+
+
+def _managed_authorities(authority: str | None) -> set[str]:
+    if not authority:
+        return set()
+    canonical = _authority(authority)
+    service, _, port = canonical.partition(":")
+    namespace = os.getenv("POD_NAMESPACE", "").strip()
+    domain = os.getenv("AGENT_RUNTIME_LINK_MTLS_CLUSTER_DOMAIN", "cluster.local").strip()
+    dns_label = r"[a-z0-9](?:[a-z0-9-]*[a-z0-9])?"
+    if (
+        re.fullmatch(dns_label, service)
+        and re.fullmatch(dns_label, namespace)
+        and re.fullmatch(rf"{dns_label}(?:\.{dns_label})*", domain)
+    ):
+        local = f"{service}.{namespace}"
+        return {canonical, f"{local}:{port}", f"{local}.svc:{port}", f"{local}.svc.{domain}:{port}"}
+    return {canonical}
 
 
 @dataclass(frozen=True)
@@ -319,13 +337,18 @@ class LinkProfile:
             "peer certificate is not authorized for this binding and role"
         )
 
-    def authorize(self, scope: dict, headers, *, header_required: bool = True) -> None:
+    def authorize(
+        self, scope: dict, headers, *, header_required: bool = True,
+        gateway_peer_role: str = "manager",
+    ) -> None:
         path = scope.get("path", "")
         health = path in {"/healthz", "/api/health", "/api/v1/health", "/api/v1/ready"}
         if health:
             allowed = {"manager", "gateway", "runtime"}
+            if self.role == "gateway":
+                allowed.add("web-server")
         elif self.role == "gateway":
-            allowed = {"manager"}
+            allowed = {gateway_peer_role}
         elif self.role == "runtime":
             allowed = (
                 {"gateway"}
@@ -356,21 +379,22 @@ class LinkProfile:
                 )
 
     def endpoint(self, value: str, *, role: str, enforced: bool = True) -> str:
-        """Only link:// aliases or declared authorities are protocol-managed.
+        """Upgrade declared services and their same-namespace Kubernetes DNS names.
 
         Explicit external HTTP URLs are NOT silently upgraded. Ports, paths and
         query strings are preserved; credentials and fragments are forbidden.
         """
         data = self.current()
         authority = data.get("endpoints", {}).get(role)
+        managed = _managed_authorities(authority)
         value = value.strip()
         if "://" not in value:
             bare = _authority(value)
-            if not authority or bare != _authority(authority):
+            if bare not in managed:
                 raise LinkProfileError(
                     "bare endpoint must match the declared managed authority"
                 )
-            return ("https://" if enforced else "http://") + authority
+            return ("https://" if enforced else "http://") + bare
         parsed = urlsplit(value)
         if parsed.username or parsed.password or parsed.fragment:
             raise LinkProfileError("endpoint credentials and fragments are forbidden")
@@ -388,7 +412,7 @@ class LinkProfile:
             )
         if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise LinkProfileError("endpoint must be HTTP(S) or link://role")
-        if authority and parsed.netloc.lower() == _authority(authority):
+        if parsed.netloc.lower() in managed:
             return urlunsplit(
                 (
                     "https" if enforced else parsed.scheme,
@@ -403,6 +427,14 @@ class LinkProfile:
                 "external endpoint must explicitly use https:// in enforce mode"
             )
         return value.rstrip("/")
+
+    def managed_authorities(self, *, role: str) -> tuple[str, ...]:
+        """Return the declared authority first, followed by its local DNS aliases."""
+        authority = self.current().get("endpoints", {}).get(role)
+        if not authority:
+            return ()
+        canonical = _authority(authority)
+        return (canonical, *sorted(_managed_authorities(authority) - {canonical}))
 
     def server_kwargs(self) -> dict:
         from .link_transport import PeerCertificateH11Protocol
