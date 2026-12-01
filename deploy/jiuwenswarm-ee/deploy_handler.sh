@@ -490,6 +490,7 @@ sync_manager_server_sa_pull_secrets() {
 
 component_prepare() { # $1=组件
   case "$1" in
+    gateway|runtime|manager-server|web-server) link_mtls_prepare;;
     web) prepare_web_tls;;
     nfs)  local p="${DEPLOY_VARS["NFS_HOST_PATH"]}"
           mkdir -p "$p" || error "NFS 导出根目录创建失败: $p（检查部署节点本地权限）"
@@ -517,6 +518,7 @@ deploy_component() { # $1=组件 $2=序号 $3=总数
   component_prepare "$comp"
   kctl_run apply "${paths[@]}"
   if ! is_k8s_cluster; then
+    reconcile_link_mtls "$comp"
     case "$comp" in
       web) reconcile_web_tls;;
       manager-server) reconcile_manager_web_probe;;

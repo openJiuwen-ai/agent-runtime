@@ -964,7 +964,13 @@ apply_dev_code_mounts() { # $@=本次渲染的清单文件名
         mount_swarm_code "$CONF_DIR/$f"; mount_web_nginx_template "$CONF_DIR/$f";;
       web-server)
         [ -n "${DEPLOY_VARS["SWARM_CODE_PATH"]}" ] || continue
-        mount_swarm_code "$CONF_DIR/$f";;
+        mount_swarm_code "$CONF_DIR/$f"
+        if [ "${DEPLOY_VARS[JIUWENSWARM_LINK_MTLS_MODE]}" = enforce ] &&
+           [ -n "${DEPLOY_VARS[RUNTIME_CODE_PATH]}" ]; then
+          add_code_mount "$CONF_DIR/$f" "foundation-code" \
+            "${DEPLOY_VARS[RUNTIME_CODE_PATH]}/foundation/openjiuwen_runtime/foundation" \
+            "/opt/venv/lib/python3.11/site-packages/openjiuwen_runtime/foundation"
+        fi;;
       identity|manager-server|runtime)
         mount_runtime_code "$CONF_DIR/$f";;
       manager-web)
@@ -980,7 +986,7 @@ apply_dev_code_mounts() { # $@=本次渲染的清单文件名
       *.json) yq -i -o=json '.rawdata.templates[].nodeName = "'"${DEPLOY_VARS["CURRENT_NODE_NAME"]}"'"' "$CONF_DIR/$f";;
       *)      yq -i 'select(.kind == "Deployment" or .kind == "StatefulSet").spec.template.spec.nodeName = "'"${DEPLOY_VARS["CURRENT_NODE_NAME"]}"'"' "$CONF_DIR/$f";;
     esac
-    info "dev 模式后处理完成: $comp（节点 ${DEPLOY_VARS["CURRENT_NODE_NAME"]}）"
+    info "dev 模式后处理完成: ${comp}（节点 ${DEPLOY_VARS["CURRENT_NODE_NAME"]}）"
   done
   return 0
 }

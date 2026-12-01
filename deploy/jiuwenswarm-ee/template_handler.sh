@@ -89,7 +89,7 @@ render_templates() {
       in_array "$f" "${wanted[@]}" || wanted+=("$f")
     done
   done
-  info "渲染 ${#wanted[@]} 个清单 → $CONF_DIR（目标: ${TARGETS[*]}）"
+  info "渲染 ${#wanted[@]} 个清单 → ${CONF_DIR}（目标: ${TARGETS[*]}）"
   apply_nfs_extras "${wanted[@]}"
   apply_nfs_direct_mounts "${wanted[@]}"
   apply_k8s_extras "${wanted[@]}"
@@ -97,6 +97,7 @@ render_templates() {
   apply_sandbox_type_extras "${wanted[@]}"
   apply_jiuwenbox_extras "${wanted[@]}"
   apply_dev_code_mounts "${wanted[@]}"
+  render_link_mtls "${wanted[@]}"
   apply_manager_deploy_credentials "${wanted[@]}"
   apply_manager_deploy_env_snapshot "${wanted[@]}"
   # Use the final runtime payload, including NFS, sandbox and dev-code changes.

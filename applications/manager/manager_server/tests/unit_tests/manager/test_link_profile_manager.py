@@ -90,6 +90,20 @@ async def test_manager_profile_is_adopted_without_changing_business_instance_id(
 
 
 @pytest.mark.asyncio
+async def test_manager_profile_adopts_existing_local_service_aliases(manager, monkeypatch):
+    monkeypatch.setenv("POD_NAMESPACE", "tenant-a")
+    db = _DB()
+    instance = db.tables["instance_info"]["manager-row-a"]
+    instance.update(gateway_host="http://gateway.tenant-a:8775", runtime_host="http://runtime.tenant-a.svc:8091")
+
+    target = await manager.target(db, "manager-row-a", role="gateway", endpoint=instance["gateway_host"])
+    assert target.endpoint == "https://gateway.tenant-a:8775"
+    binding = db.tables["instance_link_binding"]["manager-row-a"]
+    assert binding["mtls_gateway_active_key"] == "gateway:8775"
+    assert binding["mtls_runtime_active_key"] == "runtime:8091"
+
+
+@pytest.mark.asyncio
 async def test_one_manager_identity_selects_independent_instance_bindings(manager):
     db = _DB()
     await manager.binding_headers(db, "manager-row-a")

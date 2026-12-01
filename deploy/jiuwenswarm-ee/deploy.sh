@@ -31,6 +31,7 @@ source "$SCRIPT_DIR/component_handler.sh"
 source "$SCRIPT_DIR/template_handler.sh"
 source "$SCRIPT_DIR/manager_defaults_handler.sh"
 source "$SCRIPT_DIR/k8s_handler.sh"
+source "$SCRIPT_DIR/link_mtls_handler.sh"
 source "$SCRIPT_DIR/deploy_handler.sh"
 
 # ---------- Main ----------
@@ -44,6 +45,7 @@ main() {
   [ "${DEPLOY_VARS["RENDER_ONLY"]}" = "true" ] || check_dependency
   filter_targets_by_nfs_platform   # nfs 目标统一解析：openshift / 外部 NFS / 非 amd64 节点 → nfs-sc；k8s amd64 内置 → nfs + nfs-sc；down 按 conf/ 产物对账
   check_vars
+  [ "$CMD" != up ] || link_mtls_check
   progress_json phase phase=validate state=ok
   filter_targets_by_external_mode
   filter_targets_by_deploy_mode   # 三模式目标派生（up 专属；down 模式无关）

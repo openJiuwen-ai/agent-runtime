@@ -71,7 +71,7 @@ def test_ten_calendar_years_and_no_renew_on_validation():
     before = copy.deepcopy(bundle)
     summary = validate_bundle(bundle)
     assert bundle == before
-    assert set(summary["roles"]) == {"gateway", "runtime", "agentserver", "manager"}
+    assert set(summary["roles"]) == {"gateway", "runtime", "agentserver", "manager", "web-server"}
     assert "PRIVATE KEY" not in json.dumps(summary)
     assert "ca.key" not in json.dumps(bundle)
 

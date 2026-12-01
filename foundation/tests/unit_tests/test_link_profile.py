@@ -98,6 +98,18 @@ def test_dns_and_ipv6_bare_authorities(bundle, authority):
     assert p.endpoint(authority, role="runtime") == "https://" + authority
 
 
+def test_managed_service_accepts_only_its_local_kubernetes_names(bundle, monkeypatch):
+    monkeypatch.setenv("POD_NAMESPACE", "tenant-a")
+    monkeypatch.setenv("AGENT_RUNTIME_LINK_MTLS_CLUSTER_DOMAIN", "test.local")
+    p = profile(bundle, "manager")
+    update(p, endpoints={"gateway": "gateway:19000"})
+    for name in ("gateway", "gateway.tenant-a", "gateway.tenant-a.svc", "gateway.tenant-a.svc.test.local"):
+        assert p.endpoint(f"http://{name}:19000/path", role="gateway") == f"https://{name}:19000/path"
+    for endpoint in ("gateway.tenant-b:19000", "gateway.tenant-a.svc.other.local:19000", "gateway.tenant-a:8775"):
+        with pytest.raises(LinkProfileError):
+            p.endpoint(f"http://{endpoint}", role="gateway")
+
+
 def test_material_permissions_and_no_issuer_key(bundle):
     assert not list(bundle.rglob("ca.key"))
     for p in bundle.rglob("tls.key"):
