@@ -40,10 +40,9 @@ export const MULTI_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
   'extension_config',
   'mcp',
   'source_config',
-  'execution_guard',
 ]);
 
-/** 各槽位至多一条引用：默认/视频/音频/视觉/生图/Embedding 模型、安全护栏、专家包。 */
+/** 各槽位至多一条引用：默认/视频/音频/视觉/生图/Embedding 模型、执行护栏、安全护栏、专家包。 */
 export const SINGLE_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
   'default_model',
   'video_model',
@@ -51,10 +50,12 @@ export const SINGLE_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
   'vision_model',
   'image_gen_model',
   'embedding_model',
+  'execution_guard',
   'permissions',
   'a2a_access_policy',
   'expert_package',
 ]);
+
 
 export function isSingleValueTemplateRefSlot(slot: string): boolean {
   return SINGLE_VALUE_TEMPLATE_REF_SLOTS.has(slot.trim());

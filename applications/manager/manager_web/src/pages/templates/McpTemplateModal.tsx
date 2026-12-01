@@ -40,7 +40,7 @@ const FIELD_MAX_LENGTH = {
   url: 2048,
 } as const;
 
-/** 预置连接器与企业自定义一致：仅 streamable-http；历史 http/sse 编辑时归一。 */
+/** 界面不配 transport；新建默认 streamable-http，编辑/复制保留库内原值。 */
 const DEFAULT_TRANSPORT: McpRemoteTransport = 'streamable-http';
 
 const JSON_PASTE_PLACEHOLDER = `// 示例:
@@ -60,7 +60,6 @@ interface FormState {
   template_name: string;
   description: string;
   mcp_name: string;
-  transport: McpRemoteTransport;
   url: string;
   headerRows: HeaderRow[];
 }
@@ -69,7 +68,6 @@ const empty = (): FormState => ({
   template_name: '',
   description: '',
   mcp_name: '',
-  transport: DEFAULT_TRANSPORT,
   url: '',
   headerRows: [newHeaderRow()],
 });
@@ -80,7 +78,6 @@ function dirtySnapshot(form: FormState) {
     template_name: form.template_name,
     description: form.description,
     mcp_name: form.mcp_name,
-    transport: form.transport,
     url: form.url,
     headers: form.headerRows.map(({ key, value }) => ({ key, value })),
   };
@@ -103,9 +100,14 @@ function SectionTitle({ children }: { children: ReactNode }) {
   );
 }
 
-function normalizeTransport(_raw: unknown): McpRemoteTransport {
-  // 管理面不再开放 sse；历史 http / sse / streamable_http 一律按 streamable-http 展示与保存。
-  return DEFAULT_TRANSPORT;
+function preservedTransportFromEntry(
+  entry: McpEntry | null | undefined,
+): McpRemoteTransport | undefined {
+  const raw = String(entry?.transport ?? '').trim().toLowerCase();
+  if (!raw) return undefined;
+  if (raw === 'streamable_http' || raw === 'streamable-http') return 'streamable-http';
+  if (raw === 'sse' || raw === 'http') return raw;
+  return undefined;
 }
 
 function preservedTimeoutFromEntry(entry: McpEntry | null | undefined): number | undefined {
@@ -118,12 +120,13 @@ function buildMcpEntry(
   form: FormState,
   headers: Record<string, string> | null,
   custom: Record<string, unknown>,
+  transport: McpRemoteTransport,
   preservedTimeout?: number,
 ): McpEntry {
   const entry: McpEntry = {
     ...custom,
     name: form.mcp_name.trim(),
-    transport: form.transport,
+    transport,
     url: form.url.trim(),
   };
   if (headers && Object.keys(headers).length > 0) {
@@ -151,7 +154,6 @@ export function McpTemplateModal({ open, template, copyFrom, onClose, onSaved }:
           template_name: sourceTemplate.template_name,
           description: sourceTemplate.description ?? '',
           mcp_name: String(sourceTemplate.mcp_entry?.name ?? ''),
-          transport: normalizeTransport(sourceTemplate.mcp_entry?.transport),
           url: String(sourceTemplate.mcp_entry?.url ?? ''),
           headerRows: headerRowsFromRecord(
             headersRecordFromEntry(sourceTemplate.mcp_entry ?? { name: '', transport: '', url: '' }),
@@ -180,7 +182,6 @@ export function McpTemplateModal({ open, template, copyFrom, onClose, onSaved }:
       mcp_name: parsed.name
         ? parsed.name.slice(0, FIELD_MAX_LENGTH.mcp_name)
         : current.mcp_name,
-      transport: parsed.transport ?? current.transport,
       url: parsed.url !== undefined ? parsed.url.slice(0, FIELD_MAX_LENGTH.url) : current.url,
       headerRows:
         parsed.headers !== undefined
@@ -217,12 +218,13 @@ export function McpTemplateModal({ open, template, copyFrom, onClose, onSaved }:
       return;
     }
 
-    // 界面不再编辑自定义配置 / 超时；编辑/复制时保留库里已有值，避免误清空。
+    // 界面不再编辑自定义配置 / 超时 / transport；编辑/复制时保留库里已有值，避免误改。
     const preservedEntry = (template ?? copyFrom)?.mcp_entry;
     const preservedCustom = preservedEntry
       ? (parseMcpCustomConfig(customConfigFromMcpEntry(preservedEntry)) ?? {})
       : {};
     const preservedTimeout = preservedTimeoutFromEntry(preservedEntry);
+    const transport = preservedTransportFromEntry(preservedEntry) ?? DEFAULT_TRANSPORT;
 
     const body: McpTemplateCreateBody | McpTemplateUpdateBody = {
       template_name: form.template_name.trim(),
@@ -233,6 +235,7 @@ export function McpTemplateModal({ open, template, copyFrom, onClose, onSaved }:
           form,
           headersRecordFromRows(form.headerRows),
           preservedCustom,
+          transport,
           preservedTimeout,
         ),
       },

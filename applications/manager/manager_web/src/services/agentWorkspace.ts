@@ -16,7 +16,8 @@ const catalogs: Record<string, { get: (id: string) => Promise<{ template_name: s
   source_config: { get: id => SourceConfigTemplateApi.get(id), path: '/source-config-templates' },
   permissions: { get: id => PermissionsTemplateApi.get(id), path: '/safety-guardrails' },
   execution_guard: { get: id => ExecutionGuardTemplateApi.get(id), path: '/execution-guard-templates' },
-  a2a_access_policy: { get: async id => { const policy = await A2AAccessPolicyTemplateApi.get(id); return { template_name: policy.policy_name, enabled: policy.enabled }; }, path: '/a2a-management?tab=policies' },
+  // A2A 管理页暂隐藏：保留读取，不提供目录跳转，避免落到总览重定向。
+  a2a_access_policy: { get: async id => { const policy = await A2AAccessPolicyTemplateApi.get(id); return { template_name: policy.policy_name, enabled: policy.enabled }; }, path: '' },
 };
 
 export async function loadAgentReferences(agent: AgentTemplate) {

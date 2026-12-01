@@ -34,7 +34,7 @@ const SLOT_CONFIG_PATH: Record<string, string> = {
   source_config: '/source-config-templates',
   execution_guard: '/execution-guard-templates',
   permissions: '/safety-guardrails',
-  a2a_access_policy: '/a2a-management?tab=policies',
+  // A2A 管理页暂隐藏：不提供目录跳转。
 };
 
 /** 槽位 → 引导页面名称（用于「前往 {页面} 页面 →」链接文案） */
