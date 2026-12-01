@@ -10,6 +10,9 @@ from manager_server.schemas.template_slot_schemas import (
     TEMPLATE_REF_SLOTS,
 )
 
+# 前端 MULTI_VALUE 与后端「非单值」应对齐；default_model 已允许多选。
+_EXPECTED_MULTI_VALUE_SLOTS = {"default_model", "skill_prebuilt", "extension_config", "mcp"}
+
 
 def _typescript_string_set(source: str, constant: str) -> set[str]:
     match = re.search(
@@ -31,3 +34,8 @@ def test_frontend_and_backend_template_ref_slots_match():
     assert _typescript_string_set(source, "SINGLE_VALUE_TEMPLATE_REF_SLOTS") == set(
         SINGLE_VALUE_TEMPLATE_REF_SLOTS
     )
+    assert _typescript_string_set(source, "MULTI_VALUE_TEMPLATE_REF_SLOTS") == (
+        _EXPECTED_MULTI_VALUE_SLOTS
+    )
+    assert "default_model" not in SINGLE_VALUE_TEMPLATE_REF_SLOTS
+    assert "default_model" in _EXPECTED_MULTI_VALUE_SLOTS

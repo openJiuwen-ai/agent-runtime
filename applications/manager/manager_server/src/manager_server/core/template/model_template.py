@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from openjiuwen_runtime.foundation.db.handler import DBHandler
+from sqlalchemy.exc import IntegrityError
 
 from manager_server.core.template.push_template_to_gateway import (
     assert_template_deletable,
@@ -41,6 +42,10 @@ _ALLOWED_SORT_FIELDS = frozenset({
     "api_base",
     "updated_at",
 })
+
+
+class ModelTemplateNameDuplicated(Exception):
+    """模型模板名称与其他行重名（大小写不敏感）。"""
 
 
 def _matches_search(row: Any, query: str) -> bool:
@@ -123,7 +128,11 @@ class ModelTemplateService:
         payload = dict(row)
         payload.setdefault("created_at", now)
         payload.setdefault("updated_at", now)
-        created = await self._handler.create(_MODEL_TEMPLATE_TABLE, payload)
+        try:
+            created = await self._handler.create(_MODEL_TEMPLATE_TABLE, payload)
+        except IntegrityError as exc:
+            # 库级唯一索引（MariaDB *_ci / PG LOWER）撞名 → 409。
+            raise ModelTemplateNameDuplicated(body.template_name) from exc
         return row_to_out(created)
 
     async def get(self, template_id: str) -> ModelTemplateOut | None:
@@ -187,14 +196,13 @@ class ModelTemplateService:
             order_by=order_by,
         )
         total = await self._handler.count_records(_MODEL_TEMPLATE_TABLE, filters)
-        items = [
-            row_to_out(r, reference_count=reference_counts.get(str(r.template_id), 0)).model_dump(
-                mode="json"
-            )
-            for r in rows
-        ]
         return {
-            "items": items,
+            "items": [
+                row_to_out(
+                    row, reference_count=reference_counts.get(str(row.template_id), 0)
+                ).model_dump(mode="json")
+                for row in rows
+            ],
             "total": total,
             "page": page,
             "page_size": page_size,
@@ -235,9 +243,14 @@ class ModelTemplateService:
         )
         payload = dict(updates)
         payload["updated_at"] = utc_now()
-        row = await self._handler.update(
-            _MODEL_TEMPLATE_TABLE, {"template_id": template_id}, payload
-        )
+        try:
+            row = await self._handler.update(
+                _MODEL_TEMPLATE_TABLE, {"template_id": template_id}, payload
+            )
+        except IntegrityError as exc:
+            raise ModelTemplateNameDuplicated(
+                str(payload.get("template_name") or "")
+            ) from exc
         if row is None:
             return None
         counts = await self._reference_counts()

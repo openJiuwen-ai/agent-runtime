@@ -80,7 +80,7 @@ def normalize_template_ref(value: Any) -> dict[str, list[str]]:
 def validate_single_value_template_ref_slots(
     template_ref: dict[str, list[str]],
 ) -> None:
-    """校验单值槽位（默认/视频/音频/视觉/Embedding 模型）至多一条引用。"""
+    """校验单值槽位（视频/音频/视觉/Embedding 模型等）至多一条引用。"""
     for slot, refs in template_ref.items():
         if slot not in SINGLE_VALUE_TEMPLATE_REF_SLOTS:
             continue

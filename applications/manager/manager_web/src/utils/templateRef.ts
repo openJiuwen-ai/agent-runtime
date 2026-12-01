@@ -36,14 +36,14 @@ export const TEMPLATE_REF_EDITOR_SLOTS = [
 ] as const;
 
 export const MULTI_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
+  'default_model',
   'skill_prebuilt',
   'extension_config',
   'mcp',
 ]);
 
-/** 各槽位至多一条引用：默认/视频/音频/视觉/生图/Embedding 模型、安全护栏、执行护栏、高级配置、专家包。 */
+/** 各槽位至多一条引用：视频/音频/视觉/生图/Embedding 模型、安全护栏、执行护栏、高级配置、专家包。 */
 export const SINGLE_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
-  'default_model',
   'video_model',
   'audio_model',
   'vision_model',

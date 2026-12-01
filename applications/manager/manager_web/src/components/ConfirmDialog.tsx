@@ -6,6 +6,8 @@ interface ConfirmDialogProps {
   open: boolean;
   title?: string;
   message: string;
+  /** 可选详情：与固定说明分层展示（如连通性失败原因） */
+  detail?: string;
   confirmText?: string;
   cancelText?: string;
   danger?: boolean;
@@ -19,6 +21,7 @@ export function ConfirmDialog({
   open,
   title,
   message,
+  detail,
   confirmText,
   cancelText,
   danger,
@@ -27,6 +30,7 @@ export function ConfirmDialog({
   onClose,
 }: ConfirmDialogProps) {
   const { t } = useTranslation();
+  const detailText = detail?.trim();
   return (
     <Modal
       open={open}
@@ -49,7 +53,14 @@ export function ConfirmDialog({
         </>
       }
     >
-      <div className="text-sm text-text whitespace-pre-wrap">{message}</div>
+      <div className="space-y-3">
+        <div className="text-sm text-text whitespace-pre-wrap">{message}</div>
+        {detailText ? (
+          <div className="text-xs text-danger whitespace-pre-wrap leading-relaxed" role="alert">
+            {detailText}
+          </div>
+        ) : null}
+      </div>
       {costHint && <ConfigRefreshCostHint />}
     </Modal>
   );

@@ -40,7 +40,10 @@ from manager_server.core.template.expert_package_template import (
 from manager_server.core.template.extension_config_template import (
     ExtensionConfigTemplateService,
 )
-from manager_server.core.template.model_template import ModelTemplateService
+from manager_server.core.template.model_template import (
+    ModelTemplateNameDuplicated,
+    ModelTemplateService,
+)
 from manager_server.core.template.mcp_template import McpTemplateService
 from manager_server.core.template.permissions_template import (
     PermissionsTemplateService,
@@ -536,6 +539,11 @@ async def create_model_template(
     svc = _model_template_svc(handler)
     try:
         data = await svc.create(body)
+    except ModelTemplateNameDuplicated as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "model_template_name_duplicated", "message": str(exc)},
+        ) from None
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
     return ResponseModel(code=200, message="success", data=data.model_dump())
@@ -589,6 +597,11 @@ async def update_model_template(
     svc = _model_template_svc(handler)
     try:
         row = await svc.update(template_id, body)
+    except ModelTemplateNameDuplicated as exc:
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "model_template_name_duplicated", "message": str(exc)},
+        ) from None
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
     if row is None:

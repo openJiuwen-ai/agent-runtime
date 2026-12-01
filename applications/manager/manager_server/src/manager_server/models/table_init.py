@@ -519,12 +519,68 @@ async def _ensure_agent_definition_data_column(handler: DBHandler) -> None:
             raise
 
 
+_MODEL_TEMPLATE_NAME_LOWER_INDEX = "uq_model_template_name_lower"
+
+
+async def _ensure_model_template_name_ci_unique(handler: DBHandler) -> None:
+    """PG/SQLite 补 ``LOWER(template_name)`` 函数唯一索引。
+
+    MariaDB/MySQL 的 ``uq_model_template_name_ci`` 已在 TableDefinition 声明，
+    由 ``init_table`` 创建（列 *_ci collation 下即大小写不敏感），此处跳过。
+    """
+    if not isinstance(handler, SQLAlchemyHandler):
+        return
+
+    dialect = handler.get_engine().dialect.name
+    if dialect == "mysql":
+        return
+
+    table_name = MODEL_TEMPLATE_TABLE_DEF.table_name
+
+    def migrate(sync_connection) -> None:
+        inspector = inspect(sync_connection)
+        if not inspector.has_table(table_name):
+            return
+        quote = sync_connection.dialect.identifier_preparer.quote
+        index_names = {
+            idx.get("name") for idx in inspector.get_indexes(table_name) if idx.get("name")
+        }
+        if _MODEL_TEMPLATE_NAME_LOWER_INDEX in index_names:
+            return
+        table = quote(table_name)
+        col = quote("template_name")
+        idx = quote(_MODEL_TEMPLATE_NAME_LOWER_INDEX)
+        sync_connection.execute(text(
+            f"CREATE UNIQUE INDEX {idx} ON {table} (LOWER({col}))"
+        ))
+        _log.info("created %s on %s", _MODEL_TEMPLATE_NAME_LOWER_INDEX, table_name)
+
+    try:
+        async with handler.get_engine().begin() as connection:
+            await connection.run_sync(migrate)
+    except DBAPIError as exc:
+        message = str(exc.orig).lower()
+        already = (
+            "duplicate key name" in message
+            or "already exists" in message
+            or "1061" in message
+        )
+        if already:
+            return
+        _log.warning(
+            "create %s failed (case-insensitive duplicates may exist): %s",
+            _MODEL_TEMPLATE_NAME_LOWER_INDEX,
+            exc,
+        )
+
+
 async def init_all_tables(handler: DBHandler) -> None:
     _ensure_bigint_type_support()
     # 必须在表循环之前补列：init_table 建索引会因缺列失败。
     await _ensure_approval_order_expires_at(handler)
     for table_def in ALL_TABLE_DEFINITIONS:
         await handler.init_table(table_def)
+    await _ensure_model_template_name_ci_unique(handler)
     await _ensure_team_quota_org_column(handler)
     await _migrate_a2a_discovery_settings(handler)
     await _drop_instance_grant_upload_skill_policy(handler)
