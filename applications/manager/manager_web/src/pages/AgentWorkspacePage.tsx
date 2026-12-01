@@ -35,6 +35,18 @@ const positive = (value: string | null, fallback: number) => {
   return Number.isSafeInteger(number) && number > 0 ? number : fallback;
 };
 
+function ReferenceCountCell({ count, hint }: { count?: number; hint: string }) {
+  return (
+    <td className="whitespace-nowrap">
+      {count !== undefined && count > 0 ? (
+        <span className="tag" title={hint}>{count}</span>
+      ) : (
+        <span className="text-[11px] text-muted">{count ?? '—'}</span>
+      )}
+    </td>
+  );
+}
+
 export function AgentWorkspacePage() {
   const { t, i18n } = useTranslation();
   const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
@@ -300,14 +312,8 @@ export function AgentWorkspacePage() {
                             {!capabilities.length && <span className="text-muted">{tr('待配置资源', 'No resources configured')}</span>}
                           </div>
                         </td>
-                        <td className="whitespace-nowrap">
-                          {(agent.reference_count ?? 0) > 0 ? (
-                            <span className="tag" title={t('agentTemplate.referenceHint')}>{agent.reference_count}</span>
-                          ) : (
-                            <span className="text-[11px] text-muted">0</span>
-                          )}
-                        </td>
-                        <td>{agent.agent_template_ref_count ?? '—'}</td>
+                        <ReferenceCountCell count={agent.reference_count ?? 0} hint={t('agentTemplate.referenceHint')} />
+                        <ReferenceCountCell count={agent.agent_template_ref_count} hint={t('agentTemplate.templateReferenceHint')} />
                         <td className="whitespace-nowrap">
                           <Switch
                             checked={agent.enabled}
