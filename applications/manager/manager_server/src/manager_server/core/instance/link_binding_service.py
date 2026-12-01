@@ -228,27 +228,15 @@ class InstanceLinkBindingService:
         if instance is None:
             raise LookupError("instance not found")
         profile_data = profile.current()
-        configured_endpoints = {}
-        canonical_endpoints = {}
-        for role, column in (
-            ("gateway", "gateway_host"),
-            ("runtime", "runtime_host"),
-        ):
-            configured = _endpoint_authority(getattr(instance, column, ""))
-            declared = profile.managed_authority(configured, role=role) if configured else None
-            if not declared:
-                raise LinkBindingConflict(
-                    f"{column} does not match the installed deployment profile"
-                )
-            configured_endpoints[role] = configured
-            canonical_endpoints[role] = declared
+        gateway_endpoint, gateway_key = self._profile_instance_endpoint(instance, profile, role="gateway")
+        runtime_endpoint, runtime_key = self._profile_instance_endpoint(instance, profile, role="runtime")
         peers = profile_data.get("peers", {})
         try:
             body = LinkBindingCreateBody(
                 mtls_binding_id=profile.mtls_binding_id,
                 mtls_binding_epoch=profile.mtls_binding_epoch,
-                mtls_gateway_endpoint=configured_endpoints["gateway"],
-                mtls_runtime_endpoint=configured_endpoints["runtime"],
+                mtls_gateway_endpoint=gateway_endpoint,
+                mtls_runtime_endpoint=runtime_endpoint,
                 manager_cert_fingerprint=cert_fingerprint(profile.cert_file),
                 gateway_cert_fingerprint=_single_pin(peers, "gateway"),
                 runtime_cert_fingerprint=_single_pin(peers, "runtime"),
@@ -261,8 +249,21 @@ class InstanceLinkBindingService:
             raise LinkBindingConflict("installed deployment profile is incomplete") from exc
         return await self.bind(
             jiuwenclaw_id, body,
-            canonical_endpoints=(canonical_endpoints["gateway"], canonical_endpoints["runtime"]),
+            canonical_endpoints=(gateway_key, runtime_key),
         )
+
+    @staticmethod
+    def _profile_instance_endpoint(
+        instance: Any, profile: LinkProfile, *, role: str,
+    ) -> tuple[str, str]:
+        column = f"{role}_host"
+        configured = _endpoint_authority(getattr(instance, column, ""))
+        declared = profile.managed_authority(configured, role=role) if configured else None
+        if not declared:
+            raise LinkBindingConflict(
+                f"{column} does not match the installed deployment profile"
+            )
+        return configured, declared
 
     async def _assert_endpoint_available(
         self, active_key: str, endpoint: str, jiuwenclaw_id: str
