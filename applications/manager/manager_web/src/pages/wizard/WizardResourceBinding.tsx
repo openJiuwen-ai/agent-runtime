@@ -231,8 +231,8 @@ export function WizardResourceBinding({ kind, instanceId, initialTemplateId, act
         setDefinitionPending(true);
         await ensureWizardAgentDefinition({
           list: () => collectPages((page, page_size) => AgentDefinitionApi.list({ page, page_size })),
-          create: () => AgentDefinitionApi.create({ agent_config_template_id: draft.templateId, runtime_template_id: runtimeId, agent_name: draft.name.trim() }),
-        }, draft.templateId, runtimeId);
+          create: name => AgentDefinitionApi.create({ agent_config_template_id: draft.templateId, runtime_template_id: runtimeId, agent_name: name }),
+        }, draft.templateId, runtimeId, draft.name.trim());
         setDefinitionPending(false);
       }
       bumpGuideRevision();
