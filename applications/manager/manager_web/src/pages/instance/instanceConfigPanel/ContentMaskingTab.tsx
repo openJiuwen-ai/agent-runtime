@@ -83,9 +83,13 @@ export function ContentMaskingTab({ instanceId }: Props) {
         // eslint-disable-next-line no-new
         new RegExp(rule.pattern);
       } catch (e) {
+        console.debug('content masking pattern invalid', e);
         toast(
           'danger',
-          t('instanceConfig.contentMasking.patternInvalid', { detail: (e as Error).message })
+          t('instanceConfig.contentMasking.patternInvalid', {
+            index: i + 1,
+            title: rule.title.trim() || String(i + 1),
+          }),
         );
         return;
       }

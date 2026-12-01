@@ -20,8 +20,8 @@ export function JsonField({ label, hint, value, onChange, placeholder, rows = 6,
   if (jsonText) {
     try {
       JSON.parse(jsonText);
-    } catch (e) {
-      error = (e as Error).message;
+    } catch {
+      error = t('errors.invalidJson');
     }
   }
   const showExampleTag = isExamplePrefixed(value);
@@ -70,8 +70,8 @@ export function useInvalidJsonChecker() {
     try {
       JSON.parse(v);
       return null;
-    } catch (e) {
-      return t('errors.invalidJson', { detail: (e as Error).message });
+    } catch {
+      return t('errors.invalidJson');
     }
   };
 }

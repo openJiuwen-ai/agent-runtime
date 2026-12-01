@@ -14,6 +14,7 @@ import type {
   ServiceConfigTemplate,
   ServiceConfigTemplateCreateBody,
 } from '../types';
+import { FormI18nError } from './formI18n';
 
 export type ConfigSyncRawdata = {
   containers: Record<string, unknown>[];
@@ -463,7 +464,7 @@ export function parseConfigSyncImport(parsed: unknown): {
 } {
   const root = asRecord(parsed);
   if (!root) {
-    throw new Error('JSON root must be an object');
+    throw new FormI18nError('serviceConfigTemplate.importRootMustBeObject');
   }
 
   let rawdata: Record<string, unknown> | null = null;
@@ -471,7 +472,7 @@ export function parseConfigSyncImport(parsed: unknown): {
   // 兼容旧联调文件带 Envelope：只取 rawdata，忽略 type/metadata
   if (root.rawdata != null) {
     rawdata = asRecord(root.rawdata);
-    if (!rawdata) throw new Error('rawdata must be an object');
+    if (!rawdata) throw new FormI18nError('serviceConfigTemplate.importRawdataMustBeObject');
   } else if (
     Array.isArray(root.templates) ||
     Array.isArray(root.containers) ||
@@ -489,9 +490,7 @@ export function parseConfigSyncImport(parsed: unknown): {
       templateCount: 1,
     };
   } else {
-    throw new Error(
-      'unsupported JSON: expect {containers,templates,scopes}, or a template object',
-    );
+    throw new FormI18nError('serviceConfigTemplate.importUnsupportedJson');
   }
 
   const containers = asArray(rawdata.containers).filter(asRecord) as Record<
@@ -508,7 +507,7 @@ export function parseConfigSyncImport(parsed: unknown): {
   >[];
 
   if (!templates.length) {
-    throw new Error('templates is empty');
+    throw new FormI18nError('serviceConfigTemplate.importTemplatesEmpty');
   }
 
   return {
