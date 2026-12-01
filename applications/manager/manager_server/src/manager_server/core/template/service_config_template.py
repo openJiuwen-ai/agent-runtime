@@ -334,6 +334,21 @@ class ServiceConfigTemplateService:
         payload = dict(updates)
         payload["updated_at"] = utc_now()
 
+        # 目标模板行（现有行 + 本次更新）：保存前预检与「先推 Runtime 再落库」共用
+        target_row: dict[str, Any] = {
+            key: getattr(existing, key, None)
+            for key in (
+                "template_id", "template_name", "description", "enabled",
+                "data", "namespace", "node_name", "fs_group", "pod_name",
+                "sse_path", "kubeconfig", "ready_timeout",
+                "ready_poll_interval", "main_container_id",
+                "sidecar_container_ids", "volumes", "min_idle_pods",
+                "pod_concurrency", "pod_ttl", "scope_concurrency",
+                "session_ttl", "message_timeout",
+            )
+        }
+        target_row.update(updates)
+
         # 保存前预检（issue #203）：模板级/绑定/volumes 变更先用与 Runtime
         # config_sync 共用的 foundation 校验跑一遍，不通过则不落库。
         runtime_keys = {
@@ -344,18 +359,6 @@ class ServiceConfigTemplateService:
             "message_timeout", "data", "enabled",
         }
         if any(key in updates for key in runtime_keys):
-            merged_row: dict[str, Any] = {}
-            for key in (
-                "template_id", "template_name", "description", "enabled",
-                "data", "namespace", "node_name", "fs_group", "pod_name",
-                "sse_path", "kubeconfig", "ready_timeout",
-                "ready_poll_interval", "main_container_id",
-                "sidecar_container_ids", "volumes", "min_idle_pods",
-                "pod_concurrency", "pod_ttl", "scope_concurrency",
-                "session_ttl", "message_timeout",
-            ):
-                merged_row[key] = getattr(existing, key, None)
-            merged_row.update(updates)
             from manager_server.core.instance_resource.runtime_config_sync import (
                 preflight_template_binding,
             )
@@ -363,23 +366,25 @@ class ServiceConfigTemplateService:
                 load_wires_for_template,
             )
 
-            containers = await load_wires_for_template(self._handler, merged_row)
-            preflight_template_binding(merged_row, containers)
+            preflight_template_binding(
+                target_row, await load_wires_for_template(self._handler, target_row)
+            )
 
-        row = await self._handler.update(
-            _TABLE, {"template_id": template_id}, payload
-        )
-        if row is None:
-            return None
-
-        # Runtime config_sync 从 MDB 读模板，须先落库再按引用重推。
+        # 先把目标态推给 Runtime，引用它的在线实例全部接受后才落库（与实例服务
+        # 资源同序）：Runtime 拒绝（409 CONFIG_SYNC_BUSY 等）时 Manager 库零改动，
+        # 页面不会留下一份未生效的配置（issue #7170）。
         from manager_server.core.template.push_template_to_runtime import (
             update_service_template_on_referencing_runtimes,
         )
 
         await update_service_template_on_referencing_runtimes(
-            self._handler, template_id
+            self._handler, template_id, template_override=target_row
         )
+        row = await self._handler.update(
+            _TABLE, {"template_id": template_id}, payload
+        )
+        if row is None:
+            return None
         return await row_to_out(self._handler, row)
 
     async def delete(self, template_id: str) -> bool:

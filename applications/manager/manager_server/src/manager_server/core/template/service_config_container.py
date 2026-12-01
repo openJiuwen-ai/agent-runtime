@@ -493,19 +493,9 @@ class ServiceConfigContainerService:
             payload["data"] = _merge_meta(_g(existing, "data"), meta)
         payload["updated_at"] = utc_now()
 
-        # 保存前预检（issue #203）：用与 Runtime config_sync 共用的 foundation
-        # 校验检查「更新后的容器 + 每个引用它的运行时模板」，不通过直接拒绝，
-        # 不写 Manager 库。
-        spec_keys = {
-            "image", "image_pull_policy", "ports", "env", "env_from",
-            "resources", "volume_mounts", "security_context",
-            "command", "args", "readiness_probe",
-        }
-        if not new_cid_is_rename and any(key in updates for key in spec_keys):
-            from manager_server.core.instance_resource.runtime_config_sync import (
-                preflight_template_binding,
-            )
-
+        # 目标态 wire（非改名）：保存前预检与「先推 Runtime 再落库」共用
+        target_wire: dict[str, Any] | None = None
+        if not new_cid_is_rename:
             merged = {
                 "container_id": old_cid,
                 "name": payload.get("name", _g(existing, "name")),
@@ -527,21 +517,51 @@ class ServiceConfigContainerService:
                     "readiness_probe", _g(existing, "readiness_probe")),
                 "data": payload.get("data", _g(existing, "data")),
             }
-            updated_wire = row_to_wire(merged)
+            target_wire = row_to_wire(merged)
+
+        # 保存前预检（issue #203）：用与 Runtime config_sync 共用的 foundation
+        # 校验检查「更新后的容器 + 每个引用它的运行时模板」，不通过直接拒绝，
+        # 不写 Manager 库。
+        spec_keys = {
+            "image", "image_pull_policy", "ports", "env", "env_from",
+            "resources", "volume_mounts", "security_context",
+            "command", "args", "readiness_probe",
+        }
+        if target_wire is not None and any(key in updates for key in spec_keys):
+            from manager_server.core.instance_resource.runtime_config_sync import (
+                preflight_template_binding,
+            )
+
             for tid in await list_referencing_template_ids(self._handler, old_cid):
                 template_row = await self._handler.get(
                     _SVC_TPL_TABLE, {"template_id": tid})
                 if template_row is None:
                     continue
-                containers = await load_wires_for_template(
-                    self._handler, template_row)
                 containers = [
-                    updated_wire
+                    target_wire
                     if str(c.get("container_id")) == old_cid
                     else c
-                    for c in containers
+                    for c in await load_wires_for_template(
+                        self._handler, template_row)
                 ]
                 preflight_template_binding(template_row, containers)
+
+        # 先把目标态推给 Runtime，引用它的在线实例全部接受后才落库（与实例服务
+        # 资源同序）：Runtime 拒绝（409 CONFIG_SYNC_BUSY 等）时 Manager 库零改动，
+        # 页面不会留下一份未生效的配置（issue #7170）。容器被多个运行时模板/多个
+        # 实例绑定时按实例去重，每实例只 config_sync 一次。
+        if target_wire is not None:
+            from manager_server.core.template.push_template_to_runtime import (
+                collect_jiuwenclaw_ids_for_service_template,
+                update_service_template_on_referencing_jids,
+            )
+
+            jids: set[str] = set()
+            for tid in await list_referencing_template_ids(self._handler, old_cid):
+                jids |= await collect_jiuwenclaw_ids_for_service_template(self._handler, tid)
+            await update_service_template_on_referencing_jids(
+                self._handler, jids, container_overrides={old_cid: target_wire}
+            )
 
         row = await self._handler.update(
             _TABLE, {"container_id": old_cid}, payload
@@ -555,21 +575,6 @@ class ServiceConfigContainerService:
             )
             if row is None:
                 return None
-
-        # 容器规格变更后重推：对所有绑定了该容器的运行时模板（可能多个模板
-        # 共享同一实例），按实例去重后走与模板更新相同的 config_sync 重投影
-        # （落库之后再推）。
-        from manager_server.core.template.push_template_to_runtime import (
-            collect_jiuwenclaw_ids_for_service_template,
-            update_service_template_on_referencing_jids,
-        )
-
-        jids: set[str] = set()
-        for tid in await list_referencing_template_ids(
-            self._handler, str(_g(row, "container_id") or "")
-        ):
-            jids |= await collect_jiuwenclaw_ids_for_service_template(self._handler, tid)
-        await update_service_template_on_referencing_jids(self._handler, jids)
         return await self._out(row)
 
     async def delete(self, template_id: str) -> bool:

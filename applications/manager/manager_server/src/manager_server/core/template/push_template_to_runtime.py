@@ -124,11 +124,14 @@ async def unrecord_service_template_ref_on_runtime(
 async def update_service_template_on_referencing_runtimes(
     handler: DBHandler,
     template_id: str,
+    *,
+    template_override: Any = None,
 ) -> None:
     """服务配置模板变更后，对引用了它的在线实例重推 Runtime 全量投影。
 
-    Runtime 无单模板 PATCH，只能 ``config_sync``；须在 Manager 落库**之后**调用，
-    以便 ``build_runtime_config`` 读到最新模板行。
+    Runtime 无单模板 PATCH，只能 ``config_sync``；须在 Manager 落库**之前**调用，
+    ``template_override`` 传入待落库的目标模板行——全部在线实例接受后调用方才落库，
+    任一实例拒绝（如 409 CONFIG_SYNC_BUSY）则抛出、Manager 库零改动。
 
     HTTP 目标按实例 ``runtime_host`` 解析；这里用 ``runtime_status=online``
     过滤，不依赖 ``gateway_status`` / ``gateway_host``。
@@ -156,7 +159,9 @@ async def update_service_template_on_referencing_runtimes(
             )
             continue
         try:
-            await sync_runtime_config(handler, jid)
+            await sync_runtime_config(
+                handler, jid, template_overrides={tid: template_override}
+            )
         except Exception:
             logger.exception(
                 "[push_template_runtime] sync failed jiuwenclaw_id=%s template_id=%s",
@@ -174,11 +179,16 @@ async def update_service_template_on_referencing_runtimes(
 async def update_service_template_on_referencing_jids(
     handler: DBHandler,
     jiuwenclaw_ids: set[str] | list[str],
+    *,
+    container_overrides: dict[str, dict[str, Any]] | None = None,
 ) -> None:
     """按实例集合重推 Runtime 全量投影（容器模板共享变更的入口）。
 
     容器模板被多个运行时模板/多个实例绑定时，逐模板重推会重复同步同一实例；
     这里按 ``jiuwenclaw_id`` 去重后每实例只 ``config_sync`` 一次。
+    须在 Manager 落库**之前**调用，``container_overrides`` 传入目标容器 wire；
+    任一在线实例拒绝则抛出、Manager 库零改动（同
+    :func:`update_service_template_on_referencing_runtimes`）。
     """
     from manager_server.core.instance.instance_service import list_instance_rows
 
@@ -199,7 +209,9 @@ async def update_service_template_on_referencing_jids(
             )
             continue
         try:
-            await sync_runtime_config(handler, jid)
+            await sync_runtime_config(
+                handler, jid, container_overrides=container_overrides
+            )
         except Exception:
             logger.exception(
                 "[push_template_runtime] sync failed jiuwenclaw_id=%s "
