@@ -239,8 +239,15 @@ class UserConsoleService:
                             "agent_id": agent_id,
                             "agent_name": agent_name,
                             "resource_name": resource_name,
-                            "allow_local_skill_upload": template_flags.get(
-                                agent_template_id, False
+                            "allow_local_skill_upload": bool(
+                                (
+                                    template_flags.get(agent_template_id) or {}
+                                ).get("allow_local_skill_upload")
+                            ),
+                            "allow_custom_connector": bool(
+                                (
+                                    template_flags.get(agent_template_id) or {}
+                                ).get("allow_custom_connector")
                             ),
                             "group_name": group_name,
                             "jiuwenclaw_name": cluster_name,
@@ -260,12 +267,12 @@ class UserConsoleService:
         )
         return out, matched
 
-    async def _agent_template_flags(self) -> dict[str, bool]:
+    async def _agent_template_flags(self) -> dict[str, dict[str, bool]]:
         """Agent 配置模板的扩展开关；缺失或非法一律按 false 处理。"""
         rows = await self._h.list_records(
             _AGENT_TEMPLATE, {}, limit=_CAP, offset=0
         )
-        flags: dict[str, bool] = {}
+        flags: dict[str, dict[str, bool]] = {}
         for row in rows:
             template_id = str(_g(row, "template_id") or "").strip()
             if not template_id:
@@ -276,10 +283,11 @@ class UserConsoleService:
                     data = json.loads(data)
                 except ValueError:
                     data = None
-            flags[template_id] = bool(
-                isinstance(data, dict)
-                and data.get("upload_local_skill") is True
-            )
+            payload = data if isinstance(data, dict) else {}
+            flags[template_id] = {
+                "allow_local_skill_upload": payload.get("upload_local_skill") is True,
+                "allow_custom_connector": payload.get("allow_custom_connector") is True,
+            }
         return flags
 
     async def _agent_definition_names(self) -> dict[tuple[str, str], str]:

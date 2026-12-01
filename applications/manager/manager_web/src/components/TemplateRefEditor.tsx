@@ -31,9 +31,10 @@ const SLOT_CONFIG_PATH: Record<string, string> = {
   expert_package: '/expert-package-templates',
   extension_config: '/extension-config-templates',
   mcp: '/mcp-templates',
-  permissions: '/safety-guardrails',
+  source_config: '/source-config-templates',
   execution_guard: '/execution-guard-templates',
-  // A2A 管理页暂隐藏：不展示「前往 A2A 管理」死链
+  permissions: '/safety-guardrails',
+  // A2A 管理页暂隐藏：不提供目录跳转。
 };
 
 /** 槽位 → 引导页面名称（用于「前往 {页面} 页面 →」链接文案） */
@@ -44,12 +45,14 @@ const SLOT_HINT_PAGE_KEY: Record<string, string> = {
   vision_model: 'modelTemplate.title',
   image_gen_model: 'modelTemplate.title',
   embedding_model: 'embeddingTemplate.title',
-  skill_prebuilt: 'skillWhitelistTemplate.title',
+  skill_prebuilt: 'skillsHub.title',
   expert_package: 'expertPackageTemplate.title',
   extension_config: 'extensionTemplate.title',
-  mcp: 'mcpTemplate.title',
-  permissions: 'safetyGuardrails.title',
+  mcp: 'mcpConnectors.title',
+  source_config: 'sourceConfigTemplate.title',
   execution_guard: 'executionGuardrails.title',
+  permissions: 'safetyGuardrails.title',
+  a2a_access_policy: 'a2aManagement.title',
 };
 
 function SelectChevron({ open = false }: { open?: boolean }) {
@@ -359,9 +362,10 @@ export function TemplateRefEditor({
     embedding_model: tr('选择文本向量化使用的模型。', 'Choose a model for text embeddings.'),
     skill_prebuilt: tr('选择 Agent 可使用的预置技能，可选择多个。', 'Select one or more prebuilt skills for this Agent.'),
     extension_config: tr('组合可复用的扩展配置，可选择多个。', 'Combine one or more reusable extension configurations.'),
-    mcp: tr('连接 Agent 可调用的 MCP 工具服务，可选择多个。', 'Connect one or more MCP tool services for this Agent.'),
-    permissions: tr('设置 Agent 调用工具时遵循的安全策略。', 'Set the safety policy for Agent tool calls.'),
+    mcp: tr('选择 Agent 可调用的预置连接器，可选择多个。', 'Select one or more preset connectors for this Agent.'),
+    source_config: tr('选择技能源、连接器源等 SPI 源配置，可选择多个。', 'Select skill/connector SPI source configs; multiple allowed.'),
     execution_guard: tr('设置模型输出打转、瞬时失败重试和工具循环断路。', 'Set repeat detection, transient retries, and the tool-loop circuit breaker.'),
+    permissions: tr('设置 Agent 调用工具时遵循的安全策略。', 'Set the safety policy for Agent tool calls.'),
     a2a_access_policy: tr('限制此 Agent 可访问的外部 Agent 范围。', 'Limit the external Agents this Agent can access.'),
     expert_package: tr('选择随 Agent 一起发布的专家与专家团组合。', 'Choose the experts and groups published with this Agent.'),
   };

@@ -36,6 +36,7 @@ from manager_server.models.template_models import (
     EMBEDDING_TEMPLATE_TABLE_DEF,
     EXTENSION_CONFIG_TEMPLATE_TABLE_DEF,
     MCP_TEMPLATE_TABLE_DEF,
+    SOURCE_CONFIG_TEMPLATE_TABLE_DEF,
     MODEL_TEMPLATE_TABLE_DEF,
     EXPERT_PACKAGE_TEMPLATE_TABLE_DEF,
     PERMISSIONS_TEMPLATE_TABLE_DEF,
@@ -48,6 +49,7 @@ from manager_server.schemas.template_slot_schemas import (
     EXPERT_PACKAGE_SLOT,
     EXTENSION_CONFIG_SLOT,
     MCP_SLOT,
+    SOURCE_CONFIG_SLOT,
     MODEL_TEMPLATE_SLOTS,
     EXECUTION_GUARD_SLOT,
     PERMISSIONS_SLOT,
@@ -140,6 +142,11 @@ TEMPLATE_KIND_SPECS: dict[str, TemplateKindSpec] = {
         table_name=MCP_TEMPLATE_TABLE_DEF.table_name,
         slot_keys=frozenset({MCP_SLOT}),
     ),
+    "source_config_templates": TemplateKindSpec(
+        config_section="source_config_templates",
+        table_name=SOURCE_CONFIG_TEMPLATE_TABLE_DEF.table_name,
+        slot_keys=frozenset({SOURCE_CONFIG_SLOT}),
+    ),
     # Agent 模板：被 instance_agent_resource.ref_template_id 引用，不走 jid_template_ref slot。
     AGENT_TEMPLATES_KIND: TemplateKindSpec(
         config_section=AGENT_TEMPLATES_KIND,
@@ -168,6 +175,7 @@ _TEMPLATE_HTTP_PATHS: dict[str, str] = {
     "permissions_templates": "/api/v1/permissions-templates",
     "execution_guard_templates": "/api/v1/execution-guard-templates",
     "mcp_templates": "/api/v1/mcp-templates",
+    "source_config_templates": "/api/v1/source-config-templates",
     AGENT_TEMPLATES_KIND: "/api/v1/agent-templates",
 }
 _PUSH_DROP_KEYS = frozenset({
@@ -191,6 +199,7 @@ _ROW_TO_OUT_MODULES: dict[str, str] = {
     "execution_guard_templates": "manager_server.core.template.execution_guard_template",
     "extension_config_templates": "manager_server.core.template.extension_config_template",
     "mcp_templates": "manager_server.core.template.mcp_template",
+    "source_config_templates": "manager_server.core.template.source_config_template",
     AGENT_TEMPLATES_KIND: "manager_server.core.template.agent_template",
 }
 
