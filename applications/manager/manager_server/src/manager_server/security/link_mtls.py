@@ -165,10 +165,14 @@ class ManagerLinkMTLSConfig:
         jid = str(jiuwenclaw_id or "").strip()
         row = await self._binding_row(handler, jid)
         bound_endpoint = str(getattr(row, f"mtls_{role}_endpoint", "") or "").strip()
-        if _endpoint_authority(resolved) != _endpoint_authority(bound_endpoint):
-            raise ManagerLinkMTLSError(
-                f"{role} endpoint does not match the active mTLS link binding"
-            )
+        resolved_authority = _endpoint_authority(resolved)
+        bound_authority = _endpoint_authority(bound_endpoint)
+        if resolved_authority != bound_authority:
+            aliases = self.profile.managed_authorities(role=role)
+            if resolved_authority not in aliases or bound_authority not in aliases:
+                raise ManagerLinkMTLSError(
+                    f"{role} endpoint does not match the active mTLS link binding"
+                )
         fingerprint_field = f"{role}_cert_fingerprint"
         expected_fingerprint = str(getattr(row, fingerprint_field, "") or "").strip()
         if not expected_fingerprint:

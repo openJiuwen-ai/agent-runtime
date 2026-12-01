@@ -428,10 +428,13 @@ class LinkProfile:
             )
         return value.rstrip("/")
 
-    def managed_authority(self, value: str, *, role: str) -> str | None:
-        """Return the canonical name of a declared service, including DNS aliases."""
+    def managed_authorities(self, *, role: str) -> tuple[str, ...]:
+        """Return the declared authority first, followed by its local DNS aliases."""
         authority = self.current().get("endpoints", {}).get(role)
-        return authority if _authority(value) in _managed_authorities(authority) else None
+        if not authority:
+            return ()
+        canonical = _authority(authority)
+        return (canonical, *sorted(_managed_authorities(authority) - {canonical}))
 
     def server_kwargs(self) -> dict:
         from .link_transport import PeerCertificateH11Protocol

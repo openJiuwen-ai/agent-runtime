@@ -11,6 +11,7 @@ from openjiuwen_runtime.foundation.security.link_profile import cert_fingerprint
 
 from manager_server.core.instance.link_binding_service import (
     InstanceLinkBindingService,
+    LinkBindingConflict,
 )
 from manager_server.schemas.link_binding_schemas import LinkBindingCreateBody
 from manager_server.security.link_mtls import ManagerLinkMTLSConfig, ManagerLinkMTLSError
@@ -75,6 +76,21 @@ def manager(monkeypatch, tmp_path):
     return ManagerLinkMTLSConfig.from_env()
 
 
+def _binding_request(manager, binding_id, gateway_endpoint, runtime_endpoint):
+    return LinkBindingCreateBody(
+        mtls_binding_id=binding_id,
+        mtls_binding_epoch=1,
+        mtls_gateway_endpoint=gateway_endpoint,
+        mtls_runtime_endpoint=runtime_endpoint,
+        manager_cert_fingerprint=cert_fingerprint(manager.profile.cert_file),
+        gateway_cert_fingerprint="b" * 64,
+        runtime_cert_fingerprint="c" * 64,
+        agentserver_cert_fingerprint="d" * 64,
+        trust_bundle_ref="profile://ca",
+        updated_by="admin",
+    )
+
+
 @pytest.mark.asyncio
 async def test_manager_profile_is_adopted_without_changing_business_instance_id(manager):
     db = _DB()
@@ -101,6 +117,99 @@ async def test_manager_profile_adopts_existing_local_service_aliases(manager, mo
     binding = db.tables["instance_link_binding"]["manager-row-a"]
     assert binding["mtls_gateway_active_key"] == "gateway:8775"
     assert binding["mtls_runtime_active_key"] == "runtime:8091"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("gateway_endpoint", "runtime_endpoint", "conflicting_role"),
+    [
+        ("gateway.tenant-a:8775", "runtime.tenant-b:8091", "gateway"),
+        ("gateway:19000", "runtime.tenant-a.svc.cluster.local:8091", "runtime"),
+    ],
+)
+async def test_explicit_binding_conflicts_with_automatically_bound_alias(
+    manager, monkeypatch, gateway_endpoint, runtime_endpoint, conflicting_role,
+):
+    monkeypatch.setenv("POD_NAMESPACE", "tenant-a")
+    db = _DB()
+    db.tables["instance_info"]["manager-row-b"].update(
+        gateway_host=gateway_endpoint,
+        runtime_host=runtime_endpoint,
+    )
+    service = InstanceLinkBindingService(db)
+    await service.adopt_deployment_profile("manager-row-a", manager.profile)
+
+    body = _binding_request(manager, "binding-b", gateway_endpoint, runtime_endpoint)
+    with pytest.raises(LinkBindingConflict, match=f"mtls_{conflicting_role}.*already actively bound"):
+        await service.bind("manager-row-b", body)
+    assert set(db.tables["instance_link_binding"]) == {"manager-row-a"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("initial_mode", ["off", "enforce"])
+async def test_auto_binding_respects_explicit_keys_from_both_versions(manager, monkeypatch, initial_mode):
+    monkeypatch.setenv("POD_NAMESPACE", "tenant-a")
+    db = _DB()
+    qualified_gateway = "gateway.tenant-a.svc.cluster.local:8775"
+    qualified_runtime = "runtime.tenant-a:8091"
+    db.tables["instance_info"]["manager-row-b"].update(
+        gateway_host=qualified_gateway,
+        runtime_host=qualified_runtime,
+    )
+    service = InstanceLinkBindingService(db)
+    body = _binding_request(manager, "binding-b", qualified_gateway, qualified_runtime)
+    with monkeypatch.context() as initial:
+        initial.setenv("JIUWENSWARM_LINK_MTLS_MODE", initial_mode)
+        await service.bind("manager-row-b", body)
+
+    with pytest.raises(LinkBindingConflict, match="gateway.*already actively bound"):
+        await service.adopt_deployment_profile("manager-row-a", manager.profile)
+    bound = db.tables["instance_link_binding"]["manager-row-b"]
+    assert bound["mtls_gateway_active_key"] == (
+        qualified_gateway if initial_mode == "off" else "gateway:8775"
+    )
+    assert bound["mtls_gateway_endpoint"] == qualified_gateway
+    assert set(db.tables["instance_link_binding"]) == {"manager-row-b"}
+
+
+@pytest.mark.asyncio
+async def test_binding_replay_and_request_can_use_equivalent_local_aliases(manager, monkeypatch):
+    monkeypatch.setenv("POD_NAMESPACE", "tenant-a")
+    db = _DB()
+    instance = db.tables["instance_info"]["manager-row-a"]
+    instance.update(gateway_host="gateway.tenant-a:8775", runtime_host="runtime:8091")
+    service = InstanceLinkBindingService(db)
+    body = _binding_request(manager, "binding-a", "gateway:8775", "runtime:8091")
+    first = await service.bind("manager-row-a", body)
+    alias_body = body.model_copy(update={"mtls_gateway_endpoint": "gateway.tenant-a.svc:8775"})
+    replay = await service.bind("manager-row-a", alias_body)
+    target = await manager.target(
+        db, "manager-row-a", role="gateway", endpoint="http://gateway.tenant-a.svc:8775",
+    )
+
+    assert first.mtls_gateway_endpoint == "gateway.tenant-a:8775"
+    assert replay == first
+    assert target.endpoint == "https://gateway.tenant-a.svc:8775"
+    with pytest.raises(ManagerLinkMTLSError, match="active mTLS link binding"):
+        await manager.target(db, "manager-row-a", role="gateway", endpoint="https://gateway.tenant-b:8775")
+
+
+@pytest.mark.asyncio
+async def test_bindings_do_not_normalize_a_different_namespace_or_port(manager, monkeypatch):
+    monkeypatch.setenv("POD_NAMESPACE", "tenant-a")
+    db = _DB()
+    gateway_endpoint, runtime_endpoint = "gateway.tenant-b:8775", "runtime:19000"
+    db.tables["instance_info"]["manager-row-b"].update(
+        gateway_host=gateway_endpoint,
+        runtime_host=runtime_endpoint,
+    )
+    service = InstanceLinkBindingService(db)
+    await service.adopt_deployment_profile("manager-row-a", manager.profile)
+    await service.bind("manager-row-b", _binding_request(manager, "binding-b", gateway_endpoint, runtime_endpoint))
+
+    binding = db.tables["instance_link_binding"]["manager-row-b"]
+    assert binding["mtls_gateway_active_key"] == gateway_endpoint
+    assert binding["mtls_runtime_active_key"] == runtime_endpoint
 
 
 @pytest.mark.asyncio
