@@ -271,6 +271,28 @@ async def test_create_maps_unique_violation_to_conflict(manager_api, monkeypatch
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("search", ["", "Cfg"])
+async def test_config_template_list_counts_agent_templates_separately(manager_api, search) -> None:
+    handler = manager_api.handler
+    cfg, unused = _uuid("cfg"), _uuid("unused")
+    await _seed_cfg(handler, cfg, "Cfg A")
+    await _seed_cfg(handler, unused, "Cfg B")
+    service = AgentDefinitionService(handler)
+    for name in ("Sales", "Support"):
+        rt = _uuid(name)
+        await _seed_rt(handler, rt, name)
+        await service.create(cfg, rt, name)
+
+    response = await manager_api.http.get("/api/v1/agent-templates/", params={"search": search})
+    assert response.status_code == 200
+    counts = {
+        row["template_id"]: (row["reference_count"], row["agent_template_ref_count"])
+        for row in response.json()["data"]["items"]
+    }
+    assert counts == {cfg: (0, 2), unused: (0, 0)}
+
+
+@pytest.mark.asyncio
 async def test_template_delete_and_disable_blocked_by_reference(manager_api) -> None:
     handler = manager_api.handler
     cfg, rt = _uuid("cfg-a"), _uuid("rt-a")

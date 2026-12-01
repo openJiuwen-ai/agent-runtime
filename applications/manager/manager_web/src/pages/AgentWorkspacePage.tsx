@@ -240,6 +240,7 @@ export function AgentWorkspacePage() {
                     </th>
                     <th>{tr('能力配置', 'Capabilities')}</th>
                     <th>{t('agentTemplate.referenceCount')}</th>
+                    <th>{t('agentTemplate.templateReferenceCount')}</th>
                     <th>
                       <TableColumnFilter
                         label={t('common.enabled')}
@@ -271,7 +272,7 @@ export function AgentWorkspacePage() {
                 <tbody>
                   {items.length === 0 ? (
                     <tr>
-                      <td colSpan={7}>
+                      <td colSpan={8}>
                         <Empty text={t('common.empty')} />
                       </td>
                     </tr>
@@ -306,6 +307,7 @@ export function AgentWorkspacePage() {
                             <span className="text-[11px] text-muted">0</span>
                           )}
                         </td>
+                        <td>{agent.agent_template_ref_count ?? '—'}</td>
                         <td className="whitespace-nowrap">
                           <Switch
                             checked={agent.enabled}
