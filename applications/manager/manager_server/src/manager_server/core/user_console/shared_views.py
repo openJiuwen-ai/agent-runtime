@@ -174,13 +174,18 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
         agent_select += (
             "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.upload_local_skill')) = 'BOOLEAN' "
             "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.upload_local_skill')) = 'true' "
-            "THEN 1 ELSE 0 END AS upload_local_skill"
+            "THEN 1 ELSE 0 END AS upload_local_skill, "
+            "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.allow_custom_connector')) = 'BOOLEAN' "
+            "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.allow_custom_connector')) = 'true' "
+            "THEN 1 ELSE 0 END AS allow_custom_connector"
         )
         security = "SQL SECURITY DEFINER "
     else:
         agent_select += (
             "COALESCE((CAST(t.data AS jsonb) -> 'upload_local_skill') = 'true'::jsonb, false) "
-            "AS upload_local_skill"
+            "AS upload_local_skill, "
+            "COALESCE((CAST(t.data AS jsonb) -> 'allow_custom_connector') = 'true'::jsonb, false) "
+            "AS allow_custom_connector"
         )
         security = ""
     await connection.execute(text(

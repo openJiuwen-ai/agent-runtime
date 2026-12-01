@@ -1,5 +1,5 @@
 import { agentResourceReferencesPath } from '../../utils/agentTemplateNavigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Empty } from '../../components/Empty';
@@ -14,7 +14,7 @@ import {
 import { useAsync } from '../../hooks/useAsync';
 import { useListSearch } from '../../hooks/useListSearch';
 import { useRouter } from '../../router';
-import { McpTemplateApi } from '../../services/api';
+import { ApiError, McpTemplateApi } from '../../services/api';
 import { toast } from '../../stores/uiStore';
 import type { McpTemplate } from '../../types';
 import { formatTime, truncate } from '../../utils/format';
@@ -25,7 +25,6 @@ import {
 } from '../../utils/templateInUse';
 import { McpTemplateModal } from './McpTemplateModal';
 import { ResourceExportButton, ResourceImportButton } from '../../components/ResourceImportExport';
-import { WorkspaceNote } from '../../components/WorkspaceNote';
 
 type McpTemplateSortField = 'template_name' | 'description' | 'updated_at';
 
@@ -41,9 +40,16 @@ function entryTransport(row: McpTemplate): string {
   return String(row.mcp_entry?.transport ?? '').trim();
 }
 
-export function McpTemplatesPage() {
-  const { t, i18n } = useTranslation();
-  const zh = i18n.language.startsWith('zh');
+export function McpTemplatesPage({
+  embedded = false,
+  header,
+  tabs,
+}: {
+  embedded?: boolean;
+  header?: ReactNode;
+  tabs?: ReactNode;
+} = {}) {
+  const { t } = useTranslation();
   const { navigate } = useRouter();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -120,7 +126,9 @@ export function McpTemplatesPage() {
         ),
       );
       const localized = templateInUseMessage(toggleError, t, 'disable');
-      toast('danger', localized ?? t('errors.saveFailedGeneric'));
+      toast('danger', localized ?? t('errors.saveFailed', {
+        detail: toggleError instanceof ApiError ? toggleError.detail : (toggleError as Error).message,
+      }));
     } finally {
       setTogglingId(null);
     }
@@ -139,14 +147,12 @@ export function McpTemplatesPage() {
     <>
       <div className="flex min-w-0 flex-col gap-4">
         <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
-          <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
-            <div className="page-title truncate" title={t('mcpTemplate.title')}>
-              {t('mcpTemplate.title')}
+          {header ?? (!embedded && (
+            <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
+              <div className="page-title truncate">{t('mcpTemplate.title')}</div>
+              <div className="page-subtitle truncate">{t('mcpTemplate.subtitle')}</div>
             </div>
-            <div className="page-subtitle truncate" title={t('mcpTemplate.subtitle')}>
-              {t('mcpTemplate.subtitle')}
-            </div>
-          </div>
+          ))}
           <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
             <ListSearchInput
               value={searchInput}
@@ -167,163 +173,141 @@ export function McpTemplatesPage() {
             </button>
           </div>
         </div>
-
-        <div className="flex w-full min-w-0 shrink-0 flex-col gap-4">
-          <div className="card !p-0">
-            {loading ? (
-              <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
-            ) : error ? (
-              <div className="p-4 text-sm text-danger">{t('errors.loadFailed', { detail: error })}</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="table w-max min-w-full">
-                  <thead>
-                    <tr>
-                      <th>
-                        <TableColumnSort
-                          label={t('mcpTemplate.templateName')}
-                          value={sortBy === 'template_name' ? sortOrder : ''}
-                          options={sortOptions}
-                          onChange={(value) => handleSortChange('template_name', value)}
+        {tabs}
+        <div className="card manager-page-table !p-0">
+          {loading ? (
+            <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
+          ) : error ? (
+            <div className="p-4 text-sm text-danger">{t('errors.loadFailed', { detail: error })}</div>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="table w-max min-w-full">
+                <thead>
+                  <tr>
+                    <th>
+                      <TableColumnSort
+                        label={t('mcpTemplate.templateName')}
+                        value={sortBy === 'template_name' ? sortOrder : ''}
+                        options={sortOptions}
+                        onChange={(value) => handleSortChange('template_name', value)}
+                      />
+                    </th>
+                    <th>
+                      <TableColumnSort
+                        label={t('mcpTemplate.templateDescription')}
+                        value={sortBy === 'description' ? sortOrder : ''}
+                        options={sortOptions}
+                        onChange={(value) => handleSortChange('description', value)}
+                      />
+                    </th>
+                    <th>{t('mcpTemplate.mcpName')}</th>
+                    <th>{t('mcpTemplate.transport')}</th>
+                    <th>{t('mcpTemplate.url')}</th>
+                    <th>
+                      <TableColumnFilter
+                        label={t('common.enabled')}
+                        value={enabledFilter}
+                        options={[
+                          { value: '', label: t('common.all') },
+                          { value: 'true', label: t('common.enabled') },
+                          { value: 'false', label: t('common.disabled') },
+                        ]}
+                        onChange={(value) => {
+                          setEnabledFilter(value);
+                          setPage(1);
+                        }}
+                      />
+                    </th>
+                    <th>{t('mcpTemplate.referenceCount')}</th>
+                    <th>
+                      <TableColumnSort
+                        label={t('mcpTemplate.updatedAt')}
+                        value={sortBy === 'updated_at' ? sortOrder : ''}
+                        options={sortOptions}
+                        onChange={(value) => handleSortChange('updated_at', value)}
+                      />
+                    </th>
+                    <th>{t('common.actions')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {items.length === 0 ? (
+                    <tr><td colSpan={9}><Empty text={t('common.empty')} /></td></tr>
+                  ) : items.map((row) => (
+                    <tr key={row.template_id}>
+                      <td className="align-top">
+                        <div className="font-medium text-text-strong">{row.template_name}</div>
+                        <div className="mono text-[11px] text-muted">{row.template_id}</div>
+                      </td>
+                      <td className="max-w-[14rem] text-[11px] text-muted" title={row.description ?? undefined}>
+                        {row.description ? truncate(row.description, 48) : '—'}
+                      </td>
+                      <td className="mono max-w-[12rem] break-all text-xs">{entryName(row) || '—'}</td>
+                      <td className="whitespace-nowrap">
+                        {entryTransport(row) ? <span className="tag">{entryTransport(row)}</span> : '—'}
+                      </td>
+                      <td className="mono max-w-[16rem] text-[11px] text-muted" title={entryUrl(row)}>
+                        {entryUrl(row) ? truncate(entryUrl(row), 40) : '—'}
+                      </td>
+                      <td>
+                        <Switch
+                          checked={row.enabled}
+                          disabled={togglingId === row.template_id}
+                          onChange={(enabled) => void toggleEnabled(row, enabled)}
                         />
-                      </th>
-                      <th>
-                        <TableColumnSort
-                          label={t('mcpTemplate.templateDescription')}
-                          value={sortBy === 'description' ? sortOrder : ''}
-                          options={sortOptions}
-                          onChange={(value) => handleSortChange('description', value)}
-                        />
-                      </th>
-                      <th>{t('mcpTemplate.mcpName')}</th>
-                      <th>{t('mcpTemplate.transport')}</th>
-                      <th>{t('mcpTemplate.url')}</th>
-                      <th>
-                        <TableColumnFilter
-                          label={t('common.enabled')}
-                          value={enabledFilter}
-                          options={[
-                            { value: '', label: t('common.all') },
-                            { value: 'true', label: t('common.enabled') },
-                            { value: 'false', label: t('common.disabled') },
-                          ]}
-                          onChange={(value) => {
-                            setEnabledFilter(value);
-                            setPage(1);
-                          }}
-                        />
-                      </th>
-                      <th>{t('mcpTemplate.referenceCount')}</th>
-                      <th>
-                        <TableColumnSort
-                          label={t('mcpTemplate.updatedAt')}
-                          value={sortBy === 'updated_at' ? sortOrder : ''}
-                          options={sortOptions}
-                          onChange={(value) => handleSortChange('updated_at', value)}
-                        />
-                      </th>
-                      <th className="whitespace-nowrap min-w-[9.5rem]">{t('common.actions')}</th>
+                      </td>
+                      <td className="whitespace-nowrap">
+                        {row.reference_count > 0 ? (
+                          <button type="button"
+                            className="tag cursor-pointer"
+                            title={t('mcpTemplate.referenceHint')}
+                            onClick={() => navigate(agentResourceReferencesPath('mcp', row.template_id, row.template_name))}
+                          >
+                            {row.reference_count}
+                          </button>
+                        ) : (
+                          <span className="text-[11px] text-muted">0</span>
+                        )}
+                      </td>
+                      <td className="mono whitespace-nowrap text-[11px] text-muted">
+                        {formatTime(row.updated_at)}
+                      </td>
+                      <td className="whitespace-nowrap">
+                        <div className="flex gap-1">
+                          <ResourceExportButton resourceType="mcp" resourceIds={[row.template_id]} />
+                          <button
+                            className="btn sm ghost"
+                            onClick={() => {
+                              setEditing(row);
+                              setModalOpen(true);
+                            }}
+                          >
+                            {t('common.edit')}
+                          </button>
+                          <button className="btn sm danger" onClick={() => requestDelete(row)}>
+                            {t('common.delete')}
+                          </button>
+                        </div>
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {items.length === 0 ? (
-                      <tr>
-                        <td colSpan={9}>
-                          <Empty text={t('common.empty')} />
-                        </td>
-                      </tr>
-                    ) : items.map((row) => (
-                      <tr key={row.template_id}>
-                        <td className="align-top">
-                          <div className="text-text-strong font-medium break-words">{row.template_name}</div>
-                          <div className="text-[11px] text-muted mono break-all" title={row.template_id}>
-                            {row.template_id}
-                          </div>
-                        </td>
-                        <td className="text-[11px] text-muted max-w-[14rem]" title={row.description ?? undefined}>
-                          {row.description ? truncate(row.description, 48) : '—'}
-                        </td>
-                        <td className="mono text-xs min-w-[10rem] max-w-[18rem] break-all align-top text-text-strong">
-                          {entryName(row) || '—'}
-                        </td>
-                        <td className="whitespace-nowrap">
-                          {entryTransport(row) ? <span className="tag">{entryTransport(row)}</span> : '—'}
-                        </td>
-                        <td className="mono text-[11px] text-muted max-w-[16rem]" title={entryUrl(row)}>
-                          {entryUrl(row) ? truncate(entryUrl(row), 40) : '—'}
-                        </td>
-                        <td className="whitespace-nowrap">
-                          <Switch
-                            checked={row.enabled}
-                            disabled={togglingId === row.template_id}
-                            aria-label={row.enabled ? t('common.enabled') : t('common.disabled')}
-                            onChange={(enabled) => void toggleEnabled(row, enabled)}
-                          />
-                        </td>
-                        <td className="whitespace-nowrap">
-                          {row.reference_count > 0 ? (
-                            <button
-                              type="button"
-                              className="tag cursor-pointer"
-                              title={t('mcpTemplate.referenceHint')}
-                              onClick={() => navigate(agentResourceReferencesPath('mcp', row.template_id, row.template_name))}
-                            >
-                              {row.reference_count}
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-muted">0</span>
-                          )}
-                        </td>
-                        <td className="mono text-[11px] text-muted whitespace-nowrap">
-                          {formatTime(row.updated_at)}
-                        </td>
-                        <td className="whitespace-nowrap min-w-[9.5rem]">
-                          <div className="flex items-center gap-1">
-                            <ResourceExportButton resourceType="mcp" resourceIds={[row.template_id]} />
-                            <button
-                              className="btn sm ghost"
-                              onClick={() => {
-                                setEditing(row);
-                                setModalOpen(true);
-                              }}
-                            >
-                              {t('common.edit')}
-                            </button>
-                            <button className="btn sm danger" onClick={() => requestDelete(row)}>
-                              {t('common.delete')}
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-
-          {data && (
-            <Pagination
-              page={page}
-              pageSize={pageSize}
-              total={data.total ?? data.items.length}
-              onChange={(nextPage, nextSize) => {
-                setPage(nextPage);
-                setPageSize(nextSize);
-              }}
-            />
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
-
-          <WorkspaceNote title={t('mcpTemplate.title')}>
-            {t('mcpTemplate.subtitle')}
-            {zh ? '。' : '. '}
-            {zh
-              ? '保存后，在 Agent 或集群配置中引用；修改已被引用的资源前，请先查看关联模板和集群。'
-              : 'Reference saved resources from an Agent or cluster configuration. Review linked templates and clusters before changing a referenced resource.'}
-          </WorkspaceNote>
         </div>
+        {data ? (
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={data.total ?? data.items.length}
+            onChange={(nextPage, nextSize) => {
+              setPage(nextPage);
+              setPageSize(nextSize);
+            }}
+          />
+        ) : null}
       </div>
-
       <McpTemplateModal
         open={modalOpen}
         template={editing}
@@ -345,7 +329,9 @@ export function McpTemplatesPage() {
             void reload();
           } catch (deleteError) {
             const localized = templateInUseMessage(deleteError, t, 'delete');
-            toast('danger', localized ?? t('errors.deleteFailedGeneric'));
+            toast('danger', localized ?? t('errors.deleteFailed', {
+              detail: deleteError instanceof ApiError ? deleteError.detail : (deleteError as Error).message,
+            }));
           }
         }}
         onClose={() => setDeleteTarget(null)}

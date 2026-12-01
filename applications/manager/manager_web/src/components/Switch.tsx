@@ -5,6 +5,7 @@ interface SwitchProps {
   'aria-label'?: string;
 }
 
+/** 能力开关：用组件内联样式保证轨道可见（避免任意 Tailwind bg-[var(...)] 未命中时变成「看不见的按钮」）。 */
 export function Switch({ checked, onChange, disabled, 'aria-label': ariaLabel }: SwitchProps) {
   return (
     <button
@@ -14,14 +15,36 @@ export function Switch({ checked, onChange, disabled, 'aria-label': ariaLabel }:
       aria-label={ariaLabel}
       disabled={disabled}
       onClick={() => onChange(!checked)}
-      className={`relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--ring)] disabled:cursor-not-allowed disabled:opacity-50 ${
-        checked ? 'bg-[var(--ok)]' : 'bg-[var(--muted)]'
-      }`}
+      className="ui-switch"
+      data-checked={checked ? 'true' : 'false'}
+      style={{
+        position: 'relative',
+        display: 'inline-flex',
+        height: 20,
+        width: 36,
+        flexShrink: 0,
+        cursor: disabled ? 'not-allowed' : 'pointer',
+        alignItems: 'center',
+        borderRadius: 9999,
+        border: '1px solid var(--border-strong, #a1a1aa)',
+        background: checked ? 'var(--ok, #16a34a)' : 'var(--bg-muted, #e4e4e7)',
+        opacity: disabled ? 0.5 : 1,
+        padding: 0,
+        transition: 'background-color 0.2s ease',
+      }}
     >
       <span
-        className={`pointer-events-none inline-block h-4 w-4 transform rounded-full bg-white shadow transition duration-200 ${
-          checked ? 'translate-x-4' : 'translate-x-0'
-        }`}
+        aria-hidden
+        style={{
+          display: 'block',
+          height: 16,
+          width: 16,
+          transform: checked ? 'translateX(16px)' : 'translateX(2px)',
+          borderRadius: 9999,
+          background: '#fff',
+          boxShadow: '0 1px 2px rgba(0,0,0,0.2)',
+          transition: 'transform 0.2s ease',
+        }}
       />
     </button>
   );

@@ -23,6 +23,8 @@ interface Props {
   copyFrom?: ExtensionConfigTemplate;
   onClose: () => void;
   onSaved: (saved: ExtensionConfigTemplate) => void;
+  /** Used when creating a new template (e.g. agent_server for connector sources). */
+  defaultComponent?: string;
 }
 
 interface FormState {
@@ -101,7 +103,14 @@ function buildHookConfig(form: FormState): HookConfig {
   return config;
 }
 
-export function ExtensionTemplateModal({ open, template, copyFrom, onClose, onSaved }: Props) {
+export function ExtensionTemplateModal({
+  open,
+  template,
+  copyFrom,
+  onClose,
+  onSaved,
+  defaultComponent,
+}: Props) {
   const { t } = useTranslation();
   const checkJson = useInvalidJsonChecker();
   const { markClean, isDirty } = useFormDirty(open);
@@ -111,6 +120,16 @@ export function ExtensionTemplateModal({ open, template, copyFrom, onClose, onSa
   useEffect(() => {
     if (!open) return;
     const sourceTemplate = template ?? copyFrom;
+    const createBlank: FormState = {
+      ...empty,
+      component: clipField(
+        (defaultComponent || empty.component).trim() || empty.component,
+        FIELD_MAX_LENGTH.component,
+      ),
+      custom_config: defaultComponent === 'agent_server'
+        ? safeStringify({ connector_sources: [] }, 2)
+        : empty.custom_config,
+    };
     const next: FormState = sourceTemplate
       ? {
           template_name: clipField(sourceTemplate.template_name, FIELD_MAX_LENGTH.template_name),
@@ -120,11 +139,11 @@ export function ExtensionTemplateModal({ open, template, copyFrom, onClose, onSa
           ...hookConfigToForm(sourceTemplate.hook_config),
           custom_config: safeStringify(sourceTemplate.custom_config ?? {}, 2),
         }
-      : empty;
+      : createBlank;
     if (!template && copyFrom) next.template_name = `${next.template_name.slice(0, 117)} - copy`;
     setForm(next);
     markClean(next);
-  }, [open, template, copyFrom, markClean]);
+  }, [open, template, copyFrom, defaultComponent, markClean]);
 
   const update = <K extends keyof FormState>(k: K, v: FormState[K]) =>
     setForm((s) => ({ ...s, [k]: v }));

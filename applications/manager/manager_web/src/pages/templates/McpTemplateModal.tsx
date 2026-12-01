@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ConfigRefreshCostHint } from '../../components/ConfigRefreshCostHint';
-import { JsonField, useInvalidJsonChecker } from '../../components/JsonField';
 import { LimitedTextInput } from '../../components/LimitedTextInput';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import { useFormDirty } from '../../hooks/useFormDirty';
@@ -14,15 +13,17 @@ import type {
   McpTemplateCreateBody,
   McpTemplateUpdateBody,
 } from '../../types';
-import { safeStringify } from '../../utils/format';
-import { jsonContentForValidation } from '../../utils/jsonExample';
 import { findUnsafeTextField } from '../../utils/safeText';
 import { isValidHttpUrl } from '../../utils/url';
+import { customConfigFromMcpEntry, parseMcpCustomConfig } from './mcpTemplateCustomConfig';
 import {
-  customConfigFromMcpEntry,
-  parseMcpCustomConfig,
-  reservedMcpCustomFields,
-} from './mcpTemplateCustomConfig';
+  headerRowsFromRecord,
+  headersRecordFromEntry,
+  headersRecordFromRows,
+  newHeaderRow,
+  parseMcpServersPaste,
+  type HeaderRow,
+} from './mcpTemplateForm';
 
 interface Props {
   open: boolean;
@@ -39,9 +40,21 @@ const FIELD_MAX_LENGTH = {
   url: 2048,
 } as const;
 
-const TRANSPORT_OPTIONS: McpRemoteTransport[] = ['http', 'streamable-http', 'sse'];
-const DEFAULT_TRANSPORT: McpRemoteTransport = 'http';
-const CUSTOM_CONFIG_EXAMPLE = '{"url": "xxx"}';
+/** 预置连接器与企业自定义一致：仅 streamable-http；历史 http/sse 编辑时归一。 */
+const DEFAULT_TRANSPORT: McpRemoteTransport = 'streamable-http';
+
+const JSON_PASTE_PLACEHOLDER = `// 示例:
+// {
+//   "mcpServers": {
+//     "example-server": {
+//       "type": "streamable-http",
+//       "url": "https://mcp.example.com/mcp",
+//       "headers": {
+//         "Authorization": "Bearer xxx"
+//       }
+//     }
+//   }
+// }`;
 
 interface FormState {
   template_name: string;
@@ -49,21 +62,29 @@ interface FormState {
   mcp_name: string;
   transport: McpRemoteTransport;
   url: string;
-  headers: string;
-  timeout_s: string;
-  custom_config: string;
+  headerRows: HeaderRow[];
 }
 
-const empty: FormState = {
+const empty = (): FormState => ({
   template_name: '',
   description: '',
   mcp_name: '',
   transport: DEFAULT_TRANSPORT,
   url: '',
-  headers: '',
-  timeout_s: '',
-  custom_config: '',
-};
+  headerRows: [newHeaderRow()],
+});
+
+/** 脏检查忽略行 id，避免仅重建行 id 误判为已改。 */
+function dirtySnapshot(form: FormState) {
+  return {
+    template_name: form.template_name,
+    description: form.description,
+    mcp_name: form.mcp_name,
+    transport: form.transport,
+    url: form.url,
+    headers: form.headerRows.map(({ key, value }) => ({ key, value })),
+  };
+}
 
 function FieldLabel({ children, required }: { children: ReactNode; required?: boolean }) {
   return (
@@ -74,41 +95,30 @@ function FieldLabel({ children, required }: { children: ReactNode; required?: bo
   );
 }
 
-function normalizeTransport(raw: unknown): McpRemoteTransport {
-  const value = String(raw ?? '').trim().toLowerCase();
-  if (value === 'sse') return 'sse';
-  if (value === 'streamable_http' || value === 'streamable-http') return 'streamable-http';
-  if (value === 'http') return 'http';
+function SectionTitle({ children }: { children: ReactNode }) {
+  return (
+    <div className="md:col-span-2 pt-1 text-xs font-semibold tracking-wide text-muted">
+      {children}
+    </div>
+  );
+}
+
+function normalizeTransport(_raw: unknown): McpRemoteTransport {
+  // 管理面不再开放 sse；历史 http / sse / streamable_http 一律按 streamable-http 展示与保存。
   return DEFAULT_TRANSPORT;
 }
 
-function headersFromEntry(entry: McpEntry): string {
-  const headers =
-    (entry.headers && typeof entry.headers === 'object' ? entry.headers : null) ??
-    (entry.auth_headers && typeof entry.auth_headers === 'object' ? entry.auth_headers : null);
-  if (!headers || Object.keys(headers).length === 0) return '';
-  return safeStringify(headers, 2);
-}
-
-/** 与 checkJson / JsonField 一致：先剥 // 注释与示例标识，再 parse。 */
-function parseHeadersObject(raw: string): Record<string, unknown> | null | undefined {
-  const content = jsonContentForValidation(raw);
-  if (!content) return null;
-  try {
-    const parsed: unknown = JSON.parse(content);
-    if (parsed == null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return undefined;
-    }
-    return parsed as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
+function preservedTimeoutFromEntry(entry: McpEntry | null | undefined): number | undefined {
+  if (entry?.timeout_s == null) return undefined;
+  const timeout = Number(entry.timeout_s);
+  return Number.isFinite(timeout) && timeout > 0 ? timeout : undefined;
 }
 
 function buildMcpEntry(
   form: FormState,
-  headers: Record<string, unknown> | null,
+  headers: Record<string, string> | null,
   custom: Record<string, unknown>,
+  preservedTimeout?: number,
 ): McpEntry {
   const entry: McpEntry = {
     ...custom,
@@ -117,25 +127,20 @@ function buildMcpEntry(
     url: form.url.trim(),
   };
   if (headers && Object.keys(headers).length > 0) {
-    entry.headers = Object.fromEntries(
-      Object.entries(headers).map(([key, value]) => [key, value == null ? '' : String(value)]),
-    );
+    entry.headers = headers;
   }
-  const timeoutRaw = form.timeout_s.trim();
-  if (timeoutRaw) {
-    const timeout = Number(timeoutRaw);
-    if (Number.isFinite(timeout) && timeout > 0) {
-      entry.timeout_s = timeout;
-    }
+  // 界面不再编辑超时；编辑时保留库里已有 timeout_s，避免误清空。
+  if (preservedTimeout != null) {
+    entry.timeout_s = preservedTimeout;
   }
   return entry;
 }
 
 export function McpTemplateModal({ open, template, copyFrom, onClose, onSaved }: Props) {
   const { t } = useTranslation();
-  const checkJson = useInvalidJsonChecker();
   const { markClean, isDirty } = useFormDirty(open);
   const [form, setForm] = useState<FormState>(empty);
+  const [jsonPaste, setJsonPaste] = useState('');
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -148,35 +153,43 @@ export function McpTemplateModal({ open, template, copyFrom, onClose, onSaved }:
           mcp_name: String(sourceTemplate.mcp_entry?.name ?? ''),
           transport: normalizeTransport(sourceTemplate.mcp_entry?.transport),
           url: String(sourceTemplate.mcp_entry?.url ?? ''),
-          headers: headersFromEntry(sourceTemplate.mcp_entry ?? { name: '', transport: '', url: '' }),
-          custom_config: customConfigFromMcpEntry(sourceTemplate.mcp_entry ?? { name: '', transport: '', url: '' }),
-          timeout_s:
-            sourceTemplate.mcp_entry?.timeout_s != null && Number(sourceTemplate.mcp_entry.timeout_s) > 0
-              ? String(sourceTemplate.mcp_entry.timeout_s)
-              : '',
+          headerRows: headerRowsFromRecord(
+            headersRecordFromEntry(sourceTemplate.mcp_entry ?? { name: '', transport: '', url: '' }),
+          ),
         }
-      : empty;
+      : empty();
     if (!template && copyFrom) next.template_name = `${next.template_name.slice(0, 117)} - copy`;
     setForm(next);
-    markClean(next);
+    setJsonPaste('');
+    markClean(dirtySnapshot(next));
   }, [open, template, copyFrom, markClean]);
 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
 
-  const customConfig = parseMcpCustomConfig(form.custom_config);
-  const reservedFields = customConfig === undefined ? [] : reservedMcpCustomFields(customConfig);
-  const customConfigError = customConfig === undefined
-    ? t('mcpTemplate.customConfigInvalid')
-    : reservedFields.length
-      ? t('mcpTemplate.customConfigReserved', { fields: reservedFields.join(', ') })
-      : '';
+  const updateHeaderRows = (rows: HeaderRow[]) => {
+    update('headerRows', rows.length > 0 ? rows : [newHeaderRow()]);
+  };
+
+  const handleJsonPasteChange = (value: string) => {
+    setJsonPaste(value);
+    const parsed = parseMcpServersPaste(value);
+    if (!parsed) return;
+    setForm((current) => ({
+      ...current,
+      mcp_name: parsed.name
+        ? parsed.name.slice(0, FIELD_MAX_LENGTH.mcp_name)
+        : current.mcp_name,
+      transport: parsed.transport ?? current.transport,
+      url: parsed.url !== undefined ? parsed.url.slice(0, FIELD_MAX_LENGTH.url) : current.url,
+      headerRows:
+        parsed.headers !== undefined
+          ? headerRowsFromRecord(parsed.headers)
+          : current.headerRows,
+    }));
+  };
 
   const submit = async () => {
-    if (customConfig === undefined || customConfigError) {
-      toast('warn', customConfigError);
-      return;
-    }
     const required = [
       ['templateName', form.template_name],
       ['mcpName', form.mcp_name],
@@ -194,23 +207,6 @@ export function McpTemplateModal({ open, template, copyFrom, onClose, onSaved }:
       toast('warn', t('mcpTemplate.urlInvalid'));
       return;
     }
-    if (form.timeout_s.trim()) {
-      const timeout = Number(form.timeout_s.trim());
-      if (!Number.isFinite(timeout) || timeout <= 0) {
-        toast('warn', t('mcpTemplate.timeoutInvalid'));
-        return;
-      }
-    }
-    const headersErr = checkJson(form.headers);
-    if (headersErr) {
-      toast('danger', headersErr);
-      return;
-    }
-    const parsedHeaders = parseHeadersObject(form.headers);
-    if (parsedHeaders === undefined) {
-      toast('warn', t('mcpTemplate.headersMustBeObject'));
-      return;
-    }
     const unsafeField = findUnsafeTextField([
       { label: t('mcpTemplate.templateName'), value: form.template_name },
       { label: t('mcpTemplate.templateDescription'), value: form.description },
@@ -221,12 +217,24 @@ export function McpTemplateModal({ open, template, copyFrom, onClose, onSaved }:
       return;
     }
 
+    // 界面不再编辑自定义配置 / 超时；编辑/复制时保留库里已有值，避免误清空。
+    const preservedEntry = (template ?? copyFrom)?.mcp_entry;
+    const preservedCustom = preservedEntry
+      ? (parseMcpCustomConfig(customConfigFromMcpEntry(preservedEntry)) ?? {})
+      : {};
+    const preservedTimeout = preservedTimeoutFromEntry(preservedEntry);
+
     const body: McpTemplateCreateBody | McpTemplateUpdateBody = {
       template_name: form.template_name.trim(),
       description: form.description.trim() || null,
       mcp_entry: {
         ...(!template && copyFrom?.mcp_entry.enabled !== undefined ? { enabled: copyFrom.mcp_entry.enabled } : {}),
-        ...buildMcpEntry(form, parsedHeaders, customConfig),
+        ...buildMcpEntry(
+          form,
+          headersRecordFromRows(form.headerRows),
+          preservedCustom,
+          preservedTimeout,
+        ),
       },
     };
 
@@ -254,19 +262,20 @@ export function McpTemplateModal({ open, template, copyFrom, onClose, onSaved }:
       open={open}
       title={template ? t('mcpTemplate.edit') : t('mcpTemplate.new')}
       onClose={onClose}
-      dirty={isDirty(form)}
+      dirty={isDirty(dirtySnapshot(form))}
       size="lg"
       footer={
         <>
           <ModalCancelButton />
-          <button className="btn primary" onClick={() => void submit()} disabled={saving || !!customConfigError}>
+          <button className="btn primary" onClick={() => void submit()} disabled={saving}>
             {saving ? t('common.loading') : t('common.save')}
           </button>
         </>
       }
     >
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-        <div>
+        <SectionTitle>{t('mcpTemplate.sectionBasic')}</SectionTitle>
+        <div className="md:col-span-2">
           <FieldLabel required>{t('mcpTemplate.templateName')}</FieldLabel>
           <LimitedTextInput
             value={form.template_name}
@@ -274,39 +283,22 @@ export function McpTemplateModal({ open, template, copyFrom, onClose, onSaved }:
             onChange={(value) => update('template_name', value)}
           />
         </div>
-        <div>
+        <div className="md:col-span-2">
+          <FieldLabel>{t('mcpTemplate.templateDescription')}</FieldLabel>
+          <LimitedTextInput
+            value={form.description}
+            maxLength={FIELD_MAX_LENGTH.description}
+            onChange={(value) => update('description', value)}
+          />
+        </div>
+
+        <div className="md:col-span-2">
           <FieldLabel required>{t('mcpTemplate.mcpName')}</FieldLabel>
           <LimitedTextInput
             value={form.mcp_name}
             maxLength={FIELD_MAX_LENGTH.mcp_name}
             onChange={(value) => update('mcp_name', value)}
             placeholder={t('mcpTemplate.mcpNameHint')}
-          />
-        </div>
-        <div>
-          <FieldLabel required>{t('mcpTemplate.transport')}</FieldLabel>
-          <select
-            className="select"
-            value={form.transport}
-            onChange={(event) => update('transport', event.target.value as McpRemoteTransport)}
-          >
-            {TRANSPORT_OPTIONS.map((transport) => (
-              <option key={transport} value={transport}>
-                {transport}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div>
-          <FieldLabel>{t('mcpTemplate.timeoutS')}</FieldLabel>
-          <input
-            className="input"
-            type="number"
-            min={0}
-            step="any"
-            value={form.timeout_s}
-            placeholder={t('mcpTemplate.timeoutSHint')}
-            onChange={(event) => update('timeout_s', event.target.value)}
           />
         </div>
         <div className="md:col-span-2">
@@ -319,33 +311,67 @@ export function McpTemplateModal({ open, template, copyFrom, onClose, onSaved }:
           />
         </div>
         <div className="md:col-span-2">
-          <FieldLabel>{t('mcpTemplate.templateDescription')}</FieldLabel>
-          <LimitedTextInput
-            value={form.description}
-            maxLength={FIELD_MAX_LENGTH.description}
-            onChange={(value) => update('description', value)}
-          />
+          <FieldLabel>{t('mcpTemplate.headers')}</FieldLabel>
+          <p className="mb-2 text-xs text-muted">{t('mcpTemplate.headersHint')}</p>
+          <div className="flex flex-col gap-2">
+            {form.headerRows.map((row) => (
+              <div key={row.id} className="flex items-center gap-2">
+                <input
+                  className="input min-w-0 flex-1"
+                  value={row.key}
+                  placeholder={t('mcpTemplate.headerKey')}
+                  onChange={(event) =>
+                    updateHeaderRows(
+                      form.headerRows.map((item) =>
+                        item.id === row.id ? { ...item, key: event.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+                <input
+                  className="input min-w-0 flex-1"
+                  value={row.value}
+                  placeholder={t('mcpTemplate.headerValue')}
+                  onChange={(event) =>
+                    updateHeaderRows(
+                      form.headerRows.map((item) =>
+                        item.id === row.id ? { ...item, value: event.target.value } : item,
+                      ),
+                    )
+                  }
+                />
+                <button
+                  type="button"
+                  className="btn sm"
+                  aria-label={t('mcpTemplate.removeHeaderRow')}
+                  onClick={() =>
+                    updateHeaderRows(form.headerRows.filter((item) => item.id !== row.id))
+                  }
+                >
+                  −
+                </button>
+                <button
+                  type="button"
+                  className="btn sm"
+                  aria-label={t('mcpTemplate.addHeaderRow')}
+                  onClick={() => updateHeaderRows([...form.headerRows, newHeaderRow()])}
+                >
+                  +
+                </button>
+              </div>
+            ))}
+          </div>
         </div>
         <div className="md:col-span-2">
-          <JsonField
-            label={t('mcpTemplate.headers')}
-            hint={t('mcpTemplate.headersHint')}
-            value={form.headers}
-            onChange={(value) => update('headers', value)}
-            placeholder={t('mcpTemplate.headersHint')}
-            rows={5}
+          <FieldLabel>{t('mcpTemplate.addJson')}</FieldLabel>
+          <p className="mb-2 text-xs text-muted">{t('mcpTemplate.addJsonHint')}</p>
+          <textarea
+            className="input font-mono text-xs"
+            value={jsonPaste}
+            onChange={(event) => handleJsonPasteChange(event.target.value)}
+            placeholder={JSON_PASTE_PLACEHOLDER}
+            rows={8}
           />
-        </div>
-        <div className="md:col-span-2" data-testid="mcp-template-custom-config">
-          <JsonField
-            label={t('mcpTemplate.customConfig')}
-            hint={t('mcpTemplate.customConfigHint')}
-            value={form.custom_config}
-            onChange={(value) => update('custom_config', value)}
-            placeholder={CUSTOM_CONFIG_EXAMPLE}
-            rows={5}
-          />
-          {customConfigError && <div className="text-[11px] text-danger mt-1" role="alert">{customConfigError}</div>}
         </div>
       </div>
       {template ? <ConfigRefreshCostHint scope="template" /> : null}

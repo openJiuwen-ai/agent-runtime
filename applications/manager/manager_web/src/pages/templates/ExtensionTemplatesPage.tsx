@@ -1,9 +1,9 @@
 import { agentResourceReferencesPath } from '../../utils/agentTemplateNavigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAsync } from '../../hooks/useAsync';
 import { useListSearch } from '../../hooks/useListSearch';
-import { ExtensionTemplateApi } from '../../services/api';
+import { ExtensionTemplateApi, ApiError } from '../../services/api';
 import type { ExtensionConfigTemplate } from '../../types';
 import { Empty } from '../../components/Empty';
 import { Pagination } from '../../components/Pagination';
@@ -25,7 +25,6 @@ import {
 } from '../../utils/templateInUse';
 import { useRouter } from '../../router';
 import { ResourceExportButton, ResourceImportButton } from '../../components/ResourceImportExport';
-import { WorkspaceNote } from '../../components/WorkspaceNote';
 
 type ExtensionTemplateSortField =
   | 'template_name'
@@ -34,14 +33,26 @@ type ExtensionTemplateSortField =
   | 'hook_type'
   | 'updated_at';
 
-export function ExtensionTemplatesPage() {
-  const { t, i18n } = useTranslation();
-  const zh = i18n.language.startsWith('zh');
+export function ExtensionTemplatesPage({
+  embedded = false,
+  header,
+  tabs,
+  defaultComponent = '',
+  newLabelKey,
+}: {
+  embedded?: boolean;
+  header?: ReactNode;
+  tabs?: ReactNode;
+  /** Prefill / filter target component (e.g. agent_server for connector sources). */
+  defaultComponent?: string;
+  newLabelKey?: string;
+} = {}) {
+  const { t } = useTranslation();
   const { navigate } = useRouter();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const { searchInput, setSearchInput, searchQuery } = useListSearch();
-  const [component, setComponent] = useState('');
+  const [component, setComponent] = useState(defaultComponent);
   const [hookType, setHookType] = useState('');
   const [enabledFilter, setEnabledFilter] = useState<string>('');
   const [sortBy, setSortBy] = useState<ExtensionTemplateSortField | ''>('');
@@ -121,7 +132,7 @@ export function ExtensionTemplatesPage() {
         list.map((item) => (item.template_id === row.template_id ? { ...item, enabled: previous } : item)),
       );
       const localized = templateInUseMessage(e, t, 'disable');
-      toast('danger', localized ?? t('errors.saveFailedGeneric'));
+      toast('danger', localized ?? t('errors.saveFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }));
     } finally {
       setTogglingId(null);
     }
@@ -140,14 +151,16 @@ export function ExtensionTemplatesPage() {
     <>
       <div className="flex min-w-0 flex-col gap-4">
         <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
-          <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
-            <div className="page-title truncate" title={t('extensionTemplate.title')}>
-              {t('extensionTemplate.title')}
+          {header ?? (!embedded && (
+            <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
+              <div className="page-title truncate" title={t('extensionTemplate.title')}>
+                {t('extensionTemplate.title')}
+              </div>
+              <div className="page-subtitle truncate" title={t('extensionTemplate.subtitle')}>
+                {t('extensionTemplate.subtitle')}
+              </div>
             </div>
-            <div className="page-subtitle truncate" title={t('extensionTemplate.subtitle')}>
-              {t('extensionTemplate.subtitle')}
-            </div>
-          </div>
+          ))}
           <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
           <ListSearchInput
             value={searchInput}
@@ -166,10 +179,14 @@ export function ExtensionTemplatesPage() {
               setModalOpen(true);
             }}
           >
-            + {t('extensionTemplate.new')}
+            + {t(newLabelKey || 'extensionTemplate.new')}
           </button>
         </div>
       </div>
+      {tabs}
+      {embedded ? (
+        <div className="text-xs text-muted">{t('mcpConnectors.sourcesHint')}</div>
+      ) : null}
 
       <div className="flex w-full min-w-0 shrink-0 flex-col gap-4">
       <div className="card manager-page-table !p-0">
@@ -357,20 +374,13 @@ export function ExtensionTemplatesPage() {
           }}
         />
       )}
-
-      <WorkspaceNote title={t('extensionTemplate.title')}>
-        {t('extensionTemplate.subtitle')}
-        {zh ? '。' : '. '}
-        {zh
-          ? '保存后，在 Agent 或集群配置中引用；修改已被引用的资源前，请先查看关联模板和集群。'
-          : 'Reference saved resources from an Agent or cluster configuration. Review linked templates and clusters before changing a referenced resource.'}
-      </WorkspaceNote>
       </div>
       </div>
 
       <ExtensionTemplateModal
         open={modalOpen}
         template={editing}
+        defaultComponent={defaultComponent || undefined}
         onClose={() => setModalOpen(false)}
         onSaved={() => {
           setModalOpen(false);
@@ -390,7 +400,7 @@ export function ExtensionTemplatesPage() {
             void reload();
           } catch (e) {
             const localized = templateInUseMessage(e, t, 'delete');
-            toast('danger', localized ?? t('errors.deleteFailedGeneric'));
+            toast('danger', localized ?? t('errors.deleteFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }));
           }
         }}
         onClose={() => setDelTarget(null)}
