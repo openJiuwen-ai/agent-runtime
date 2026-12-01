@@ -84,7 +84,13 @@ export function ContentMaskingTab({ instanceId }: Props) {
         new RegExp(rule.pattern);
       } catch (e) {
         console.debug('content masking pattern invalid', e);
-        toast('danger', t('instanceConfig.contentMasking.patternInvalid'));
+        toast(
+          'danger',
+          t('instanceConfig.contentMasking.patternInvalid', {
+            index: i + 1,
+            title: rule.title.trim() || String(i + 1),
+          }),
+        );
         return;
       }
     }

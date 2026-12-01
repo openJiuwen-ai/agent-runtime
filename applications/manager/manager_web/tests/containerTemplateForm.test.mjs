@@ -81,13 +81,20 @@ try {
   });
   test('client validation errors carry i18n keys instead of engine messages', () => {
     const row = source();
-    const t = (key, params = {}) => `${key}:${JSON.stringify(params)}`;
+    const t = (key, params = {}) => {
+      if (key === 'containerTemplate.field.securityContext') return '安全上下文';
+      return `${key}:${JSON.stringify(params)}`;
+    };
     assert.throws(
       () => containerTemplateBody({ ...containerTemplateForm(row), security_extra_json: '“”' }, row),
       (err) => {
         assert.ok(err instanceof FormI18nError);
         assert.equal(err.key, 'containerTemplate.invalidJson');
-        assert.equal(formI18nMessage(err, t), 'containerTemplate.invalidJson:{"label":"securityContext"}');
+        assert.equal(err.params?.labelKey, 'containerTemplate.field.securityContext');
+        assert.equal(
+          formI18nMessage(err, t),
+          'containerTemplate.invalidJson:{"label":"安全上下文"}',
+        );
         assert.equal(String(err.message).includes('Unexpected'), false);
         return true;
       },

@@ -18,6 +18,7 @@ import { ApiError, ContainerTemplateApi, ServiceConfigTemplateApi } from '../../
 import { toast } from '../../stores/uiStore';
 import type { ContainerTemplate } from '../../types';
 import { formatTime, truncate } from '../../utils/format';
+import { formI18nMessage } from '../../utils/formI18n';
 import { parseConfigSyncImport } from '../../utils/serviceConfigExport';
 import { useRouter } from '../../router';
 import { runtimeCatalogPath, runtimeClusterReturnPath } from '../../utils/runtimeResourceNavigation';
@@ -115,16 +116,18 @@ export function ContainerTemplatesPage() {
             console.debug('container template import JSON parse failed', err);
             toast('danger', t('errors.invalidJson'));
           } else {
+            const localized = formI18nMessage(err, t);
             toast(
               'danger',
-              t('serviceConfigTemplate.importFailed', {
-                detail:
-                  err instanceof ApiError
-                    ? err.detail
-                    : err instanceof Error
-                      ? err.message
-                      : String(err),
-              }),
+              localized
+                ?? t('serviceConfigTemplate.importFailed', {
+                  detail:
+                    err instanceof ApiError
+                      ? err.detail
+                      : err instanceof Error
+                        ? err.message
+                        : String(err),
+                }),
             );
           }
         } finally {
@@ -133,7 +136,7 @@ export function ContainerTemplatesPage() {
       })();
     };
     reader.onerror = () => {
-      toast('danger', t('serviceConfigTemplate.importFailed', { detail: 'read error' }));
+      toast('danger', t('serviceConfigTemplate.importReadFailed'));
     };
     reader.readAsText(file, 'UTF-8');
   };

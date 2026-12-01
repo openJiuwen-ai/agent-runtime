@@ -14,6 +14,7 @@ const {
   remapContainerId,
   remapCreateBodyContainerIds,
 } = await server.ssrLoadModule('/src/utils/serviceConfigExport.ts');
+const { FormI18nError } = await server.ssrLoadModule('/src/utils/formI18n.ts');
 
 test('remapContainerId appends suffix and respects max length', () => {
   assert.equal(remapContainerId('c-agentserver', 'abcd1234'), 'c-agentserver-abcd1234');
@@ -78,4 +79,23 @@ test('remapCreateBodyContainerIds is a no-op when no inline containers', () => {
     data: { config_sync: { source_template_id: 'default' } },
   };
   assert.deepEqual(remapCreateBodyContainerIds(body), body);
+});
+
+test('parseConfigSyncImport rejects invalid structure with FormI18nError keys', () => {
+  assert.throws(
+    () => parseConfigSyncImport([]),
+    (err) => err instanceof FormI18nError && err.key === 'serviceConfigTemplate.importRootMustBeObject',
+  );
+  assert.throws(
+    () => parseConfigSyncImport({ rawdata: [] }),
+    (err) => err instanceof FormI18nError && err.key === 'serviceConfigTemplate.importRawdataMustBeObject',
+  );
+  assert.throws(
+    () => parseConfigSyncImport({ foo: 1 }),
+    (err) => err instanceof FormI18nError && err.key === 'serviceConfigTemplate.importUnsupportedJson',
+  );
+  assert.throws(
+    () => parseConfigSyncImport({ templates: [], containers: [] }),
+    (err) => err instanceof FormI18nError && err.key === 'serviceConfigTemplate.importTemplatesEmpty',
+  );
 });

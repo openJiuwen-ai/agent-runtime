@@ -20,8 +20,7 @@ export function JsonField({ label, hint, value, onChange, placeholder, rows = 6,
   if (jsonText) {
     try {
       JSON.parse(jsonText);
-    } catch (e) {
-      console.debug('JsonField parse failed', e);
+    } catch {
       error = t('errors.invalidJson');
     }
   }
@@ -71,8 +70,7 @@ export function useInvalidJsonChecker() {
     try {
       JSON.parse(v);
       return null;
-    } catch (e) {
-      console.debug('JSON validation failed', e);
+    } catch {
       return t('errors.invalidJson');
     }
   };

@@ -21,6 +21,7 @@ import { formatTime, truncate } from '../../utils/format';
 import { templateInUseMessage } from '../../utils/templateInUse';
 import { useRouter } from '../../router';
 import { runtimeCatalogPath, runtimeClusterReturnPath } from '../../utils/runtimeResourceNavigation';
+import { formI18nMessage } from '../../utils/formI18n';
 import {
   downloadJson,
   exportFilename,
@@ -210,16 +211,18 @@ export function ServiceConfigTemplatesPage({
             console.debug('service config import JSON parse failed', err);
             toast('danger', t('errors.invalidJson'));
           } else {
+            const localized = formI18nMessage(err, t);
             toast(
               'danger',
-              t('serviceConfigTemplate.importFailed', {
-                detail:
-                  err instanceof ApiError
-                    ? err.detail
-                    : err instanceof Error
-                      ? err.message
-                      : String(err),
-              }),
+              localized
+                ?? t('serviceConfigTemplate.importFailed', {
+                  detail:
+                    err instanceof ApiError
+                      ? err.detail
+                      : err instanceof Error
+                        ? err.message
+                        : String(err),
+                }),
             );
           }
         } finally {
@@ -228,7 +231,7 @@ export function ServiceConfigTemplatesPage({
       })();
     };
     reader.onerror = () => {
-      toast('danger', t('serviceConfigTemplate.importFailed', { detail: 'read error' }));
+      toast('danger', t('serviceConfigTemplate.importReadFailed'));
     };
     reader.readAsText(file, 'UTF-8');
   };
