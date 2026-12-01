@@ -136,13 +136,9 @@ link_mtls_prepare() {
 
 render_link_mtls() {
   [ "${DEPLOY_VARS[AGENT_RUNTIME_DEPLOY_MODE]}" = full ] || return 0
+  [ "${DEPLOY_VARS[JIUWENSWARM_LINK_MTLS_MODE]}" = enforce ] || return 0
   local file role container probe port ns
   for file in "$@"; do
-    if [ "$file" = agentserver-env.configmap.yaml ]; then
-      yq -i '.data.AGENT_WS_ENABLED = "false" | .data.AGENT_WS_ENABLED style = "double"' "$CONF_DIR/$file"
-      continue
-    fi
-    [ "${DEPLOY_VARS[JIUWENSWARM_LINK_MTLS_MODE]}" = enforce ] || continue
     probe=""; port=""
     case "$file" in
       gateway.yaml) role=gateway; container=gateway; port=19000; probe=/api/health;;

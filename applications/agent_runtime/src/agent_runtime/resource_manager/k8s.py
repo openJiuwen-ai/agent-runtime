@@ -698,7 +698,6 @@ class RealK8sPodClient(K8sPodClient):
             ),
         )]
         env = self.link_mtls.agentserver_env()
-        env["AGENT_WS_ENABLED"] = "false"
         helpers, initializers = [], []
         if private_copy:
             reserved = {"link-material-init", "link-material-sync"}
