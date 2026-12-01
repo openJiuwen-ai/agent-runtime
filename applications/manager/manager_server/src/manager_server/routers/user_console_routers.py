@@ -21,7 +21,7 @@ from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Re
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 from pydantic import BaseModel, Field
 
-from manager_server.core.approval import ApprovalService
+from manager_server.core.approval import ApprovalService, PendingWorkspaceExpandExistsError
 from manager_server.core.authz.service import AuthzService
 from manager_server.core.skill_upload.errors import SkillUploadError
 from manager_server.core.skill_upload.service import SkillUploadService
@@ -249,6 +249,16 @@ async def submit_workspace_expand(
             used_bytes=body.used_bytes,
             approver_id=body.approver_id,
         )
+    except PendingWorkspaceExpandExistsError as exc:
+        # 409：冲突且带上已有单号，客户端可跳转确认，避免超时重试后只看到笼统失败。
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": exc.code,
+                "message": str(exc),
+                "order_num": exc.order_num,
+            },
+        ) from exc
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return _ok(result)
