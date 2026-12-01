@@ -167,3 +167,57 @@ async def test_delete_pushes_gateway_before_manager_delete():
     args = gw_mock.await_args.args
     assert args[1] == "DELETE"
     assert args[2] == "/api/v1/team-swarmflow/policies/p1"
+
+
+# --- 请求体 schema：可选上限允许显式 null（管理面「留空=沿用引擎默认」） ---
+
+
+def test_upsert_body_accepts_null_optional_caps():
+    """新增面板留空时三个可选上限均为 null，不得被 int_type 422 拦截。"""
+    from manager_server.schemas.quota_schemas import TeamSwarmflowPolicyUpsertBody
+
+    body = TeamSwarmflowPolicyUpsertBody.model_validate(
+        {
+            "policy_name": "team-swarmflow",
+            "policy_desc": None,
+            "match_expr": [],
+            "priority": 0,
+            "swarmflow": {
+                "allowed": True,
+                "default_enabled": False,
+                "max_workflows": 16,
+                "agents_per_run": None,
+                "max_agents_total": None,
+                "swarmflow_budget": None,
+            },
+            "enabled": True,
+        }
+    )
+
+    dumped = body.swarmflow.model_dump() if body.swarmflow is not None else {}
+    assert dumped["agents_per_run"] is None
+    assert dumped["max_agents_total"] is None
+    assert dumped["swarmflow_budget"] is None
+
+
+def test_upsert_body_does_not_default_max_agents_total():
+    """缺键必须保持 None：默认值 64 会静默覆盖部署侧 config.yaml 的调优上限。"""
+    from manager_server.schemas.template_schemas import SwarmflowConfig
+
+    dumped = SwarmflowConfig.model_validate({"max_workflows": 8}).model_dump()
+    assert dumped["max_agents_total"] is None
+    # 其余两个可选上限的既有语义不能被这次改动带偏
+    assert dumped["agents_per_run"] is None
+    assert dumped["swarmflow_budget"] is None
+
+
+@pytest.mark.parametrize("field", ["agents_per_run", "max_agents_total", "swarmflow_budget"])
+def test_upsert_body_still_rejects_non_positive_caps(field):
+    """可空不等于放开取值边界：0 / 负数仍须 422。"""
+    from pydantic import ValidationError
+
+    from manager_server.schemas.template_schemas import SwarmflowConfig
+
+    for bad in (0, -1):
+        with pytest.raises(ValidationError):
+            SwarmflowConfig.model_validate({field: bad})

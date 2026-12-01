@@ -105,9 +105,11 @@ function payloadFromForm(form: FormState): TeamSwarmflowPayload {
     allowed: form.allowed,
     default_enabled: form.defaultEnabled,
     max_workflows: form.maxWorkflows,
-    agents_per_run: form.agentsPerRun,
-    max_agents_total: form.maxAgentsTotal,
-    swarmflow_budget: form.swarmflowBudget,
+    // 留空的可选上限不下发：缺键表示沿用部署侧 config.yaml 的底座，
+    // 与 jiuwenswarm `_normalize_swarmflow`（null/无效即删键）语义一致。
+    ...(form.agentsPerRun != null ? { agents_per_run: form.agentsPerRun } : {}),
+    ...(form.maxAgentsTotal != null ? { max_agents_total: form.maxAgentsTotal } : {}),
+    ...(form.swarmflowBudget != null ? { swarmflow_budget: form.swarmflowBudget } : {}),
   };
 }
 
