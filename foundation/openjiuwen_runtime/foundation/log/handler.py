@@ -1,10 +1,12 @@
 # coding: utf-8
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
 
+import atexit
 import gzip
 import logging
 import os
 import shutil
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from logging.handlers import RotatingFileHandler
@@ -12,6 +14,9 @@ from pathlib import Path
 from typing import Optional
 
 logger = logging.getLogger(__name__)
+
+# 后台单线程跟不上时，宁可丢掉待压缩的轮转片段，也不在事件循环里等待。
+_MAX_PENDING_ROTATING = 4
 
 
 class CompressedRotatingFileHandler(RotatingFileHandler):
@@ -24,6 +29,8 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
 
     # 压缩是纯 CPU/IO 工作，且必须串行，避免轮转时竞争归档序号。
     _pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="log-gzip")
+    _inflight_lock = threading.Lock()
+    _inflight: set[str] = set()
 
     def __init__(
             self,
@@ -61,6 +68,8 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
 
         log_path = Path(self.baseFilename)
         log_name = log_path.name
+        log_dir = log_path.parent
+        self._sweep_orphans(log_dir, log_name)
         tmp_path = log_path.with_name(
             f"{log_name}.{os.getpid()}.{time.time_ns()}.rotating"
         )
@@ -70,8 +79,20 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
         # 先恢复写入，后续日志不会丢；压缩在后台完成。
         self.stream = self._open()
 
-        if tmp_path.exists():
+        if not tmp_path.exists():
+            return
+        if not self._reserve_pending(tmp_path):
+            self._unlink_quiet(tmp_path)
+            logger.warning(
+                "dropped rotated log %s; gzip backlog is full", tmp_path
+            )
+            return
+        try:
             self._pool.submit(self._compress_async, tmp_path, log_name, self.backupCount)
+        except RuntimeError:
+            self._release_pending(tmp_path)
+            self._unlink_quiet(tmp_path)
+            logger.warning("dropped rotated log %s; gzip worker is shut down", tmp_path)
 
     def _compress_async(self, tmp_path: Path, log_name: str, keep: int) -> None:
         """后台压缩一个轮转文件并清理旧归档。"""
@@ -91,9 +112,53 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
                         src.replace(log_dir / f"{log_name}.{i + 1}.gz")
 
             out_path = log_dir / f"{log_name}.1.gz"
+            partial = out_path.with_name(out_path.name + ".partial")
             with open(tmp_path, "rb") as f_in:
-                with gzip.open(out_path, "wb", compresslevel=1) as f_out:
+                with gzip.open(partial, "wb", compresslevel=1) as f_out:
                     shutil.copyfileobj(f_in, f_out, 1024 * 1024)
-            tmp_path.unlink(missing_ok=True)
+            partial.replace(out_path)
         except Exception:  # noqa: BLE001 - 压缩失败不能杀死后台线程
             logger.warning("failed to compress rotated log %s", tmp_path, exc_info=True)
+            self._unlink_quiet(log_dir / f"{log_name}.1.gz.partial")
+        finally:
+            self._unlink_quiet(tmp_path)
+            self._release_pending(tmp_path)
+
+    def _sweep_orphans(self, log_dir: Path, log_name: str) -> None:
+        """删掉上次进程留下的、当前没有在压缩的临时文件。"""
+        with self._inflight_lock:
+            inflight = set(self._inflight)
+        leftovers = list(log_dir.glob(f"{log_name}.*.rotating"))
+        partial = log_dir / f"{log_name}.1.gz.partial"
+        if partial.exists():
+            leftovers.append(partial)
+        for path in leftovers:
+            if str(path) in inflight:
+                continue
+            self._unlink_quiet(path)
+
+    def _reserve_pending(self, tmp_path: Path) -> bool:
+        key = str(tmp_path)
+        with self._inflight_lock:
+            if len(self._inflight) >= _MAX_PENDING_ROTATING:
+                return False
+            self._inflight.add(key)
+            return True
+
+    def _release_pending(self, tmp_path: Path) -> None:
+        with self._inflight_lock:
+            self._inflight.discard(str(tmp_path))
+
+    @staticmethod
+    def _unlink_quiet(path: Path) -> None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError:
+            logger.warning("failed to remove rotated log %s", path, exc_info=True)
+
+
+def _shutdown_log_gzip_pool() -> None:
+    CompressedRotatingFileHandler._pool.shutdown(wait=False, cancel_futures=True)
+
+
+atexit.register(_shutdown_log_gzip_pool)

@@ -6,8 +6,6 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-import pytest
-
 from openjiuwen_runtime.foundation.log.handler import CompressedRotatingFileHandler
 
 
@@ -78,6 +76,12 @@ def test_rollover_uses_fast_compression_level_and_cleans_tmp(tmp_path):
         handler.close()
 
 
+def _wait_pool(handler):
+    done = threading.Event()
+    handler._pool.submit(done.set)
+    assert done.wait(5), "gzip worker did not finish"
+
+
 def test_backup_count_retains_latest_and_cleans_tmp(tmp_path):
     handler = _make_handler(tmp_path, backup_count=2)
     try:
@@ -85,7 +89,7 @@ def test_backup_count_retains_latest_and_cleans_tmp(tmp_path):
             handler.stream.write(text)
             handler.stream.flush()
             handler.doRollover()
-            time.sleep(0.02)
+            _wait_pool(handler)
         handler._pool.shutdown(wait=True)
 
         assert gzip.decompress((tmp_path / "app.log.1.gz").read_bytes()) == b"three"
@@ -93,6 +97,35 @@ def test_backup_count_retains_latest_and_cleans_tmp(tmp_path):
         assert not (tmp_path / "app.log.3.gz").exists()
         assert not list(tmp_path.glob("*.rotating"))
     finally:
+        handler.close()
+
+
+def test_rollover_removes_orphan_rotating_and_failed_tmp(tmp_path):
+    handler = _make_handler(tmp_path)
+    orphan = tmp_path / "app.log.1.2.rotating"
+    partial = tmp_path / "app.log.1.gz.partial"
+    orphan.write_bytes(b"stale-rotate")
+    partial.write_bytes(b"stale-partial")
+    real_open = gzip.open
+
+    def fail_open(*args, **kwargs):
+        raise OSError("disk full")
+
+    gzip.open = fail_open
+    try:
+        handler.stream.write("kept-in-active-log")
+        handler.stream.flush()
+        handler.doRollover()
+        handler.stream.write("after")
+        handler.stream.flush()
+        assert not orphan.exists()
+        assert not partial.exists()
+        handler._pool.shutdown(wait=True)
+        assert not list(tmp_path.glob("*.rotating"))
+        assert not list(tmp_path.glob("*.partial"))
+        assert (tmp_path / "app.log").read_text(encoding="utf-8") == "after"
+    finally:
+        gzip.open = real_open
         handler.close()
 
 
