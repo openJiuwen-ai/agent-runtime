@@ -1,0 +1,93 @@
+# 多 harness runtime 镜像。
+#
+# 与本仓其它服务镜像的区别只有一个：**要装厂商 CLI**。外挂 CLI 型大厨（Claude Code、
+# DeepSeek Harness 等）本体是 node 程序，而本仓基础镜像只有 Python，所以这里要补 node。
+#
+# 离线集群的两条路，用 ARG 切换，构建方自己选：
+#
+#   1) 公网 / 有 npm 代理（默认）：
+#        docker build -f docker/jiuwenswarm-ee/Dockerfile.multi-harness \
+#          --build-arg BASE_IMAGE=<base> \
+#          --build-arg NPM_REGISTRY=https://registry.npmmirror.com .
+#
+#   2) 完全离线：先把 CLI 打成 tarball 放进构建上下文，再：
+#        --build-arg CLI_TARBALL=vendor/claude-code.tgz
+#      （``npm pack @anthropic-ai/claude-code`` 可以产出这个 tarball）
+#
+# 两条路产出的镜像一样，只是 CLI 从哪来不同。
+
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+USER root
+
+ARG PIP_EXTRA_ARGS="-i https://mirrors.aliyun.com/pypi/simple/"
+ARG NODE_MAJOR=22
+ARG NPM_REGISTRY=https://registry.npmmirror.com
+# 二选一：从 registry 装（给版本号），或从构建上下文里的 tarball 装（给路径）。
+ARG CLI_PACKAGE=@anthropic-ai/claude-code
+ARG CLI_VERSION=latest
+ARG CLI_TARBALL=""
+
+# ---------------------------------------------------------------------------
+# node：厂商 CLI 的运行环境。基础镜像只有 Python，这一层是本镜像独有的。
+# ---------------------------------------------------------------------------
+RUN dnf module reset -y nodejs || true \
+    && dnf module enable -y nodejs:${NODE_MAJOR} || true \
+    && dnf install -y nodejs npm \
+    && dnf clean all \
+    && rm -rf /var/cache/dnf \
+    && node --version && npm --version
+
+# ---------------------------------------------------------------------------
+# 应用
+# ---------------------------------------------------------------------------
+RUN groupadd --gid 1000 app \
+    && useradd --uid 1000 --gid 1000 --create-home --shell /bin/bash app \
+    && mkdir -p /app/agent-runtime /workspace \
+    && chown 1000:0 /app/agent-runtime /home/app /workspace \
+    && chmod -R g+rwX /app/agent-runtime /home/app /workspace
+
+WORKDIR /app/agent-runtime
+COPY --chown=1000:0 . /app/agent-runtime/
+RUN chgrp -R 0 /app/agent-runtime && chmod -R g+rwX /app/agent-runtime
+
+RUN uv pip install --system \
+      -e "./service/openjiuwen_runtime/multi_harness[server,mysql]" \
+      ${PIP_EXTRA_ARGS}
+
+# ---------------------------------------------------------------------------
+# 厂商 CLI
+# ---------------------------------------------------------------------------
+RUN npm config set registry "${NPM_REGISTRY}" \
+    && if [ -n "${CLI_TARBALL}" ]; then \
+         echo "installing CLI from tarball: ${CLI_TARBALL}" \
+         && npm install -g "/app/agent-runtime/${CLI_TARBALL}"; \
+       else \
+         echo "installing CLI from registry: ${CLI_PACKAGE}@${CLI_VERSION}" \
+         && npm install -g "${CLI_PACKAGE}@${CLI_VERSION}"; \
+       fi \
+    && npm cache clean --force
+
+# 构建期就把 CLI 探通。装歪了要在这里失败，而不是等到第一次对话才报
+# "executable not found"——那时排查成本高得多。
+RUN command -v claude && claude --version
+
+# ---------------------------------------------------------------------------
+# 运行期
+# ---------------------------------------------------------------------------
+ENV HOME=/home/app \
+    PATH=/usr/local/bin:$PATH:/home/app/.local/bin \
+    PYTHONUNBUFFERED=1 \
+    MULTI_HARNESS_HOST=0.0.0.0 \
+    MULTI_HARNESS_PORT=8080 \
+    MULTI_HARNESS_WORKSPACE=/workspace
+
+# 非 root 运行：厂商 CLI 以 root 身份会拒绝部分权限模式（实测过），而且容器里
+# 用非 root 本来就是基线要求。
+USER 1000
+
+# 端口必须命名为 sse：上层编排只认这个名字（已核对其校验逻辑）。
+EXPOSE 8080
+
+CMD ["multi-harness-server"]
