@@ -33,6 +33,9 @@ def _reject_detail(resp: httpx.Response) -> str:
     Runtime 失败信封用 ``error_message``（不是 FastAPI 的 ``detail``）；
     Gateway 422 的 ``detail`` 是 list（Pydantic 校验项），逐条抽 loc+msg；
     优先读信封字段，避免把整段 JSON 原文甩给上层 toast。
+
+    TODO(error-code): 长期应由下游返回稳定错误码，直接透传 code 而不是依赖英文 msg；
+    当前保留 loc+msg 解析作为错误码协议落地前的兼容路径。
     """
     text = (resp.text or "")[:500]
     try:

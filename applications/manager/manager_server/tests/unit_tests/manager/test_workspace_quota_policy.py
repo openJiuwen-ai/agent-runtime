@@ -157,6 +157,53 @@ async def test_create_rejects_invalid_negative_limit():
     handler.create.assert_not_awaited()
 
 
+def test_workspace_quota_bodies_enforce_byte_upper_bound():
+    from pydantic import ValidationError
+
+    from manager_server.schemas.common_schemas import QUOTA_MAX_BYTES
+    from manager_server.schemas.quota_schemas import (
+        WorkspaceQuotaPolicyCreateBody,
+        WorkspaceQuotaPolicyPatchBody,
+    )
+
+    base = {
+        "policy_name": "上限",
+        "priority": 0,
+        "soft_percent": 80,
+        "hard_percent": 100,
+    }
+    body = WorkspaceQuotaPolicyCreateBody.model_validate(
+        {**base, "limit_bytes": QUOTA_MAX_BYTES}
+    )
+    assert body.limit_bytes == QUOTA_MAX_BYTES
+    for model, payload in (
+        (WorkspaceQuotaPolicyCreateBody, {**base, "limit_bytes": QUOTA_MAX_BYTES + 1}),
+        (WorkspaceQuotaPolicyPatchBody, {"limit_bytes": QUOTA_MAX_BYTES + 1}),
+    ):
+        with pytest.raises(ValidationError):
+            model.model_validate(payload)
+
+
+@pytest.mark.asyncio
+async def test_create_rejects_limit_above_safe_max():
+    from manager_server.core.quota.workspace_quota_policy import WorkspaceQuotaPolicyService
+    from manager_server.schemas.common_schemas import QUOTA_MAX_BYTES
+
+    handler = AsyncMock()
+    handler.list_records = AsyncMock(return_value=[])
+    handler.create = AsyncMock()
+
+    with pytest.raises(ValueError, match="limit_bytes"):
+        await WorkspaceQuotaPolicyService(handler).create(
+            cluster_id="cluster_01",
+            policy_name="超限",
+            match_expr=[],
+            priority=100,
+            limit_bytes=QUOTA_MAX_BYTES + 1,
+        )
+    handler.create.assert_not_awaited()
+
+
 @pytest.mark.asyncio
 async def test_create_does_not_write_manager_when_gateway_fails():
     from manager_server.core.quota.workspace_quota_policy import WorkspaceQuotaPolicyService

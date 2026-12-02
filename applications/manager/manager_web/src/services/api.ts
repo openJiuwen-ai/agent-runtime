@@ -145,6 +145,7 @@ interface FastApiValidationErrorItem {
   type?: string;
   loc?: unknown[];
   msg?: string;
+  ctx?: Record<string, unknown>;
 }
 
 /** 结构化业务错误 detail：`{ code, message, ... }`。 */
@@ -152,6 +153,36 @@ export interface ApiErrorDetailObject {
   code?: string;
   message?: string;
   [key: string]: unknown;
+}
+
+const VALIDATION_TYPE_KEYS: Record<string, string> = {
+  int_parsing_size: 'errors.validation.invalidInteger',
+  int_parsing: 'errors.validation.invalidInteger',
+  int_type: 'errors.validation.invalidInteger',
+  int_from_float: 'errors.validation.invalidInteger',
+  float_parsing: 'errors.validation.invalidNumber',
+  float_type: 'errors.validation.invalidNumber',
+  finite_number: 'errors.validation.invalidNumber',
+  missing: 'errors.validation.required',
+};
+
+/**
+ * TODO(error-code): 后端错误码协议落地后，优先按稳定 code 本地化；
+ * 当前按 Pydantic `type` 做兼容映射，未知类型才回退到原始 `msg`。
+ */
+function localizeValidationItem(item: FastApiValidationErrorItem): string {
+  const type = String(item.type || '');
+  const key = VALIDATION_TYPE_KEYS[type];
+  if (key) return i18n.t(key);
+
+  if (type === 'less_than_equal' && typeof item.ctx?.le === 'number') {
+    return i18n.t('errors.validation.maxValue', { max: item.ctx.le });
+  }
+  if (type === 'greater_than_equal' && typeof item.ctx?.ge === 'number') {
+    return i18n.t('errors.validation.minValue', { min: item.ctx.ge });
+  }
+
+  return String(item.msg || '').trim().replace(/^Value error,\s*/i, '');
 }
 
 /** 将 FastAPI / Pydantic 的 detail（string | object[]）转为可读文案。 */
@@ -163,9 +194,7 @@ export function formatApiErrorDetail(detail: unknown): string {
       .map((item) => {
         if (typeof item === 'string') return item.trim();
         if (item && typeof item === 'object' && 'msg' in item) {
-          return String((item as FastApiValidationErrorItem).msg || '')
-            .trim()
-            .replace(/^Value error,\s*/i, '');
+          return localizeValidationItem(item as FastApiValidationErrorItem);
         }
         return '';
       })

@@ -22,7 +22,7 @@ import { ListSearchInput } from '../../../components/ListSearchInput';
 import { HintTooltip } from '../../../components/HintTooltip';
 import { toast } from '../../../stores/uiStore';
 import { formatTime, truncate } from '../../../utils/format';
-import { INT32_MAX, isNonNegInt32 } from '../../../utils/intBounds';
+import { INT32_MAX, QUOTA_MAX_BYTES, isNonNegInt32, isQuotaBytes } from '../../../utils/intBounds';
 import { matchExprToEditorString } from '../../../utils/matchExpr';
 import { quotaErrorMessage } from '../../../utils/quotaError';
 
@@ -168,7 +168,8 @@ function limitBytesOf(form: FormState): number | null {
   if (!Number.isFinite(amount) || amount < 0) return null;
   if (amount === 0) return 0;
   const bytes = Math.round(amount * UNIT_FACTOR[form.customUnit]);
-  return bytes >= 0 ? bytes : null;
+  // 与后端 QUOTA_MAX_BYTES 对齐：超限时返回 null，避免 JSON 指数化后触发 422。
+  return isQuotaBytes(bytes, true) ? bytes : null;
 }
 
 function formatQuota(bytes: number, unlimitedLabel: string): string {
@@ -283,6 +284,10 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
   };
 
   const bytesPreview = limitBytesOf(form);
+  const customAmountMax = Math.floor(QUOTA_MAX_BYTES / UNIT_FACTOR[form.customUnit]);
+  const customLimitTooLarge = form.tier === 'custom'
+    && form.customAmount.trim() !== ''
+    && bytesPreview == null;
 
   const save = async () => {
     if (!canWrite) return;
@@ -768,6 +773,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                   className="input min-w-0 flex-1"
                   type="number"
                   min={0}
+                  max={form.tier === 'custom' ? customAmountMax : undefined}
                   step="0.01"
                   disabled={form.tier !== 'custom'}
                   value={form.tier === 'custom' ? form.customAmount : form.tier === 'unlimited' || form.tier === '0' ? '' : form.tier}
@@ -787,6 +793,11 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                   ))}
                 </select>
               </div>
+              {customLimitTooLarge && (
+                <div className="text-[11px] text-danger mt-1" role="alert">
+                  {t('instanceDetail.workspaceQuota.invalidLimitMax')}
+                </div>
+              )}
             </div>
           </div>
           <div className="text-[11px] text-muted">

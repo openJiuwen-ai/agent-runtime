@@ -672,6 +672,7 @@
       "deleteTitle": "Delete policy",
       "deleteMessage": "After deletion, subjects that matched this policy follow the next matching rule. Continue?",
       "invalidLimit": "Quota must be 0, a positive integer, or unlimited",
+      "invalidLimitMax": "Quota exceeds the allowed maximum (about 8 PiB / 9,007,199,254,740,991 bytes)",
       "invalidPercent": "The block threshold must be greater than the warn threshold, and neither can be negative",
       "invalidPriority": "Priority must be an integer from 0 to 2147483647",
       "fieldRequired": "Please fill in {{field}}",
@@ -1559,6 +1560,13 @@
     "deleteFailedGeneric": "Delete failed",
     "invalidJson": "Invalid JSON",
     "validationFailed": "Request parameter validation failed",
+    "validation": {
+      "invalidInteger": "Enter an integer",
+      "invalidNumber": "Enter a valid number",
+      "required": "This field is required",
+      "maxValue": "Must be less than or equal to {{max}}",
+      "minValue": "Must be greater than or equal to {{min}}"
+    },
     "upstreamSyncFailed": "Save failed: upstream service unavailable, please retry later",
     "upstreamDeleteFailed": "Delete failed: upstream service unavailable, please retry later"
   },
