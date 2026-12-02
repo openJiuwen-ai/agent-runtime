@@ -333,8 +333,8 @@ class ModelTemplateConnectionTestOut(BaseModel):
     model_id_found: bool | None = None
     detail: str | None = None
     # 失败分类码：timeout / network / auth / balance / rate_limit /
-    # not_found / model_not_found / target_blocked / redirect / server /
-    # http_error / unknown；成功时为 None。
+    # not_found / model_not_found / empty_response / target_blocked /
+    # redirect / server / http_error / unknown；成功时为 None。
     error_code: str | None = None
 
 
