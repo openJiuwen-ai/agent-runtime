@@ -128,8 +128,8 @@ def build_deployment_plan(document: Any, source: str) -> DeploymentPlan:
         ServiceConfigContainerCreateBody(template_name=wire.get("name") or "agent", **row)
         data = dict(row.get("data") or {})
         data["_meta"] = {
-            "template_name": f"部署默认 · {row['name']} · {fingerprint[:8]}"[:128],
-            "description": "由部署工具渲染的 agentserver.json 自动生成",
+            "template_name": f"Deployment default · {row['name']} · {fingerprint[:8]}"[:128],
+            "description": "Auto-generated from agentserver.json rendered by the deploy tool",
             "enabled": True,
         }
         data["deployment_default"] = {"fingerprint": fingerprint, "source_container_id": wire["container_id"]}
@@ -156,9 +156,14 @@ def build_deployment_plan(document: Any, source: str) -> DeploymentPlan:
         if len(set([main, *sidecars])) != len([main, *sidecars]):
             raise ValueError("a runtime template cannot bind the same container twice")
         values = {key: value for key, value in wire.items() if key in ServiceConfigTemplateCreateBody.model_fields}
+        source_name = wire.get("template_name") or wire["template_id"]
+        default_description = (
+            "Auto-generated from agentserver.json rendered by the deploy tool; "
+            "bind to a cluster before use"
+        )
         values.update(
-            template_name=f"部署默认 · {wire.get('template_name') or wire['template_id']} · {fingerprint[:8]}"[:128],
-            description=wire.get("description") or "由部署工具渲染的 agentserver.json 自动生成；绑定到集群后使用",
+            template_name=f"Deployment default · {source_name} · {fingerprint[:8]}"[:128],
+            description=wire.get("description") or default_description,
             main_container_id=mapped[main],
             sidecar_container_ids=[mapped[cid] for cid in sidecars],
             node_name=wire.get("nodeName", wire.get("node_name")),

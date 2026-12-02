@@ -17,16 +17,23 @@ import { toast } from '../../stores/uiStore';
 import { formatTime } from '../../utils/format';
 import { WorkspaceNote } from '../../components/WorkspaceNote';
 
+/** 配额展示优先 GiB，保留足够精度，避免 10240 与 10240.1 GiB 都显示成 10 TiB（#7139）。 */
 function formatBytes(value: number | undefined): string {
-  if (value === undefined || !Number.isFinite(value)) return '—';
-  const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB'];
+  if (value === undefined || !Number.isFinite(value) || value < 0) return '—';
+  if (value === 0) return '0 B';
+  const gib = value / 1024 ** 3;
+  if (gib >= 1) {
+    if (Math.abs(gib - Math.round(gib)) < 1e-9) return `${Math.round(gib)} GiB`;
+    return `${gib.toFixed(3).replace(/\.?0+$/, '')} GiB`;
+  }
+  const units = ['B', 'KiB', 'MiB', 'GiB'];
   let size = value;
   let unit = 0;
   while (size >= 1024 && unit < units.length - 1) {
     size /= 1024;
     unit += 1;
   }
-  return `${size >= 10 || unit === 0 ? size.toFixed(0) : size.toFixed(1)} ${units[unit]}`;
+  return `${unit === 0 ? Math.round(size) : Number(size.toFixed(2))} ${units[unit]}`;
 }
 
 function errorMessage(error: unknown): string {

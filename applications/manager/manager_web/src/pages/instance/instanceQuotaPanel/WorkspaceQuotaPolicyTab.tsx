@@ -37,6 +37,22 @@ const UNIT_FACTOR: Record<QuotaUnit, number> = {
   GiB: 1024 ** 3,
   TiB: 1024 ** 4,
 };
+const QUOTA_AMOUNT_MAX_FRACTION_DIGITS = 2;
+
+/** 自定义配额输入：非负，最多 2 位小数；保留中间态（如 "10."）。 */
+function sanitizeQuotaAmountInput(raw: string): string {
+  const cleaned = raw.replace(/[^\d.]/g, '');
+  if (!cleaned) return '';
+  const dot = cleaned.indexOf('.');
+  if (dot < 0) return cleaned;
+  const intPart = cleaned.slice(0, dot).replace(/\./g, '') || '0';
+  const fracPart = cleaned
+    .slice(dot + 1)
+    .replace(/\./g, '')
+    .slice(0, QUOTA_AMOUNT_MAX_FRACTION_DIGITS);
+  if (cleaned.endsWith('.') && fracPart.length === 0) return `${intPart}.`;
+  return fracPart.length > 0 ? `${intPart}.${fracPart}` : intPart;
+}
 
 type WorkspaceQuotaSortField =
   | 'policy_name'
@@ -752,10 +768,10 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                   className="input min-w-0 flex-1"
                   type="number"
                   min={0}
-                  step="any"
+                  step="0.01"
                   disabled={form.tier !== 'custom'}
                   value={form.tier === 'custom' ? form.customAmount : form.tier === 'unlimited' || form.tier === '0' ? '' : form.tier}
-                  onChange={(e) => update('customAmount', e.target.value)}
+                  onChange={(e) => update('customAmount', sanitizeQuotaAmountInput(e.target.value))}
                 />
                 <select
                   className="select w-24 shrink-0"
