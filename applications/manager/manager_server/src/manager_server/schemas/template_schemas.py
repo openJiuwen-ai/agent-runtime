@@ -1248,7 +1248,7 @@ class SwarmflowConfig(BaseModel):
     default_enabled: bool = False
     max_workflows: int = Field(default=16, ge=1, le=10_000)
     agents_per_run: int | None = Field(default=None, ge=1, le=10_000)
-    max_agents_total: int = Field(default=64, ge=1, le=100_000)
+    max_agents_total: int | None = Field(default=None, ge=1, le=100_000)
     swarmflow_budget: int | None = Field(default=None, ge=1, le=10_000_000)
 
 
