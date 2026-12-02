@@ -1013,6 +1013,173 @@ class McpTemplateOut(BaseModel):
     updated_at: str | None
 
 
+
+SOURCE_CONFIG_KINDS = frozenset({"skill", "connector", "plugin"})
+
+
+def validate_source_kind(kind: str) -> str:
+    value = str(kind or "").strip().lower()
+    if value not in SOURCE_CONFIG_KINDS:
+        raise ValueError(
+            "kind must be one of: " + ", ".join(sorted(SOURCE_CONFIG_KINDS))
+        )
+    return value
+
+
+def validate_source_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(entry, dict):
+        raise ValueError("source_entry must be a JSON object")
+    normalized = dict(entry)
+    source_id = str(normalized.get("source_id") or "").strip()
+    provider_type = str(normalized.get("provider_type") or "").strip()
+    if not source_id:
+        raise ValueError("source_entry.source_id is required")
+    if not provider_type:
+        raise ValueError("source_entry.provider_type is required")
+    normalized["source_id"] = source_id
+    normalized["provider_type"] = provider_type
+    if "enabled" in normalized:
+        normalized["enabled"] = bool(normalized.get("enabled"))
+    if "priority" in normalized and normalized["priority"] is not None:
+        try:
+            normalized["priority"] = int(normalized["priority"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("source_entry.priority must be an integer") from exc
+    if "capabilities" in normalized and normalized["capabilities"] is not None:
+        caps = normalized["capabilities"]
+        if not isinstance(caps, (list, tuple, set, frozenset)):
+            raise ValueError("source_entry.capabilities must be an array")
+        normalized["capabilities"] = [
+            str(item).strip() for item in caps if str(item).strip()
+        ]
+    if "options" in normalized and normalized["options"] is not None:
+        if not isinstance(normalized["options"], dict):
+            raise ValueError("source_entry.options must be an object")
+    if "download_policy" in normalized and normalized["download_policy"] is not None:
+        if not isinstance(normalized["download_policy"], dict):
+            raise ValueError("source_entry.download_policy must be an object")
+        policy = dict(normalized["download_policy"])
+        hosts = policy.get("allowed_hosts")
+        if hosts is None:
+            raise ValueError("source_entry.download_policy.allowed_hosts is required")
+        if not isinstance(hosts, list):
+            raise ValueError(
+                "source_entry.download_policy.allowed_hosts must be an array"
+            )
+        cleaned_hosts = [str(item).strip() for item in hosts if str(item).strip()]
+        if not cleaned_hosts:
+            raise ValueError(
+                "source_entry.download_policy.allowed_hosts must not be empty"
+            )
+        policy["allowed_hosts"] = cleaned_hosts
+        normalized["download_policy"] = policy
+    else:
+        raise ValueError(
+            "source_entry.download_policy.allowed_hosts is required"
+        )
+    if "verify_ssl" in normalized and normalized["verify_ssl"] is not None:
+        if not isinstance(normalized["verify_ssl"], bool):
+            raise ValueError("source_entry.verify_ssl must be a boolean")
+    if "allow_insecure_http" in normalized and normalized["allow_insecure_http"] is not None:
+        if not isinstance(normalized["allow_insecure_http"], bool):
+            raise ValueError("source_entry.allow_insecure_http must be a boolean")
+    for key in ("endpoint_ref", "auth_ref"):
+        if key in normalized and normalized[key] is not None:
+            normalized[key] = str(normalized[key]).strip() or None
+    return normalized
+
+
+class SourceConfigTemplateCreateBody(SafeTextMixin):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    template_name: str = Field(..., min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    kind: str = Field(..., min_length=1, max_length=32)
+    source_entry: dict[str, Any]
+    enabled: bool = True
+    data: dict[str, Any] | None = None
+
+    @field_validator("kind")
+    @classmethod
+    def _validate_kind(cls, value: str) -> str:
+        return validate_source_kind(value)
+
+    @field_validator("source_entry")
+    @classmethod
+    def _validate_source_entry(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return validate_source_entry(value)
+
+
+class SourceConfigTemplateUpdateBody(SafeTextMixin):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    template_name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    kind: str | None = Field(default=None, min_length=1, max_length=32)
+    source_entry: dict[str, Any] | None = None
+    enabled: bool | None = None
+    data: dict[str, Any] | None = None
+
+    @field_validator("kind")
+    @classmethod
+    def _validate_kind(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return validate_source_kind(value)
+
+    @field_validator("source_entry")
+    @classmethod
+    def _validate_source_entry(
+        cls, value: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        return validate_source_entry(value)
+
+
+class SourceConfigTemplateListQuery(BaseModel):
+    page: int = Field(1, ge=1)
+    page_size: int = Field(20, ge=1, le=200)
+    enabled: bool | None = None
+    kind: str | None = Field(
+        default=None,
+        description="按 kind 过滤：skill / connector / plugin",
+    )
+    search: str | None = Field(
+        default=None,
+        description="按 template_id、名称、描述、kind、source_id、provider_type 模糊搜索",
+    )
+    sort_by: str | None = Field(
+        default=None,
+        description="排序字段：template_name、description、kind、updated_at",
+    )
+    sort_order: str | None = Field(default=None, description="排序方向：asc、desc")
+
+    @field_validator("kind")
+    @classmethod
+    def _validate_kind(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = str(value).strip()
+        if not stripped:
+            return None
+        return validate_source_kind(stripped)
+
+
+class SourceConfigTemplateOut(BaseModel):
+    id: int
+    template_id: str
+    template_name: str
+    description: str | None
+    kind: str
+    source_entry: dict[str, Any]
+    enabled: bool
+    reference_count: int = 0
+    data: dict[str, Any] | None
+    created_at: str | None
+    updated_at: str | None
+
+
 # 与库表类型上限一致：integer → 有符号 32 位
 _SERVICE_INT_MAX = INT32_MAX
 

@@ -244,6 +244,33 @@ export interface PermissionsTemplateCreateBody {
 
 export type PermissionsTemplateUpdateBody = Partial<PermissionsTemplateCreateBody>;
 
+export type SourceConfigKind = 'skill' | 'connector' | 'plugin';
+
+export interface SourceConfigTemplate {
+  id: number;
+  template_id: string;
+  template_name: string;
+  description?: string | null;
+  kind: SourceConfigKind | string;
+  source_entry: Record<string, unknown>;
+  enabled: boolean;
+  reference_count: number;
+  data?: Record<string, unknown> | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface SourceConfigTemplateCreateBody {
+  template_name: string;
+  description?: string | null;
+  kind: SourceConfigKind | string;
+  source_entry: Record<string, unknown>;
+  enabled?: boolean;
+  data?: Record<string, unknown>;
+}
+
+export type SourceConfigTemplateUpdateBody = Partial<SourceConfigTemplateCreateBody>;
+
 export interface ExecutionGuardTemplate {
   id: number;
   template_id: string;
@@ -257,6 +284,7 @@ export interface ExecutionGuardTemplate {
   created_at?: string | null;
   updated_at?: string | null;
 }
+
 
 export interface ExecutionGuardTemplateCreateBody {
   template_name: string;

@@ -26,8 +26,9 @@ import { CreateDeploymentPage } from './pages/deployment/CreateDeploymentPage';
 import { ModelTemplatesPage } from './pages/templates/ModelTemplatesPage';
 import { EmbeddingTemplatesPage } from './pages/templates/EmbeddingTemplatesPage';
 import { ExtensionTemplatesPage } from './pages/templates/ExtensionTemplatesPage';
-import { McpTemplatesPage } from './pages/templates/McpTemplatesPage';
-import { SkillPrebuiltTemplatesPage } from './pages/templates/SkillPrebuiltTemplatesPage';
+import { McpConnectorsPage } from './pages/templates/McpConnectorsPage';
+import { SourceConfigTemplatesPage } from './pages/templates/SourceConfigTemplatesPage';
+import { SkillsPage } from './pages/templates/SkillsPage';
 import { ContainerTemplatesPage } from './pages/templates/ContainerTemplatesPage';
 import { ServiceConfigTemplatesPage } from './pages/templates/ServiceConfigTemplatesPage';
 import { AgentDefinitionsPage } from './pages/templates/AgentDefinitionsPage';
@@ -176,18 +177,14 @@ function RouteView() {
     );
   }
   if (path === '/mcp-templates') {
-    return (
-      <div className="manager-page">
-        <McpTemplatesPage />
-      </div>
-    );
+    return <ResourceWorkspaceFrame><McpConnectorsPage /></ResourceWorkspaceFrame>;
+  }
+  if (path === '/source-config-templates') {
+    // 兼容旧书签 / Agent 引用跳转；日常入口在「技能」「连接器」合页
+    return <ResourceWorkspaceFrame><SourceConfigTemplatesPage /></ResourceWorkspaceFrame>;
   }
   if (path === '/skill-prebuilt-templates') {
-    return (
-      <div className="manager-page">
-        <SkillPrebuiltTemplatesPage />
-      </div>
-    );
+    return <ResourceWorkspaceFrame><SkillsPage /></ResourceWorkspaceFrame>;
   }
   if (path === '/container-templates') {
     return <ContainerTemplatesPage />;

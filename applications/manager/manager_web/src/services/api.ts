@@ -27,6 +27,9 @@ import type {
   McpTemplate,
   McpTemplateCreateBody,
   McpTemplateUpdateBody,
+  SourceConfigTemplateUpdateBody,
+  SourceConfigTemplateCreateBody,
+  SourceConfigTemplate,
   PermissionsTemplate,
   PermissionsTemplateCreateBody,
   PermissionsTemplateUpdateBody,
@@ -1776,6 +1779,32 @@ export const McpTemplateApi = {
   remove: (id: string) =>
     http<{ deleted: boolean; template_id: string }>(
       `/v1/mcp-templates/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+};
+
+export const SourceConfigTemplateApi = {
+  list: (params?: {
+    page?: number;
+    page_size?: number;
+    enabled?: boolean;
+    kind?: string;
+    search?: string;
+    sort_by?: 'template_name' | 'description' | 'kind' | 'updated_at';
+    sort_order?: 'asc' | 'desc';
+  }) => http<PageResult<SourceConfigTemplate>>('/v1/source-config-templates', { query: params }),
+  get: (id: string) =>
+    http<SourceConfigTemplate>(`/v1/source-config-templates/${encodeURIComponent(id)}`),
+  create: (body: SourceConfigTemplateCreateBody) =>
+    http<SourceConfigTemplate>('/v1/source-config-templates', { method: 'POST', body }),
+  update: (id: string, body: SourceConfigTemplateUpdateBody) =>
+    http<SourceConfigTemplate>(`/v1/source-config-templates/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  remove: (id: string) =>
+    http<{ deleted: boolean; template_id: string }>(
+      `/v1/source-config-templates/${encodeURIComponent(id)}`,
       { method: 'DELETE' },
     ),
 };
