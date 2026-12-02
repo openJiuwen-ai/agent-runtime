@@ -17,8 +17,10 @@ from manager_server.core.template.service_config_container import (
     extract_wire_containers,
     load_row_by_container_id,
     main_image_from_table,
+    row_to_wire,
     strip_containers_from_data,
     upsert_wire_containers,
+    wire_to_row,
 )
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, utc_now
@@ -159,17 +161,27 @@ def _split_body_data(data: Any) -> tuple[list[dict[str, Any]], dict[str, Any] | 
     return wires, strip_containers_from_data(data)
 
 
-async def _assert_bound_containers_exist(handler: DBHandler, body: Any) -> None:
-    """创建/更新前校验：绑定的容器模板（主 + sidecar）须已存在于容器模板目录。"""
+async def _assert_bound_containers_exist(
+    handler: DBHandler, body: Any, pending: set[str] | None = None
+) -> None:
+    """创建/更新前校验：绑定的容器模板（主 + sidecar）须已存在于容器模板目录。
+
+    ``pending``：同请求内联提交、推送成功后才落库的 container_id，视同存在。
+    """
+    pending = pending or set()
+
+    async def _exists(cid: str) -> bool:
+        return cid in pending or await load_row_by_container_id(handler, cid) is not None
+
     main = getattr(body, "main_container_id", None)
     if isinstance(main, str) and main.strip():
-        if await load_row_by_container_id(handler, main) is None:
+        if not await _exists(main.strip()):
             raise ValueError(f"bound main container template not found: {main.strip()}")
     sidecars = getattr(body, "sidecar_container_ids", None)
     if isinstance(sidecars, list):
         for sid in sidecars:
             if isinstance(sid, str) and sid.strip():
-                if await load_row_by_container_id(handler, sid) is None:
+                if not await _exists(sid.strip()):
                     raise ValueError(
                         f"bound sidecar container template not found: {sid.strip()}"
                     )
@@ -316,15 +328,24 @@ class ServiceConfigTemplateService:
         if existing is None:
             return None
 
+        # 随请求内联提交的容器 wire（历史兼容形态）同属目标态：Runtime 接受前不写
+        # 容器表，否则被拒时容器目录已被覆盖——#7170 只是从模板层转移到容器层。
+        container_overrides: dict[str, dict[str, Any]] = {}
+        pending_wires: list[dict[str, Any]] = []
         if "data" in updates:
-            wires, data = _split_body_data(updates.get("data"))
-            if wires:
-                await upsert_wire_containers(self._handler, wires)
+            pending_wires, data = _split_body_data(updates.get("data"))
             updates["data"] = data
+            # 与 upsert 后从库里读回的形态保持一致（补默认值、剥离内部簿记 data）
+            container_overrides = {
+                str(wire["container_id"]): row_to_wire(wire_to_row(wire))
+                for wire in pending_wires
+            }
 
         # 绑定变更时校验存在性（仅当本次显式更新了绑定字段）
         if "main_container_id" in updates or "sidecar_container_ids" in updates:
-            await _assert_bound_containers_exist(self._handler, body)
+            await _assert_bound_containers_exist(
+                self._handler, body, set(container_overrides)
+            )
 
         if updates.get("enabled") is False and bool(_g(existing, "enabled", True)):
             await _assert_no_agent_definitions(
@@ -333,6 +354,21 @@ class ServiceConfigTemplateService:
 
         payload = dict(updates)
         payload["updated_at"] = utc_now()
+
+        # 目标模板行（现有行 + 本次更新）：保存前预检与「先推 Runtime 再落库」共用
+        target_row: dict[str, Any] = {
+            key: getattr(existing, key, None)
+            for key in (
+                "template_id", "template_name", "description", "enabled",
+                "data", "namespace", "node_name", "fs_group", "pod_name",
+                "sse_path", "kubeconfig", "ready_timeout",
+                "ready_poll_interval", "main_container_id",
+                "sidecar_container_ids", "volumes", "min_idle_pods",
+                "pod_concurrency", "pod_ttl", "scope_concurrency",
+                "session_ttl", "message_timeout",
+            )
+        }
+        target_row.update(updates)
 
         # 保存前预检（issue #203）：模板级/绑定/volumes 变更先用与 Runtime
         # config_sync 共用的 foundation 校验跑一遍，不通过则不落库。
@@ -344,18 +380,6 @@ class ServiceConfigTemplateService:
             "message_timeout", "data", "enabled",
         }
         if any(key in updates for key in runtime_keys):
-            merged_row: dict[str, Any] = {}
-            for key in (
-                "template_id", "template_name", "description", "enabled",
-                "data", "namespace", "node_name", "fs_group", "pod_name",
-                "sse_path", "kubeconfig", "ready_timeout",
-                "ready_poll_interval", "main_container_id",
-                "sidecar_container_ids", "volumes", "min_idle_pods",
-                "pod_concurrency", "pod_ttl", "scope_concurrency",
-                "session_ttl", "message_timeout",
-            ):
-                merged_row[key] = getattr(existing, key, None)
-            merged_row.update(updates)
             from manager_server.core.instance_resource.runtime_config_sync import (
                 preflight_template_binding,
             )
@@ -363,23 +387,35 @@ class ServiceConfigTemplateService:
                 load_wires_for_template,
             )
 
-            containers = await load_wires_for_template(self._handler, merged_row)
-            preflight_template_binding(merged_row, containers)
+            preflight_template_binding(
+                target_row,
+                await load_wires_for_template(
+                    self._handler, target_row, container_overrides=container_overrides
+                ),
+            )
 
-        row = await self._handler.update(
-            _TABLE, {"template_id": template_id}, payload
-        )
-        if row is None:
-            return None
-
-        # Runtime config_sync 从 MDB 读模板，须先落库再按引用重推。
+        # 先把目标态推给 Runtime，引用它的在线实例全部接受后才落库（与实例服务
+        # 资源同序）：Runtime 拒绝（409 CONFIG_SYNC_BUSY 等）时 Manager 库零改动，
+        # 页面不会留下一份未生效的配置（issue #7170）。
         from manager_server.core.template.push_template_to_runtime import (
             update_service_template_on_referencing_runtimes,
         )
 
         await update_service_template_on_referencing_runtimes(
-            self._handler, template_id
+            self._handler,
+            template_id,
+            template_override=target_row,
+            container_overrides=container_overrides or None,
         )
+        # Runtime 已接受：先补落内联容器，再写模板行（顺序与引用方向一致，
+        # 模板引用永不悬挂）
+        if pending_wires:
+            await upsert_wire_containers(self._handler, pending_wires)
+        row = await self._handler.update(
+            _TABLE, {"template_id": template_id}, payload
+        )
+        if row is None:
+            return None
         return await row_to_out(self._handler, row)
 
     async def delete(self, template_id: str) -> bool:

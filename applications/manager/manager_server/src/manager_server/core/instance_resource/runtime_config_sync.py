@@ -261,11 +261,21 @@ def rule_groups_to_routing_rules(rules: list[dict[str, Any]]) -> str:
 
 
 async def service_template_wire(
-    handler: DBHandler, row: Any
+    handler: DBHandler,
+    row: Any,
+    *,
+    container_overrides: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
-    """模板行 → (split 形态 template wire, containers)（从 DB 加载容器）。"""
+    """模板行 → (split 形态 template wire, containers)（从 DB 加载容器）。
+
+    ``container_overrides``：container_id → 尚未落库的目标 wire（见
+    :func:`load_wires_for_template`）。
+    """
     return service_template_wire_from_containers(
-        row, await load_wires_for_template(handler, row)
+        row,
+        await load_wires_for_template(
+            handler, row, container_overrides=container_overrides
+        ),
     )
 
 
@@ -416,10 +426,13 @@ async def build_runtime_config(
     jiuwenclaw_id: str,
     *,
     resource_rows: list[Any] | None = None,
+    template_overrides: dict[str, Any] | None = None,
+    container_overrides: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """将实例 Service Resource 全量投影为 Runtime ``{containers, templates, scopes}``。
 
-    ``resource_rows`` 可传入尚未落库的投影行，用于「先 sync 再写库」。
+    ``resource_rows`` / ``template_overrides``（template_id → 模板行）/ ``container_overrides``
+    （container_id → wire）可传入尚未落库的目标态，用于「先 sync 再写库」。
     """
     if resource_rows is None:
         resources = await handler.list_records(
@@ -443,18 +456,20 @@ async def build_runtime_config(
             continue
 
         service_id = str(_g(resource, "ref_template_id") or "").strip()
-        service = (
-            await handler.get(
+        service = None
+        if template_overrides and service_id in template_overrides:
+            service = template_overrides[service_id]
+        elif service_id:
+            service = await handler.get(
                 SERVICE_CONFIG_TEMPLATE_TABLE_DEF.table_name, {"template_id": service_id}
             )
-            if service_id
-            else None
-        )
         if service is None or not bool(_g(service, "enabled", True)):
             _log.warning("runtime sync skipped resource without enabled service template: %s", rid)
             continue
 
-        wired = await service_template_wire(handler, service)
+        wired = await service_template_wire(
+            handler, service, container_overrides=container_overrides
+        )
         if wired is None:
             _log.warning(
                 "runtime sync skipped resource %s: template %s cannot form split payload",
@@ -508,16 +523,25 @@ async def sync_runtime_config(
     jiuwenclaw_id: str,
     *,
     resource_rows: list[Any] | None = None,
+    template_overrides: dict[str, Any] | None = None,
+    container_overrides: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """向对应实例的 Runtime 全量同步 Service Resource 投影。
 
     目标地址取自该实例 ``runtime_host``（与 Gateway 下发对称）。
-    调用方应在 Manager 落库前传入 ``resource_rows``（目标态），避免 Manager/Runtime 不一致。
+    调用方应在 Manager 落库前传入 ``resource_rows`` / ``template_overrides`` /
+    ``container_overrides``（目标态），避免 Manager/Runtime 不一致。
     无 runtime endpoint 时跳过（返回 ``{skipped: True}``）；其它 HTTP 错误上抛。
     下发前先用 foundation 本地校验投影，非法配置在写 Manager 库之前就被拒绝
     （issue #203，与 Runtime config_sync 共用同一套规则）。
     """
-    rawdata = await build_runtime_config(handler, jiuwenclaw_id, resource_rows=resource_rows)
+    rawdata = await build_runtime_config(
+        handler,
+        jiuwenclaw_id,
+        resource_rows=resource_rows,
+        template_overrides=template_overrides,
+        container_overrides=container_overrides,
+    )
     errors = validate_runtime_config_payload(rawdata)
     if errors:
         from manager_server.core.template.runtime_validation import (
