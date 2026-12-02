@@ -96,8 +96,8 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
 
     def _compress_async(self, tmp_path: Path, log_name: str, keep: int) -> None:
         """后台压缩一个轮转文件并清理旧归档。"""
+        log_dir = tmp_path.parent
         try:
-            log_dir = tmp_path.parent
             if keep > 0:
                 compressed_files = sorted(
                     log_dir.glob(f"{log_name}.*.gz"),
@@ -113,29 +113,41 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
 
             out_path = log_dir / f"{log_name}.1.gz"
             partial = out_path.with_name(out_path.name + ".partial")
-            with open(tmp_path, "rb") as f_in:
-                with gzip.open(partial, "wb", compresslevel=1) as f_out:
-                    shutil.copyfileobj(f_in, f_out, 1024 * 1024)
-            partial.replace(out_path)
+            self._track(partial)
+            try:
+                with open(tmp_path, "rb") as f_in:
+                    with gzip.open(partial, "wb", compresslevel=1) as f_out:
+                        shutil.copyfileobj(f_in, f_out, 1024 * 1024)
+                partial.replace(out_path)
+            finally:
+                self._release(partial)
         except Exception:  # noqa: BLE001 - 压缩失败不能杀死后台线程
             logger.warning("failed to compress rotated log %s", tmp_path, exc_info=True)
             self._unlink_quiet(log_dir / f"{log_name}.1.gz.partial")
-        finally:
+            self._keep_failed_rotation(tmp_path, log_dir / f"{log_name}.failed")
+        else:
             self._unlink_quiet(tmp_path)
+        finally:
             self._release_pending(tmp_path)
 
+    def _keep_failed_rotation(self, tmp_path: Path, failed_path: Path) -> None:
+        """压缩失败时只留最近一份原文，覆盖更旧的失败副本。"""
+        try:
+            tmp_path.replace(failed_path)
+        except OSError:
+            logger.warning("failed to retain rotated log %s", tmp_path, exc_info=True)
+
     def _sweep_orphans(self, log_dir: Path, log_name: str) -> None:
-        """删掉上次进程留下的、当前没有在压缩的临时文件。"""
+        """删掉上次进程留下的、当前没有在压缩的临时文件。失败副本另留。"""
         with self._inflight_lock:
             inflight = set(self._inflight)
-        leftovers = list(log_dir.glob(f"{log_name}.*.rotating"))
-        partial = log_dir / f"{log_name}.1.gz.partial"
-        if partial.exists():
-            leftovers.append(partial)
-        for path in leftovers:
+        for path in log_dir.glob(f"{log_name}.*.rotating"):
             if str(path) in inflight:
                 continue
             self._unlink_quiet(path)
+        partial = log_dir / f"{log_name}.1.gz.partial"
+        if str(partial) not in inflight:
+            self._unlink_quiet(partial)
 
     def _reserve_pending(self, tmp_path: Path) -> bool:
         key = str(tmp_path)
@@ -145,9 +157,16 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
             self._inflight.add(key)
             return True
 
-    def _release_pending(self, tmp_path: Path) -> None:
+    def _track(self, path: Path) -> None:
         with self._inflight_lock:
-            self._inflight.discard(str(tmp_path))
+            self._inflight.add(str(path))
+
+    def _release(self, path: Path) -> None:
+        with self._inflight_lock:
+            self._inflight.discard(str(path))
+
+    def _release_pending(self, tmp_path: Path) -> None:
+        self._release(tmp_path)
 
     @staticmethod
     def _unlink_quiet(path: Path) -> None:

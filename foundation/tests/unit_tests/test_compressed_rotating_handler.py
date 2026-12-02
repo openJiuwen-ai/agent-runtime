@@ -100,7 +100,7 @@ def test_backup_count_retains_latest_and_cleans_tmp(tmp_path):
         handler.close()
 
 
-def test_rollover_removes_orphan_rotating_and_failed_tmp(tmp_path):
+def test_rollover_keeps_one_failed_segment_and_drops_orphans(tmp_path):
     handler = _make_handler(tmp_path)
     orphan = tmp_path / "app.log.1.2.rotating"
     partial = tmp_path / "app.log.1.gz.partial"
@@ -113,18 +113,55 @@ def test_rollover_removes_orphan_rotating_and_failed_tmp(tmp_path):
 
     gzip.open = fail_open
     try:
-        handler.stream.write("kept-in-active-log")
+        handler.stream.write("first")
+        handler.stream.flush()
+        handler.doRollover()
+        _wait_pool(handler)
+        handler.stream.write("second")
         handler.stream.flush()
         handler.doRollover()
         handler.stream.write("after")
         handler.stream.flush()
+        _wait_pool(handler)
         assert not orphan.exists()
         assert not partial.exists()
-        handler._pool.shutdown(wait=True)
         assert not list(tmp_path.glob("*.rotating"))
         assert not list(tmp_path.glob("*.partial"))
+        assert (tmp_path / "app.log.failed").read_bytes() == b"second"
         assert (tmp_path / "app.log").read_text(encoding="utf-8") == "after"
     finally:
+        gzip.open = real_open
+        handler.close()
+
+
+def test_sweep_does_not_delete_partial_being_written(tmp_path):
+    handler = _make_handler(tmp_path)
+    started = threading.Event()
+    release = threading.Event()
+    real_open = gzip.open
+
+    def blocking_open(*args, **kwargs):
+        handle = real_open(*args, **kwargs)
+        started.set()
+        assert release.wait(5)
+        return handle
+
+    gzip.open = blocking_open
+    try:
+        handler.stream.write("payload")
+        handler.stream.flush()
+        handler.doRollover()
+        assert started.wait(2)
+        partial = tmp_path / "app.log.1.gz.partial"
+        assert partial.exists()
+        handler._sweep_orphans(tmp_path, "app.log")
+        assert partial.exists()
+        release.set()
+        handler._pool.shutdown(wait=True)
+        assert gzip.decompress((tmp_path / "app.log.1.gz").read_bytes()) == b"payload"
+        assert not partial.exists()
+    finally:
+        release.set()
         gzip.open = real_open
         handler.close()
 
