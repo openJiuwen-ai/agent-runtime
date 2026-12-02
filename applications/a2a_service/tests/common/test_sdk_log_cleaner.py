@@ -23,7 +23,9 @@ import gzip
 import io
 import os
 import sys
+import threading
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -223,6 +225,45 @@ class CleanableHandlerExceptionTest(unittest.TestCase):
                 with patch.object(Path, "unlink", side_effect=OSError("perm denied")):
                     handler.cleanup_by_total_size()
                 self.assertIn("按空间清理删除失败", fake_err.getvalue())
+
+
+class CleanableHandlerRolloverOrderTest(unittest.TestCase):
+    """清理必须排在本次后台压缩之后，不能在 doRollover 返回时立刻删 .gz。"""
+
+    def test_cleanup_runs_after_compression(self) -> None:
+        with TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "app.log"
+            handler = _make_handler(log_path, retention_days=1, max_total_size=0)
+            handler._pool = ThreadPoolExecutor(max_workers=1)
+            started = threading.Event()
+            release = threading.Event()
+            real_compress = handler._compress_async
+
+            def blocked(*args, **kwargs):
+                started.set()
+                self.assertTrue(release.wait(5))
+                return real_compress(*args, **kwargs)
+
+            handler._compress_async = blocked
+            old_gz = log_path.with_suffix(".log.1.gz")
+            old_ts = (datetime.now(tz=timezone.utc) - timedelta(days=10)).timestamp()
+            _make_gz(old_gz, 10, old_ts)
+            try:
+                if handler.stream is None:
+                    handler.stream = handler._open()
+                handler.stream.write("fresh")
+                handler.stream.flush()
+                handler.doRollover()
+                self.assertTrue(started.wait(2))
+                self.assertTrue(old_gz.exists())
+                release.set()
+                handler._pool.shutdown(wait=True)
+                shifted = log_path.parent / "app.log.2.gz"
+                self.assertFalse(shifted.exists())
+                self.assertTrue(old_gz.exists())
+            finally:
+                release.set()
+                handler.close()
 
 
 if __name__ == "__main__":
