@@ -136,6 +136,14 @@ async def row_to_out(handler: DBHandler, row: Any) -> ServiceConfigTemplateOut:
         message_timeout=_as_int(_g(row, "message_timeout"), 600),
         scope_concurrency=_as_int(_g(row, "scope_concurrency"), 3),
         session_ttl=_as_int(_g(row, "session_ttl"), 60),
+        periodic_refresh_enabled=bool(_g(row, "periodic_refresh_enabled", False)),
+        periodic_refresh_times=(
+            list(_g(row, "periodic_refresh_times") or [])
+            if isinstance(_g(row, "periodic_refresh_times"), list)
+            else []
+        ),
+        periodic_refresh_timezone=str(
+            _g(row, "periodic_refresh_timezone") or "Asia/Shanghai"),
         enabled=bool(_g(row, "enabled", True)),
         # data 不再回填容器列表（绑定关系由 bound_containers 表达），仅保留
         # scopes / source_template_id 等元数据，供导入导出往返
@@ -216,6 +224,10 @@ class ServiceConfigTemplateService:
             "message_timeout": body.message_timeout,
             "scope_concurrency": body.scope_concurrency,
             "session_ttl": body.session_ttl,
+            "periodic_refresh_enabled": bool(body.periodic_refresh_enabled),
+            "periodic_refresh_times": list(body.periodic_refresh_times or []),
+            "periodic_refresh_timezone": (
+                body.periodic_refresh_timezone or "Asia/Shanghai"),
             "enabled": body.enabled,
             "data": data,
         }
@@ -366,6 +378,8 @@ class ServiceConfigTemplateService:
                 "sidecar_container_ids", "volumes", "min_idle_pods",
                 "pod_concurrency", "pod_ttl", "scope_concurrency",
                 "session_ttl", "message_timeout",
+                "periodic_refresh_enabled", "periodic_refresh_times",
+                "periodic_refresh_timezone",
             )
         }
         target_row.update(updates)
@@ -378,6 +392,8 @@ class ServiceConfigTemplateService:
             "ready_timeout", "ready_poll_interval", "scope_concurrency",
             "pod_concurrency", "session_ttl", "pod_ttl", "min_idle_pods",
             "message_timeout", "data", "enabled",
+            "periodic_refresh_enabled", "periodic_refresh_times",
+            "periodic_refresh_timezone",
         }
         if any(key in updates for key in runtime_keys):
             from manager_server.core.instance_resource.runtime_config_sync import (

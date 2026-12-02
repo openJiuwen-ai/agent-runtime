@@ -324,6 +324,9 @@ export interface ServiceConfigTemplate {
   message_timeout: number;
   scope_concurrency: number;
   session_ttl: number;
+  periodic_refresh_enabled?: boolean;
+  periodic_refresh_times?: string[] | null;
+  periodic_refresh_timezone?: string;
   enabled: boolean;
   data?: Record<string, unknown> | null;
   created_at?: string | null;
@@ -350,6 +353,9 @@ export interface ServiceConfigTemplateCreateBody {
   message_timeout?: number;
   scope_concurrency?: number;
   session_ttl?: number;
+  periodic_refresh_enabled?: boolean;
+  periodic_refresh_times?: string[];
+  periodic_refresh_timezone?: string;
   enabled?: boolean;
   data?: Record<string, unknown>;
 }

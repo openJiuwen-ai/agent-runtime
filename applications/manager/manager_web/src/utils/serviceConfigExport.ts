@@ -181,6 +181,11 @@ export function templateToWire(
     min_idle_pods: row.min_idle_pods,
     ready_timeout: row.ready_timeout,
   };
+  if (row.periodic_refresh_enabled) {
+    wire.periodic_refresh_enabled = true;
+    wire.periodic_refresh_times = [...(row.periodic_refresh_times ?? [])];
+    wire.periodic_refresh_timezone = row.periodic_refresh_timezone || 'Asia/Shanghai';
+  }
   if (row.description) wire.description = row.description;
   if (row.node_name) wire.nodeName = row.node_name;
   if (row.fs_group != null) wire.fsGroup = row.fs_group;
@@ -407,6 +412,12 @@ export function wireTemplateToCreateBody(
     scope_concurrency:
       optInt(wire.scope_concurrency ?? wire.session_concurrency) ?? 3,
     session_ttl: optInt(wire.session_ttl) ?? 60,
+    periodic_refresh_enabled: wire.periodic_refresh_enabled === true,
+    periodic_refresh_times: asArray(wire.periodic_refresh_times)
+      .map((item) => String(item).trim())
+      .filter(Boolean),
+    periodic_refresh_timezone:
+      optStr(wire.periodic_refresh_timezone) || 'Asia/Shanghai',
     enabled: wire.enabled === false ? false : true,
   };
 

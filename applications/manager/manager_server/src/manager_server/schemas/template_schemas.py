@@ -1133,8 +1133,29 @@ class ServiceConfigTemplateCreateBody(SafeTextMixin):
     message_timeout: int = Field(default=600, ge=1, le=_SERVICE_INT_MAX)
     scope_concurrency: int = Field(default=3, ge=1, le=_SERVICE_INT_MAX)
     session_ttl: int = Field(default=60, ge=1, le=_SERVICE_INT_MAX)
+    periodic_refresh_enabled: bool = False
+    periodic_refresh_times: list[str] | None = None
+    periodic_refresh_timezone: str = Field(
+        default="Asia/Shanghai", max_length=64)
     enabled: bool = True
     data: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _normalize_periodic_refresh(self) -> ServiceConfigTemplateCreateBody:
+        from openjiuwen_runtime.foundation.config_contract.template_spec import (
+            normalize_periodic_refresh_fields,
+        )
+
+        kwargs: dict[str, Any] = {
+            "periodic_refresh_enabled": self.periodic_refresh_enabled,
+            "periodic_refresh_times": list(self.periodic_refresh_times or []),
+            "periodic_refresh_timezone": self.periodic_refresh_timezone,
+        }
+        normalize_periodic_refresh_fields("", kwargs)
+        self.periodic_refresh_enabled = kwargs["periodic_refresh_enabled"]
+        self.periodic_refresh_times = kwargs["periodic_refresh_times"]
+        self.periodic_refresh_timezone = kwargs["periodic_refresh_timezone"]
+        return self
 
 
 class DeploymentDefaultsRestoreBody(BaseModel):
@@ -1167,8 +1188,43 @@ class ServiceConfigTemplateUpdateBody(SafeTextMixin):
     message_timeout: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
     scope_concurrency: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
     session_ttl: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
+    periodic_refresh_enabled: bool | None = None
+    periodic_refresh_times: list[str] | None = None
+    periodic_refresh_timezone: str | None = Field(default=None, max_length=64)
     enabled: bool | None = None
     data: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _normalize_periodic_refresh_partial(
+        self,
+    ) -> ServiceConfigTemplateUpdateBody:
+        """部分更新：只规范化本次给出的字段形态；启用+时刻完备性由合并行预检兜底。"""
+        from openjiuwen_runtime.foundation.config_contract.template_spec import (
+            normalize_periodic_refresh_fields,
+        )
+
+        fields_set = self.model_fields_set
+        if not ({
+            "periodic_refresh_enabled",
+            "periodic_refresh_times",
+            "periodic_refresh_timezone",
+        } & fields_set):
+            return self
+        # 用 enabled=false 跑规范化，避免「只改 timezone」被空 times 误杀；
+        # enabled=true 且缺时刻由 service 层 merged_row 预检拒绝。
+        kwargs: dict[str, Any] = {"periodic_refresh_enabled": False}
+        if "periodic_refresh_times" in fields_set:
+            kwargs["periodic_refresh_times"] = list(
+                self.periodic_refresh_times or [])
+        if "periodic_refresh_timezone" in fields_set:
+            kwargs["periodic_refresh_timezone"] = (
+                self.periodic_refresh_timezone or "Asia/Shanghai")
+        normalize_periodic_refresh_fields("", kwargs)
+        if "periodic_refresh_times" in fields_set:
+            self.periodic_refresh_times = kwargs["periodic_refresh_times"]
+        if "periodic_refresh_timezone" in fields_set:
+            self.periodic_refresh_timezone = kwargs["periodic_refresh_timezone"]
+        return self
 
 
 class ServiceConfigTemplateListQuery(BaseModel):
@@ -1218,6 +1274,9 @@ class ServiceConfigTemplateOut(BaseModel):
     message_timeout: int
     scope_concurrency: int
     session_ttl: int
+    periodic_refresh_enabled: bool = False
+    periodic_refresh_times: list[str] | None = None
+    periodic_refresh_timezone: str = "Asia/Shanghai"
     enabled: bool
     data: dict[str, Any] | None
     created_at: str | None
