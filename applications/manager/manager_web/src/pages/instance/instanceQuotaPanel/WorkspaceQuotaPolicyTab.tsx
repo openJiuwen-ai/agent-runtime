@@ -134,7 +134,15 @@ function customOf(bytes: number): { customAmount: string; customUnit: QuotaUnit 
       return { customAmount: String(value), customUnit: unit };
     }
     const rounded = Math.round(value * 100) / 100;
-    if (rounded >= 1 && Math.abs(Math.round(rounded * factor) - bytes) <= 1) {
+    const roundedBytes = Math.round(rounded * factor);
+    // 四舍五入后的回填值必须仍能通过 limitBytesOf 的安全上限校验，
+    // 否则 1 字节容差会在上限处回填出 8192 TiB（2^53，非安全整数），编辑态无法保存。
+    if (
+      rounded >= 1
+      && Number.isSafeInteger(roundedBytes)
+      && roundedBytes <= QUOTA_MAX_BYTES
+      && Math.abs(roundedBytes - bytes) <= 1
+    ) {
       return { customAmount: String(rounded), customUnit: unit };
     }
   }
@@ -176,7 +184,10 @@ function limitBytesOf(form: FormState): number | null {
 function customLimitExceedsMax(form: FormState): boolean {
   if (form.tier !== 'custom') return false;
   const amount = Number(form.customAmount);
-  if (!Number.isFinite(amount) || amount < 0) return false;
+  if (Number.isNaN(amount) || amount < 0) return false;
+  // 超大数字串会被 Number 解析成 Infinity；它同样属于“超过上限”，
+  // 不能让行内显示超限、保存却提示通用的“配额格式不正确”。
+  if (!Number.isFinite(amount)) return true;
   const bytes = Math.round(amount * UNIT_FACTOR[form.customUnit]);
   return !Number.isSafeInteger(bytes) || bytes > QUOTA_MAX_BYTES;
 }

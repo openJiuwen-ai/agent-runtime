@@ -1562,6 +1562,7 @@
     "validationFailed": "Request parameter validation failed",
     "validation": {
       "invalidInteger": "Enter an integer",
+      "numberTooLarge": "The number is too large and out of the allowed range",
       "invalidNumber": "Enter a valid number",
       "required": "This field is required",
       "maxValue": "Must be less than or equal to {{max}}",

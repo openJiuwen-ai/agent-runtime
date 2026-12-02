@@ -156,7 +156,9 @@ export interface ApiErrorDetailObject {
 }
 
 const VALIDATION_TYPE_KEYS: Record<string, string> = {
-  int_parsing_size: 'errors.validation.invalidInteger',
+  // int_parsing_size 不是格式错误，而是数值过大（如 JSON 指数形式或超长数字串），
+  // 用“数值过大”避免误导用户。
+  int_parsing_size: 'errors.validation.numberTooLarge',
   int_parsing: 'errors.validation.invalidInteger',
   int_type: 'errors.validation.invalidInteger',
   int_from_float: 'errors.validation.invalidInteger',

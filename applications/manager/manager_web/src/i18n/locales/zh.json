@@ -1562,6 +1562,7 @@
     "validationFailed": "请求参数校验失败",
     "validation": {
       "invalidInteger": "请输入整数",
+      "numberTooLarge": "数值过大，超出允许范围",
       "invalidNumber": "请输入有效数字",
       "required": "此项为必填项",
       "maxValue": "不能大于 {{max}}",

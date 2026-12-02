@@ -24,7 +24,7 @@ try {
         loc: ['body', 'limit_bytes'],
         msg: 'Unable to parse input string as an integer, exceeded maximum size',
       }]),
-      '请输入整数',
+      '数值过大，超出允许范围',
     );
     await i18n.changeLanguage('en');
     assert.equal(
@@ -33,7 +33,7 @@ try {
         loc: ['body', 'limit_bytes'],
         msg: 'Unable to parse input string as an integer, exceeded maximum size',
       }]),
-      'Enter an integer',
+      'The number is too large and out of the allowed range',
     );
   });
 
