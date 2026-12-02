@@ -15,8 +15,10 @@ from manager_server.core.template.push_template_to_runtime import (
     unrecord_service_template_ref_on_runtime,
 )
 from manager_server.infrastructure.common import resolve_order_by
+from manager_server.infrastructure.errors import AppError, ErrorCodes
 from manager_server.infrastructure.logger import get_logger
 from manager_server.infrastructure.match_expr import merge_match_exprs
+from manager_server.infrastructure.resource_id import is_valid_resource_id
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, strip_optional, utc_now
 from manager_server.models.instance_resource_models import INSTANCE_SERVICE_RESOURCE_TABLE_DEF
 from manager_server.models.template_models import SERVICE_CONFIG_TEMPLATE_TABLE_DEF
@@ -105,6 +107,7 @@ class InstanceServiceResourceService:
         template_id: str,
         match_exprs: list[Any],
         *,
+        resource_id: str | None = None,
         resource_name: str | None = None,
         resource_desc: str | None = None,
         priority: int = 0,
@@ -115,11 +118,29 @@ class InstanceServiceResourceService:
     ) -> list[dict[str, Any]]:
         if not match_exprs:
             raise ValueError("match_exprs must not be empty")
+        rid = (resource_id or "").strip() or None
+        if rid:
+            if not is_valid_resource_id(rid):
+                raise AppError(
+                    ErrorCodes.RESOURCE_ID_INVALID,
+                    status_code=400,
+                    resource_id=rid,
+                )
+            # resource_id 全局唯一；创建时若已存在则拒绝，避免误覆盖
+            existing = await self._h.list_records(
+                _GRANT, {"resource_id": rid}, limit=1, offset=0
+            )
+            if existing:
+                raise AppError(
+                    ErrorCodes.RESOURCE_ID_ALREADY_EXISTS,
+                    status_code=409,
+                    resource_id=rid,
+                )
         return await self._write_grants(
             jiuwenclaw_id,
             template_id,
             match_exprs,
-            resource_id=None,
+            resource_id=rid,
             resource_name=resource_name,
             resource_desc=resource_desc,
             priority=priority,

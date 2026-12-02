@@ -9,6 +9,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 
 from manager_server.core.instance_resource import InstanceAgentResourceService, InstanceServiceResourceService
 from manager_server.infrastructure.db import get_db_handler
+from manager_server.infrastructure.errors import AppError, ErrorCodes
 from manager_server.infrastructure.jiuwenclaw_id import validate_jiuwenclaw_id
 from manager_server.schemas.common_schemas import ResponseModel
 from manager_server.schemas.instance_resource_schemas import (
@@ -36,7 +37,10 @@ async def _jid(handler: DBHandler, jiuwenclaw_id: str) -> str:
         raise HTTPException(status_code=404, detail=str(e)) from e
 
 
-def _map_write_error(exc: Exception) -> HTTPException:
+def _map_write_error(exc: Exception) -> Exception:
+    """将通用异常映射为 HTTP/AppError；``AppError`` 原样上抛由全局 handler 本地化。"""
+    if isinstance(exc, AppError):
+        return exc
     if isinstance(exc, LookupError):
         return HTTPException(status_code=404, detail=str(exc))
     return HTTPException(status_code=400, detail=str(exc))
@@ -72,12 +76,13 @@ async def create_instance_agent_resource(
     try:
         items = await InstanceAgentResourceService(handler).create_resource(
             jid, body.ref_template_id, body.match_exprs,
+            resource_id=body.resource_id,
             resource_name=body.resource_name, resource_desc=body.resource_desc,
             granted_by=None, enabled=body.enabled,
             expires_at=body.expires_at, data=body.data,
         )
         return _ok({"items": items})
-    except (ValueError, LookupError) as e:
+    except (AppError, ValueError, LookupError) as e:
         raise _map_write_error(e) from e
 
 
@@ -101,7 +106,7 @@ async def update_instance_agent_resource(
             expires_at=body.expires_at, data=body.data,
         )
         return _ok({"items": items})
-    except (ValueError, LookupError) as e:
+    except (AppError, ValueError, LookupError) as e:
         raise _map_write_error(e) from e
 
 
@@ -113,7 +118,11 @@ async def remove_instance_agent_resource(jiuwenclaw_id: str, resource_id: str, h
     jid = await _jid(handler, jiuwenclaw_id)
     removed = await InstanceAgentResourceService(handler).remove_resource(jid, resource_id)
     if not removed:
-        raise HTTPException(status_code=404, detail="instance agent resource not found")
+        raise AppError(
+            ErrorCodes.INSTANCE_AGENT_RESOURCE_NOT_FOUND,
+            status_code=404,
+            resource_id=resource_id,
+        )
     return _ok({"removed": True})
 
 
@@ -149,12 +158,13 @@ async def create_instance_service_resource(
     try:
         items = await InstanceServiceResourceService(handler).create_resource(
             jid, body.ref_template_id, body.match_exprs,
+            resource_id=body.resource_id,
             resource_name=body.resource_name, resource_desc=body.resource_desc,
             priority=body.priority, granted_by=None,
             enabled=body.enabled, expires_at=body.expires_at, data=body.data,
         )
         return _ok({"items": items})
-    except (ValueError, LookupError) as e:
+    except (AppError, ValueError, LookupError) as e:
         raise _map_write_error(e) from e
 
 
@@ -178,7 +188,7 @@ async def update_instance_service_resource(
             enabled=body.enabled, expires_at=body.expires_at, data=body.data,
         )
         return _ok({"items": items})
-    except (ValueError, LookupError) as e:
+    except (AppError, ValueError, LookupError) as e:
         raise _map_write_error(e) from e
 
 
@@ -190,8 +200,12 @@ async def remove_instance_service_resource(jiuwenclaw_id: str, resource_id: str,
     jid = await _jid(handler, jiuwenclaw_id)
     try:
         removed = await InstanceServiceResourceService(handler).remove_resource(jid, resource_id)
-    except ValueError as e:
+    except (AppError, ValueError) as e:
         raise _map_write_error(e) from e
     if not removed:
-        raise HTTPException(status_code=404, detail="instance service resource not found")
+        raise AppError(
+            ErrorCodes.INSTANCE_SERVICE_RESOURCE_NOT_FOUND,
+            status_code=404,
+            resource_id=resource_id,
+        )
     return _ok({"removed": True})

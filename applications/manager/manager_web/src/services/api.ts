@@ -144,6 +144,13 @@ interface FastApiValidationErrorItem {
   msg?: string;
 }
 
+/** 结构化业务错误 detail：`{ code, message, ... }`。 */
+export interface ApiErrorDetailObject {
+  code?: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
 /** 将 FastAPI / Pydantic 的 detail（string | object[]）转为可读文案。 */
 export function formatApiErrorDetail(detail: unknown): string {
   if (detail == null) return '';
@@ -163,18 +170,39 @@ export function formatApiErrorDetail(detail: unknown): string {
     return messages.join(', ') || i18n.t('errors.validationFailed');
   }
   if (typeof detail === 'object') {
-    const obj = detail as Record<string, unknown>;
-    if (typeof obj.message === 'string') return obj.message.trim();
-    if (typeof obj.msg === 'string') return obj.msg.trim();
+    const obj = detail as ApiErrorDetailObject;
+    if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim();
+    if (typeof obj.msg === 'string' && String(obj.msg).trim()) return String(obj.msg).trim();
   }
   return String(detail);
 }
 
+/** 从错误 body 提取稳定错误码（若有）。 */
+export function apiErrorCode(detail: unknown): string | undefined {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return undefined;
+  const code = (detail as ApiErrorDetailObject).code;
+  return typeof code === 'string' && code.trim() ? code.trim() : undefined;
+}
+
 export class ApiError extends Error {
+  /** 后端业务错误码（如 resource_id_already_exists）；无则 undefined */
+  readonly code?: string;
+
   constructor(public status: number, public detail: string, public raw?: unknown) {
     super(detail || `HTTP ${status}`);
     this.name = 'ApiError';
+    const body = raw && typeof raw === 'object' ? (raw as { detail?: unknown }).detail : undefined;
+    this.code = apiErrorCode(body);
   }
+}
+
+/** 与 Manager Web i18n 对齐的请求语言头。 */
+function requestLanguageHeaders(): Record<string, string> {
+  const lang = (i18n.language || 'zh').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+  return {
+    'Accept-Language': lang,
+    'X-Language': lang.startsWith('zh') ? 'zh' : 'en',
+  };
 }
 
 interface RequestOptions {
@@ -233,7 +261,11 @@ async function requestCore<T>(
   accessToken = localStorage.getItem(ACCESS_KEY);
   refreshToken = localStorage.getItem(REFRESH_KEY);
   const url = resolveRequestUrl(base, path, buildQuery(opts.query));
-  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...opts.headers };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...requestLanguageHeaders(),
+    ...opts.headers,
+  };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   const init: RequestInit = { method: opts.method ?? 'GET', headers };
   if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
@@ -1106,6 +1138,8 @@ export const InstanceAgentResourceApi = {
       match_exprs: MatchExpr[];
       resource_name: string;
       resource_desc?: string | null;
+      /** 可选；留空由服务端自动生成 */
+      resource_id?: string;
       enabled?: boolean;
       expires_at?: string | null;
     },
@@ -1190,6 +1224,8 @@ export const InstanceServiceResourceApi = {
       match_exprs: MatchExpr[];
       resource_name: string;
       resource_desc?: string | null;
+      /** 可选；留空由服务端自动生成 */
+      resource_id?: string;
       priority?: number;
       enabled?: boolean;
       expires_at?: string | null;
@@ -1430,6 +1466,7 @@ async function workbookRequest<T>(
   const url = resolveRequestUrl(API_BASE, path, '');
   const headers: Record<string, string> = {
     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ...requestLanguageHeaders(),
   };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   let response = await fetch(url, { method: 'POST', headers, body: file });
@@ -1461,7 +1498,10 @@ async function workbookExportRequest(
 ): Promise<{ blob: Blob; filename: string }> {
   const path = `/v1/import-export/${encodeURIComponent(resourceType)}/export`;
   const url = resolveRequestUrl(API_BASE, path, '');
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...requestLanguageHeaders(),
+  };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   let response = await fetch(url, {
     method: 'POST',

@@ -141,7 +141,7 @@ function ResourceMeter({
               : `Usage ${u || '—'} / quota ${q}`
             : zh
               ? `占用 ${u}（未配置配额）`
-              : `Usage ${u} (no quota)`
+              : `Usage ${u} (quota not configured)`
       }
     >
       <div className="resource-meter__ring" aria-hidden>
@@ -164,7 +164,7 @@ function ResourceMeter({
             ? `${u || '—'} / ${q}`
             : zh
               ? `${u || '—'} / 未配置配额`
-              : `${u || '—'} / no quota`}
+              : `${u || '—'} / not configured`}
         </div>
       </div>
     </div>

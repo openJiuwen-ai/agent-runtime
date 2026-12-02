@@ -11,19 +11,24 @@ from manager_server.infrastructure.match_expr import (
     validate_agent_resource_match_expr,
     validate_match_expr,
 )
+from manager_server.infrastructure.resource_id import normalize_optional_resource_id
 from manager_server.schemas.common_schemas import INT32_MAX, INT32_MIN
 
 MatchExprField = Annotated[Any, BeforeValidator(validate_match_expr)]
 AgentMatchExprField = Annotated[Any, BeforeValidator(validate_agent_resource_match_expr)]
 
+# 可选：留空由服务端生成；非空须匹配 [A-Za-z0-9_-]{1,100}（与前端一致）
+OptionalResourceId = Annotated[str | None, BeforeValidator(normalize_optional_resource_id)]
+
 
 class CreateInstanceAgentResourceBody(BaseModel):
-    """在实例上新增 Agent 资源（生成 resource_id）。"""
+    """在实例上新增 Agent 资源；resource_id 可自定，缺省则自动生成。"""
 
     ref_template_id: str = Field(..., min_length=1, max_length=100)
     match_exprs: list[AgentMatchExprField] = Field(..., min_length=1)
     resource_name: str = Field(..., min_length=1, max_length=128)
     resource_desc: str | None = Field(default=None, max_length=512)
+    resource_id: OptionalResourceId = None
     enabled: bool = True
     expires_at: datetime | None = None
     data: dict[str, Any] | None = None
@@ -57,12 +62,13 @@ class ListInstanceAgentResourcesQuery(BaseModel):
 
 
 class CreateInstanceServiceResourceBody(BaseModel):
-    """在实例上新增服务资源（生成 resource_id）。"""
+    """在实例上新增服务资源；resource_id 可自定，缺省则自动生成。"""
 
     ref_template_id: str = Field(..., min_length=1, max_length=100)
     match_exprs: list[MatchExprField] = Field(..., min_length=1)
     resource_name: str = Field(..., min_length=1, max_length=128)
     resource_desc: str | None = Field(default=None, max_length=512)
+    resource_id: OptionalResourceId = None
     # 与 Runtime scope.index / match_index 同义：越小越优先；须落在 INT32。
     priority: int = Field(default=0, ge=INT32_MIN, le=INT32_MAX)
     enabled: bool = True

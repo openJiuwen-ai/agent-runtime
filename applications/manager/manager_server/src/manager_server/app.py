@@ -17,6 +17,7 @@ from manager_server.core.user_console.shared_views import initialize_user_access
 from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.dev_mode import offline_dev_enabled
 from manager_server.infrastructure.db import create_db_handler, database_config_summary
+from manager_server.infrastructure.errors import register_error_handlers
 from manager_server.infrastructure.logger import configure_logging, get_logger
 from manager_server.models.table_init import init_all_tables
 from manager_server.core.template.deployment_defaults import bootstrap_deployment_defaults
@@ -98,6 +99,7 @@ def create_app() -> FastAPI:
         allow_methods=["*"],
         allow_headers=["*"],
     )
+    register_error_handlers(application)
     router_register(application)
     return application
 
