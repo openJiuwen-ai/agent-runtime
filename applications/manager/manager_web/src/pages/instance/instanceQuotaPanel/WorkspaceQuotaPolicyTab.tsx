@@ -22,7 +22,7 @@ import { ListSearchInput } from '../../../components/ListSearchInput';
 import { HintTooltip } from '../../../components/HintTooltip';
 import { toast } from '../../../stores/uiStore';
 import { formatTime, truncate } from '../../../utils/format';
-import { INT32_MAX, isNonNegInt32 } from '../../../utils/intBounds';
+import { INT32_MAX, QUOTA_MAX_BYTES, isNonNegInt32, isQuotaBytes } from '../../../utils/intBounds';
 import { matchExprToEditorString } from '../../../utils/matchExpr';
 import { quotaErrorMessage } from '../../../utils/quotaError';
 
@@ -91,6 +91,11 @@ interface FormState {
   hardPercent: number;
 }
 
+type QuotaLimitError = 'invalid' | 'too_large';
+type QuotaLimitResult =
+  | { ok: true; bytes: number }
+  | { ok: false; error: QuotaLimitError };
+
 const emptyForm: FormState = {
   policyName: '',
   policyDesc: '',
@@ -125,17 +130,54 @@ function editorToMatchExpr(value: string): WorkspaceQuotaMatchExpr {
   return text;
 }
 
+function parseQuotaAmount(raw: string, unit: QuotaUnit): QuotaLimitResult {
+  const amount = Number(raw);
+  if (!Number.isFinite(amount)) {
+    // NaN / -Infinity 是非法输入；+Infinity 是数值过大。
+    return { ok: false, error: amount > 0 ? 'too_large' : 'invalid' };
+  }
+  if (amount < 0) return { ok: false, error: 'invalid' };
+  if (amount === 0) return { ok: true, bytes: 0 };
+  const bytes = Math.round(amount * UNIT_FACTOR[unit]);
+  return isQuotaBytes(bytes)
+    ? { ok: true, bytes }
+    : { ok: false, error: 'too_large' };
+}
+
+function parseQuotaLimit(form: FormState): QuotaLimitResult {
+  if (form.tier === 'unlimited') return { ok: true, bytes: -1 };
+  if (form.tier === '0') return { ok: true, bytes: 0 };
+  if (form.tier !== 'custom') {
+    const gib = Number(form.tier);
+    if (!Number.isFinite(gib) || gib <= 0) {
+      return { ok: false, error: 'invalid' };
+    }
+    const bytes = gib * GIB;
+    return isQuotaBytes(bytes)
+      ? { ok: true, bytes }
+      : { ok: false, error: 'too_large' };
+  }
+  return parseQuotaAmount(form.customAmount, form.customUnit);
+}
+
 function customOf(bytes: number): { customAmount: string; customUnit: QuotaUnit } {
   for (const unit of QUOTA_UNITS) {
     const factor = UNIT_FACTOR[unit];
     const value = bytes / factor;
     if (value < 1 && unit !== 'B') continue;
     if (Number.isInteger(value)) {
-      return { customAmount: String(value), customUnit: unit };
+      const customAmount = String(value);
+      const parsed = parseQuotaAmount(customAmount, unit);
+      if (parsed.ok && parsed.bytes === bytes) {
+        return { customAmount, customUnit: unit };
+      }
     }
     const rounded = Math.round(value * 100) / 100;
-    if (rounded >= 1 && Math.abs(Math.round(rounded * factor) - bytes) <= 1) {
-      return { customAmount: String(rounded), customUnit: unit };
+    if (rounded < 1) continue;
+    const customAmount = String(rounded);
+    const parsed = parseQuotaAmount(customAmount, unit);
+    if (parsed.ok && Math.abs(parsed.bytes - bytes) <= 1) {
+      return { customAmount, customUnit: unit };
     }
   }
   return { customAmount: String(bytes), customUnit: 'B' };
@@ -154,21 +196,6 @@ function tierOf(bytes: number): Pick<FormState, 'tier' | 'customAmount' | 'custo
     }
   }
   return { tier: 'custom', ...customOf(bytes) };
-}
-
-function limitBytesOf(form: FormState): number | null {
-  if (form.tier === 'unlimited') return -1;
-  if (form.tier === '0') return 0;
-  if (form.tier !== 'custom') {
-    const gib = Number(form.tier);
-    if (!Number.isFinite(gib) || gib <= 0) return null;
-    return gib * GIB;
-  }
-  const amount = Number(form.customAmount);
-  if (!Number.isFinite(amount) || amount < 0) return null;
-  if (amount === 0) return 0;
-  const bytes = Math.round(amount * UNIT_FACTOR[form.customUnit]);
-  return bytes >= 0 ? bytes : null;
 }
 
 function formatQuota(bytes: number, unlimitedLabel: string): string {
@@ -282,7 +309,17 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
     setForm((current) => ({ ...current, [key]: value }));
   };
 
-  const bytesPreview = limitBytesOf(form);
+  const limit = parseQuotaLimit(form);
+  const bytesPreview = limit.ok ? limit.bytes : null;
+  const customAmountMax = Math.floor(QUOTA_MAX_BYTES / UNIT_FACTOR[form.customUnit]);
+  const limitErrorKey = limit.ok
+    ? null
+    : limit.error === 'too_large'
+      ? 'instanceDetail.workspaceQuota.invalidLimitMax'
+      : 'instanceDetail.workspaceQuota.invalidLimit';
+  const showLimitError = form.tier === 'custom'
+    && form.customAmount.trim() !== ''
+    && limitErrorKey != null;
 
   const save = async () => {
     if (!canWrite) return;
@@ -297,11 +334,11 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
       }));
       return;
     }
-    const limitBytes = limitBytesOf(form);
-    if (limitBytes == null || (limitBytes < 0 && limitBytes !== -1)) {
-      toast('warn', t('instanceDetail.workspaceQuota.invalidLimit'));
+    if (!limit.ok) {
+      toast('warn', t(limitErrorKey ?? 'instanceDetail.workspaceQuota.invalidLimit'));
       return;
     }
+    const limitBytes = limit.bytes;
     if (!isNonNegInt32(form.priority)) {
       toast('warn', t('instanceDetail.workspaceQuota.invalidPriority'));
       return;
@@ -355,12 +392,11 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
   };
 
   const requestSave = () => {
-    const limitBytes = limitBytesOf(form);
-    if (editing && limitBytes != null) {
+    if (editing && limit.ok) {
       const wasUnlimited = editing.limit_bytes === -1;
-      const isUnlimited = limitBytes === -1;
+      const isUnlimited = limit.bytes === -1;
       // 无限制 → 有限，或有限下调：二次确认
-      if (!isUnlimited && (wasUnlimited || limitBytes < editing.limit_bytes)) {
+      if (!isUnlimited && (wasUnlimited || limit.bytes < editing.limit_bytes)) {
         setLowerOpen(true);
         return;
       }
@@ -768,6 +804,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                   className="input min-w-0 flex-1"
                   type="number"
                   min={0}
+                  max={form.tier === 'custom' ? customAmountMax : undefined}
                   step="0.01"
                   disabled={form.tier !== 'custom'}
                   value={form.tier === 'custom' ? form.customAmount : form.tier === 'unlimited' || form.tier === '0' ? '' : form.tier}
@@ -787,6 +824,11 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                   ))}
                 </select>
               </div>
+              {showLimitError && limitErrorKey && (
+                <div className="text-[11px] text-danger mt-1" role="alert">
+                  {t(limitErrorKey)}
+                </div>
+              )}
             </div>
           </div>
           <div className="text-[11px] text-muted">

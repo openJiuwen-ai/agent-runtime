@@ -673,6 +673,7 @@
       "deleteTitle": "删除策略",
       "deleteMessage": "删除后，原本命中这条策略的主体会改走下一条命中规则。确定删除？",
       "invalidLimit": "配额须为 0、正整数，或选择无限制",
+      "invalidLimitMax": "配额超过允许上限（约 8 PiB / 9,007,199,254,740,991 字节）",
       "invalidPercent": "阻断阈值必须大于提醒阈值，且都不能为负",
       "fieldRequired": "请填写{{field}}",
       "updatedAt": "更新时间",
@@ -1568,6 +1569,14 @@
     "deleteFailedGeneric": "删除失败",
     "invalidJson": "JSON 格式不正确",
     "validationFailed": "请求参数校验失败",
+    "validation": {
+      "invalidInteger": "请输入整数",
+      "numberTooLarge": "数值过大，超出允许范围",
+      "invalidNumber": "请输入有效数字",
+      "required": "此项为必填项",
+      "maxValue": "不能大于 {{max}}",
+      "minValue": "不能小于 {{min}}"
+    },
     "upstreamSyncFailed": "保存失败：上游服务暂不可用，请稍后重试",
     "upstreamDeleteFailed": "删除失败：上游服务暂不可用，请稍后重试"
   },
