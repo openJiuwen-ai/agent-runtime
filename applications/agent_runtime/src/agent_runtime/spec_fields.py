@@ -46,6 +46,9 @@ POLICY_FIELDS: tuple[str, ...] = (
     "session_ttl",
     "pod_ttl",
     "min_idle_pods",
+    "periodic_refresh_enabled",
+    "periodic_refresh_times",
+    "periodic_refresh_timezone",
 )
 
 

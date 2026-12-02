@@ -434,6 +434,13 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("scope_concurrency", "integer", nullable=False, default=3),
         ColumnDefinition("session_ttl", "integer", nullable=False, default=60),
         ColumnDefinition("message_timeout", "integer", nullable=False, default=600),
+        # 定期重建 AgentServer（B 类；存量库须手工 ALTER 补列）
+        ColumnDefinition(
+            "periodic_refresh_enabled", "boolean", nullable=False, default=False),
+        ColumnDefinition("periodic_refresh_times", "json", nullable=True),
+        ColumnDefinition(
+            "periodic_refresh_timezone", "string", length=64,
+            nullable=False, default="Asia/Shanghai"),
         ColumnDefinition("enabled", "boolean", nullable=False, default=True),
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),

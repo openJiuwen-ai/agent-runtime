@@ -23,6 +23,10 @@ export type RuntimeTemplateForm = {
   volumes_json: string;
   main_container_id: string;
   sidecar_ids: string[];
+  periodic_refresh_enabled: boolean;
+  /** One HH:MM per row; empty rows dropped on save. */
+  periodic_refresh_times: string[];
+  periodic_refresh_timezone: string;
 };
 
 export type IntFieldProblem = 'missing' | 'range';
@@ -58,8 +62,58 @@ export function runtimeTemplateForm(template?: ServiceConfigTemplateCreateBody |
     volumes_json: template?.volumes == null ? '' : JSON.stringify(template.volumes, null, 2),
     main_container_id: template?.main_container_id ?? '',
     sidecar_ids: [...(template?.sidecar_container_ids ?? [])],
+    periodic_refresh_enabled: template?.periodic_refresh_enabled ?? false,
+    periodic_refresh_times: [...(template?.periodic_refresh_times?.length
+      ? template.periodic_refresh_times
+      : [''])],
+    periodic_refresh_timezone: template?.periodic_refresh_timezone || 'Asia/Shanghai',
   };
 }
+
+const HHMM_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+
+/** Normalize wall-clock slots: trim, zero-pad, dedupe, sort. Invalid entries returned separately. */
+export function normalizePeriodicRefreshTimes(raw: string[]): {
+  times: string[];
+  invalid: string[];
+} {
+  const slots = new Set<string>();
+  const invalid: string[] = [];
+  for (const item of raw) {
+    const text = item.trim();
+    if (!text) continue;
+    const match = HHMM_RE.exec(text);
+    if (!match) {
+      invalid.push(text);
+      continue;
+    }
+    slots.add(`${match[1].padStart(2, '0')}:${match[2]}`);
+  }
+  return { times: [...slots].sort(), invalid };
+}
+
+/** Curated IANA list for the timezone combobox (searchable via datalist). */
+export const COMMON_TIMEZONES = [
+  'Asia/Shanghai',
+  'Asia/Hong_Kong',
+  'Asia/Tokyo',
+  'Asia/Singapore',
+  'Asia/Seoul',
+  'Asia/Kolkata',
+  'Asia/Dubai',
+  'Europe/Berlin',
+  'Europe/London',
+  'Europe/Paris',
+  'Europe/Moscow',
+  'America/New_York',
+  'America/Chicago',
+  'America/Denver',
+  'America/Los_Angeles',
+  'America/Sao_Paulo',
+  'Australia/Sydney',
+  'Pacific/Auckland',
+  'UTC',
+] as const;
 
 /** Keep metadata not editable in this form, including deployment provenance. */
 export function runtimeTemplateData(data?: Record<string, unknown> | null): Record<string, unknown> | undefined {

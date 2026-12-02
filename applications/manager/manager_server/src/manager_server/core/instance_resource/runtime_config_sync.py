@@ -52,6 +52,9 @@ _TEMPLATE_WIRE_KEYS = (
     "pod_ttl",
     "min_idle_pods",
     "message_timeout",
+    "periodic_refresh_enabled",
+    "periodic_refresh_times",
+    "periodic_refresh_timezone",
 )
 
 
@@ -363,6 +366,15 @@ def service_template_wire_from_containers(
         "pod_ttl": int(_g(row, "pod_ttl") or 300),
         "min_idle_pods": int(_g(row, "min_idle_pods") or 0),
         "message_timeout": int(_g(row, "message_timeout") or 600),
+        "periodic_refresh_enabled": bool(
+            _g(row, "periodic_refresh_enabled", False)),
+        "periodic_refresh_times": (
+            list(_g(row, "periodic_refresh_times") or [])
+            if isinstance(_g(row, "periodic_refresh_times"), list)
+            else []
+        ),
+        "periodic_refresh_timezone": str(
+            _g(row, "periodic_refresh_timezone") or "Asia/Shanghai"),
         "main_container_id": main_cid,
     }
     node_name = _g(row, "node_name")

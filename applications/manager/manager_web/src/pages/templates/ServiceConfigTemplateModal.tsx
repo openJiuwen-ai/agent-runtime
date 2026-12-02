@@ -18,7 +18,15 @@ import { INT32_MAX } from '../../utils/intBounds';
 import { isValidUnixAbsPath } from '../../utils/path';
 import { findUnsafeTextField } from '../../utils/safeText';
 import { collectPages } from '../../utils/overview';
-import { intFieldProblem, runtimeTemplateForm, runtimeTemplateData, type IntFieldProblem, type RuntimeTemplateForm as FormState } from '../../utils/runtimeTemplateForm';
+import {
+  COMMON_TIMEZONES,
+  intFieldProblem,
+  normalizePeriodicRefreshTimes,
+  runtimeTemplateForm,
+  runtimeTemplateData,
+  type IntFieldProblem,
+  type RuntimeTemplateForm as FormState,
+} from '../../utils/runtimeTemplateForm';
 import { templateValidationMessage } from '../../utils/templateValidation';
 import type {
   ContainerTemplate,
@@ -368,6 +376,23 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
       return;
     }
 
+    const refreshTimes = normalizePeriodicRefreshTimes(form.periodic_refresh_times);
+    if (refreshTimes.invalid.length) {
+      toast('warn', t('serviceConfigTemplate.periodicRefreshTimeInvalid', {
+        value: refreshTimes.invalid[0],
+      }));
+      return;
+    }
+    if (form.periodic_refresh_enabled && refreshTimes.times.length === 0) {
+      toast('warn', t('serviceConfigTemplate.periodicRefreshTimesRequired'));
+      return;
+    }
+    const tz = form.periodic_refresh_timezone.trim() || 'Asia/Shanghai';
+    if (form.periodic_refresh_enabled && !tz) {
+      toast('warn', t('serviceConfigTemplate.periodicRefreshTimezoneRequired'));
+      return;
+    }
+
     const body: ServiceConfigTemplateCreateBody = {
       template_name: form.template_name.trim(),
       namespace: form.namespace,
@@ -388,6 +413,9 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
       message_timeout: Number(form.message_timeout),
       scope_concurrency: Number(form.scope_concurrency),
       session_ttl: Number(form.session_ttl),
+      periodic_refresh_enabled: form.periodic_refresh_enabled,
+      periodic_refresh_times: refreshTimes.times,
+      periodic_refresh_timezone: tz,
       enabled: template ? template.enabled : form.enabled,
       data: templateData,
     };
@@ -615,6 +643,78 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
                     onChange={(e) => update('volumes_json', e.target.value)}
                   />
                   <p className="runtime-template-field__hint">{t('serviceConfigTemplate.volumesHint')}</p>
+                </div>
+
+                <div className="runtime-template-field runtime-template-field--wide" data-field="periodic_refresh">
+                  <label className="label runtime-template-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={form.periodic_refresh_enabled}
+                      onChange={(e) => update('periodic_refresh_enabled', e.target.checked)}
+                    />
+                    {t('serviceConfigTemplate.periodicRefreshEnabled')}
+                  </label>
+                  <p className="runtime-template-field__hint">{t('serviceConfigTemplate.periodicRefreshHint')}</p>
+                  <fieldset disabled={!form.periodic_refresh_enabled} className="runtime-template-periodic">
+                    <div className="runtime-template-field">
+                      <FieldLabel required={form.periodic_refresh_enabled}>
+                        {t('serviceConfigTemplate.periodicRefreshTimezone')}
+                      </FieldLabel>
+                      <input
+                        className="input"
+                        list={`${fieldId}-tz-list`}
+                        aria-label={t('serviceConfigTemplate.periodicRefreshTimezone')}
+                        value={form.periodic_refresh_timezone}
+                        onChange={(e) => update('periodic_refresh_timezone', e.target.value)}
+                        placeholder="Asia/Shanghai"
+                      />
+                      <datalist id={`${fieldId}-tz-list`}>
+                        {COMMON_TIMEZONES.map((tz) => (
+                          <option key={tz} value={tz} />
+                        ))}
+                      </datalist>
+                      <p className="runtime-template-field__hint">{t('serviceConfigTemplate.periodicRefreshTimezoneHint')}</p>
+                    </div>
+                    <div className="runtime-template-field">
+                      <FieldLabel required={form.periodic_refresh_enabled}>
+                        {t('serviceConfigTemplate.periodicRefreshTimes')}
+                      </FieldLabel>
+                      {form.periodic_refresh_times.map((slot, index) => (
+                        <div key={index} className="runtime-template-sidecar">
+                          <input
+                            className="input"
+                            aria-label={`${t('serviceConfigTemplate.periodicRefreshTimes')} ${index + 1}`}
+                            value={slot}
+                            placeholder="01:00"
+                            onChange={(e) => {
+                              const next = [...form.periodic_refresh_times];
+                              next[index] = e.target.value;
+                              update('periodic_refresh_times', next);
+                            }}
+                          />
+                          <button
+                            type="button"
+                            className="btn sm danger"
+                            disabled={form.periodic_refresh_times.length <= 1}
+                            onClick={() => update(
+                              'periodic_refresh_times',
+                              form.periodic_refresh_times.filter((_, i) => i !== index),
+                            )}
+                          >
+                            {t('serviceConfigTemplate.periodicRefreshTimeRemove')}
+                          </button>
+                        </div>
+                      ))}
+                      <button
+                        type="button"
+                        className="btn sm"
+                        onClick={() => update('periodic_refresh_times', [...form.periodic_refresh_times, ''])}
+                      >
+                        + {t('serviceConfigTemplate.periodicRefreshTimeAdd')}
+                      </button>
+                      <p className="runtime-template-field__hint">{t('serviceConfigTemplate.periodicRefreshTimesHint')}</p>
+                    </div>
+                  </fieldset>
                 </div>
               </div>
             </details>

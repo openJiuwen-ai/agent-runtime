@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .container_spec import (
     build_canonical,
@@ -31,7 +32,14 @@ TEMPLATE_LEVEL_FIELDS: tuple[str, ...] = (
     "ready_timeout", "ready_poll_interval", "kubeconfig",
     "scope_concurrency", "pod_concurrency", "session_ttl", "pod_ttl",
     "min_idle_pods",
+    # 定期重建（B 类；变更不日落，到点由 Runtime 调度器按模板过滤日落）
+    "periodic_refresh_enabled",
+    "periodic_refresh_times",
+    "periodic_refresh_timezone",
 )
+
+DEFAULT_PERIODIC_REFRESH_TIMEZONE = "Asia/Shanghai"
+_HHMM_RE = re.compile(r"^(\d{1,2}):([0-5]\d)$")
 
 # 模板级中按整数解析的字段(DB 列为整型,wire 允许数字字符串)
 TEMPLATE_INT_FIELDS = frozenset({
@@ -58,7 +66,7 @@ LEGACY_INLINE_CONTAINER_KEYS = frozenset({
 TEMPLATE_WIRE_ALIASES = {"node_name": "nodeName",
                          "fs_group": "fsGroup"}
 
-# 策略字段下界(0/负值 = 拒绝服务配置:pod_concurrency=0 会部满 max_pods 个
+# 策略字段下界(0/负值 = 拒绝服务配置:pod_concurrency=0 会置满 max_pods 个
 # 必然用不上的 Pod 后永久 scope_full)
 _POLICY_MINIMUMS = {
     "scope_concurrency": 1,
@@ -126,7 +134,102 @@ def _validate_pod_placing_fields(template_id: str, kwargs: dict[str, Any]) -> No
     if node_name is not None and not _valid_node_name(node_name):
         fail(
             f"template {template_id!r} node_name={node_name!r} must be a "
-            "hostname (letters/digits/'-'/'.'; no spaces), <=253 chars")
+            "hostname (letters/digits/'-'/'.', no spaces), <=253 chars")
+
+
+def _resolve_iana_timezone(name: str) -> None:
+    """IANA / UTC 可解析性检查；禁止 local（容器本地时区不可控）。"""
+    text = (name or "").strip()
+    if not text or text.lower() == "local":
+        fail(
+            "periodic_refresh_timezone must be an IANA name or UTC "
+            f"(got {name!r}); 'local' is not allowed"
+        )
+    if text.upper() == "UTC":
+        return
+    try:
+        ZoneInfo(text)
+    except (ZoneInfoNotFoundError, ValueError):
+        fail(
+            f"periodic_refresh_timezone {name!r} cannot be resolved; "
+            "install tzdata or use a valid IANA name / UTC"
+        )
+
+
+def normalize_periodic_refresh_fields(
+        template_id: str, kwargs: dict[str, Any]) -> None:
+    """就地规范化并校验定期重建三字段（Manager / Runtime 共用）。
+
+    - 字段均未出现：不写入（由 Template dataclass 默认值补齐）。
+    - enabled=false：times 允许空；timezone 缺省填 Asia/Shanghai；非法 timezone 仍拒。
+    - enabled=true：至少 1 个 HH:MM；timezone 必须可解析。
+    """
+    if (
+        "periodic_refresh_enabled" not in kwargs
+        and "periodic_refresh_times" not in kwargs
+        and "periodic_refresh_timezone" not in kwargs
+    ):
+        return
+
+    raw_enabled = kwargs.get("periodic_refresh_enabled", False)
+    if isinstance(raw_enabled, bool):
+        enabled = raw_enabled
+    elif raw_enabled in (0, 1, "0", "1", "true", "false", "True", "False"):
+        enabled = str(raw_enabled).lower() in ("1", "true")
+    else:
+        fail(
+            f"template {template_id!r} periodic_refresh_enabled must be bool, "
+            f"got {raw_enabled!r}"
+        )
+    kwargs["periodic_refresh_enabled"] = enabled
+
+    raw_times = kwargs.get("periodic_refresh_times", [])
+    if raw_times is None:
+        raw_times = []
+    if isinstance(raw_times, str):
+        # 兼容误传逗号串；权威形态仍是 JSON 数组
+        raw_times = [p.strip() for p in raw_times.split(",") if p.strip()]
+    if not isinstance(raw_times, list):
+        fail(
+            f"template {template_id!r} periodic_refresh_times must be a list "
+            f"of HH:MM strings, got {raw_times!r}"
+        )
+    slots: set[tuple[int, int]] = set()
+    for item in raw_times:
+        if not isinstance(item, str):
+            fail(
+                f"template {template_id!r} periodic_refresh_times entries "
+                f"must be HH:MM strings, got {item!r}"
+            )
+        match = _HHMM_RE.fullmatch(item.strip())
+        if not match or int(match[1]) > 23:
+            fail(
+                f"template {template_id!r} invalid periodic_refresh time "
+                f"{item!r}: expect HH:MM"
+            )
+        slots.add((int(match[1]), int(match[2])))
+    times = ["%02d:%02d" % slot for slot in sorted(slots)]
+    if enabled and not times:
+        fail(
+            f"template {template_id!r} periodic_refresh_enabled requires at "
+            "least one HH:MM in periodic_refresh_times"
+        )
+    kwargs["periodic_refresh_times"] = times
+
+    raw_tz = kwargs.get("periodic_refresh_timezone")
+    if raw_tz is None or (isinstance(raw_tz, str) and not raw_tz.strip()):
+        tz = DEFAULT_PERIODIC_REFRESH_TIMEZONE
+    elif not isinstance(raw_tz, str):
+        fail(
+            f"template {template_id!r} periodic_refresh_timezone must be a "
+            f"string, got {raw_tz!r}"
+        )
+    else:
+        tz = raw_tz.strip()
+    _resolve_iana_timezone(tz)
+    kwargs["periodic_refresh_timezone"] = (
+        "UTC" if tz.upper() == "UTC" else tz
+    )
 
 
 def template_split_kwargs(
@@ -159,24 +262,29 @@ def template_split_kwargs(
             fail(
                 f"template {template_id!r}: use the k8s wire spelling "
                 f"{wire_key!r} for {field!r} in the split contract")
-        if payload.get(wire_key) is not None:
-            value = payload[wire_key]
-            if field in TEMPLATE_INT_FIELDS:
-                if isinstance(value, bool) or not isinstance(value, (int, float, str)):
-                    fail(
-                        f"template field {field} must be an integer, got {value!r}"
-                    )
-                try:
-                    value = int(value)
-                except ValueError:
-                    fail(
-                        f"template field {field} must be an integer, got {value!r}"
-                    )
-            kwargs[field] = value
+        if wire_key not in payload:
+            continue
+        value = payload[wire_key]
+        # False / [] 是合法显式值；仅跳过 JSON null
+        if value is None:
+            continue
+        if field in TEMPLATE_INT_FIELDS:
+            if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+                fail(
+                    f"template field {field} must be an integer, got {value!r}"
+                )
+            try:
+                value = int(value)
+            except ValueError:
+                fail(
+                    f"template field {field} must be an integer, got {value!r}"
+                )
+        kwargs[field] = value
     _validate_policy_fields(template_id, kwargs)
     if kwargs.get("node_name") == "":
         kwargs["node_name"] = None
     _validate_pod_placing_fields(template_id, kwargs)
+    normalize_periodic_refresh_fields(template_id, kwargs)
 
     main_cid = payload.get("main_container_id")
     if not isinstance(main_cid, str) or not main_cid.strip():

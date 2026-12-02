@@ -111,6 +111,13 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("pod_ttl", "integer", nullable=False, default=300),
         ColumnDefinition("scope_concurrency", "integer", nullable=False, default=3),
         ColumnDefinition("session_ttl", "integer", nullable=False, default=60),
+        # 定期重建（B 类；存量库须手工 ALTER 补列）
+        ColumnDefinition(
+            "periodic_refresh_enabled", "boolean", nullable=False, default=False),
+        ColumnDefinition("periodic_refresh_times", "json", nullable=True),
+        ColumnDefinition(
+            "periodic_refresh_timezone", "string", length=64,
+            nullable=False, default="Asia/Shanghai"),
         # enabled 列 2026-09 删除(生命周期=存在性;存量库先发版后 DROP,
         # 见 docs/feature/2026-09-drop-enabled-fields.md)
         ColumnDefinition("data", "json", nullable=True),
@@ -159,6 +166,9 @@ _COLUMN_OF: dict[str, str] = {
     "pod_ttl": "pod_ttl",
     "scope_concurrency": "scope_concurrency",
     "session_ttl": "session_ttl",
+    "periodic_refresh_enabled": "periodic_refresh_enabled",
+    "periodic_refresh_times": "periodic_refresh_times",
+    "periodic_refresh_timezone": "periodic_refresh_timezone",
     "data": "data",
 }
 
@@ -531,7 +541,22 @@ class ConfigStore:
         if self._bump_generation is None:
             raise RuntimeError("config_refresh requires the bump_generation callback")
         async with self._serialized("config_refresh"):
-            return await self._config_refresh_locked()
+            return await self._config_refresh_locked(template_id=None)
+
+    async def config_refresh_template(self, template_id: str) -> dict[str, Any]:
+        """按模板过滤的优雅日落重建（定期重建调度器用；不对外 HTTP）。
+
+        仅 bump / soft-remove ``template_id`` 匹配的 scopes；其它模板不受影响。
+        与 ``config_refresh`` / ``config_sync`` 共用 ``lock:config_sync``。
+        """
+        tid = (template_id or "").strip()
+        if not tid:
+            raise InvalidParams("config_refresh_template requires template_id")
+        if self._bump_generation is None:
+            raise RuntimeError(
+                "config_refresh_template requires the bump_generation callback")
+        async with self._serialized("config_refresh"):
+            return await self._config_refresh_locked(template_id=tid)
 
     @asynccontextmanager
     async def _serialized(self, label: str) -> AsyncIterator[None]:
@@ -983,9 +1008,12 @@ class ConfigStore:
                 "version exemption until next config_sync retry", scope_id,
             )
 
-    async def _config_refresh_locked(self) -> dict[str, Any]:
+    async def _config_refresh_locked(
+        self, template_id: str | None = None,
+    ) -> dict[str, Any]:
         """锁内的强制刷新编排：前置日落中间态检查 → 逐 scope bump → push → 全量软摘除。
 
+        ``template_id`` 非空时只处理该模板下的 scopes（定期重建）。
         只遍历 DB 存活 scope（幻影 scope 归 config_sync 扩散③的 drain 路径）。
         顺序红线 **bump 先于 ZREM**：唯一危险序是「ZREM 而未 bump」——老 Pod 被
         摘却仍是当前代次 warm Pod → min_idle 底数保护 → 永久蹲占 max_pods 且
@@ -995,6 +1023,8 @@ class ConfigStore:
         templates = {t.template_id: t for t in await self._all_templates()}
         scopes = []
         for scope in await self.list_scopes():
+            if template_id is not None and scope.template_id != template_id:
+                continue
             if templates.get(scope.template_id) is None:
                 # 悬挂引用（模板行损坏/被并发删）跳过不刷，与 match_scope 容错同款
                 logger.warning(
@@ -1061,12 +1091,15 @@ class ConfigStore:
                     "config_refresh sunset: scope=%s generation=%d pods=%s",
                     scope.scope_id, generations[scope.scope_id], removed,
                 )
-        return {
+        result = {
             "ok": True,
             "scopes_refreshed": len(generations),
             "pods_sunset": pods_sunset,
             "generations": generations,
         }
+        if template_id is not None:
+            result["template_id"] = template_id
+        return result
 
     # ---- template / container DB 存取
 

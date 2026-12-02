@@ -42,6 +42,10 @@ class Template:
     session_ttl: int = 60
     pod_ttl: int = 300
     min_idle_pods: int = 0
+    # 定期重建（B 类）：到点仅日落本模板 scopes；不入 deploy 指纹
+    periodic_refresh_enabled: bool = False
+    periodic_refresh_times: list[str] = field(default_factory=list)
+    periodic_refresh_timezone: str = "Asia/Shanghai"
     # deploy 子集（A 类）——Pod 级字段
     namespace: str = "default"
     node_name: str | None = None
@@ -78,6 +82,18 @@ class Template:
         value = self.sse_path or ""
         if value and not value.startswith("/"):
             object.__setattr__(self, "sse_path", f"/{value}")
+        # 定期重建：存量行缺列 / 快照缺键时归一，避免 None 进入调度判定
+        object.__setattr__(
+            self, "periodic_refresh_enabled", bool(self.periodic_refresh_enabled))
+        times = self.periodic_refresh_times
+        if not isinstance(times, list):
+            times = []
+        object.__setattr__(
+            self, "periodic_refresh_times",
+            [str(item) for item in times if item is not None])
+        tz = (self.periodic_refresh_timezone or "Asia/Shanghai").strip()
+        object.__setattr__(
+            self, "periodic_refresh_timezone", tz or "Asia/Shanghai")
 
     # -------------------------------------------------------------- 兼容只读派生
 
