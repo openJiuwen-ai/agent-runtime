@@ -167,6 +167,26 @@ def test_sweep_does_not_delete_partial_being_written(tmp_path):
         handler.close()
 
 
+def test_sweep_unlink_failure_logs_after_releasing_lock(tmp_path, monkeypatch, caplog):
+    handler = _make_handler(tmp_path, delay=True)
+    ours = tmp_path / f"app.log.{os.getpid()}.1.rotating"
+    ours.write_bytes(b"ours")
+
+    def fail_unlink(self, missing_ok=False):
+        raise OSError("busy")
+
+    monkeypatch.setattr(type(ours), "unlink", fail_unlink)
+    try:
+        with caplog.at_level("WARNING"):
+            handler._sweep_orphans(tmp_path, "app.log")
+        assert handler._inflight_lock.acquire(blocking=False)
+        handler._inflight_lock.release()
+        assert any("failed to remove rotated log" in record.message for record in caplog.records)
+        assert ours.exists()
+    finally:
+        handler.close()
+
+
 def test_sweep_reaps_only_this_process(tmp_path):
     handler = _make_handler(tmp_path, delay=True)
     ours = tmp_path / f"app.log.{os.getpid()}.1.rotating"
