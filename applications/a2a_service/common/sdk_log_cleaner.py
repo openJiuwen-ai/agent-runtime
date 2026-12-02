@@ -69,10 +69,18 @@ class CleanableCompressedRotatingFileHandler(CompressedRotatingFileHandler):
         self.max_total_size = max_total_size
 
     def doRollover(self) -> None:  # noqa: N802 继承自标准库 RotatingFileHandler，必须保持原名
-        # 1. 调用 foundation 的轮转 + gzip 压缩逻辑
+        # 轮转后压缩在后台单线程执行。清理也提交到同一线程池，排在本次压缩之后，
+        # 避免和 _compress_async 同时改同一批 .gz。
         super().doRollover()
+        if self.retention_days <= 0 and self.max_total_size <= 0:
+            return
+        try:
+            self._pool.submit(self._cleanup_archives)
+        except RuntimeError:
+            self._cleanup_archives()
 
-        # 2. 清理逻辑（与 a2a/VA 保持一致，只删 .gz）
+    def _cleanup_archives(self) -> None:
+        """只删 .gz 归档。必须在压缩线程上执行，不能在 doRollover 返回后立刻跑。"""
         if self.retention_days > 0:
             self.cleanup_by_retention()
         if self.max_total_size > 0:

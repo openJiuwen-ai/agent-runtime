@@ -7,7 +7,10 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from openjiuwen_runtime.foundation.log.handler import CompressedRotatingFileHandler
+from openjiuwen_runtime.foundation.log.handler import (
+    CompressedRotatingFileHandler,
+    _MAX_PENDING_ROTATING,
+)
 
 
 def _make_handler(tmp_path, *, backup_count=2, delay=False):
@@ -198,6 +201,24 @@ def test_sweep_reaps_only_this_process(tmp_path):
         assert not ours.exists()
         assert foreign.read_bytes() == b"foreign"
     finally:
+        handler.close()
+
+
+def test_backlog_full_keeps_one_failed_segment(tmp_path):
+    handler = _make_handler(tmp_path)
+    placeholders = {f"pad-{index}" for index in range(_MAX_PENDING_ROTATING)}
+    try:
+        with handler._inflight_lock:
+            handler._inflight.update(placeholders)
+        handler.stream.write("kept")
+        handler.stream.flush()
+        handler.doRollover()
+        assert (tmp_path / "app.log.failed").read_bytes() == b"kept"
+        assert not list(tmp_path.glob("*.rotating"))
+    finally:
+        with handler._inflight_lock:
+            handler._inflight.difference_update(placeholders)
+        handler._pool.shutdown(wait=False)
         handler.close()
 
 

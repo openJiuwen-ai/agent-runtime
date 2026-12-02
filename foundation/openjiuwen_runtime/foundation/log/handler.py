@@ -81,18 +81,19 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
 
         if not tmp_path.exists():
             return
+        failed_path = log_dir / f"{log_name}.failed"
         if not self._reserve_pending(tmp_path):
-            self._unlink_or_warn(tmp_path)
+            self._keep_failed_rotation(tmp_path, failed_path)
             logger.warning(
-                "dropped rotated log %s; gzip backlog is full", tmp_path
+                "kept rotated log %s; gzip backlog is full", failed_path
             )
             return
         try:
             self._pool.submit(self._compress_async, tmp_path, log_name, self.backupCount)
         except RuntimeError:
             self._release_pending(tmp_path)
-            self._unlink_or_warn(tmp_path)
-            logger.warning("dropped rotated log %s; gzip worker is shut down", tmp_path)
+            self._keep_failed_rotation(tmp_path, failed_path)
+            logger.warning("kept rotated log %s; gzip worker is shut down", failed_path)
 
     def _compress_async(self, tmp_path: Path, log_name: str, keep: int) -> None:
         """后台压缩一个轮转文件并清理旧归档。"""
