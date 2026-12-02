@@ -268,12 +268,15 @@ async def service_template_wire(
 ) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
     """模板行 → (split 形态 template wire, containers)（从 DB 加载容器）。
 
-    ``container_overrides``：container_id → 尚未落库的目标 wire，按 id 顶替 DB 旧值。
+    ``container_overrides``：container_id → 尚未落库的目标 wire（见
+    :func:`load_wires_for_template`）。
     """
-    wires = await load_wires_for_template(handler, row)
-    if container_overrides:
-        wires = [container_overrides.get(str(c.get("container_id")), c) for c in wires]
-    return service_template_wire_from_containers(row, wires)
+    return service_template_wire_from_containers(
+        row,
+        await load_wires_for_template(
+            handler, row, container_overrides=container_overrides
+        ),
+    )
 
 
 def service_template_wire_from_containers(

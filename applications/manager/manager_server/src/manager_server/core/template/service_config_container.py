@@ -219,15 +219,28 @@ async def load_wires_by_ids(
 
 
 async def load_wires_for_template(
-    handler: DBHandler, template_row: Any
+    handler: DBHandler,
+    template_row: Any,
+    *,
+    container_overrides: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """加载模板引用的容器 wire；表空时回退 data.config_sync.containers（存量过渡）。"""
+    """加载模板引用的容器 wire；表空时回退 data.config_sync.containers（存量过渡）。
+
+    ``container_overrides``：尚未落库的目标 wire（container_id → wire），按 id
+    顶替库里现值；库里还没有的（同一请求内联新建）直接补入。
+    """
     ids = referenced_container_ids(template_row)
     by_id = await load_wires_by_ids(handler, ids)
     if by_id:
-        return [by_id[cid] for cid in ids if cid in by_id]
-    # 存量：尚未迁表，仍可读 JSON
-    return extract_wire_containers(_g(template_row, "data"))
+        wires = [by_id[cid] for cid in ids if cid in by_id]
+    else:
+        # 存量：尚未迁表，仍可读 JSON
+        wires = extract_wire_containers(_g(template_row, "data"))
+    if not container_overrides:
+        return wires
+    merged = {str(c.get("container_id")): c for c in wires}
+    merged.update(container_overrides)
+    return [merged[cid] for cid in ids if cid in merged]
 
 
 async def main_image_from_table(
@@ -519,6 +532,12 @@ class ServiceConfigContainerService:
             }
             target_wire = row_to_wire(merged)
 
+        # 引用该容器的运行时模板（整表扫描 + 逐行 JSON 解析，预检与下发共用一份）
+        referencing_tids: list[str] = []
+        if target_wire is not None:
+            referencing_tids = await list_referencing_template_ids(
+                self._handler, old_cid)
+
         # 保存前预检（issue #203）：用与 Runtime config_sync 共用的 foundation
         # 校验检查「更新后的容器 + 每个引用它的运行时模板」，不通过直接拒绝，
         # 不写 Manager 库。
@@ -532,7 +551,7 @@ class ServiceConfigContainerService:
                 preflight_template_binding,
             )
 
-            for tid in await list_referencing_template_ids(self._handler, old_cid):
+            for tid in referencing_tids:
                 template_row = await self._handler.get(
                     _SVC_TPL_TABLE, {"template_id": tid})
                 if template_row is None:
@@ -557,7 +576,7 @@ class ServiceConfigContainerService:
             )
 
             jids: set[str] = set()
-            for tid in await list_referencing_template_ids(self._handler, old_cid):
+            for tid in referencing_tids:
                 jids |= await collect_jiuwenclaw_ids_for_service_template(self._handler, tid)
             await update_service_template_on_referencing_jids(
                 self._handler, jids, container_overrides={old_cid: target_wire}
