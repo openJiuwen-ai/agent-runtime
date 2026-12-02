@@ -61,7 +61,7 @@ Embedding 模型需要先绑定到 **Agent 模板** 的「Embedding 模型」槽
 
    ![绑定 Embedding 模型到 Agent 模板](../../../assets/核心功能/统一管理平台/Agent资源/Embedding模型/embedding-03-agent-template.png)
 
-2. **配置到集群**：参考[快速上手](../../../快速开始/快速上手.md)中的「配置集群配置」章节，将该 Agent 模板添加到集群并授权。
+2. **配置到集群**：参考[Agent资源](../集群管理/集群配置/Agent资源.md#添加-agent)中的「添加 Agent」章节，将该 Agent 模板添加到集群并授权。
 
 ## 用户面使用
 
