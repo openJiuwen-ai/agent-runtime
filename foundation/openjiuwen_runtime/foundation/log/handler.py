@@ -138,10 +138,10 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
             logger.warning("failed to retain rotated log %s", tmp_path, exc_info=True)
 
     def _sweep_orphans(self, log_dir: Path, log_name: str) -> None:
-        """删掉已经退出的进程留下的临时文件。失败副本另留。
+        """删掉本进程留下、且当前没有在压缩的临时文件。失败副本另留。
 
-        判断和删除都在锁内完成，避免快照过期后删掉刚登记的 .partial。
-        只回收本进程或已经不在的 pid，避免误删其他存活进程正在压缩的文件。
+        判断和删除都在锁内完成。不探测其他 pid 是否存活：Windows 上
+        os.kill(pid, 0) 会终止目标进程。其他进程的临时文件留在原地。
         """
         with self._inflight_lock:
             for path in list(log_dir.glob(f"{log_name}.*.rotating")):
@@ -156,11 +156,7 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
     @staticmethod
     def _should_reap(path: Path, log_name: str, suffix: str) -> bool:
         pid = _pid_from_temp_name(path.name, log_name, suffix)
-        if pid is None:
-            return False
-        if pid == os.getpid():
-            return True
-        return not _pid_alive(pid)
+        return pid == os.getpid()
 
     def _reserve_pending(self, tmp_path: Path) -> bool:
         key = str(tmp_path)
@@ -197,18 +193,6 @@ def _pid_from_temp_name(name: str, log_name: str, suffix: str) -> Optional[int]:
     if not pid_text.isdigit():
         return None
     return int(pid_text)
-
-
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-    return True
 
 
 def _shutdown_log_gzip_pool() -> None:

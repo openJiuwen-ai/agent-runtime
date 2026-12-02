@@ -103,8 +103,8 @@ def test_backup_count_retains_latest_and_cleans_tmp(tmp_path):
 
 def test_rollover_keeps_one_failed_segment_and_drops_orphans(tmp_path):
     handler = _make_handler(tmp_path)
-    orphan = tmp_path / "app.log.2147483646.1.rotating"
-    partial = tmp_path / "app.log.2147483646.1.gz.partial"
+    orphan = tmp_path / f"app.log.{os.getpid()}.1.rotating"
+    partial = tmp_path / f"app.log.{os.getpid()}.1.gz.partial"
     orphan.write_bytes(b"stale-rotate")
     partial.write_bytes(b"stale-partial")
     real_open = gzip.open
@@ -167,20 +167,16 @@ def test_sweep_does_not_delete_partial_being_written(tmp_path):
         handler.close()
 
 
-def test_sweep_reaps_dead_pid_and_keeps_live_foreign_pid(tmp_path, monkeypatch):
+def test_sweep_reaps_only_this_process(tmp_path):
     handler = _make_handler(tmp_path, delay=True)
-    dead = tmp_path / "app.log.2147483646.1.rotating"
-    live = tmp_path / "app.log.424242.1.rotating"
-    dead.write_bytes(b"dead")
-    live.write_bytes(b"live")
-    monkeypatch.setattr(
-        "openjiuwen_runtime.foundation.log.handler._pid_alive",
-        lambda pid: pid == 424242,
-    )
+    ours = tmp_path / f"app.log.{os.getpid()}.1.rotating"
+    foreign = tmp_path / "app.log.424242.1.rotating"
+    ours.write_bytes(b"ours")
+    foreign.write_bytes(b"foreign")
     try:
         handler._sweep_orphans(tmp_path, "app.log")
-        assert not dead.exists()
-        assert live.read_bytes() == b"live"
+        assert not ours.exists()
+        assert foreign.read_bytes() == b"foreign"
     finally:
         handler.close()
 
