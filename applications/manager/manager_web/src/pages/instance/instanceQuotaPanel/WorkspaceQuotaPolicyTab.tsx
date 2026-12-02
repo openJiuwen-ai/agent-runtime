@@ -172,6 +172,15 @@ function limitBytesOf(form: FormState): number | null {
   return isQuotaBytes(bytes, true) ? bytes : null;
 }
 
+/** 自定义大小是否超过安全上限，用于把行内提示与保存 toast 统一成同一句文案。 */
+function customLimitExceedsMax(form: FormState): boolean {
+  if (form.tier !== 'custom') return false;
+  const amount = Number(form.customAmount);
+  if (!Number.isFinite(amount) || amount < 0) return false;
+  const bytes = Math.round(amount * UNIT_FACTOR[form.customUnit]);
+  return !Number.isSafeInteger(bytes) || bytes > QUOTA_MAX_BYTES;
+}
+
 function formatQuota(bytes: number, unlimitedLabel: string): string {
   if (bytes === -1) return unlimitedLabel;
   if (bytes === 0) return '0 B';
@@ -287,7 +296,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
   const customAmountMax = Math.floor(QUOTA_MAX_BYTES / UNIT_FACTOR[form.customUnit]);
   const customLimitTooLarge = form.tier === 'custom'
     && form.customAmount.trim() !== ''
-    && bytesPreview == null;
+    && customLimitExceedsMax(form);
 
   const save = async () => {
     if (!canWrite) return;
@@ -304,7 +313,9 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
     }
     const limitBytes = limitBytesOf(form);
     if (limitBytes == null || (limitBytes < 0 && limitBytes !== -1)) {
-      toast('warn', t('instanceDetail.workspaceQuota.invalidLimit'));
+      toast('warn', t(customLimitExceedsMax(form)
+        ? 'instanceDetail.workspaceQuota.invalidLimitMax'
+        : 'instanceDetail.workspaceQuota.invalidLimit'));
       return;
     }
     if (!isNonNegInt32(form.priority)) {
