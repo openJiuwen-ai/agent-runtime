@@ -91,6 +91,11 @@ interface FormState {
   hardPercent: number;
 }
 
+type QuotaLimitError = 'invalid' | 'too_large';
+type QuotaLimitResult =
+  | { ok: true; bytes: number }
+  | { ok: false; error: QuotaLimitError };
+
 const emptyForm: FormState = {
   policyName: '',
   policyDesc: '',
@@ -125,25 +130,54 @@ function editorToMatchExpr(value: string): WorkspaceQuotaMatchExpr {
   return text;
 }
 
+function parseQuotaAmount(raw: string, unit: QuotaUnit): QuotaLimitResult {
+  const amount = Number(raw);
+  if (!Number.isFinite(amount)) {
+    // NaN / -Infinity 是非法输入；+Infinity 是数值过大。
+    return { ok: false, error: amount > 0 ? 'too_large' : 'invalid' };
+  }
+  if (amount < 0) return { ok: false, error: 'invalid' };
+  if (amount === 0) return { ok: true, bytes: 0 };
+  const bytes = Math.round(amount * UNIT_FACTOR[unit]);
+  return isQuotaBytes(bytes)
+    ? { ok: true, bytes }
+    : { ok: false, error: 'too_large' };
+}
+
+function parseQuotaLimit(form: FormState): QuotaLimitResult {
+  if (form.tier === 'unlimited') return { ok: true, bytes: -1 };
+  if (form.tier === '0') return { ok: true, bytes: 0 };
+  if (form.tier !== 'custom') {
+    const gib = Number(form.tier);
+    if (!Number.isFinite(gib) || gib <= 0) {
+      return { ok: false, error: 'invalid' };
+    }
+    const bytes = gib * GIB;
+    return isQuotaBytes(bytes)
+      ? { ok: true, bytes }
+      : { ok: false, error: 'too_large' };
+  }
+  return parseQuotaAmount(form.customAmount, form.customUnit);
+}
+
 function customOf(bytes: number): { customAmount: string; customUnit: QuotaUnit } {
   for (const unit of QUOTA_UNITS) {
     const factor = UNIT_FACTOR[unit];
     const value = bytes / factor;
     if (value < 1 && unit !== 'B') continue;
     if (Number.isInteger(value)) {
-      return { customAmount: String(value), customUnit: unit };
+      const customAmount = String(value);
+      const parsed = parseQuotaAmount(customAmount, unit);
+      if (parsed.ok && parsed.bytes === bytes) {
+        return { customAmount, customUnit: unit };
+      }
     }
     const rounded = Math.round(value * 100) / 100;
-    const roundedBytes = Math.round(rounded * factor);
-    // 四舍五入后的回填值必须仍能通过 limitBytesOf 的安全上限校验，
-    // 否则 1 字节容差会在上限处回填出 8192 TiB（2^53，非安全整数），编辑态无法保存。
-    if (
-      rounded >= 1
-      && Number.isSafeInteger(roundedBytes)
-      && roundedBytes <= QUOTA_MAX_BYTES
-      && Math.abs(roundedBytes - bytes) <= 1
-    ) {
-      return { customAmount: String(rounded), customUnit: unit };
+    if (rounded < 1) continue;
+    const customAmount = String(rounded);
+    const parsed = parseQuotaAmount(customAmount, unit);
+    if (parsed.ok && Math.abs(parsed.bytes - bytes) <= 1) {
+      return { customAmount, customUnit: unit };
     }
   }
   return { customAmount: String(bytes), customUnit: 'B' };
@@ -162,34 +196,6 @@ function tierOf(bytes: number): Pick<FormState, 'tier' | 'customAmount' | 'custo
     }
   }
   return { tier: 'custom', ...customOf(bytes) };
-}
-
-function limitBytesOf(form: FormState): number | null {
-  if (form.tier === 'unlimited') return -1;
-  if (form.tier === '0') return 0;
-  if (form.tier !== 'custom') {
-    const gib = Number(form.tier);
-    if (!Number.isFinite(gib) || gib <= 0) return null;
-    return gib * GIB;
-  }
-  const amount = Number(form.customAmount);
-  if (!Number.isFinite(amount) || amount < 0) return null;
-  if (amount === 0) return 0;
-  const bytes = Math.round(amount * UNIT_FACTOR[form.customUnit]);
-  // 与后端 QUOTA_MAX_BYTES 对齐：超限时返回 null，避免 JSON 指数化后触发 422。
-  return isQuotaBytes(bytes, true) ? bytes : null;
-}
-
-/** 自定义大小是否超过安全上限，用于把行内提示与保存 toast 统一成同一句文案。 */
-function customLimitExceedsMax(form: FormState): boolean {
-  if (form.tier !== 'custom') return false;
-  const amount = Number(form.customAmount);
-  if (Number.isNaN(amount) || amount < 0) return false;
-  // 超大数字串会被 Number 解析成 Infinity；它同样属于“超过上限”，
-  // 不能让行内显示超限、保存却提示通用的“配额格式不正确”。
-  if (!Number.isFinite(amount)) return true;
-  const bytes = Math.round(amount * UNIT_FACTOR[form.customUnit]);
-  return !Number.isSafeInteger(bytes) || bytes > QUOTA_MAX_BYTES;
 }
 
 function formatQuota(bytes: number, unlimitedLabel: string): string {
@@ -303,11 +309,17 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
     setForm((current) => ({ ...current, [key]: value }));
   };
 
-  const bytesPreview = limitBytesOf(form);
+  const limit = parseQuotaLimit(form);
+  const bytesPreview = limit.ok ? limit.bytes : null;
   const customAmountMax = Math.floor(QUOTA_MAX_BYTES / UNIT_FACTOR[form.customUnit]);
-  const customLimitTooLarge = form.tier === 'custom'
+  const limitErrorKey = limit.ok
+    ? null
+    : limit.error === 'too_large'
+      ? 'instanceDetail.workspaceQuota.invalidLimitMax'
+      : 'instanceDetail.workspaceQuota.invalidLimit';
+  const showLimitError = form.tier === 'custom'
     && form.customAmount.trim() !== ''
-    && customLimitExceedsMax(form);
+    && limitErrorKey != null;
 
   const save = async () => {
     if (!canWrite) return;
@@ -322,13 +334,11 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
       }));
       return;
     }
-    const limitBytes = limitBytesOf(form);
-    if (limitBytes == null || (limitBytes < 0 && limitBytes !== -1)) {
-      toast('warn', t(customLimitExceedsMax(form)
-        ? 'instanceDetail.workspaceQuota.invalidLimitMax'
-        : 'instanceDetail.workspaceQuota.invalidLimit'));
+    if (!limit.ok) {
+      toast('warn', t(limitErrorKey ?? 'instanceDetail.workspaceQuota.invalidLimit'));
       return;
     }
+    const limitBytes = limit.bytes;
     if (!isNonNegInt32(form.priority)) {
       toast('warn', t('instanceDetail.workspaceQuota.invalidPriority'));
       return;
@@ -382,12 +392,11 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
   };
 
   const requestSave = () => {
-    const limitBytes = limitBytesOf(form);
-    if (editing && limitBytes != null) {
+    if (editing && limit.ok) {
       const wasUnlimited = editing.limit_bytes === -1;
-      const isUnlimited = limitBytes === -1;
+      const isUnlimited = limit.bytes === -1;
       // 无限制 → 有限，或有限下调：二次确认
-      if (!isUnlimited && (wasUnlimited || limitBytes < editing.limit_bytes)) {
+      if (!isUnlimited && (wasUnlimited || limit.bytes < editing.limit_bytes)) {
         setLowerOpen(true);
         return;
       }
@@ -815,9 +824,9 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                   ))}
                 </select>
               </div>
-              {customLimitTooLarge && (
+              {showLimitError && limitErrorKey && (
                 <div className="text-[11px] text-danger mt-1" role="alert">
-                  {t('instanceDetail.workspaceQuota.invalidLimitMax')}
+                  {t(limitErrorKey)}
                 </div>
               )}
             </div>
