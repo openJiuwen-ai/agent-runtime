@@ -9,7 +9,6 @@ import { ApiError, McpTemplateApi } from '../../services/api';
 import { toast } from '../../stores/uiStore';
 import type {
   McpEntry,
-  McpRemoteTransport,
   McpTemplate,
   McpTemplateCreateBody,
   McpTemplateUpdateBody,

@@ -52,6 +52,7 @@ _TEMPLATE_WIRE_KEYS = (
     "pod_ttl",
     "min_idle_pods",
     "message_timeout",
+    "pod_labels",
     "periodic_refresh_enabled",
     "periodic_refresh_times",
     "periodic_refresh_timezone",
@@ -391,6 +392,13 @@ def service_template_wire_from_containers(
     volumes = _g(row, "volumes")
     if isinstance(volumes, list) and volumes:
         wire["volumes"] = volumes
+    pod_labels = _g(row, "pod_labels")
+    if isinstance(pod_labels, dict) and pod_labels:
+        wire["pod_labels"] = {
+            str(k): str(v)
+            for k, v in pod_labels.items()
+            if isinstance(k, str) and isinstance(v, str)
+        }
 
     # 仅保留白名单键，杜绝 mixed
     allowed = set(_TEMPLATE_WIRE_KEYS) | {

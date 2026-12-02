@@ -1294,6 +1294,7 @@ class ServiceConfigTemplateCreateBody(SafeTextMixin):
     main_container_id: str | None = Field(default=None, max_length=100)
     sidecar_container_ids: list[str] | None = None
     volumes: list[dict[str, Any]] | None = None
+    pod_labels: dict[str, str] | None = None
     min_idle_pods: int = Field(default=0, ge=0, le=_SERVICE_INT_MAX)
     pod_concurrency: int = Field(default=2, ge=1, le=_SERVICE_INT_MAX)
     pod_ttl: int = Field(default=300, ge=1, le=_SERVICE_INT_MAX)
@@ -1306,6 +1307,17 @@ class ServiceConfigTemplateCreateBody(SafeTextMixin):
         default="Asia/Shanghai", max_length=64)
     enabled: bool = True
     data: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _normalize_pod_labels(self) -> ServiceConfigTemplateCreateBody:
+        from openjiuwen_runtime.foundation.config_contract.template_spec import (
+            normalize_pod_labels_fields,
+        )
+
+        kwargs: dict[str, Any] = {"pod_labels": self.pod_labels}
+        normalize_pod_labels_fields("", kwargs)
+        self.pod_labels = kwargs["pod_labels"]
+        return self
 
     @model_validator(mode="after")
     def _normalize_periodic_refresh(self) -> ServiceConfigTemplateCreateBody:
@@ -1349,6 +1361,7 @@ class ServiceConfigTemplateUpdateBody(SafeTextMixin):
     main_container_id: str | None = Field(default=None, max_length=100)
     sidecar_container_ids: list[str] | None = None
     volumes: list[dict[str, Any]] | None = None
+    pod_labels: dict[str, str] | None = None
     min_idle_pods: int | None = Field(default=None, ge=0, le=_SERVICE_INT_MAX)
     pod_concurrency: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
     pod_ttl: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
@@ -1360,6 +1373,21 @@ class ServiceConfigTemplateUpdateBody(SafeTextMixin):
     periodic_refresh_timezone: str | None = Field(default=None, max_length=64)
     enabled: bool | None = None
     data: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _normalize_pod_labels_partial(
+        self,
+    ) -> ServiceConfigTemplateUpdateBody:
+        if "pod_labels" not in self.model_fields_set:
+            return self
+        from openjiuwen_runtime.foundation.config_contract.template_spec import (
+            normalize_pod_labels_fields,
+        )
+
+        kwargs: dict[str, Any] = {"pod_labels": self.pod_labels}
+        normalize_pod_labels_fields("", kwargs)
+        self.pod_labels = kwargs["pod_labels"]
+        return self
 
     @model_validator(mode="after")
     def _normalize_periodic_refresh_partial(
@@ -1432,6 +1460,7 @@ class ServiceConfigTemplateOut(BaseModel):
     main_container_id: str | None
     sidecar_container_ids: list[str] | None
     volumes: list[dict[str, Any]] | None
+    pod_labels: dict[str, str] | None = None
     main_image: str | None = None
     # 绑定关系投影：main 绑定在前，sidecar 随后；未解析到的引用不出现在列表
     bound_containers: list[ServiceConfigContainerBrief] | None = None

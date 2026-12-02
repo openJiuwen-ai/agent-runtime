@@ -20,6 +20,7 @@ import { findUnsafeTextField } from '../../utils/safeText';
 import { collectPages } from '../../utils/overview';
 import {
   COMMON_TIMEZONES,
+  foldPodLabelRows,
   intFieldProblem,
   normalizePeriodicRefreshTimes,
   runtimeTemplateForm,
@@ -362,6 +363,19 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
       reject('volumes_json', t('serviceConfigTemplate.jsonArrayInvalid', { field: t('serviceConfigTemplate.volumes') }));
       return;
     }
+    const foldedLabels = foldPodLabelRows(form.pod_labels_rows);
+    if (foldedLabels.error === 'duplicate') {
+      reject('pod_labels', t('serviceConfigTemplate.podLabelDuplicate', { key: foldedLabels.badKey }));
+      return;
+    }
+    if (foldedLabels.error === 'reserved') {
+      reject('pod_labels', t('serviceConfigTemplate.podLabelReserved', { key: foldedLabels.badKey }));
+      return;
+    }
+    if (foldedLabels.error === 'forbidden_prefix') {
+      reject('pod_labels', t('serviceConfigTemplate.podLabelForbiddenPrefix', { key: foldedLabels.badKey }));
+      return;
+    }
     if (form.fs_group.trim() && intFieldProblem(form.fs_group, 0)) {
       reject('fs_group', outOfRangeText(t('serviceConfigTemplate.fsGroup'), 0));
       return;
@@ -407,6 +421,7 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
       main_container_id: mainId,
       sidecar_container_ids: sidecarIds,
       volumes: volumes.value ?? [],
+      pod_labels: foldedLabels.labels,
       min_idle_pods: Number(form.min_idle_pods),
       pod_concurrency: Number(form.pod_concurrency),
       pod_ttl: Number(form.pod_ttl),
@@ -643,6 +658,54 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
                     onChange={(e) => update('volumes_json', e.target.value)}
                   />
                   <p className="runtime-template-field__hint">{t('serviceConfigTemplate.volumesHint')}</p>
+                </div>
+
+                <div className="runtime-template-field runtime-template-field--wide" data-field="pod_labels">
+                  <FieldLabel>{t('serviceConfigTemplate.podLabels')}</FieldLabel>
+                  <p className="runtime-template-field__hint">{t('serviceConfigTemplate.podLabelsHint')}</p>
+                  {form.pod_labels_rows.map((row, index) => (
+                    <div key={index} className="runtime-template-sidecar">
+                      <input
+                        className="input"
+                        aria-label={t('serviceConfigTemplate.podLabelKey')}
+                        placeholder={t('serviceConfigTemplate.podLabelKey')}
+                        value={row.key}
+                        onChange={(e) => {
+                          const next = [...form.pod_labels_rows];
+                          next[index] = { ...next[index], key: e.target.value };
+                          update('pod_labels_rows', next);
+                        }}
+                      />
+                      <input
+                        className="input"
+                        aria-label={t('serviceConfigTemplate.podLabelValue')}
+                        placeholder={t('serviceConfigTemplate.podLabelValue')}
+                        value={row.value}
+                        onChange={(e) => {
+                          const next = [...form.pod_labels_rows];
+                          next[index] = { ...next[index], value: e.target.value };
+                          update('pod_labels_rows', next);
+                        }}
+                      />
+                      <button
+                        type="button"
+                        className="btn sm danger"
+                        onClick={() => update(
+                          'pod_labels_rows',
+                          form.pod_labels_rows.filter((_, i) => i !== index),
+                        )}
+                      >
+                        {t('serviceConfigTemplate.podLabelRemove')}
+                      </button>
+                    </div>
+                  ))}
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => update('pod_labels_rows', [...form.pod_labels_rows, { key: '', value: '' }])}
+                  >
+                    + {t('serviceConfigTemplate.addPodLabel')}
+                  </button>
                 </div>
 
                 <div className="runtime-template-field runtime-template-field--wide" data-field="periodic_refresh">
