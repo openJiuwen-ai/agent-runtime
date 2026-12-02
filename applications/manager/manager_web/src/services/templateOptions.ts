@@ -10,6 +10,7 @@ import {
   A2AAccessPolicyTemplateApi,
   ExpertPackageTemplateApi,
   SkillPrebuiltTemplateApi,
+  SourceConfigTemplateApi,
 } from './api';
 export interface TemplateOption {
   template_id: string;
@@ -17,12 +18,13 @@ export interface TemplateOption {
 }
 
 export async function loadTemplateOptions(): Promise<Record<string, TemplateOption[]>> {
-  const [models, embeddings, skills, extensions, mcps, permissions, executionGuards, advancedConfigs, a2aPolicies, expertPackages] = await Promise.all([
+  const [models, embeddings, skills, extensions, mcps, sourceConfigs, permissions, executionGuards, advancedConfigs, a2aPolicies, expertPackages] = await Promise.all([
     collectPages((page, page_size) => ModelTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => EmbeddingTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => SkillPrebuiltTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => ExtensionTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => McpTemplateApi.list({ page, page_size, enabled: true })),
+    collectPages((page, page_size) => SourceConfigTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => PermissionsTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => ExecutionGuardTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => AdvancedConfigTemplateApi.list({ page, page_size, enabled: true })),
@@ -53,6 +55,9 @@ export async function loadTemplateOptions(): Promise<Record<string, TemplateOpti
   bySlot.skill_prebuilt = skills.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.extension_config = extensions.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.mcp = mcps.map((t) => toOpt(t.template_id, t.template_name));
+  bySlot.source_config = sourceConfigs.map((t) =>
+    toOpt(t.template_id, `${t.template_name} · ${t.kind}`),
+  );
   bySlot.permissions = permissions.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.execution_guard = executionGuards.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.advanced_config = advancedConfigs.map((t) => toOpt(t.template_id, t.template_name));

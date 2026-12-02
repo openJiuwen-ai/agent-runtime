@@ -681,3 +681,65 @@ async def test_agent_template_upload_local_skill_flag_defaults_to_false() -> Non
         missing_tpl: False,
         string_tpl: False,
     }
+    assert all(item["allow_custom_connector"] is False for item in result)
+
+
+@pytest.mark.asyncio
+async def test_agent_template_allow_custom_connector_flag_defaults_to_false() -> None:
+    enabled_tpl = _uuid("agent-tpl-custom-on")
+    disabled_tpl = _uuid("agent-tpl-custom-off")
+    missing_tpl = _uuid("agent-tpl-custom-missing")
+    string_tpl = _uuid("agent-tpl-custom-string")
+    agent_templates = [
+        SimpleNamespace(
+            template_id=enabled_tpl, data={"allow_custom_connector": True}
+        ),
+        SimpleNamespace(template_id=disabled_tpl, data={}),
+        SimpleNamespace(template_id=missing_tpl, data=None),
+        SimpleNamespace(
+            template_id=string_tpl, data={"allow_custom_connector": "true"}
+        ),
+    ]
+    agents = [
+        _resource(resource_id="bot-custom-on", ref_template_id=enabled_tpl),
+        _resource(resource_id="bot-custom-off", ref_template_id=disabled_tpl),
+        _resource(resource_id="bot-custom-missing", ref_template_id=missing_tpl),
+        _resource(resource_id="bot-custom-string", ref_template_id=string_tpl),
+    ]
+    definitions = [
+        _definition(enabled_tpl, "", "Custom On"),
+        _definition(disabled_tpl, "", "Custom Off"),
+        _definition(missing_tpl, "", "Custom Missing"),
+        _definition(string_tpl, "", "Custom String"),
+    ]
+    handler = _context_handler(
+        agents,
+        [],
+        {},
+        definitions=definitions,
+        agent_templates=agent_templates,
+    )
+    service = UserConsoleService(handler)
+
+    with ExitStack() as stack:
+        _apply_common_patches(stack)
+        stack.enter_context(
+            patch.object(
+                runtime_config_sync,
+                "service_template_wire",
+                AsyncMock(return_value=({}, [])),
+            )
+        )
+        result = await service.list_accessible_contexts("alice", ["g-1"])
+
+    flags = {
+        item["agent_template_id"]: item["allow_custom_connector"]
+        for item in result
+    }
+    assert flags == {
+        enabled_tpl: True,
+        disabled_tpl: False,
+        missing_tpl: False,
+        string_tpl: False,
+    }
+    assert all(item["allow_local_skill_upload"] is False for item in result)

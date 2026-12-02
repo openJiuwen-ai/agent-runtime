@@ -1,7 +1,7 @@
 import {
   A2AAccessPolicyTemplateApi, AgentTemplateApi, EmbeddingTemplateApi, ExtensionTemplateApi, ExpertPackageTemplateApi,
   InstanceAgentResourceApi, InstanceApi, McpTemplateApi, ModelTemplateApi,
-  ExecutionGuardTemplateApi, AdvancedConfigTemplateApi, PermissionsTemplateApi, SkillPrebuiltTemplateApi, type AgentTemplate,
+  ExecutionGuardTemplateApi, AdvancedConfigTemplateApi, PermissionsTemplateApi, SkillPrebuiltTemplateApi, SourceConfigTemplateApi, type AgentTemplate,
 } from './api';
 import { collectPages } from '../utils/overview';
 import { parseRefChain } from '../utils/templateRef';
@@ -13,6 +13,7 @@ const catalogs: Record<string, { get: (id: string) => Promise<{ template_name: s
   expert_package: { get: id => ExpertPackageTemplateApi.get(id), path: '/expert-package-templates' },
   extension_config: { get: id => ExtensionTemplateApi.get(id), path: '/extension-config-templates' },
   mcp: { get: id => McpTemplateApi.get(id), path: '/mcp-templates' },
+  source_config: { get: id => SourceConfigTemplateApi.get(id), path: '/source-config-templates' },
   permissions: { get: id => PermissionsTemplateApi.get(id), path: '/safety-guardrails' },
   execution_guard: { get: id => ExecutionGuardTemplateApi.get(id), path: '/execution-guard-templates' },
   advanced_config: { get: id => AdvancedConfigTemplateApi.get(id), path: '/advanced-config-templates' },

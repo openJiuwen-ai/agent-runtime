@@ -15,6 +15,7 @@ _MODEL_TEMPLATE_SLOTS: tuple[str, ...] = (
 SKILL_PREBUILT_SLOT = "skill_prebuilt"
 EXTENSION_CONFIG_SLOT = "extension_config"
 MCP_SLOT = "mcp"
+SOURCE_CONFIG_SLOT = "source_config"
 EMBEDDING_MODEL_SLOT = "embedding_model"
 PERMISSIONS_SLOT = "permissions"
 EXECUTION_GUARD_SLOT = "execution_guard"
@@ -30,6 +31,7 @@ _TEMPLATE_REF_SLOTS: tuple[str, ...] = (
     SKILL_PREBUILT_SLOT,
     EXTENSION_CONFIG_SLOT,
     MCP_SLOT,
+    SOURCE_CONFIG_SLOT,
     EMBEDDING_MODEL_SLOT,
     PERMISSIONS_SLOT,
     EXECUTION_GUARD_SLOT,
@@ -65,6 +67,7 @@ DefaultTemplateMappingTypeLiteral = Literal[
     "skill_prebuilt",
     "extension_config",
     "mcp",
+    "source_config",
     "embedding_model",
     "permissions",
     "execution_guard",
@@ -81,6 +84,7 @@ __all__ = (
     "SKILL_PREBUILT_SLOT",
     "EXTENSION_CONFIG_SLOT",
     "MCP_SLOT",
+    "SOURCE_CONFIG_SLOT",
     "EMBEDDING_MODEL_SLOT",
     "PERMISSIONS_SLOT",
     "EXECUTION_GUARD_SLOT",
