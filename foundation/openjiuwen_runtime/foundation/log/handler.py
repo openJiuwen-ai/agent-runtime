@@ -112,7 +112,7 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
                         src.replace(log_dir / f"{log_name}.{i + 1}.gz")
 
             out_path = log_dir / f"{log_name}.1.gz"
-            partial = out_path.with_name(out_path.name + ".partial")
+            partial = log_dir / f"{log_name}.{os.getpid()}.1.gz.partial"
             self._track(partial)
             try:
                 with open(tmp_path, "rb") as f_in:
@@ -123,7 +123,7 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
                 self._release(partial)
         except Exception:  # noqa: BLE001 - 压缩失败不能杀死后台线程
             logger.warning("failed to compress rotated log %s", tmp_path, exc_info=True)
-            self._unlink_quiet(log_dir / f"{log_name}.1.gz.partial")
+            self._unlink_quiet(log_dir / f"{log_name}.{os.getpid()}.1.gz.partial")
             self._keep_failed_rotation(tmp_path, log_dir / f"{log_name}.failed")
         else:
             self._unlink_quiet(tmp_path)
@@ -138,16 +138,29 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
             logger.warning("failed to retain rotated log %s", tmp_path, exc_info=True)
 
     def _sweep_orphans(self, log_dir: Path, log_name: str) -> None:
-        """删掉上次进程留下的、当前没有在压缩的临时文件。失败副本另留。"""
+        """删掉已经退出的进程留下的临时文件。失败副本另留。
+
+        判断和删除都在锁内完成，避免快照过期后删掉刚登记的 .partial。
+        只回收本进程或已经不在的 pid，避免误删其他存活进程正在压缩的文件。
+        """
         with self._inflight_lock:
-            inflight = set(self._inflight)
-        for path in log_dir.glob(f"{log_name}.*.rotating"):
-            if str(path) in inflight:
-                continue
-            self._unlink_quiet(path)
-        partial = log_dir / f"{log_name}.1.gz.partial"
-        if str(partial) not in inflight:
-            self._unlink_quiet(partial)
+            for path in list(log_dir.glob(f"{log_name}.*.rotating")):
+                if str(path) in self._inflight or not self._should_reap(path, log_name, ".rotating"):
+                    continue
+                self._unlink_quiet(path)
+            for path in list(log_dir.glob(f"{log_name}.*.partial")):
+                if str(path) in self._inflight or not self._should_reap(path, log_name, ".partial"):
+                    continue
+                self._unlink_quiet(path)
+
+    @staticmethod
+    def _should_reap(path: Path, log_name: str, suffix: str) -> bool:
+        pid = _pid_from_temp_name(path.name, log_name, suffix)
+        if pid is None:
+            return False
+        if pid == os.getpid():
+            return True
+        return not _pid_alive(pid)
 
     def _reserve_pending(self, tmp_path: Path) -> bool:
         key = str(tmp_path)
@@ -174,6 +187,28 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
             path.unlink(missing_ok=True)
         except OSError:
             logger.warning("failed to remove rotated log %s", path, exc_info=True)
+
+
+def _pid_from_temp_name(name: str, log_name: str, suffix: str) -> Optional[int]:
+    prefix = log_name + "."
+    if not (name.startswith(prefix) and name.endswith(suffix)):
+        return None
+    pid_text = name[len(prefix):-len(suffix)].split(".", 1)[0]
+    if not pid_text.isdigit():
+        return None
+    return int(pid_text)
+
+
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
 
 
 def _shutdown_log_gzip_pool() -> None:
