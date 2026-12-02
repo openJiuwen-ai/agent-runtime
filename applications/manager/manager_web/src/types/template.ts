@@ -342,6 +342,7 @@ export interface ServiceConfigTemplate {
   main_container_id?: string | null;
   sidecar_container_ids?: string[] | null;
   volumes?: Record<string, unknown>[] | null;
+  pod_labels?: Record<string, string> | null;
   /** 只读：绑定的容器模板摘要（main 在前，仅含可解析的绑定） */
   bound_containers?: ServiceConfigContainerBrief[] | null;
   /** 只读：从绑定容器派生的主容器镜像 */
@@ -375,6 +376,7 @@ export interface ServiceConfigTemplateCreateBody {
   main_container_id?: string;
   sidecar_container_ids?: string[];
   volumes?: Record<string, unknown>[];
+  pod_labels?: Record<string, string>;
   min_idle_pods?: number;
   pod_concurrency?: number;
   pod_ttl?: number;

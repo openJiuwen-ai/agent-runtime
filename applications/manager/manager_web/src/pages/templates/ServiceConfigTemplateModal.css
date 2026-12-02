@@ -39,6 +39,7 @@
 .runtime-template-disclosure--nested .runtime-template-disclosure__body { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
 .runtime-template-sidecar { display: flex; align-items: flex-start; gap: 10px; }
 .runtime-template-sidecar__selection { flex: 1; min-width: 0; }
+.runtime-template-sidecar > .input { flex: 1; min-width: 0; }
 .runtime-template-sidecar > .btn { min-height: 38px; flex-shrink: 0; }
 .runtime-template-add-sidecar { align-self: flex-start; }
 .runtime-template-form .runtime-template-json { min-height: 128px; font-family: var(--mono); font-size: 12px; line-height: 1.7; resize: vertical; }

@@ -677,6 +677,25 @@ def test_build_pod_body_renders_pod_fs_group(client):
     assert pod2.kwargs["spec"].kwargs["security_context"] is None
 
 
+def test_build_pod_body_merges_pod_labels(client):
+    """用户 pod_labels 与系统键合并；系统键后写强制胜出。"""
+    from agent_runtime.resource_manager.models import POD_LABEL_KEY, POD_LABEL_VALUE
+
+    spec = _base_spec(pod_labels={
+        "team": "platform",
+        "app": "should-not-win",
+        POD_LABEL_KEY: "should-not-win",
+    })
+    pod = client.build("pod-xyz", spec)
+    labels = pod.kwargs["metadata"].kwargs["labels"]
+    assert labels["team"] == "platform"
+    assert labels["app"] == "pod-xyz"
+    assert labels[POD_LABEL_KEY] == POD_LABEL_VALUE
+    # 缺省:仅系统两键
+    plain = client.build("pod-abc", _base_spec()).kwargs["metadata"].kwargs["labels"]
+    assert plain == {POD_LABEL_KEY: POD_LABEL_VALUE, "app": "pod-abc"}
+
+
 def test_build_pod_body_nfs_shared_across_containers(client):
     """同 server+path 的 NFS 共享跨主/sidecar 只建一个卷,复用卷名。"""
     sc = dict(

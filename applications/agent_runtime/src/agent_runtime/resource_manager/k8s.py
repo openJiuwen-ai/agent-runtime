@@ -609,7 +609,15 @@ class RealK8sPodClient(K8sPodClient):
 
     def _build_pod_body(self, pod_id: str, spec: dict[str, Any]) -> Any:
         c = self._client
-        labels = {POD_LABEL_KEY: POD_LABEL_VALUE, "app": pod_id}
+        # 用户自定义 labels 先铺；系统键后写强制胜出（契约已禁保留键，此处双保险）
+        user_labels = spec.get("pod_labels") or {}
+        labels = {
+            str(k): str(v)
+            for k, v in user_labels.items()
+            if isinstance(k, str) and isinstance(v, str)
+        } if isinstance(user_labels, dict) else {}
+        labels[POD_LABEL_KEY] = POD_LABEL_VALUE
+        labels["app"] = pod_id
         # pod_spec 可能来自 Redis pod_spec_json 缓存(旧版本写入/手改):
         # normalize 补缺省键;shape 探测(缺 main_container = 旧扁平缓存)
         # fail-fast,防渲染出空镜像 Pod
@@ -976,10 +984,18 @@ class FakeK8sPodClient(K8sPodClient):
         pod_id = f"{pod_spec.get('pod_name') or 'agentserver'}-{_random_suffix(8)}"
         self._ip_counter += 1
         pod_ip = f"10.42.{self._ip_counter // 250}.{self._ip_counter % 250 + 1}"
+        user_labels = pod_spec.get("pod_labels") or {}
+        labels = {
+            str(k): str(v)
+            for k, v in user_labels.items()
+            if isinstance(k, str) and isinstance(v, str)
+        } if isinstance(user_labels, dict) else {}
+        labels[POD_LABEL_KEY] = POD_LABEL_VALUE
+        labels["app"] = pod_id
         self.pods[(namespace, pod_id)] = PodInfo(
             pod_id=pod_id, namespace=namespace, phase="Running", ready=True,
             pod_ip=pod_ip,
-            labels={POD_LABEL_KEY: POD_LABEL_VALUE, "app": pod_id},
+            labels=labels,
         )
         if self.fail_after_create > 0:
             self.fail_after_create -= 1

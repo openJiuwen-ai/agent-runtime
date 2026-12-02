@@ -30,6 +30,7 @@ DEPLOY_FIELDS: tuple[str, ...] = (
     "fs_group",            # Pod 级 securityContext.fsGroup(变更需重部署 Pod)
     "pod_name",
     "sse_path",             # gateway 直连 URL 路径段（RM 拼 pod_sse_url）
+    "pod_labels",           # 自定义 Pod labels（系统键渲染期强制覆盖）
     # 容器级（canonical 整体；主容器含 nfs/sse 端口/探针等,sidecars 为
     # name 升序 canonical 列表,None = 无 sidecar）
     "main_container",
@@ -57,6 +58,8 @@ def deploy_fingerprint(spec: dict[str, Any]) -> str:
 
     缺省补齐只解决旧配置重新计算的一致性。已注册 Pod 的 hash 不会重算，
     因此空 secret_mounts 只在指纹投影中省略；非空挂载完整参与计算。
+    空 ``pod_labels``（``{}`` / 缺省）投影为 None 后被 fingerprint 过滤，
+    与本字段上线前的指纹对齐，避免存量误日落。
     原始配置和渲染规范形保留字段，调用方的字典不会被修改。
     """
     normalized = normalize_pod_spec(spec)
@@ -65,4 +68,7 @@ def deploy_fingerprint(spec: dict[str, Any]) -> str:
     for container in containers:
         if isinstance(container, dict) and container.get("secret_mounts") == []:
             container.pop("secret_mounts")
-    return fingerprint({name: normalized.get(name) for name in DEPLOY_VER_FIELDS})
+    projected = {name: normalized.get(name) for name in DEPLOY_VER_FIELDS}
+    if projected.get("pod_labels") == {}:
+        projected["pod_labels"] = None
+    return fingerprint(projected)

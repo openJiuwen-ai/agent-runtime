@@ -21,6 +21,8 @@ export type RuntimeTemplateForm = {
   scope_concurrency: string;
   session_ttl: string;
   volumes_json: string;
+  /** Key/value rows for custom Pod labels; empty rows dropped on save. */
+  pod_labels_rows: { key: string; value: string }[];
   main_container_id: string;
   sidecar_ids: string[];
   periodic_refresh_enabled: boolean;
@@ -60,6 +62,7 @@ export function runtimeTemplateForm(template?: ServiceConfigTemplateCreateBody |
     scope_concurrency: int(template?.scope_concurrency, 3),
     session_ttl: int(template?.session_ttl, 60),
     volumes_json: template?.volumes == null ? '' : JSON.stringify(template.volumes, null, 2),
+    pod_labels_rows: podLabelsToRows(template?.pod_labels),
     main_container_id: template?.main_container_id ?? '',
     sidecar_ids: [...(template?.sidecar_container_ids ?? [])],
     periodic_refresh_enabled: template?.periodic_refresh_enabled ?? false,
@@ -71,6 +74,50 @@ export function runtimeTemplateForm(template?: ServiceConfigTemplateCreateBody |
 }
 
 const HHMM_RE = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+
+export const RESERVED_POD_LABEL_KEYS = new Set(['jiuwenswarm-component', 'app']);
+export const FORBIDDEN_POD_LABEL_PREFIXES = new Set(['kubernetes.io', 'k8s.io']);
+
+export function podLabelsToRows(
+  labels?: Record<string, string> | null,
+): { key: string; value: string }[] {
+  if (!labels || typeof labels !== 'object') return [];
+  return Object.entries(labels).map(([key, value]) => ({
+    key,
+    value: value ?? '',
+  }));
+}
+
+/** Fold editor rows → object. Skips blank rows; reports duplicate / reserved / forbidden prefix. */
+export function foldPodLabelRows(
+  rows: { key: string; value: string }[],
+): {
+  labels: Record<string, string>;
+  error?: 'duplicate' | 'reserved' | 'forbidden_prefix';
+  badKey?: string;
+} {
+  const labels: Record<string, string> = {};
+  for (const row of rows) {
+    const key = row.key.trim();
+    if (!key && !row.value.trim()) continue;
+    if (!key) continue;
+    if (RESERVED_POD_LABEL_KEYS.has(key)) {
+      return { labels: {}, error: 'reserved', badKey: key };
+    }
+    const slash = key.indexOf('/');
+    if (slash > 0) {
+      const prefix = key.slice(0, slash).toLowerCase();
+      if (FORBIDDEN_POD_LABEL_PREFIXES.has(prefix)) {
+        return { labels: {}, error: 'forbidden_prefix', badKey: key };
+      }
+    }
+    if (Object.prototype.hasOwnProperty.call(labels, key)) {
+      return { labels: {}, error: 'duplicate', badKey: key };
+    }
+    labels[key] = row.value;
+  }
+  return { labels };
+}
 
 /** Normalize wall-clock slots: trim, zero-pad, dedupe, sort. Invalid entries returned separately. */
 export function normalizePeriodicRefreshTimes(raw: string[]): {

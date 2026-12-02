@@ -32,6 +32,8 @@ TEMPLATE_LEVEL_FIELDS: tuple[str, ...] = (
     "ready_timeout", "ready_poll_interval", "kubeconfig",
     "scope_concurrency", "pod_concurrency", "session_ttl", "pod_ttl",
     "min_idle_pods",
+    # Pod 自定义 labels（A 类；变更进 deploy_ver，触发优雅日落）
+    "pod_labels",
     # 定期重建（B 类；变更不日落，到点由 Runtime 调度器按模板过滤日落）
     "periodic_refresh_enabled",
     "periodic_refresh_times",
@@ -40,6 +42,14 @@ TEMPLATE_LEVEL_FIELDS: tuple[str, ...] = (
 
 DEFAULT_PERIODIC_REFRESH_TIMEZONE = "Asia/Shanghai"
 _HHMM_RE = re.compile(r"^(\d{1,2}):([0-5]\d)$")
+
+# K8s label name / value（无前缀段）：≤63，字母数字起止，中间可 - _ .
+_LABEL_NAME_RE = re.compile(
+    r"^[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$")
+# K8s label key 可选前缀：DNS-1123 subdomain（小写），≤253
+_DNS1123_LABEL_RE = re.compile(r"^[a-z0-9]([-a-z0-9]*[a-z0-9])?$")
+_RESERVED_POD_LABEL_KEYS = frozenset({"jiuwenswarm-component", "app"})
+_FORBIDDEN_LABEL_PREFIXES = frozenset({"kubernetes.io", "k8s.io"})
 
 # 模板级中按整数解析的字段(DB 列为整型,wire 允许数字字符串)
 TEMPLATE_INT_FIELDS = frozenset({
@@ -232,6 +242,100 @@ def normalize_periodic_refresh_fields(
     )
 
 
+def _valid_dns1123_subdomain(value: str) -> bool:
+    """DNS-1123 subdomain：段合法、总长 ≤253（K8s label key 前缀）。"""
+    if not value or len(value) > 253:
+        return False
+    parts = value.split(".")
+    return all(
+        part and len(part) <= 63 and _DNS1123_LABEL_RE.fullmatch(part)
+        for part in parts
+    )
+
+
+def _valid_label_name(value: str) -> bool:
+    """K8s label name / 非空 value：≤63 且字符集合规。"""
+    return bool(value) and len(value) <= 63 and bool(
+        _LABEL_NAME_RE.fullmatch(value))
+
+
+def _valid_label_key(key: str) -> bool:
+    """K8s label key：可选 ``prefix/name``，前缀为 DNS subdomain。"""
+    if not key or key.count("/") > 1:
+        return False
+    if "/" in key:
+        prefix, name = key.split("/", 1)
+        return _valid_dns1123_subdomain(prefix) and _valid_label_name(name)
+    return _valid_label_name(key)
+
+
+def _label_prefix(key: str) -> str | None:
+    if "/" not in key:
+        return None
+    return key.split("/", 1)[0]
+
+
+def normalize_pod_labels_fields(
+        template_id: str, kwargs: dict[str, Any]) -> None:
+    """就地规范化并校验 ``pod_labels``（Manager / Runtime 共用）。
+
+    - 字段未出现：不写入（由 Template dataclass 默认 ``{}`` 补齐）。
+    - null：视为 ``{}``。
+    - 必须是 object；键值均为 string；符合 K8s label 语法。
+    - 禁止保留键 ``jiuwenswarm-component`` / ``app``（精确匹配）。
+    - 禁止前缀 ``kubernetes.io`` / ``k8s.io``（大小写不敏感）。
+    """
+    if "pod_labels" not in kwargs:
+        return
+
+    raw = kwargs.get("pod_labels")
+    if raw is None:
+        kwargs["pod_labels"] = {}
+        return
+    if not isinstance(raw, dict):
+        fail(
+            f"template {template_id!r} pod_labels must be an object of "
+            f"string→string, got {raw!r}"
+        )
+
+    normalized: dict[str, str] = {}
+    for key, value in raw.items():
+        if not isinstance(key, str):
+            fail(
+                f"template {template_id!r} pod_labels keys must be strings, "
+                f"got {key!r}"
+            )
+        if not isinstance(value, str):
+            fail(
+                f"template {template_id!r} pod_labels[{key!r}] must be a "
+                f"string, got {value!r}"
+            )
+        if key in _RESERVED_POD_LABEL_KEYS:
+            fail(
+                f"template {template_id!r} pod_labels must not set reserved "
+                f"key {key!r}"
+            )
+        prefix = _label_prefix(key)
+        if prefix is not None and prefix.lower() in _FORBIDDEN_LABEL_PREFIXES:
+            fail(
+                f"template {template_id!r} pod_labels key {key!r} uses "
+                f"forbidden prefix {prefix!r}"
+            )
+        if not _valid_label_key(key):
+            fail(
+                f"template {template_id!r} invalid pod_labels key {key!r}: "
+                "expect optional DNS subdomain prefix + '/' + name "
+                "(≤63, alnum start/end)"
+            )
+        if value != "" and not _valid_label_name(value):
+            fail(
+                f"template {template_id!r} invalid pod_labels value for "
+                f"{key!r}: {value!r} (empty or ≤63 alnum/-_./ start-end)"
+            )
+        normalized[key] = value
+    kwargs["pod_labels"] = normalized
+
+
 def template_split_kwargs(
         template_id: str,
         payload: dict[str, Any],
@@ -284,6 +388,7 @@ def template_split_kwargs(
     if kwargs.get("node_name") == "":
         kwargs["node_name"] = None
     _validate_pod_placing_fields(template_id, kwargs)
+    normalize_pod_labels_fields(template_id, kwargs)
     normalize_periodic_refresh_fields(template_id, kwargs)
 
     main_cid = payload.get("main_container_id")

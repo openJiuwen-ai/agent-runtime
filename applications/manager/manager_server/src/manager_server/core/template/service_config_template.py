@@ -128,6 +128,11 @@ async def row_to_out(handler: DBHandler, row: Any) -> ServiceConfigTemplateOut:
         main_container_id=_g(row, "main_container_id"),
         sidecar_container_ids=sidecar_ids,
         volumes=_g(row, "volumes") if isinstance(_g(row, "volumes"), list) else None,
+        pod_labels=(
+            dict(_g(row, "pod_labels") or {})
+            if isinstance(_g(row, "pod_labels"), dict)
+            else {}
+        ),
         main_image=await main_image_from_table(handler, row),
         bound_containers=briefs,
         min_idle_pods=_as_int(_g(row, "min_idle_pods"), 0),
@@ -218,6 +223,7 @@ class ServiceConfigTemplateService:
             "main_container_id": body.main_container_id,
             "sidecar_container_ids": body.sidecar_container_ids,
             "volumes": body.volumes,
+            "pod_labels": dict(body.pod_labels or {}),
             "min_idle_pods": body.min_idle_pods,
             "pod_concurrency": body.pod_concurrency,
             "pod_ttl": body.pod_ttl,
@@ -375,7 +381,8 @@ class ServiceConfigTemplateService:
                 "data", "namespace", "node_name", "fs_group", "pod_name",
                 "sse_path", "kubeconfig", "ready_timeout",
                 "ready_poll_interval", "main_container_id",
-                "sidecar_container_ids", "volumes", "min_idle_pods",
+                "sidecar_container_ids", "volumes", "pod_labels",
+                "min_idle_pods",
                 "pod_concurrency", "pod_ttl", "scope_concurrency",
                 "session_ttl", "message_timeout",
                 "periodic_refresh_enabled", "periodic_refresh_times",
@@ -388,6 +395,7 @@ class ServiceConfigTemplateService:
         # config_sync 共用的 foundation 校验跑一遍，不通过则不落库。
         runtime_keys = {
             "main_container_id", "sidecar_container_ids", "volumes",
+            "pod_labels",
             "namespace", "node_name", "fs_group", "pod_name", "sse_path",
             "ready_timeout", "ready_poll_interval", "scope_concurrency",
             "pod_concurrency", "session_ttl", "pod_ttl", "min_idle_pods",

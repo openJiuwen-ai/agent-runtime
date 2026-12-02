@@ -454,6 +454,8 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("main_container_id", "string", length=100, nullable=True),
         ColumnDefinition("sidecar_container_ids", "json", nullable=True),
         ColumnDefinition("volumes", "json", nullable=True),
+        # 自定义 Pod labels（A 类；存量库须手工 ALTER）
+        ColumnDefinition("pod_labels", "json", nullable=True),
         # 策略四列与 Runtime/wire 术语同名（曾用 EE 名 min_idle_services/
         # service_concurrency/service_ttl/session_concurrency；存量库须手工 RENAME）。
         ColumnDefinition("min_idle_pods", "integer", nullable=False, default=0),

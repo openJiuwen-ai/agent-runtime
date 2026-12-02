@@ -103,6 +103,8 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("main_container_id", "string", length=100, nullable=True),
         ColumnDefinition("sidecar_container_ids", "json", nullable=True),
         ColumnDefinition("volumes", "json", nullable=True),
+        # 自定义 Pod labels（A 类；存量库须手工 ALTER 补列）
+        ColumnDefinition("pod_labels", "json", nullable=True),
         # 四列 2026-09 起与 wire 术语同名(曾用 EE 兼容名 min_idle_services/
         # service_concurrency/service_ttl/session_concurrency;存量库须先手工
         # RENAME COLUMN,见 CLAUDE.md 环境节)。
@@ -166,6 +168,7 @@ _COLUMN_OF: dict[str, str] = {
     "pod_ttl": "pod_ttl",
     "scope_concurrency": "scope_concurrency",
     "session_ttl": "session_ttl",
+    "pod_labels": "pod_labels",
     "periodic_refresh_enabled": "periodic_refresh_enabled",
     "periodic_refresh_times": "periodic_refresh_times",
     "periodic_refresh_timezone": "periodic_refresh_timezone",

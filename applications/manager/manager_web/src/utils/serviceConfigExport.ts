@@ -204,6 +204,9 @@ export function templateToWire(
     wire.sidecar_container_ids = [...row.sidecar_container_ids];
   }
   if (row.volumes?.length) wire.volumes = row.volumes;
+  if (row.pod_labels && Object.keys(row.pod_labels).length) {
+    wire.pod_labels = { ...row.pod_labels };
+  }
   return wire;
 }
 
@@ -405,6 +408,15 @@ export function wireTemplateToCreateBody(
       .map((id) => String(id).trim())
       .filter(Boolean),
     volumes: asArray(wire.volumes).filter(asRecord) as Record<string, unknown>[],
+    pod_labels: (() => {
+      const raw = asRecord(wire.pod_labels);
+      if (!raw) return {};
+      const out: Record<string, string> = {};
+      for (const [k, v] of Object.entries(raw)) {
+        if (typeof v === 'string') out[k] = v;
+      }
+      return out;
+    })(),
     min_idle_pods: optInt(wire.min_idle_pods ?? wire.min_idle_services) ?? 0,
     pod_concurrency: optInt(wire.pod_concurrency ?? wire.service_concurrency) ?? 2,
     pod_ttl: optInt(wire.pod_ttl ?? wire.service_ttl) ?? 300,

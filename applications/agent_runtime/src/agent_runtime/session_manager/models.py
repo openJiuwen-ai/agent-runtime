@@ -54,6 +54,8 @@ class Template:
     fs_group: int | None = None
     pod_name: str = "agentserver"          # Pod 名前缀（pod_id = 前缀-随机后缀）
     sse_path: str = "/sse"
+    # 自定义 Pod labels（A 类；系统键 jiuwenswarm-component/app 由 RM 强制写入）
+    pod_labels: dict[str, str] = field(default_factory=dict)
     ready_timeout: int = 300               # deploy 等 Ready 的超时（秒）
     ready_poll_interval: int = 2
     # 主容器（canonical,见 containers.py;default = 空镜像哨兵,与旧
@@ -94,6 +96,19 @@ class Template:
         tz = (self.periodic_refresh_timezone or "Asia/Shanghai").strip()
         object.__setattr__(
             self, "periodic_refresh_timezone", tz or "Asia/Shanghai")
+        # pod_labels：存量 NULL / 脏类型 → {}，保证 deploy_ver 与空配置一致
+        labels = self.pod_labels
+        if not isinstance(labels, dict):
+            labels = {}
+        object.__setattr__(
+            self,
+            "pod_labels",
+            {
+                str(k): str(v)
+                for k, v in labels.items()
+                if isinstance(k, str) and isinstance(v, str)
+            },
+        )
 
     # -------------------------------------------------------------- 兼容只读派生
 
