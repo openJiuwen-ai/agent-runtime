@@ -47,7 +47,7 @@ const FIELD_MAX_LENGTH = {
 
 /** 预置连接器 UI 可选传输方式；`http` 与 streamable-http 同实现，界面不单独列出。 */
 const TRANSPORT_OPTIONS: Array<'streamable-http' | 'sse'> = ['streamable-http', 'sse'];
-const DEFAULT_TRANSPORT: McpRemoteTransport = 'streamable-http';
+const DEFAULT_TRANSPORT: 'streamable-http' | 'sse' = 'streamable-http';
 
 const JSON_PASTE_PLACEHOLDER = `// 示例:
 // {
