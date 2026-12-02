@@ -1,0 +1,143 @@
+{
+  "_comment": [
+    "多 harness runtime 的 config_sync 模板样例。",
+    "",
+    "三条硬约束。出处：foundation/openjiuwen_runtime/foundation/config_contract/containers.py",
+    "的模块文档与常量（Manager / Runtime 共用的校验源），不是约定俗成：",
+    "",
+    "  1. 主容器端口：恰一个 name=\"sse\"（原文「gateway 直连契约」），",
+    "     至多再加一个 name=\"http\"，固定序 [sse, http?]。",
+    "     默认端口 DEFAULT_SSE_PORT = 8080。",
+    "",
+    "  2. 主容器就绪探针：原文「main 恒 http 且 timeout=None（= 不支持，非未设置）」。",
+    "     即主容器只能用 http 探针，且不能给 timeout；sidecar 才可以 tcp/http 并带 timeout。",
+    "     period 默认值 main 5 / sidecar 10，原文注明「历史默认不得拉平」。",
+    "",
+    "  3. 本 runtime 的 /api/v1/health 返 200，满足探针判据。",
+    "",
+    "指纹不变式：显式写默认值、省略键、重排顺序必须产生同一 deploy_ver，",
+    "所以这份样例里的显式默认值不会导致暖 Pod 失效。",
+    "",
+    "sse_path 属于 A 类部署字段：改它会触发指纹变更与老 Pod 日落排空。",
+    "",
+    "用法：把 containers / templates / scopes 三段按实际值填好，POST 给",
+    "  runtime 的 /api/session/config_sync。"
+  ],
+
+  "containers": [
+    {
+      "container_id": "multi-harness-main",
+      "name": "agent",
+      "image": "<REGISTRY>/openjiuwen/multi-harness-runtime:<TAG>",
+      "imagePullPolicy": "IfNotPresent",
+
+      "_comment_ports": "恰一个 name=sse（gateway 直连契约）；可再加至多一个 name=http，固定序 [sse, http?]。",
+      "ports": [
+        { "name": "sse", "containerPort": 8080 }
+      ],
+
+      "_comment_probe": "主容器只能 http 探针，且不得给 timeout（校验源原文：恒 http 且 timeout=None）。period 用 main 的默认值 5。",
+      "readinessProbe": {
+        "httpGet": { "path": "/api/v1/health", "port": 8080 },
+        "initialDelaySeconds": 5,
+        "periodSeconds": 5
+      },
+
+      "env": [
+        { "name": "MULTI_HARNESS_PROVIDER", "value": "claudecode" },
+        { "name": "MULTI_HARNESS_PORT", "value": "8080" },
+        { "name": "MULTI_HARNESS_WORKSPACE", "value": "/workspace" },
+
+        {
+          "_comment": "资源闸门。外挂 CLI 型大厨每会话拖一个子进程，所以上限要按子进程数而不是会话数设。卡片申报每会话 1 个子进程、350 MiB。",
+          "name": "MULTI_HARNESS_MAX_SUBPROC",
+          "value": "16"
+        },
+        { "name": "MULTI_HARNESS_MAX_RSS_MB", "value": "8192" },
+        { "name": "MULTI_HARNESS_IDLE_TTL", "value": "1800" },
+
+        {
+          "_comment": "检查点落共享库。不配则退化为进程内存储——重启和换副本都续不了跑，启动日志会明确告警。",
+          "name": "GATEWAY_DB_HOST",
+          "value": "<DB_HOST>"
+        },
+        { "name": "GATEWAY_DB_PORT", "value": "3306" },
+        { "name": "GATEWAY_DB_NAME", "value": "openjiuwen_gateway" },
+        { "name": "GATEWAY_DB_USER", "value": "<DB_USER>" },
+
+        {
+          "_comment": "模型端点。不配则用 CLI 自带登录；企业形态应当指向统一网关。",
+          "name": "ANTHROPIC_BASE_URL",
+          "value": "<MODEL_GATEWAY_URL>"
+        }
+      ],
+
+      "envFrom": [
+        {
+          "_comment": "凭据走 secret，不写进模板。",
+          "secretRef": { "name": "multi-harness-secrets" }
+        }
+      ],
+
+      "resources": {
+        "requests": { "cpu": "500m", "memory": "2Gi" },
+        "limits": { "cpu": "4", "memory": "12Gi" }
+      },
+
+      "volumeMounts": [
+        {
+          "_comment": "会话工作目录。大厨的本地会话记录也在这里，所以它和会话亲和一起决定了续跑能不能成。",
+          "name": "workspace",
+          "mountPath": "/workspace"
+        }
+      ]
+    }
+  ],
+
+  "templates": [
+    {
+      "template_id": "multi-harness-claudecode",
+      "template_name": "多 Harness Runtime（Claude Code）",
+      "main_container_id": "multi-harness-main",
+      "sidecar_container_ids": [],
+
+      "namespace": "<NAMESPACE>",
+      "fsGroup": 0,
+
+      "_comment_sse_path": "业务入口路径。本 runtime 的服务端推送通道在这里。",
+      "sse_path": "/api/v1/events/stream",
+
+      "ready_timeout": 300,
+      "ready_poll_interval": 2,
+
+      "_comment_concurrency": [
+        "scope_concurrency / pod_concurrency 管的是会话数，它看不见一个会话背后有几个子进程。",
+        "所以 pod_concurrency 要和容器 env 里的 MULTI_HARNESS_MAX_SUBPROC 对齐，",
+        "否则会出现编排层放行、进程层拒绝的拉扯。"
+      ],
+      "scope_concurrency": 64,
+      "pod_concurrency": 16,
+
+      "session_ttl": 60,
+      "pod_ttl": 1800,
+      "min_idle_pods": 1,
+
+      "volumes": [
+        {
+          "name": "workspace",
+          "emptyDir": {}
+        }
+      ]
+    }
+  ],
+
+  "scopes": [
+    {
+      "scope_id": "multi-harness-default",
+      "index": 100,
+      "template_id": "multi-harness-claudecode",
+      "_comment_routing": "路由维度只认 user_id / group_id / bot_id 三个。空串表示通配。",
+      "routing_rules": "bot_id == '<BOT_ID>'"
+    }
+  ]
+}
