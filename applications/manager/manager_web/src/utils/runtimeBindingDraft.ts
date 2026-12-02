@@ -1,5 +1,6 @@
 export interface RuntimeBindingDraft {
   addTemplateId: string;
+  addResourceId: string;
   addResourceName: string;
   addResourceDesc: string;
   addPriority: number | null;
@@ -8,7 +9,7 @@ export interface RuntimeBindingDraft {
 }
 
 export const emptyRuntimeBindingDraft: RuntimeBindingDraft = {
-  addTemplateId: '', addResourceName: '', addResourceDesc: '',
+  addTemplateId: '', addResourceId: '', addResourceName: '', addResourceDesc: '',
   addPriority: 0, addMatchExpr: '', addExpiresAt: '',
 };
 
@@ -25,8 +26,11 @@ export function readRuntimeBindingDraft(storage: Pick<Storage, 'getItem'>, key: 
     const textFields = ['addTemplateId', 'addResourceName', 'addResourceDesc', 'addMatchExpr', 'addExpiresAt'] as const;
     if (!textFields.every(field => typeof candidate[field] === 'string')) return null;
     if (candidate.addPriority !== null && (typeof candidate.addPriority !== 'number' || !Number.isFinite(candidate.addPriority))) return null;
+    // addResourceId 为新增可选字段：旧草稿缺省时按空串兼容
+    const addResourceId = typeof candidate.addResourceId === 'string' ? candidate.addResourceId : '';
     return {
       addTemplateId: candidate.addTemplateId as string,
+      addResourceId,
       addResourceName: candidate.addResourceName as string,
       addResourceDesc: candidate.addResourceDesc as string,
       addPriority: candidate.addPriority as number | null,

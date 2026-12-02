@@ -84,7 +84,7 @@
   align-items: flex-start;
   gap: 1px;
   text-align: left;
-  max-width: 7.5rem;
+  max-width: 100%;
 }
 
 .resource-meter__ratio {
@@ -94,9 +94,9 @@
   color: var(--text-strong);
   font-variant-numeric: tabular-nums;
   letter-spacing: -0.02em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
   max-width: 100%;
 }
 

@@ -44,6 +44,11 @@ import { ClusterContentHeading } from '../ClusterContentHeading';
 import { DateTimePicker } from '../../../components/DateTimePicker';
 import { toDatetimeLocalValue } from '../../../utils/datetimeLocal';
 import { agentResourceUpdateBody, resourceExpiryForUpdate } from '../../../utils/instanceResourceUpdate';
+import {
+  isValidOptionalResourceId,
+  RESOURCE_ID_MAX_LENGTH,
+  sanitizeResourceIdInput,
+} from '../../../utils/resourceId';
 
 interface Props {
   instanceId: string;
@@ -59,6 +64,7 @@ type AgentInstanceSortField =
 
 /** Align with instance_agent_resource ColumnDefinition length. */
 const FIELD_MAX_LENGTH = {
+  resource_id: RESOURCE_ID_MAX_LENGTH,
   resource_name: 128,
   resource_desc: 512,
 } as const;
@@ -168,6 +174,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
   const [delTarget, setDelTarget] = useState<InstanceAgentResource | null>(null);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [addAgentId, setAddAgentId] = useState('');
+  const [addResourceId, setAddResourceId] = useState('');
   const [addResourceName, setAddResourceName] = useState('');
   const [addResourceDesc, setAddResourceDesc] = useState('');
   const [addMatchExpr, setAddMatchExpr] = useState('');
@@ -182,7 +189,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
   const { markClean: markAddClean, isDirty: isAddDirty } = useFormDirty(showAdd);
   const { markClean: markEditClean, isDirty: isEditDirty } = useFormDirty(!!editing);
 
-  const addDraft = { addAgentId, addResourceName, addResourceDesc, addMatchExpr, addExpiresAt };
+  const addDraft = { addAgentId, addResourceId, addResourceName, addResourceDesc, addMatchExpr, addExpiresAt };
   const editDraft = { editAgentId, editResourceName, editResourceDesc, matchExpr, editExpiresAt };
 
   useEffect(() => {
@@ -201,6 +208,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
     try { draft = readClusterBindingDraft(window.sessionStorage, handoffKey); } catch { /* Storage may be disabled. */ }
     markAddClean(draft);
     setAddAgentId(draft.addAgentId);
+    setAddResourceId(draft.addResourceId);
     setAddResourceName(draft.addResourceName);
     setAddResourceDesc(draft.addResourceDesc);
     setAddMatchExpr(draft.addMatchExpr);
@@ -224,7 +232,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
   // cannot overwrite the returned template in storage before the next render.
   useEffect(() => {
     if (!showAdd || restoredDraftKey !== handoffKey) return;
-    let draft = { addAgentId, addResourceName, addResourceDesc, addMatchExpr, addExpiresAt };
+    let draft = { addAgentId, addResourceId, addResourceName, addResourceDesc, addMatchExpr, addExpiresAt };
     const canConsumeAction = (requestedTemplate || requestCreate) && !catalogState.loading && !!catalogState.data;
     if (canConsumeAction && requestedTemplate) {
       const selected = applyAgentTemplateChoice(draft, requestedTemplate, catalogState.data!);
@@ -239,7 +247,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
     }
     persistAddDraft(draft);
     if (canConsumeAction) navigate(consumeAgentBindingAction(path, params), { replace: true });
-  }, [showAdd, restoredDraftKey, handoffKey, requestedTemplate, requestCreate, catalogState.loading, catalogState.data, addAgentId, addResourceName, addResourceDesc, addMatchExpr, addExpiresAt, persistAddDraft, params, path, navigate, t]);
+  }, [showAdd, restoredDraftKey, handoffKey, requestedTemplate, requestCreate, catalogState.loading, catalogState.data, addAgentId, addResourceId, addResourceName, addResourceDesc, addMatchExpr, addExpiresAt, persistAddDraft, params, path, navigate, t]);
 
   function clearHandoffDraft() {
     setRestoredDraftKey(null);
@@ -561,15 +569,21 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
                     toast('warn', t('policies.fieldRequired', { field: t('instanceDetail.resourcePanel.agent.resourceName') }));
                     return;
                   }
+                  if (!isValidOptionalResourceId(addResourceId)) {
+                    toast('warn', t('instanceDetail.resourcePanel.agent.resourceIdHint'));
+                    return;
+                  }
                   const err = validateMatchExprModel(parseMatchExpr(addMatchExpr), AGENT_RESOURCE_MATCH_FIELDS);
                   if (err) { toast('danger', t('policies.matchExpr.invalid')); return; }
                   setBusy(true);
                   try {
+                    const customId = addResourceId.trim();
                     await InstanceAgentResourceApi.create(instanceId, {
                       ref_template_id: addAgentId,
                       match_exprs: [addMatchExpr],
                       resource_name: addResourceName.trim(),
                       resource_desc: addResourceDesc.trim() || null,
+                      ...(customId ? { resource_id: customId } : {}),
                       expires_at: addExpiresAt ? new Date(addExpiresAt).toISOString() : null,
                     });
                     toast('success', t('success.saved'));
@@ -577,6 +591,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
                     markAddClean(addDraft);
                     setShowAdd(false);
                     setAddAgentId('');
+                    setAddResourceId('');
                     setAddResourceName('');
                     setAddResourceDesc('');
                     bumpGuideRevision();
@@ -617,6 +632,19 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
             }}
           />
           {canChooseTemplate && <div className="mt-4">
+            <label className="block mb-3">
+              <FieldLabel>{t('instanceDetail.resourcePanel.agent.resourceId')}</FieldLabel>
+              <LimitedTextInput
+                className="mt-1 mono"
+                value={addResourceId}
+                maxLength={FIELD_MAX_LENGTH.resource_id}
+                onChange={(value) => setAddResourceId(sanitizeResourceIdInput(value))}
+                placeholder={t('instanceDetail.resourcePanel.agent.resourceIdPlaceholder')}
+              />
+              <div className="text-[11px] text-muted mt-1">
+                {t('instanceDetail.resourcePanel.agent.resourceIdHint')}
+              </div>
+            </label>
             <label className="block mb-3">
               <FieldLabel required>{t('instanceDetail.resourcePanel.agent.resourceName')}</FieldLabel>
               <LimitedTextInput

@@ -597,6 +597,8 @@
         "empty": "本集群尚未添加 Agent",
         "confirmRemove": "从本集群移除选中的 {{n}} 个 Agent？",
         "resourceId": "资源 ID",
+        "resourceIdPlaceholder": "可留空，自动生成",
+        "resourceIdHint": "留空自动生成。仅英文字母、数字、下划线和连字符",
         "resourceName": "资源名称",
         "resourceNamePlaceholder": "请输入资源名称",
         "resourceDesc": "资源描述",
@@ -622,6 +624,8 @@
         "empty": "本集群尚未分配运行时",
         "confirmRemove": "从本集群移除选中的 {{n}} 个运行时？",
         "resourceId": "资源 ID",
+        "resourceIdPlaceholder": "可留空，自动生成",
+        "resourceIdHint": "留空自动生成。仅英文字母、数字、下划线和连字符",
         "resourceName": "资源名称",
         "resourceDesc": "资源描述"
       }

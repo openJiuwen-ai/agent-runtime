@@ -597,6 +597,8 @@
         "empty": "No Agents added on this cluster",
         "confirmRemove": "Remove {{n}} selected Agent(s) from this cluster?",
         "resourceId": "Resource ID",
+        "resourceIdPlaceholder": "Leave blank to generate automatically",
+        "resourceIdHint": "Auto-generated if blank. Letters, digits, underscore and hyphen only",
         "resourceName": "Resource Name",
         "resourceNamePlaceholder": "Enter resource name",
         "resourceDesc": "Resource Description",
@@ -622,6 +624,8 @@
         "empty": "No runtimes assigned to this cluster",
         "confirmRemove": "Remove {{n}} selected runtime(s) from this cluster?",
         "resourceId": "Resource ID",
+        "resourceIdPlaceholder": "Leave blank to generate automatically",
+        "resourceIdHint": "Auto-generated if blank. Letters, digits, underscore and hyphen only",
         "resourceName": "Resource Name",
         "resourceDesc": "Resource Description"
       }
