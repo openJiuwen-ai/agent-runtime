@@ -9,6 +9,7 @@ const KNOWN_CODES = new Set([
   'rate_limit',
   'not_found',
   'model_not_found',
+  'empty_response',
   'target_blocked',
   'redirect',
   'server',

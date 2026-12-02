@@ -1,4 +1,4 @@
-"""探测模型模板 API Base / Key 是否可达（OpenAI 兼容 ``GET /models``）。"""
+"""探测模型模板连通性（对齐用户面：最小 chat 补全，而不仅是 GET /models）。"""
 
 from __future__ import annotations
 
@@ -15,6 +15,8 @@ import httpx
 _DEFAULT_TIMEOUT_SEC = 15.0
 _MAX_TIMEOUT_SEC = 30.0
 _ANTHROPIC_VERSION = "2023-06-01"
+# 与用户面 probe_model_connection 一致：小预算失败后再放宽一次。
+_PROBE_TOKEN_LIMITS = (3, 16)
 # 与 a2a_discovery.MAX_CARD_BYTES 同量级，避免探测把大响应整包读入内存。
 MAX_PROBE_RESPONSE_BYTES = 1_048_576
 # 与 a2a_discovery 一致：允许企业内网模型，但拒绝回环 / link-local / 元数据等。
@@ -43,16 +45,20 @@ _BALANCE_MARKERS = (
     "余额不足",
     "欠费",
 )
-_AUTH_MARKERS = (
+# 明确指向 Key 本身的文案；仅有这类证据时才优先判 auth。
+_EXPLICIT_AUTH_MARKERS = (
     "invalid api key",
     "invalid_api_key",
     "incorrect api key",
+    "api key 无效",
+    "密钥无效",
+    "认证失败",
+    "鉴权失败",
+)
+_AUTH_MARKERS = _EXPLICIT_AUTH_MARKERS + (
     "unauthorized",
     "authentication",
     "access denied",
-    "api key 无效",
-    "认证失败",
-    "鉴权失败",
 )
 _RATE_MARKERS = (
     "rate limit",
@@ -60,6 +66,23 @@ _RATE_MARKERS = (
     "too many requests",
     "quota exceeded",
     "请求过于频繁",
+)
+# 须带 model 主体，避免 "The API key does not exist" 等被误判为模型不存在。
+_MODEL_NOT_FOUND_MARKERS = (
+    "model_not_found",
+    "model not found",
+    "model does not exist",
+    "invalid model",
+    "unknown model",
+    "model is not available",
+    "no such model",
+    "not a valid model",
+    "模型不存在",
+    "模型名称错误",
+    "模型名错误",
+    "模型不支持",
+    "无此模型",
+    "无权使用该模型",
 )
 
 
@@ -77,8 +100,12 @@ def normalize_model_api_base(api_base: str) -> str:
     return base
 
 
-def models_list_url(api_base: str) -> str:
-    return f"{normalize_model_api_base(api_base)}/models"
+def chat_probe_url(api_base: str, model_provider: str) -> str:
+    """OpenAI 兼容走 ``/chat/completions``；Anthropic 走 ``/messages``。"""
+    base = normalize_model_api_base(api_base)
+    if _is_anthropic(model_provider):
+        return f"{base}/messages"
+    return f"{base}/chat/completions"
 
 
 def _is_anthropic(provider: str) -> bool:
@@ -91,7 +118,10 @@ def build_probe_headers(
     model_provider: str,
     data: dict[str, Any] | None,
 ) -> dict[str, str]:
-    headers: dict[str, str] = {"Accept": "application/json"}
+    headers: dict[str, str] = {
+        "Accept": "application/json",
+        "Content-Type": "application/json",
+    }
     key = str(api_key or "").strip()
     if _is_anthropic(model_provider):
         if key:
@@ -116,25 +146,91 @@ def build_probe_headers(
     return headers
 
 
-def _model_id_in_payload(payload: Any, model_id: str) -> bool | None:
-    """从 ``/models`` 响应里判断是否包含配置的 model_id；无法解析时返回 None。"""
-    needle = str(model_id or "").strip()
-    if not needle:
-        return None
+def build_probe_body(
+    *,
+    model_id: str,
+    model_provider: str,
+    max_tokens: int,
+    token_field: str = "max_tokens",
+) -> dict[str, Any]:
+    """构造最小补全请求体（对齐用户面 ``Hi`` + 小输出上限）。
+
+    OpenAI 兼容默认用 ``max_tokens``；o1/o3/gpt-5 等推理模型拒收该字段时，
+    探测循环会改用 ``max_completion_tokens`` 再试。
+    """
+    model = str(model_id or "").strip()
+    if _is_anthropic(model_provider):
+        return {
+            "model": model,
+            "max_tokens": max_tokens,
+            "messages": [{"role": "user", "content": "Hi"}],
+        }
+    field = token_field if token_field in {"max_tokens", "max_completion_tokens"} else "max_tokens"
+    return {
+        "model": model,
+        field: max_tokens,
+        "stream": False,
+        "messages": [{"role": "user", "content": "Hi"}],
+    }
+
+
+def _is_unsupported_max_tokens_param(status_code: int, detail: str) -> bool:
+    """识别「请改用 max_completion_tokens」类 400，便于参数兼容重试。"""
+    if status_code != 400:
+        return False
+    text = str(detail or "").lower()
+    if "max_completion_tokens" in text and "max_tokens" in text:
+        return True
+    if "unsupported_parameter" in text and "max_tokens" in text:
+        return True
+    if "unsupported parameter" in text and "max_tokens" in text:
+        return True
+    return False
+
+
+def _completion_has_output(payload: Any) -> bool:
+    """判断补全响应是否证明模型真实产出（文本或 completion tokens）。"""
     if not isinstance(payload, dict):
-        return None
-    rows = payload.get("data")
-    if not isinstance(rows, list):
-        return None
-    found = False
-    for row in rows:
-        if isinstance(row, dict) and str(row.get("id") or "").strip() == needle:
-            found = True
-            break
-        if isinstance(row, str) and row.strip() == needle:
-            found = True
-            break
-    return found
+        return False
+
+    # OpenAI 兼容
+    choices = payload.get("choices")
+    if isinstance(choices, list):
+        for choice in choices:
+            if not isinstance(choice, dict):
+                continue
+            message = choice.get("message")
+            if isinstance(message, dict):
+                content = message.get("content")
+                if isinstance(content, str) and content.strip():
+                    return True
+                reasoning = message.get("reasoning_content") or message.get("reasoning")
+                if isinstance(reasoning, str) and reasoning.strip():
+                    return True
+            text = choice.get("text")
+            if isinstance(text, str) and text.strip():
+                return True
+
+    # Anthropic Messages
+    content_blocks = payload.get("content")
+    if isinstance(content_blocks, list):
+        for block in content_blocks:
+            if isinstance(block, dict):
+                text = block.get("text")
+                if isinstance(text, str) and text.strip():
+                    return True
+            elif isinstance(block, str) and block.strip():
+                return True
+    if isinstance(content_blocks, str) and content_blocks.strip():
+        return True
+
+    usage = payload.get("usage")
+    if isinstance(usage, dict):
+        for key in ("completion_tokens", "output_tokens"):
+            tokens = usage.get(key)
+            if isinstance(tokens, (int, float)) and tokens > 0:
+                return True
+    return False
 
 
 def _error_detail_from_bytes(status_code: int, raw: bytes) -> str:
@@ -146,12 +242,34 @@ def _error_detail_from_bytes(status_code: int, raw: bytes) -> str:
         return text or f"HTTP {status_code}"
     if isinstance(body, dict):
         err = body.get("error")
-        if isinstance(err, dict) and err.get("message"):
-            return str(err["message"])[:300]
-        for key in ("detail", "message"):
+        if isinstance(err, dict):
+            parts = [
+                str(err[key]).strip()
+                for key in ("message", "code", "type", "param")
+                if err.get(key)
+            ]
+            if parts:
+                return " | ".join(parts)[:300]
+        for key in ("detail", "message", "code"):
             if body.get(key):
                 return str(body[key])[:300]
     return text or f"HTTP {status_code}"
+
+
+def _has_explicit_auth_marker(detail: str | None) -> bool:
+    text = str(detail or "").lower()
+    return any(marker in text for marker in _EXPLICIT_AUTH_MARKERS)
+
+
+def _looks_like_model_not_found(detail: str | None) -> bool:
+    """模型缺失判定：固定短语，或同句同时出现 model 与 does not exist。"""
+    text = str(detail or "").lower()
+    if not text:
+        return False
+    if any(marker in text for marker in _MODEL_NOT_FOUND_MARKERS):
+        return True
+    # 覆盖 "The model 'x' does not exist"（model 与 does not exist 被 id 隔开）
+    return "model" in text and "does not exist" in text
 
 
 def classify_connection_error(
@@ -174,6 +292,10 @@ def classify_connection_error(
 
     if any(marker in text for marker in _BALANCE_MARKERS) or code == 402:
         return "balance"
+    # 模型类关键字优先于 401/403：不少网关对错误 model_id 也回 Unauthorized。
+    # 不使用裸 "does not exist"，避免 "API key does not exist" 被误判。
+    if _looks_like_model_not_found(text):
+        return "model_not_found"
     if any(marker in text for marker in _AUTH_MARKERS) or code in (401, 403):
         return "auth"
     if any(marker in text for marker in _RATE_MARKERS) or code == 429:
@@ -248,10 +370,13 @@ async def _validate_probe_target(url: str) -> tuple[str, str]:
 
 def _pinned_request(
     client: httpx.AsyncClient,
+    *,
+    method: str,
     url: str,
     host: str,
     address: str,
     headers: dict[str, str],
+    json_body: dict[str, Any] | None = None,
 ) -> httpx.Request:
     """把请求打到已校验的 IP，Host/SNI 仍用原主机名，防止 DNS 重绑定。"""
     parts = urlsplit(url)
@@ -260,7 +385,8 @@ def _pinned_request(
     pinned_url = urlunsplit((parts.scheme, netloc, parts.path, parts.query, ""))
     merged = dict(headers)
     merged["Host"] = parts.netloc
-    request = client.build_request("GET", pinned_url, headers=merged)
+    request = client.build_request(method, pinned_url, headers=merged, json=json_body)
+    # URL host 已是 IP，必须显式保留原域名作 SNI，否则 TLS/多租户网关会假失败。
     request.extensions["sni_hostname"] = host
     return request
 
@@ -278,6 +404,111 @@ async def _read_limited_body(resp: httpx.Response, *, max_bytes: int) -> bytes:
     return b"".join(chunks)
 
 
+def _parse_models_catalog_ids(raw: bytes) -> set[str] | None:
+    """解析 OpenAI 兼容 ``/models`` 目录；无法得到非空 id 列表时返回 None。
+
+    仅 2xx 不够：不少网关对 ``/models`` 不鉴权仍回 200，不能据此认定 Key 有效。
+    """
+    try:
+        payload = json.loads(raw.decode("utf-8", errors="replace"))
+    except ValueError:
+        return None
+    if not isinstance(payload, dict):
+        return None
+    rows = payload.get("data")
+    if not isinstance(rows, list) or not rows:
+        return None
+    ids: set[str] = set()
+    for row in rows:
+        if isinstance(row, dict):
+            item_id = str(row.get("id") or "").strip()
+            if item_id:
+                ids.add(item_id)
+        elif isinstance(row, str) and row.strip():
+            ids.add(row.strip())
+    return ids or None
+
+
+async def _fetch_models_catalog_ids(
+    client: httpx.AsyncClient,
+    *,
+    api_base: str,
+    host: str,
+    address: str,
+    headers: dict[str, str],
+) -> set[str] | None:
+    """GET /models 并解析目录 id；非 2xx 或无有效目录时返回 None。"""
+    catalog_url = f"{normalize_model_api_base(api_base)}/models"
+    get_headers = {
+        key: value
+        for key, value in headers.items()
+        if key.lower() != "content-type"
+    }
+    request = _pinned_request(
+        client,
+        method="GET",
+        url=catalog_url,
+        host=host,
+        address=address,
+        headers=get_headers,
+    )
+    resp = await client.send(request, stream=True)
+    try:
+        raw = await _read_limited_body(resp, max_bytes=MAX_PROBE_RESPONSE_BYTES)
+    finally:
+        await resp.aclose()
+    if resp.status_code < 200 or resp.status_code >= 300:
+        return None
+    return _parse_models_catalog_ids(raw)
+
+
+async def _refine_auth_failure(
+    *,
+    client: httpx.AsyncClient,
+    api_base: str,
+    host: str,
+    address: str,
+    headers: dict[str, str],
+    model_id: str,
+    status_code: int | None,
+    detail: str,
+    error_code: str,
+) -> tuple[str, str, bool | None]:
+    """模糊 401/403 时，仅当目录可解析且明确不含 model_id 才纠偏为 model_not_found。
+
+    不把 ``/models`` 的裸 2xx 当 Key 有效证据（与「列表接口易假阳性」一致）：
+    目录含该 model_id 或目录不可信时保持 auth，避免 Key 填错被误报成模型名错误。
+    """
+    if error_code != "auth" or status_code not in (401, 403):
+        return error_code, detail, None if error_code != "model_not_found" else False
+    if _has_explicit_auth_marker(detail):
+        return error_code, detail, None
+    needle = str(model_id or "").strip()
+    if not needle:
+        return error_code, detail, None
+    try:
+        catalog_ids = await _fetch_models_catalog_ids(
+            client,
+            api_base=api_base,
+            host=host,
+            address=address,
+            headers=headers,
+        )
+    except (ProbeTargetBlocked, httpx.HTTPError):
+        return error_code, detail, None
+    if catalog_ids is None:
+        return error_code, detail, None
+    if needle in catalog_ids:
+        # 目录里有该模型仍补全 401：更可能是 Key/权限问题，保持 auth。
+        return error_code, detail, None
+    refined_detail = detail.strip() or "model rejected by provider"
+    if "model" not in refined_detail.lower():
+        refined_detail = (
+            f"{refined_detail}; model_id not listed in provider /models catalog"
+        )
+    return "model_not_found", refined_detail[:300], False
+
+
 async def probe_model_template_connection(
     *,
     api_base: str,
@@ -288,12 +519,14 @@ async def probe_model_template_connection(
     verify_ssl: bool = False,
     data: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """向 ``{api_base}/models`` 发 GET，校验连通与鉴权。
+    """向 chat 补全接口发最小 ``Hi`` 请求，校验连通、鉴权与模型可用性。
 
-    返回结构化结果（不抛业务失败）；网络/协议异常也收成 ``ok=False``。
-    失败时带 ``error_code``，前端按页面语言映射可读提示。
+    对齐用户面 ``probe_model_connection``：以补全结果为准，不用裸 ``GET /models``
+    判定成功。模糊 401/403 时仅当 ``/models`` 解析出非空目录且不含 model_id
+    才纠偏为 model_not_found。返回结构化结果（不抛业务失败）；网络/协议异常
+    也收成 ``ok=False``。失败时带 ``error_code``，前端按页面语言映射。
     """
-    checked_url = models_list_url(api_base)
+    checked_url = chat_probe_url(api_base, model_provider)
     raw_timeout = float(timeout) if timeout is not None else _DEFAULT_TIMEOUT_SEC
     if raw_timeout <= 0:
         raw_timeout = _DEFAULT_TIMEOUT_SEC
@@ -303,6 +536,7 @@ async def probe_model_template_connection(
     )
 
     started = time.perf_counter()
+    last_empty: dict[str, Any] | None = None
     try:
         host, pinned_address = await _validate_probe_target(checked_url)
         async with httpx.AsyncClient(
@@ -311,14 +545,104 @@ async def probe_model_template_connection(
             trust_env=False,
             follow_redirects=False,
         ) as client:
-            request = _pinned_request(
-                client, checked_url, host, pinned_address, headers
+            # OpenAI 兼容：先 max_tokens，推理模型 400 拒收后再试 max_completion_tokens。
+            token_fields: tuple[str, ...] = (
+                ("max_tokens",)
+                if _is_anthropic(model_provider)
+                else ("max_tokens", "max_completion_tokens")
             )
-            resp = await client.send(request, stream=True)
-            try:
-                raw = await _read_limited_body(resp, max_bytes=MAX_PROBE_RESPONSE_BYTES)
-            finally:
-                await resp.aclose()
+            for attempt, max_tokens in enumerate(_PROBE_TOKEN_LIMITS):
+                for field_idx, token_field in enumerate(token_fields):
+                    body = build_probe_body(
+                        model_id=model_id,
+                        model_provider=model_provider,
+                        max_tokens=max_tokens,
+                        token_field=token_field,
+                    )
+                    request = _pinned_request(
+                        client,
+                        method="POST",
+                        url=checked_url,
+                        host=host,
+                        address=pinned_address,
+                        headers=headers,
+                        json_body=body,
+                    )
+                    resp = await client.send(request, stream=True)
+                    try:
+                        raw = await _read_limited_body(
+                            resp, max_bytes=MAX_PROBE_RESPONSE_BYTES
+                        )
+                    finally:
+                        await resp.aclose()
+
+                    latency_ms = int((time.perf_counter() - started) * 1000)
+                    # 不跟随重定向；非 2xx（含 3xx 门户/强制 https）一律视为探测失败。
+                    if resp.status_code < 200 or resp.status_code >= 300:
+                        detail = _error_detail_from_bytes(resp.status_code, raw)
+                        if (
+                            token_field == "max_tokens"
+                            and field_idx + 1 < len(token_fields)
+                            and _is_unsupported_max_tokens_param(
+                                resp.status_code, detail
+                            )
+                        ):
+                            # o1/o3/gpt-5 等：改用 max_completion_tokens 再试同一预算。
+                            continue
+                        error_code = classify_connection_error(
+                            status_code=resp.status_code, detail=detail
+                        )
+                        error_code, detail, model_id_found = await _refine_auth_failure(
+                            client=client,
+                            api_base=api_base,
+                            host=host,
+                            address=pinned_address,
+                            headers=headers,
+                            model_id=model_id,
+                            status_code=resp.status_code,
+                            detail=detail,
+                            error_code=error_code,
+                        )
+                        if model_id_found is None and error_code == "model_not_found":
+                            model_id_found = False
+                        return _failure(
+                            latency_ms=latency_ms,
+                            checked_url=checked_url,
+                            status_code=resp.status_code,
+                            detail=detail,
+                            error_code=error_code,
+                            model_id_found=model_id_found,
+                        )
+
+                    try:
+                        payload = json.loads(raw.decode("utf-8", errors="replace"))
+                    except ValueError:
+                        payload = None
+
+                    if _completion_has_output(payload):
+                        return {
+                            "ok": True,
+                            "latency_ms": latency_ms,
+                            "status_code": resp.status_code,
+                            "checked_url": checked_url,
+                            "model_id_found": True,
+                            "detail": "reachable; model completion succeeded",
+                            "error_code": None,
+                        }
+
+                    last_empty = _failure(
+                        latency_ms=latency_ms,
+                        checked_url=checked_url,
+                        status_code=resp.status_code,
+                        detail="empty response from model",
+                        error_code="empty_response",
+                        model_id_found=None,
+                    )
+                    # 空响应时不再换 token 字段，直接放宽预算。
+                    break
+                # 空响应时放宽 max_tokens 再试一轮（对齐用户面）。
+                if last_empty is not None and attempt + 1 >= len(_PROBE_TOKEN_LIMITS):
+                    return last_empty
     except ProbeTargetBlocked as exc:
         latency_ms = int((time.perf_counter() - started) * 1000)
         detail = str(exc) or "target blocked"
@@ -361,50 +685,10 @@ async def probe_model_template_connection(
             error_code=classify_connection_error(detail=detail, exc=exc),
         )
 
-    latency_ms = int((time.perf_counter() - started) * 1000)
-    # 不跟随重定向；非 2xx（含 3xx 门户/强制 https）一律视为探测失败，避免假成功。
-    if resp.status_code < 200 or resp.status_code >= 300:
-        detail = _error_detail_from_bytes(resp.status_code, raw)
-        return _failure(
-            latency_ms=latency_ms,
-            checked_url=checked_url,
-            status_code=resp.status_code,
-            detail=detail,
-            error_code=classify_connection_error(
-                status_code=resp.status_code, detail=detail
-            ),
-        )
-
-    model_id_found: bool | None = None
-    try:
-        payload = json.loads(raw.decode("utf-8", errors="replace"))
-        model_id_found = _model_id_in_payload(payload, model_id)
-    except ValueError:
-        payload = None
-
-    # 服务商目录可解析且明确不含该 model_id 时判定失败（与仅探测 API 可达区分开）。
-    if model_id_found is False:
-        return _failure(
-            latency_ms=latency_ms,
-            checked_url=checked_url,
-            status_code=resp.status_code,
-            detail=f"model_id {model_id!r} was not listed by provider",
-            error_code="model_not_found",
-            model_id_found=False,
-        )
-
-    if model_id_found is True:
-        detail = "reachable; model_id found in provider catalog"
-    else:
-        # 目录无法解析时无法核对 model_id，仅确认 API Base / Key 可达。
-        detail = "reachable"
-
-    return {
-        "ok": True,
-        "latency_ms": latency_ms,
-        "status_code": resp.status_code,
-        "checked_url": checked_url,
-        "model_id_found": model_id_found,
-        "detail": detail,
-        "error_code": None,
-    }
+    return last_empty or _failure(
+        latency_ms=int((time.perf_counter() - started) * 1000),
+        checked_url=checked_url,
+        status_code=None,
+        detail="empty response from model",
+        error_code="empty_response",
+    )
