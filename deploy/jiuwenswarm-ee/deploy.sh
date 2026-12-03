@@ -71,13 +71,16 @@ main() {
     resolve_storage_class_vars      # 存储类派生（nfs-sc 在目标或集群已存在时自动填充），渲染前执行
     resolve_targets        # 可拉起依赖（redis）集群缺失时自动纳入
     info "部署目标: ${TARGETS[*]}"
+    ensure_manager_deploy_credentials   # 部署凭证 Secret 缺失时自动创建（双形态，manager up 前置）。
+                                        # 必须先于渲染：凭证不可得时置空/标记不可用，
+                                        # apply_manager_deploy_credentials 渲染时据此跳过卷注入——
+                                        # 若后置（渲染后）清单已注入完，降级开关失效，pod 卡 ContainerCreating
     _CURRENT_PHASE=render; progress_json phase phase=render state=start
     render_templates
     progress_json phase phase=render state=ok
     _CURRENT_PHASE=preflight; progress_json phase phase=preflight state=start
     preflight
     progress_json phase phase=preflight state=ok
-    ensure_manager_deploy_credentials   # 部署凭证 Secret 缺失时自动创建（双形态，manager up 前置）
     _CURRENT_PHASE=apply; progress_json phase phase=apply state=start
     run_phase apply "部署" "${TARGETS[@]}"
     progress_json phase phase=apply state=ok

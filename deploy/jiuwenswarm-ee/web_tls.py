@@ -55,7 +55,7 @@ class Secrets:
                 conn.request(method, path, body, headers)
                 response = conn.getresponse()
                 data = response.read()
-                if response.status == 404 and method == "GET":
+                if response.status == 404 and method in ("GET", "DELETE"):
                     return None
                 if response.status == 409:
                     raise FileExistsError("concurrent TLS update")
@@ -67,6 +67,13 @@ class Secrets:
         args = ["kubectl", "-n", namespace]
         if method == "GET":
             args += ["get", kind, name, "--ignore-not-found", "-o", "json"]
+        elif method == "DELETE":
+            # kubectl delete 只支持 -o name，删除结果无需解析（--ignore-not-found 幂等）
+            args += ["delete", kind, name, "--ignore-not-found"]
+            result = subprocess.run(args, input=body, capture_output=True)
+            if result.returncode:
+                raise ValueError(f"kubectl {method} of Web TLS {kind} failed (exit {result.returncode})")
+            return None
         else:
             args += ["create" if method == "POST" else "replace", "-f", "-", "-o", "json"]
         result = subprocess.run(args, input=body, capture_output=True)
@@ -245,15 +252,68 @@ def prepare(store, hosts, directory, ca_out, *, service="jiuwenswarm-web", manag
     return hashlib.sha256((directory / "tls.crt").read_bytes()).hexdigest()
 
 
+def teardown(store, *, service="jiuwenswarm-web", manager_namespace=None, keep_probe_trust=False):
+    """Remove the TLS material created by prepare() on namespace teardown.
+
+    Customer-provided certificates (without the deploy owner annotation) are
+    kept, as are probe trust entries published by other services.
+
+    keep_probe_trust skips the probe trust ConfigMap entirely: the caller
+    passes it when a live manager-server still mounts that ConfigMap.
+    """
+    logger = logging.getLogger(__name__)
+    manager_namespace = manager_namespace or store.namespace
+    fq_service = f"{service}.{store.namespace}"
+    for name in (LEAF, CA):
+        resource = store.request("GET", name)
+        if not resource:
+            continue
+        if resource.get("metadata", {}).get("annotations", {}).get(OWNER) == "deploy":
+            store.request("DELETE", name)
+            logger.info("Deleted %s", name)
+        else:
+            logger.info("Keeping %s: no %s annotation (not created by the deploy tool)", name, OWNER)
+    if keep_probe_trust:
+        return
+    current = store.request("GET", PROBE_TRUST, kind="configmap", namespace=manager_namespace)
+    if not current:
+        return
+    key = fq_service + ".crt"
+    if key not in (current.get("data") or {}):
+        logger.info("Keeping %s: no trust entry for %s", PROBE_TRUST, fq_service)
+        return
+    data = {name: value for name, value in (current.get("data") or {}).items() if name != key}
+    if data:
+        resource = {"apiVersion": "v1", "kind": "ConfigMap", "data": data,
+                    "metadata": dict(current["metadata"])}
+        store.request("PUT", PROBE_TRUST, resource, kind="configmap", namespace=manager_namespace)
+        logger.info("Removed %s from %s", key, PROBE_TRUST)
+    else:
+        store.request("DELETE", PROBE_TRUST, kind="configmap", namespace=manager_namespace)
+        logger.info("Deleted %s", PROBE_TRUST)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("namespace")
-    parser.add_argument("hosts")
-    parser.add_argument("ca_output", type=Path)
+    parser.add_argument("hosts", nargs="?", default=None)
+    parser.add_argument("ca_output", type=Path, nargs="?", default=None)
     parser.add_argument("--service", default="jiuwenswarm-web")
+    parser.add_argument("--delete", action="store_true",
+                        help="remove TLS material created by the deploy tool; customer-provided certificates are kept")
+    parser.add_argument("--keep-probe-trust", action="store_true",
+                        help="with --delete: keep the probe trust ConfigMap (mounted by a live manager-server)")
     args = parser.parse_args()
     store = Secrets(args.namespace)
+    if args.delete:
+        teardown(store, service=args.service,
+                 manager_namespace=os.environ.get("WEB_TLS_MANAGER_NAMESPACE"),
+                 keep_probe_trust=args.keep_probe_trust)
+        return
+    # hosts 允许空串（WEB_TLS_HOSTS 未配置时只签 Service/localhost 域名），仅拦缺参
+    if args.hosts is None or args.ca_output is None:
+        parser.error("hosts and ca_output are required unless --delete is given")
     for attempt in range(3):
         try:
             with tempfile.TemporaryDirectory() as temp:
