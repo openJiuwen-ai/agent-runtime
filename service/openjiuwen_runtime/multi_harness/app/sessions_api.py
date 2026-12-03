@@ -7,8 +7,10 @@
 - 路径 ``POST /api/v1/sessions``，**请求体里不得有 ``session_id``**
   （gateway 的组装器把它从 body 里剥掉；恢复已有会话走 ``session.switch``）。
   信封的会话 id 只经 ``X-Session-Id`` 头传过来。
-- 返回体**同时带 ``sessionId`` 和 ``session_id`` 两种拼写**——两侧消费者各认一种，
+- 返回的数据**同时带 ``sessionId`` 和 ``session_id`` 两种拼写**——两侧消费者各认一种，
   少一个就有一边读不到。
+- 这里返回的只是信封里的 ``data``；套上 ``{request_id, ok, data}`` 由服务入口统一做
+  （见 :mod:`..wire.envelope`）。
 
 本实现只做竖切必需的字段。既有实现还返回配额、MoA、预热等产品特性字段，那些是
 本仓的产品概念，**本框架不假装支持**：不返回比返回一个假值安全，假值会让上游以为
