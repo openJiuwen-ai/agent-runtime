@@ -32,7 +32,10 @@ from manager_server.core.deployment.toolkit import (
     parse_tool_defaults,
     read_tool_version,
 )
-from manager_server.core.instance.instance_service import InstanceService
+from manager_server.core.instance.instance_service import (
+    InstanceService,
+    normalize_requested_jiuwenclaw_id,
+)
 from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.logger import get_logger
 from manager_server.infrastructure.utils import iso_datetime, utc_now
@@ -152,7 +155,17 @@ class DeploymentService:
         }
         params["env"] = {**persist_text, **dict(params.get("env") or {})}
         params["env"]["AGENT_RUNTIME_DEPLOY_MODE"] = deploy_mode
-        params["action"] = str(getattr(body, "action", "up") or "up")
+        action_value = str(getattr(body, "action", "up") or "up")
+        params["action"] = action_value
+        # 集群 ID 只用于成功后的自动注册，不进入 deploy.sh。留空则注册时生成 UUID。
+        params.pop("jiuwenclaw_id", None)
+        requested_id = str(getattr(body, "jiuwenclaw_id", None) or "").strip()
+        if requested_id and action_value != "down":
+            try:
+                requested_id = normalize_requested_jiuwenclaw_id(requested_id)
+            except ValueError as exc:
+                raise DeploymentError(str(exc), status_code=400) from exc
+            params["jiuwenclaw_id"] = requested_id
         row_data = {
             "deployment_id": deployment_id,
             "namespace": namespace,
@@ -426,12 +439,22 @@ async def register_instance_for_namespace(handler: DBHandler, task: dict) -> tup
     """
     namespace = task["namespace"]
     hosts = derive_instance_hosts(namespace)
+    requested_id = str((task.get("params") or {}).get("jiuwenclaw_id") or "").strip()
     existing = await handler.list_records(
         "instance_info", {"gateway_host": hosts["gateway_host"]}, limit=1, offset=0
     )
     if existing:
-        return str(getattr(existing[0], "jiuwenclaw_id", "")), "命中已有实例（同 Gateway host），跳过重复注册"
+        existing_id = str(getattr(existing[0], "jiuwenclaw_id", "") or "")
+        if requested_id and requested_id != existing_id:
+            return (
+                None,
+                "部署成功但实例自动注册失败: "
+                f"Gateway 地址已绑定集群 {existing_id}，"
+                f"与指定的集群 ID {requested_id} 不一致（可手工登记）",
+            )
+        return existing_id, "命中已有实例（同 Gateway host），跳过重复注册"
     body = CreateInstanceBody(
+        jiuwenclaw_id=requested_id or None,
         jiuwenclaw_name=task.get("jiuwenclaw_name") or namespace,
         namespace=namespace,
         created_by=task.get("created_by") or "manager-deploy",
