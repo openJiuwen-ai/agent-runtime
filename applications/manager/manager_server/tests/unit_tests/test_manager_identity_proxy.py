@@ -11,6 +11,8 @@ from manager_server.routers.identity_proxy import identity_router
     (200, None, None),
     (303, "https://login.example.org/authorize", "https://login.example.org/authorize"),
     (307, "http://identity:8770/v1/users/", "/idp/v1/users/"),
+    (307, "http://identity:8770/v1/auth/?next=a%2Fb&origin=http://identity:8770#state",
+     "/idp/v1/auth/?next=a%2Fb&origin=http://identity:8770#state"),
     (401, None, None),
 ])
 async def test_manager_relays_identity_request_and_preserves_response(
@@ -21,10 +23,10 @@ async def test_manager_relays_identity_request_and_preserves_response(
     base = "http://identity:8770"
     monkeypatch.setattr(settings, "manager_web_idp_target", base)
     original = httpx.AsyncClient
-    path = "/v1/auth/federation/example/callback?state=a%2Bb&code=x%2Fy"
+    path = "v1/auth/federation/example/callback?state=a%2Bb&code=x%2Fy"
 
     def identity(req: httpx.Request):
-        assert str(req.url) == base + path
+        assert req.url == httpx.URL(base).join(path)
         assert req.method == "POST"
         assert req.headers["x-jiuwen-web-surface"] == "manager"
         assert req.headers["authorization"] == "Bearer test-token"
@@ -36,8 +38,8 @@ async def test_manager_relays_identity_request_and_preserves_response(
         return httpx.Response(status, headers=headers)
 
     monkeypatch.setattr(httpx, "AsyncClient", lambda **_: original(transport=httpx.MockTransport(identity)))
-    async with original(transport=httpx.ASGITransport(app), base_url="http://manager") as client:
-        response = await client.post("/idp" + path, content=b"code=a%2Bb", headers={
+    async with original(transport=httpx.ASGITransport(app), base_url="http://manager/idp/") as client:
+        response = await client.post(path, content=b"code=a%2Bb", headers={
             "Authorization": "Bearer test-token", "Cookie": "state=example",
             "Content-Type": "application/x-www-form-urlencoded",
         })

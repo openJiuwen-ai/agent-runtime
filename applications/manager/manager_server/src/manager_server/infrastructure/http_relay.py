@@ -53,7 +53,7 @@ async def relay(
     for name, value in upstream.headers.multi_items():
         if name in skip:
             continue
-        if name == "location" and identity_base and value.startswith(identity_base + "/"):
-            value = "/idp" + value[len(identity_base):]
+        if name == "location" and identity_base and value.startswith(f"{identity_base}/"):
+            value = value.replace(identity_base, "/idp", 1)
         response.headers.append(name, value)
     return response
