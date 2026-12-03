@@ -339,6 +339,8 @@ class IdentityFederationService:
             connection_id,
             authentication.identity,
         )
+        if isinstance(authentication, FederationTokenResult) and authentication.access_expires_at is not None:
+            code_data = {**(code_data or {}), "federation_expires_at": authentication.access_expires_at}
         if isinstance(authentication, FederationTokenResult) and (
             self._connections[connection_id].options is None
             or self._connections[connection_id].options.handoff_access_token
@@ -392,6 +394,8 @@ class IdentityFederationService:
                 return "invalid_federation_code"
             user_id = str(row["user_id"])
         result = await IdentityAuthService(self._handler).issue_for_user_id(user_id, surface=surface)
+        if isinstance(result, dict) and data.get("federation_expires_at") is not None:
+            result["federation_expires_at"] = data["federation_expires_at"]
         if isinstance(result, dict) and data.get("federation"):
             federation = dict(data["federation"])
             federation["access_token"] = open_token(federation["access_token"], user_id)
