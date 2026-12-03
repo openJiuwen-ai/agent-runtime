@@ -14,7 +14,7 @@ export function ClusterReadinessPanel({ data, refreshing, reload }: {
   const { i18n } = useTranslation();
   const { navigate, params } = useRouter();
   const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
-  const id = data.instance.jiuwenclaw_id;
+  const id = data.instance.cluster_id;
   const [probing, setProbing] = useState(false);
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');

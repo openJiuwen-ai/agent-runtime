@@ -27,6 +27,7 @@ from typing import Any, Optional
 from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 from .containers import (
@@ -54,9 +55,9 @@ CONTAINER_ID_MAX = 100
 # 新表由框架 init_table 自动建(create_all),无需手工 DDL。
 SERVICE_CONFIG_CONTAINER_TABLE_DEF = TableDefinition(
     table_name=CONTAINER_TABLE,
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False,
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False,
                          default=""),
         ColumnDefinition("container_id", "string", length=100, nullable=False,
                          unique=True),
@@ -76,7 +77,7 @@ SERVICE_CONFIG_CONTAINER_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
 )
 
 # wire 合法键(K8s V1Container 子集 + 业务键 container_id;不在白名单的
@@ -815,7 +816,7 @@ _CONTAINER_SECTION_COLUMNS = (
 
 
 def container_row_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
-    """内部规范形 → DB 行列 dict(jiuwenclaw_id/时间戳由调用方补)。"""
+    """内部规范形 → DB 行列 dict（cluster_id/时间戳由调用方补）。"""
     row = {
         "container_id": spec["container_id"],
         "name": spec["name"],

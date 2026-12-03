@@ -47,7 +47,7 @@ def _validate_algo(value: str | None, field_name: str) -> str | None:
 def _row_to_dict(obj: Any) -> dict[str, Any]:
     return {
         "id": getattr(obj, "id"),
-        "jiuwenclaw_id": getattr(obj, "jiuwenclaw_id"),
+        "cluster_id": getattr(obj, "cluster_id"),
         "enabled": getattr(obj, "enabled", False),
         "llm_model": getattr(obj, "llm_model", ""),
         "embedding_model": getattr(obj, "embedding_model", ""),
@@ -79,9 +79,9 @@ async def push_task_memory_config_sync_to_gateway(
     """全量同步：将 Manager MDB 中该实例 task_memory 配置 PUT 到 Gateway。"""
     jid = str(jiuwenclaw_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
-    row = await handler.get(_TASK_MEMORY_CONFIG_TABLE, {"jiuwenclaw_id": jid})
+    row = await handler.get(_TASK_MEMORY_CONFIG_TABLE, {"cluster_id": jid})
     if row is None:
         return {
             "success_flag": True,
@@ -120,7 +120,7 @@ class TaskMemoryConfigService:
 
         existing = await self._handler.get(
             _TASK_MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
 
         now = utc_now()
@@ -188,7 +188,7 @@ class TaskMemoryConfigService:
                 update_data["summary_algo"] = summary_algo
             updated = await self._handler.update(
                 _TASK_MEMORY_CONFIG_TABLE,
-                {"jiuwenclaw_id": jiuwenclaw_id},
+                {"cluster_id": jiuwenclaw_id},
                 update_data,
             )
             if updated is None:
@@ -196,7 +196,7 @@ class TaskMemoryConfigService:
             return _row_to_dict(updated)
 
         row_data = {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": jiuwenclaw_id,
             "enabled": enabled,
             "llm_model": llm_model,
             "embedding_model": embedding_model,
@@ -219,7 +219,7 @@ class TaskMemoryConfigService:
         """获取 TaskMemory 配置。"""
         existing = await self._handler.get(
             _TASK_MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if existing is None:
             raise ValueError("task_memory config not found")
@@ -230,7 +230,7 @@ class TaskMemoryConfigService:
         """删除 TaskMemory 配置。"""
         existing = await self._handler.get(
             _TASK_MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if existing is None:
             raise ValueError("task_memory config not found")
@@ -242,7 +242,7 @@ class TaskMemoryConfigService:
 
         deleted = await self._handler.delete(
             _TASK_MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if not deleted:
             raise ValueError("failed to delete task_memory config")

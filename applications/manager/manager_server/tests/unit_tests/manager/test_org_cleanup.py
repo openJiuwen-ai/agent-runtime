@@ -18,7 +18,7 @@ _REAL_HTTPX_CLIENT = httpx.AsyncClient
 def _handler(*cluster_ids: str) -> MagicMock:
     handler = MagicMock()
     handler.list_records = AsyncMock(
-        return_value=[SimpleNamespace(jiuwenclaw_id=cid) for cid in cluster_ids]
+        return_value=[SimpleNamespace(cluster_id=cid) for cid in cluster_ids]
     )
     return handler
 

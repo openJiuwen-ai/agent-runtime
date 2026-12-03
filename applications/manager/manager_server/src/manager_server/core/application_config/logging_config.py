@@ -35,7 +35,7 @@ def _validate_level(value: str | None, field_name: str) -> str | None:
 def _row_to_dict(obj: Any) -> dict[str, Any]:
     return {
         "id": getattr(obj, "id"),
-        "jiuwenclaw_id": getattr(obj, "jiuwenclaw_id"),
+        "cluster_id": getattr(obj, "cluster_id"),
         "level": getattr(obj, "level", "INFO"),
         "console_level": getattr(obj, "console_level", None),
         "gateway": getattr(obj, "gateway", None),
@@ -65,9 +65,9 @@ async def push_logging_config_sync_to_gateway(
     """全量同步：将 Manager MDB 中该实例 logging 配置 PUT 到 Gateway。"""
     jid = str(jiuwenclaw_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
-    row = await handler.get(_LOGGING_CONFIG_TABLE, {"jiuwenclaw_id": jid})
+    row = await handler.get(_LOGGING_CONFIG_TABLE, {"cluster_id": jid})
     if row is None:
         return {
             "success_flag": True,
@@ -91,7 +91,7 @@ class LoggingConfigService:
     async def get(self, jiuwenclaw_id: str) -> dict[str, Any] | None:
         existing = await self._handler.get(
             _LOGGING_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if existing is None:
             return None
@@ -120,7 +120,7 @@ class LoggingConfigService:
         now = utc_now()
         existing = await self._handler.get(
             _LOGGING_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
 
         if existing is not None:
@@ -178,7 +178,7 @@ class LoggingConfigService:
 
             updated = await self._handler.update(
                 _LOGGING_CONFIG_TABLE,
-                {"jiuwenclaw_id": jiuwenclaw_id},
+                {"cluster_id": jiuwenclaw_id},
                 update_data,
             )
             if updated is None:
@@ -186,7 +186,7 @@ class LoggingConfigService:
             return _row_to_dict(updated)
 
         row_data = {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": jiuwenclaw_id,
             "level": level,
             "console_level": console_level,
             "gateway": gateway,
@@ -204,7 +204,7 @@ class LoggingConfigService:
     async def delete(self, jiuwenclaw_id: str) -> None:
         existing = await self._handler.get(
             _LOGGING_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if existing is None:
             raise ValueError("logging config not found")
@@ -216,7 +216,7 @@ class LoggingConfigService:
 
         deleted = await self._handler.delete(
             _LOGGING_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if not deleted:
             raise ValueError("failed to delete logging config")

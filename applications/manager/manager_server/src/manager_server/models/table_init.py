@@ -1,8 +1,15 @@
-"""Claw Manager 库表初始化（幂等）。"""
+"""Claw Manager 库表初始化（幂等）。
+
+文档同步（强制）：新增/修改本文件或同目录 ``TableDefinition`` 时，必须同步更新
+**agent-runtime** 仓
+``docs/jiuwenswarm-ee/zh/开发文档/设计文档/企业版数据库表结构.md``
+（版本记录 + 对应表字段表「使用说明」；``reserve*`` 未启用写「未使用」）。
+"""
 
 from __future__ import annotations
 
 from openjiuwen_runtime.foundation.db.handler import DBHandler
+from openjiuwen_runtime.foundation.db.schema_migration import drop_columns, rename_columns
 from openjiuwen_runtime.foundation.db.sqlalchemy_handler import SQLAlchemyHandler
 from openjiuwen_runtime.foundation.log import get_logger
 from sqlalchemy import inspect, text
@@ -647,12 +654,47 @@ async def _ensure_model_template_name_ci_unique(handler: DBHandler) -> None:
         )
 
 
+# jiuwenclaw_* → cluster_*（须在 init_table/_sync_missing_columns 之前）
+_CLUSTER_ID_RENAMES: tuple[tuple[str, str, str], ...] = (
+    ("instance_info", "jiuwenclaw_id", "cluster_id"),
+    ("instance_link_binding", "jiuwenclaw_id", "cluster_id"),
+    ("instance_enc_pubkey", "jiuwenclaw_id", "cluster_id"),
+    ("instance_grant", "jiuwenclaw_id", "cluster_id"),
+    ("instance_agent_resource", "jiuwenclaw_id", "cluster_id"),
+    ("instance_service_resource", "jiuwenclaw_id", "cluster_id"),
+    ("jid_template_ref", "jiuwenclaw_id", "cluster_id"),
+    ("log_masking_rule", "jiuwenclaw_id", "cluster_id"),
+    ("logging_config", "jiuwenclaw_id", "cluster_id"),
+    ("content_masking_config", "jiuwenclaw_id", "cluster_id"),
+    ("cron_policy", "jiuwenclaw_id", "cluster_id"),
+    ("user_preference_default", "jiuwenclaw_id", "cluster_id"),
+    ("task_memory_config", "jiuwenclaw_id", "cluster_id"),
+    ("memory_config", "jiuwenclaw_id", "cluster_id"),
+    ("audit_log_config", "jiuwenclaw_id", "cluster_id"),
+    ("instance_info", "jiuwenclaw_name", "cluster_name"),
+    ("deployment_task", "jiuwenclaw_name", "cluster_name"),
+)
+
+# 闲置 data → 已换 reserve1~5：DROP 旧列（密钥表不动）
+_UNUSED_DATA_DROPS: tuple[tuple[str, str], ...] = (
+    ("workspace_quota_policy", "data"),
+    ("workspace_quota_usage", "data"),
+    ("team_quota_policy", "data"),
+    ("team_swarmflow_policy", "data"),
+    ("authz_permission", "data"),
+    ("authz_role", "data"),
+    ("instance_grant", "data"),
+)
+
+
 async def init_all_tables(handler: DBHandler) -> None:
     _ensure_bigint_type_support()
     # 必须在表循环之前补列：init_table 建索引会因缺列失败。
     await _ensure_approval_order_expires_at(handler)
+    await rename_columns(handler, _CLUSTER_ID_RENAMES)
     for table_def in ALL_TABLE_DEFINITIONS:
         await handler.init_table(table_def)
+    await drop_columns(handler, _UNUSED_DATA_DROPS)
     await _ensure_model_template_name_ci_unique(handler)
     await _ensure_team_quota_org_column(handler)
     await _migrate_a2a_discovery_settings(handler)

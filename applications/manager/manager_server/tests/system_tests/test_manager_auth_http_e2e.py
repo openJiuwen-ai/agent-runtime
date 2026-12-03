@@ -313,16 +313,16 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
         "POST",
         "/api/v1/instances/",
         {
-            "jiuwenclaw_name": "auth-e2e",
+            "cluster_name": "auth-e2e",
             "space_id": "auth-e2e",
             "gateway_host": urls["receiver"],
             "runtime_host": urls["runtime"],
         },
     )
-    jid = instance["jiuwenclaw_id"]
+    jid = instance["cluster_id"]
     scoped = f"/api/v1/instances/{jid}"
-    assert call("GET", scoped)["jiuwenclaw_name"] == "auth-e2e"
-    call("PATCH", scoped, {"jiuwenclaw_name": "auth-e2e-updated"})
+    assert call("GET", scoped)["cluster_name"] == "auth-e2e"
+    call("PATCH", scoped, {"cluster_name": "auth-e2e-updated"})
     call("PUT", append_url_path(scoped, "/logging"), {"level": "WARNING", "gateway": "ERROR"})
     assert call("GET", append_url_path(scoped, "/logging"))["level"] == "WARNING"
     # No downstream-auth override: Manager's real HTTP push changes Gateway DB.
@@ -377,7 +377,7 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
     call(
         "POST",
         "/api/v1/user-console/active-cluster",
-        {"jiuwenclaw_id": jid},
+        {"cluster_id": jid},
         headers=management_user,
         status=403,
     )
@@ -406,15 +406,15 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
         append_url_path(user_web, "/manager-api/v1/user-console/agent-contexts"),
         headers=user,
     )["contexts"]
-    assert len(contexts) == 1 and contexts[0]["jiuwenclaw_id"] == jid
+    assert len(contexts) == 1 and contexts[0]["cluster_id"] == jid
     selected = client.post(
         append_url_path(user_web, "/manager-api/v1/user-console/active-cluster"),
         headers=user,
-        json={"jiuwenclaw_id": jid},
+        json={"cluster_id": jid},
     )
     assert selected.status_code == 200
     assert "HttpOnly" in selected.headers["set-cookie"]
-    cookie_headers = {**user, "Cookie": f"jiuwenclaw_id={jid}"}
+    cookie_headers = {**user, "Cookie": f"cluster_id={jid}"}
     resolved = client.get(
         append_url_path(manager, "/api/v1/user-console/user-face-upstream"), headers=cookie_headers
     )
@@ -432,7 +432,7 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
     call(
         "POST",
         "/api/v1/user-console/active-cluster",
-        {"jiuwenclaw_id": jid},
+        {"cluster_id": jid},
         headers=user,
         status=403,
     )

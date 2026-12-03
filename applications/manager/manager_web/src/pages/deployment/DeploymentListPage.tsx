@@ -83,7 +83,7 @@ function DeploymentListTable({
                       </td>
                       <td className="mono text-[11px]">{task.namespace}</td>
                       <td>
-                        <div className="font-medium text-text-strong">{task.jiuwenclaw_name}</div>
+                        <div className="font-medium text-text-strong">{task.cluster_name}</div>
                       </td>
                       <td>
                         <span className="tag">{t(`deployments.mode.${task.deploy_mode}`, { defaultValue: task.deploy_mode })}</span>

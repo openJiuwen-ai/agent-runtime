@@ -108,7 +108,6 @@ class TeamQuotaPolicyService:
             "max_teams_per_org": z,
             "source": "manual",
             "enabled": bool(enabled),
-            "data": None,
             "updated_at": now,
             "updated_by": actor_id,
         }

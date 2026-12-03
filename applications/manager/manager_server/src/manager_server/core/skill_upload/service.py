@@ -196,7 +196,7 @@ class SkillUploadService:
         cluster = str(jiuwenclaw_id or "").strip()
         if view == "authorization":
             if not cluster:
-                raise SkillUploadValidationError("jiuwenclaw_id is required")
+                raise SkillUploadValidationError("cluster_id is required")
             if cluster != str(order.get("cluster_id") or ""):
                 raise SkillUploadForbiddenError(
                     "approval request belongs to another instance"

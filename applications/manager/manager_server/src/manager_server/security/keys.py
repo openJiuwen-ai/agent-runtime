@@ -122,7 +122,7 @@ async def store_instance_enc_pubkey(
     pub = cp.b64d(public_key_b64)
     fp = fingerprint or cp.fingerprint(pub)
     now = utc_now()
-    existing = await handler.get(_ENC_PUBKEY_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+    existing = await handler.get(_ENC_PUBKEY_TABLE, {"cluster_id": jiuwenclaw_id})
     data = {
         "enc_alg": enc_alg,
         "public_key": public_key_b64,
@@ -131,12 +131,12 @@ async def store_instance_enc_pubkey(
         "updated_at": now,
     }
     if existing is not None:
-        await handler.update(_ENC_PUBKEY_TABLE, {"jiuwenclaw_id": jiuwenclaw_id}, data)
+        await handler.update(_ENC_PUBKEY_TABLE, {"cluster_id": jiuwenclaw_id}, data)
     else:
         await handler.create(
             _ENC_PUBKEY_TABLE,
             {
-                "jiuwenclaw_id": jiuwenclaw_id,
+                "cluster_id": jiuwenclaw_id,
                 "bound_at": now,
                 "data": None,
                 "created_at": now,
@@ -150,7 +150,7 @@ async def load_instance_enc_pubkey(
     handler: DBHandler, jiuwenclaw_id: str
 ) -> GatewayEncPublicKey | None:
     """读取某实例的 Gateway 加密公钥；无则返回 None。"""
-    row = _row_to_dict(await handler.get(_ENC_PUBKEY_TABLE, {"jiuwenclaw_id": jiuwenclaw_id}))
+    row = _row_to_dict(await handler.get(_ENC_PUBKEY_TABLE, {"cluster_id": jiuwenclaw_id}))
     if not row or not row.get("public_key") or str(row.get("status")) != "bound":
         return None
     pub = cp.b64d(row["public_key"])
@@ -159,4 +159,4 @@ async def load_instance_enc_pubkey(
 
 async def delete_instance_enc_pubkey(handler: DBHandler, jiuwenclaw_id: str) -> None:
     """解绑/删除实例时清除其加密公钥。"""
-    await handler.delete(_ENC_PUBKEY_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+    await handler.delete(_ENC_PUBKEY_TABLE, {"cluster_id": jiuwenclaw_id})

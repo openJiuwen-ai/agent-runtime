@@ -39,8 +39,8 @@ export function SetupJourney({ compact = false, onNavigate }: { compact?: boolea
   const routeCluster = setupGuideRouteCluster(path, params);
   const [clusterChoice, setClusterChoice] = useState<{ route: string; id: string } | null>(null);
   const requestedId = clusterChoice?.route === routeCluster ? clusterChoice.id : routeCluster || clusterId;
-  const selected = clusters.data?.find(row => row.jiuwenclaw_id === requestedId);
-  const targetId = !clusters.loading && !clusters.error && selected ? selected.jiuwenclaw_id : '';
+  const selected = clusters.data?.find(row => row.cluster_id === requestedId);
+  const targetId = !clusters.loading && !clusters.error && selected ? selected.cluster_id : '';
   const to = (section: Parameters<typeof setupGuideClusterPath>[1]) => setupGuideClusterPath(targetId, section, path, params);
   const preparationContext = routeCluster === targetId ? params : new URLSearchParams();
   const go = (href: string | null) => { if (href) { onNavigate?.(); navigate(href); } };
@@ -83,13 +83,13 @@ export function SetupJourney({ compact = false, onNavigate }: { compact?: boolea
     <nav className="setup-guide-stages" aria-label={tr('配置阶段', 'Setup stages')}>{stages.map((item, index) => <button type="button" key={item.title} className={current === index ? 'is-current' : ''} aria-current={current === index ? 'step' : undefined} onClick={() => open(index)}><span className="setup-guide-number">{String(index + 1).padStart(2, '0')}</span><strong>{item.title}</strong><small>{item.summary}</small></button>)}</nav>
     {current >= 2 && <div className="setup-guide-context">
       <label htmlFor={selectId}>{tr('配置集群', 'Target cluster')}</label>
-      <select id={selectId} className="select" value={selected?.jiuwenclaw_id || ''} disabled={clusters.loading || !!clusters.error} onChange={event => {
+      <select id={selectId} className="select" value={selected?.cluster_id || ''} disabled={clusters.loading || !!clusters.error} onChange={event => {
         const id = event.target.value;
         setClusterChoice({ route: routeCluster, id });
         selectCluster(id);
       }}>
         <option value="">{clusters.loading ? tr('正在加载集群…', 'Loading clusters…') : clusters.error ? tr('集群加载失败', 'Could not load clusters') : tr('选择已有集群', 'Choose an existing cluster')}</option>
-        {(clusters.data || []).map(row => <option key={row.jiuwenclaw_id} value={row.jiuwenclaw_id}>{row.jiuwenclaw_name} · {row.jiuwenclaw_id.slice(0, 8)}</option>)}
+        {(clusters.data || []).map(row => <option key={row.cluster_id} value={row.cluster_id}>{row.cluster_name} · {row.cluster_id.slice(0, 8)}</option>)}
       </select>
       <button type="button" className="btn primary sm" disabled={!targetId} title={!targetId ? tr('请先选择集群', 'Select a cluster first') : undefined} onClick={() => go(to('cluster-config'))}>{tr('前往配置工作台', 'Open configuration workspace')} →</button>
       <button type="button" className="btn sm" onClick={() => { setClusterChoice(null); selectCluster(''); open(2); go('/configuration-wizard?from=cluster'); }}>{tr('注册集群', 'Register cluster')}</button>

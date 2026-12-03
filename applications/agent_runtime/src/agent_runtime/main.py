@@ -23,6 +23,10 @@ from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
+from openjiuwen_runtime.foundation.config_contract.container_spec import (
+    CONTAINER_TABLE,
+)
+from openjiuwen_runtime.foundation.db.schema_migration import rename_columns
 from openjiuwen_runtime.service import App, SystemContext
 from openjiuwen_runtime.service.config import ServiceConfig
 from openjiuwen_runtime.service.context import redis_compat
@@ -63,9 +67,11 @@ from .resource_manager.sweeper import (
     ResourceSweeper,
 )
 from .session_manager.config_store import (
+    ROUTING_SCOPE_TABLE,
     ROUTING_SCOPE_TABLE_DEF,
     SERVICE_CONFIG_CONTAINER_TABLE_DEF,
     SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
+    TEMPLATE_TABLE,
     ConfigStore,
     ensure_service_config_template_pod_labels_and_periodic_refresh,
 )
@@ -343,6 +349,17 @@ class OrchestratorSystemContext(SystemContext):
         return jobs
 
     # -------------------------------------------------------------- 生命周期
+
+    async def pre_table_init(self) -> None:
+        """存量库 ``jiuwenclaw_id`` → ``cluster_id``（须在 init_table 补列前）。"""
+        await rename_columns(
+            self.db,
+            (
+                (TEMPLATE_TABLE, "jiuwenclaw_id", "cluster_id"),
+                (CONTAINER_TABLE, "jiuwenclaw_id", "cluster_id"),
+                (ROUTING_SCOPE_TABLE, "jiuwenclaw_id", "cluster_id"),
+            ),
+        )
 
     async def start(self) -> None:
         # routing 供给模式组合校验（fail-fast，2026-10）：link mTLS enforce 需要
@@ -659,7 +676,7 @@ def _register_healthz(app: App) -> None:
 
     lifespan 完成即 sysctx 就绪（启动期 fail-fast：Redis/DB 不可用直接起不来），
     因此「state.sysctx 存在」== 进程可服务；未就绪返回 503。
-    附带 instance_id / namespace / pod_name，供 Manager 手动绑定回写（不下发 jiuwenclaw_id）。
+    附带 instance_id / namespace / pod_name，供 Manager 手动绑定回写（不下发 cluster_id）。
 
     注：main.py 顶部有 ``from __future__ import annotations``，字符串注解经
     ``get_type_hints`` 用**模块全局**解析 —— Request 必须顶层导入，函数内

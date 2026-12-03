@@ -132,8 +132,8 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
     setError('');
     try {
       const created = await InstanceApi.create({
-        ...(clusterId ? { jiuwenclaw_id: clusterId } : {}),
-        jiuwenclaw_name: draft.name.trim(), description: draft.description.trim() || undefined,
+        ...(clusterId ? { cluster_id: clusterId } : {}),
+        cluster_name: draft.name.trim(), description: draft.description.trim() || undefined,
         namespace, space_id: 'default', created_by: user?.user_id || 'manager',
         gateway_host: hosts.gateway.trim(), runtime_host: hosts.runtime.trim(),
         data: { manager_setup: { method: 'connect' } },
@@ -146,12 +146,12 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
       if (returnTo) context.set('returnTo', returnTo);
       let next: 1 | 2 = 1;
       if (allComponentsConnected(created)) {
-        try { await completeClusterEntry(created.jiuwenclaw_id, 'connect'); next = 2; }
+        try { await completeClusterEntry(created.cluster_id, 'connect'); next = 2; }
         catch { /* Resume the saved instance rather than repeating creation if marking fails. */ }
       }
       if (mounted.current) {
         updateSaving(false);
-        navigate(guidedClusterWizardPath(created.jiuwenclaw_id, next, context), { replace: true });
+        navigate(guidedClusterWizardPath(created.cluster_id, next, context), { replace: true });
       }
     } catch (cause) {
       setError(tr('新建集群失败：', 'Could not create cluster: ') + (cause instanceof ApiError ? cause.detail : (cause as Error).message));

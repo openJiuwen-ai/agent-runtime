@@ -47,7 +47,7 @@ def service_config_slot_pair(template_id: str) -> tuple[str, str]:
 def _collect_nonempty_jiuwenclaw_ids(rows: list[Any]) -> set[str]:
     out: set[str] = set()
     for row in rows:
-        jid = str(_g(row, "jiuwenclaw_id") or "").strip()
+        jid = str(_g(row, "cluster_id") or "").strip()
         if jid:
             out.add(jid)
     return out
@@ -125,8 +125,8 @@ def _instance_labels(rows: list[Any]) -> dict[str, str]:
     """jiuwenclaw_id → 「名称(id)」，报错里点名实例用。"""
     out: dict[str, str] = {}
     for row in rows:
-        jid = str(_g(row, "jiuwenclaw_id") or "").strip()
-        name = str(_g(row, "jiuwenclaw_name") or "").strip()
+        jid = str(_g(row, "cluster_id") or "").strip()
+        name = str(_g(row, "cluster_name") or "").strip()
         if jid:
             out[jid] = f"{name}({jid})" if name and name != jid else jid
     return out

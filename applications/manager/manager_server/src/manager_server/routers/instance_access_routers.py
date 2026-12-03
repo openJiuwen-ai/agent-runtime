@@ -16,7 +16,7 @@ from manager_server.core.authz import count_org_references, count_user_reference
 from manager_server.core.instance_access import org_gateway_service, user_gateway_service
 
 from manager_server.infrastructure.db import get_db_handler
-from manager_server.infrastructure.jiuwenclaw_id import validate_jiuwenclaw_id
+from manager_server.infrastructure.jiuwenclaw_id import validate_cluster_id
 from manager_server.routers.auth_guards import require_admin
 from manager_server.schemas.common_schemas import ResponseModel
 from manager_server.schemas.instance_access_schemas import (
@@ -33,10 +33,10 @@ def _ok(data: Any = None) -> ResponseModel:
     return ResponseModel(code=200, message="success", data=data)
 
 
-async def _jid(handler: DBHandler, jiuwenclaw_id: str) -> str:
+async def _jid(handler: DBHandler, cluster_id: str) -> str:
     """校验实例存在并返回规范化 id；不存在 → 404。"""
     try:
-        return await validate_jiuwenclaw_id(handler, jiuwenclaw_id)
+        return await validate_cluster_id(handler, cluster_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
 
@@ -49,9 +49,9 @@ instance_grant_router = APIRouter(dependencies=[Depends(require_admin)])
 
 
 # ---------- 用户 ↔ 实例 ----------
-@instance_grant_router.get("/{jiuwenclaw_id}/users", response_model=ResponseModel)
-async def list_instance_user_grants(jiuwenclaw_id: str, handler: _Handler):
-    jid = await _jid(handler, jiuwenclaw_id)
+@instance_grant_router.get("/{cluster_id}/users", response_model=ResponseModel)
+async def list_instance_user_grants(cluster_id: str, handler: _Handler):
+    jid = await _jid(handler, cluster_id)
     items = await user_gateway_service(handler).list_grants(jid)
     return _ok({
         "items": items,
@@ -59,11 +59,11 @@ async def list_instance_user_grants(jiuwenclaw_id: str, handler: _Handler):
     })
 
 
-@instance_grant_router.post("/{jiuwenclaw_id}/users", response_model=ResponseModel)
+@instance_grant_router.post("/{cluster_id}/users", response_model=ResponseModel)
 async def grant_instance_users(
-    jiuwenclaw_id: str, body: InstanceBindBody, handler: _Handler, user: _Admin
+    cluster_id: str, body: InstanceBindBody, handler: _Handler, user: _Admin
 ):
-    jid = await _jid(handler, jiuwenclaw_id)
+    jid = await _jid(handler, cluster_id)
     try:
         return _ok(
             await user_gateway_service(handler).bind(
@@ -79,15 +79,15 @@ async def grant_instance_users(
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
-@instance_grant_router.patch("/{jiuwenclaw_id}/users/{user_id}", response_model=ResponseModel)
+@instance_grant_router.patch("/{cluster_id}/users/{user_id}", response_model=ResponseModel)
 async def update_instance_user_grant(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     user_id: str,
     body: InstanceGrantUpdateBody,
     handler: _Handler,
     user: _Admin,
 ):
-    jid = await _jid(handler, jiuwenclaw_id)
+    jid = await _jid(handler, cluster_id)
     try:
         row = await user_gateway_service(handler).update_grant(
             jid,
@@ -105,16 +105,16 @@ async def update_instance_user_grant(
     return _ok(row)
 
 
-@instance_grant_router.delete("/{jiuwenclaw_id}/users", response_model=ResponseModel)
-async def revoke_instance_user_grants(jiuwenclaw_id: str, body: InstanceUnbindBody, handler: _Handler):
-    jid = await _jid(handler, jiuwenclaw_id)
+@instance_grant_router.delete("/{cluster_id}/users", response_model=ResponseModel)
+async def revoke_instance_user_grants(cluster_id: str, body: InstanceUnbindBody, handler: _Handler):
+    jid = await _jid(handler, cluster_id)
     return _ok(await user_gateway_service(handler).unbind(jid, body.ids))
 
 
 # ---------- 组织 ↔ 实例 ----------
-@instance_grant_router.get("/{jiuwenclaw_id}/orgs", response_model=ResponseModel)
-async def list_instance_org_grants(jiuwenclaw_id: str, handler: _Handler):
-    jid = await _jid(handler, jiuwenclaw_id)
+@instance_grant_router.get("/{cluster_id}/orgs", response_model=ResponseModel)
+async def list_instance_org_grants(cluster_id: str, handler: _Handler):
+    jid = await _jid(handler, cluster_id)
     items = await org_gateway_service(handler).list_grants(jid)
     return _ok({
         "items": items,
@@ -122,11 +122,11 @@ async def list_instance_org_grants(jiuwenclaw_id: str, handler: _Handler):
     })
 
 
-@instance_grant_router.post("/{jiuwenclaw_id}/orgs", response_model=ResponseModel)
+@instance_grant_router.post("/{cluster_id}/orgs", response_model=ResponseModel)
 async def grant_instance_orgs(
-    jiuwenclaw_id: str, body: InstanceBindBody, handler: _Handler, user: _Admin
+    cluster_id: str, body: InstanceBindBody, handler: _Handler, user: _Admin
 ):
-    jid = await _jid(handler, jiuwenclaw_id)
+    jid = await _jid(handler, cluster_id)
     try:
         return _ok(
             await org_gateway_service(handler).bind(
@@ -142,15 +142,15 @@ async def grant_instance_orgs(
         raise HTTPException(status_code=400, detail=str(e)) from e
 
 
-@instance_grant_router.patch("/{jiuwenclaw_id}/orgs/{group_id}", response_model=ResponseModel)
+@instance_grant_router.patch("/{cluster_id}/orgs/{group_id}", response_model=ResponseModel)
 async def update_instance_org_grant(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     group_id: str,
     body: InstanceGrantUpdateBody,
     handler: _Handler,
     user: _Admin,
 ):
-    jid = await _jid(handler, jiuwenclaw_id)
+    jid = await _jid(handler, cluster_id)
     try:
         row = await org_gateway_service(handler).update_grant(
             jid,
@@ -168,9 +168,9 @@ async def update_instance_org_grant(
     return _ok(row)
 
 
-@instance_grant_router.delete("/{jiuwenclaw_id}/orgs", response_model=ResponseModel)
-async def revoke_instance_org_grants(jiuwenclaw_id: str, body: InstanceUnbindBody, handler: _Handler):
-    jid = await _jid(handler, jiuwenclaw_id)
+@instance_grant_router.delete("/{cluster_id}/orgs", response_model=ResponseModel)
+async def revoke_instance_org_grants(cluster_id: str, body: InstanceUnbindBody, handler: _Handler):
+    jid = await _jid(handler, cluster_id)
     return _ok(await org_gateway_service(handler).unbind(jid, body.ids))
 
 

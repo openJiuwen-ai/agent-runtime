@@ -1338,7 +1338,6 @@ class ApprovalService:
                     "source": SOURCE_APPROVAL,
                     "source_order_num": order_num,
                     "enabled": True,
-                    "data": None,
                     "created_at": now,
                     "created_by": operator_id,
                     "updated_at": now,

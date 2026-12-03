@@ -95,7 +95,6 @@ class TeamSwarmflowPolicyService:
             "swarmflow": payload,
             "source": "manual",
             "enabled": bool(enabled),
-            "data": None,
             "updated_at": now,
             "updated_by": actor_id,
         }

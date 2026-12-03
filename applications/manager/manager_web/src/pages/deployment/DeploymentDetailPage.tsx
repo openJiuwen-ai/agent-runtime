@@ -300,8 +300,8 @@ export function DeploymentDetailPage({ deploymentId }: Props) {
             ←
           </button>
           <div className="min-w-0 max-w-full flex-1 sm:max-w-[16rem] sm:flex-none">
-            <h1 className="page-title truncate" title={detail.jiuwenclaw_name}>
-              {detail.jiuwenclaw_name}
+            <h1 className="page-title truncate" title={detail.cluster_name}>
+              {detail.cluster_name}
             </h1>
             <div className="text-[11px] text-muted mono truncate pl-3" title={deploymentId}>
               {deploymentId}

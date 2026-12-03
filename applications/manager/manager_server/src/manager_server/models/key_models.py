@@ -31,11 +31,11 @@ MANAGER_IDENTITY_TABLE_DEF = TableDefinition(
     indexes=[],
 )
 
-# 各实例 Gateway 的加密公钥（握手上交），按 jiuwenclaw_id 关联实例。
+# 各实例 Gateway 的加密公钥（握手上交），按 cluster_id 关联实例。
 INSTANCE_ENC_PUBKEY_TABLE_DEF = TableDefinition(
     table_name="instance_enc_pubkey",
     columns=[
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, primary_key=True, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, primary_key=True, nullable=False),
         ColumnDefinition("enc_alg", "string", length=32, nullable=False),
         ColumnDefinition("public_key", "string", length=256, nullable=False),
         ColumnDefinition("fingerprint", "string", length=128, nullable=False),

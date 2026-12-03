@@ -364,12 +364,12 @@ def container_templates() -> list[tuple[str, dict[str, Any]]]:
 
 def instance_create_body(
     *,
-    jiuwenclaw_name: str = "ut-demo-instance",
+    cluster_name: str = "ut-demo-instance",
     gateway_host: str = "http://127.0.0.1:18080",
     runtime_host: str = "http://127.0.0.1:18081",
 ) -> dict[str, Any]:
     return {
-        "jiuwenclaw_name": jiuwenclaw_name,
+        "cluster_name": cluster_name,
         "created_by": "ut-tester",
         "description": "manager API unit test instance",
         "namespace": "default",

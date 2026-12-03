@@ -12,6 +12,7 @@ from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     IndexDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 # 无组织的保留 group_id（避免 NULL 特判，可见性/查询全程统一）。
@@ -19,31 +20,30 @@ NO_ORG_GROUP_ID = "__none__"
 
 IDENTITY_USER_TABLE_DEF = TableDefinition(
     table_name="identity_user",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
         # 业务键；仅允许 [A-Za-z0-9_-]，应用层校验见 validate_identity_id
         ColumnDefinition("user_id", "string", length=64, nullable=False, unique=True),
         ColumnDefinition("display_name", "string", length=128, nullable=False),
         ColumnDefinition("is_admin", "boolean", nullable=False, default=False),
         ColumnDefinition("status", "string", length=16, nullable=False, default="active"),
-        ColumnDefinition("data", "json", nullable=True),
+        # data 闲置：改为 reserve1~5
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
 )
 
 IDENTITY_ORG_TABLE_DEF = TableDefinition(
     table_name="identity_org",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
         # 业务键；仅允许 [A-Za-z0-9_-]，应用层校验见 validate_identity_id
         ColumnDefinition("group_id", "string", length=64, nullable=False, unique=True),
         ColumnDefinition("display_name", "string", length=128, nullable=False),
         ColumnDefinition("status", "string", length=16, nullable=False, default="active"),
-        ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
 )
 
 # 用户↔组织 多对多。默认无组织 = 不存在任何真实成员关系（自动归类）。
@@ -118,7 +118,7 @@ AUTH_JWT_SIGNING_KEY_TABLE_DEF = TableDefinition(
 # 联合认证连接：可信 issuer 与一个本地组织(group_id)的稳定绑定。
 FEDERATION_CONNECTION_TABLE_DEF = TableDefinition(
     table_name="federation_connection",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("connection_id", "string", length=64, primary_key=True, nullable=False),
         ColumnDefinition("provider_type", "string", length=32, nullable=False),
         ColumnDefinition("issuer", "string", length=512, nullable=False),
@@ -128,7 +128,7 @@ FEDERATION_CONNECTION_TABLE_DEF = TableDefinition(
         ColumnDefinition("status", "string", length=16, nullable=False, default="active"),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["issuer"], unique=False),
         IndexDefinition(["group_id"], unique=False),
@@ -140,7 +140,7 @@ FEDERATION_CONNECTION_TABLE_DEF = TableDefinition(
 # 一个外部主体只映射一个本地用户；同一用户可绑定多个外部身份。
 FEDERATED_IDENTITY_TABLE_DEF = TableDefinition(
     table_name="federated_identity",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
         ColumnDefinition("connection_id", "string", length=64, nullable=False),
         ColumnDefinition("issuer", "string", length=512, nullable=False),
@@ -150,10 +150,9 @@ FEDERATED_IDENTITY_TABLE_DEF = TableDefinition(
         ColumnDefinition("attributes", "json", nullable=False),
         ColumnDefinition("first_login_at", "datetime", nullable=False),
         ColumnDefinition("last_login_at", "datetime", nullable=False),
-        ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(
             ["identity_key"],
@@ -168,16 +167,15 @@ FEDERATED_IDENTITY_TABLE_DEF = TableDefinition(
 # 回调携带的任意 role/is_admin 不会被直接信任。
 FEDERATION_ROLE_MAPPING_TABLE_DEF = TableDefinition(
     table_name="federation_role_mapping",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
         ColumnDefinition("connection_id", "string", length=64, nullable=False),
         ColumnDefinition("claim_name", "string", length=128, nullable=False),
         ColumnDefinition("claim_value", "string", length=256, nullable=False),
         ColumnDefinition("local_role", "string", length=32, nullable=False),
-        ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(
             ["connection_id", "claim_name", "claim_value", "local_role"],

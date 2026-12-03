@@ -69,7 +69,7 @@ async def list_reachable_jiuwenclaw_ids(
     )
     out: list[str] = []
     for row in rows:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         if jid and resolve_gateway_endpoint(row):
             out.append(jid)
     return out

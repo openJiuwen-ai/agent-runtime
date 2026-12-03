@@ -95,8 +95,8 @@ Content-Type: application/json
 # 经 Manager gateway_request + Link mTLS
 ```
 
-- Manager 客户端：`manager_config_push/client.py` → `gateway_request(jiuwenclaw_id, method, path, business)`。
-- 写接口 Body 为**业务字段本身**（无外层 sync 信封）；历史字段 `jiuwenclaw_id` 若传入会被忽略。
+- Manager 客户端：`manager_config_push/client.py` → `gateway_request(cluster_id, method, path, business)`。
+- 写接口 Body 为**业务字段本身**（无外层 sync 信封）；历史字段 `cluster_id` 若传入会被忽略。
 - **DELETE** 与无业务字段的写接口：Body 传 `{}`（`SyncEnvelopeOnlyBody`）。
 - **PATCH**：仅更新客户端**显式传入**的字段（`exclude_unset`）；未传不改；对 NOT NULL 列勿传 `null`。
 

@@ -1294,7 +1294,7 @@ async def test_new_form_row_with_missing_container_skipped(runtime):
     await runtime.seed_template("tpl-ok", scope_id="scope-ok")
     # 直插一条引用幽灵容器的新形态行(手删 DB/GC 误删形态)+ 指向它的 scope
     await runtime.db.create(TEMPLATE_TABLE, {
-        "template_id": "tpl-ghost", "jiuwenclaw_id": "",
+        "template_id": "tpl-ghost", "cluster_id": "",
         "template_name": "", "namespace": "default",
         "pod_name": "agentserver", "sse_path": "/sse",
         "ready_timeout": 300, "ready_poll_interval": 2,
@@ -1305,7 +1305,7 @@ async def test_new_form_row_with_missing_container_skipped(runtime):
         "created_at": datetime.utcnow(), "updated_at": datetime.utcnow(),
     })
     await runtime.db.create(ROUTING_SCOPE_TABLE, {
-        "jiuwenclaw_id": "", "scope_id": "scope-ghost", "match_index": -1,
+        "cluster_id": "", "scope_id": "scope-ghost", "match_index": -1,
         "template_id": "tpl-ghost", "routing_rules": "user_id in ('ghost-u')",
         "created_at": datetime.utcnow(), "updated_at": datetime.utcnow(),
     })

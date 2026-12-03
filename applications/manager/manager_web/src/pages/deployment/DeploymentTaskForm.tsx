@@ -238,9 +238,9 @@ export function DeploymentTaskForm({
       const result = await DeploymentApi.create({
         action,
         namespace: namespace.trim().slice(0, NAMESPACE_MAX_LENGTH),
-        jiuwenclaw_name: name.trim().slice(0, NAME_MAX_LENGTH),
+        cluster_name: name.trim().slice(0, NAME_MAX_LENGTH),
         ...(requestedClusterId
-          ? { jiuwenclaw_id: requestedClusterId.slice(0, CLUSTER_ID_MAX_LENGTH) }
+          ? { cluster_id: requestedClusterId.slice(0, CLUSTER_ID_MAX_LENGTH) }
           : {}),
         deploy_mode: deployMode,
         ...(action === 'up' && Object.keys(env).length > 0 ? { env } : {}),

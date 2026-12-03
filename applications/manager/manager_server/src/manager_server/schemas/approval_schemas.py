@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 
 class ApprovalListQuery(BaseModel):
@@ -29,7 +29,14 @@ class ApprovalActionBody(BaseModel):
 class UserConsoleExpandSubmitBody(BaseModel):
     """用户面扩容申请：配额快照由 Manager 服务端解析。"""
 
-    jiuwenclaw_id: str = Field(..., min_length=1, max_length=64)
+    model_config = ConfigDict(populate_by_name=True)
+
+    cluster_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=64,
+        validation_alias=AliasChoices("cluster_id", "jiuwenclaw_id"),
+    )
     group_id: str = Field(default="", max_length=64)
     bot_id: str = Field(..., min_length=1, max_length=64)
     requested_limit_bytes: int = Field(..., ge=1)

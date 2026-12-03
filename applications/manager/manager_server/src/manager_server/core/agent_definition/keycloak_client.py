@@ -61,7 +61,7 @@ async def gateway_agent_data(
     if overrides is None and not any((row.data or {}).get(BINDING) for row in rows):
         return public_agent_template_data(data)
     resources = runtime_resources if runtime_resources is not None else await handler.list_records(
-        "instance_service_resource", {"jiuwenclaw_id": jiuwenclaw_id}, limit=100_000, offset=0,
+        "instance_service_resource", {"cluster_id": jiuwenclaw_id}, limit=100_000, offset=0,
     )
 
     def value(row, key, default=None):
@@ -70,7 +70,7 @@ async def gateway_agent_data(
     runtime_ids = set()
     for resource in resources:
         if (
-            value(resource, "jiuwenclaw_id") == jiuwenclaw_id
+            value(resource, "cluster_id") == jiuwenclaw_id
             and value(resource, "enabled", True)
             and not grant_expired(value(resource, "expires_at"))
         ):
@@ -99,7 +99,7 @@ async def refresh_gateway_agent_clients(handler, jiuwenclaw_id: str, *, runtime_
     from manager_server.core.template.push_template_to_gateway import upsert_agent_template_on_gateway
 
     resources = await handler.list_records(
-        "instance_agent_resource", {"jiuwenclaw_id": jiuwenclaw_id}, limit=100_000, offset=0,
+        "instance_agent_resource", {"cluster_id": jiuwenclaw_id}, limit=100_000, offset=0,
     )
     for config_id in sorted({row.ref_template_id for row in resources}):
         rows = await handler.list_records(

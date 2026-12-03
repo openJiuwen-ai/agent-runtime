@@ -38,7 +38,7 @@ async def test_expert_package_published_with_agent_and_exported_as_dependency(
     assert expert["reference_count"] == 1
 
     jid = await h.create_instance()
-    await h.handler.update("instance_info", {"jiuwenclaw_id": jid}, {"gateway_status": "online"})
+    await h.handler.update("instance_info", {"cluster_id": jid}, {"gateway_status": "online"})
     h.gateway_sim.calls.clear()
     response = await h.http.post(
         f"/api/v1/instances/{jid}/agent-resources",

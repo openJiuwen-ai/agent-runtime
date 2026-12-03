@@ -856,7 +856,7 @@ export type MatchExpr = string | string[];
 /** instance_agent_resource 表一行（授权即实例化）。 */
 export interface InstanceAgentResource {
   id: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   resource_id: string;
   resource_name: string | null;
   resource_desc: string | null;
@@ -1208,7 +1208,7 @@ export const InstanceAgentResourceApi = {
 /** instance_service_resource 表一行（授权即实例化）。 */
 export interface InstanceServiceResource {
   id: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   resource_id: string;
   resource_name: string;
   resource_desc: string | null;
@@ -1298,7 +1298,7 @@ export type LoginPolicy = 'allow' | 'deny';
 
 export interface InstanceGrant {
   id: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   subject_type: 'user' | 'org' | string;
   subject_id: string;
   granted_by: string | null;
@@ -1420,8 +1420,8 @@ export const InstanceBindingApi = {
 };
 
 export interface UserGateway {
-  jiuwenclaw_id: string;
-  jiuwenclaw_name: string;
+  cluster_id: string;
+  cluster_name: string;
   gateway_status: string;
   runtime_status?: string;
   space_id?: string;
@@ -1445,7 +1445,7 @@ export const InstanceApi = {
     runtime_status?: string;
     search?: string;
     sort_by?:
-      | 'jiuwenclaw_name'
+      | 'cluster_name'
       | 'gateway_status'
       | 'runtime_status'
       | 'gateway_last_alive'

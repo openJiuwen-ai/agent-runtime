@@ -20,7 +20,7 @@ _BUILTIN_IDS = {row["rule_id"] for row in _builtin_seed_rows("placeholder")}
 
 async def _bootstrap_builtin_rules(h: ManagerApiHarness) -> None:
     await h.create_instance(name="log-masking-rest-ut")
-    await seed_builtin_log_masking_rules(h.handler, h.jiuwenclaw_id)
+    await seed_builtin_log_masking_rules(h.handler, h.cluster_id)
 
 
 def _log_masking_url(h: ManagerApiHarness, suffix: str = "") -> str:
@@ -30,7 +30,7 @@ def _log_masking_url(h: ManagerApiHarness, suffix: str = "") -> str:
 async def _mdb_rule_ids(h: ManagerApiHarness) -> set[str]:
     rows = await h.handler.list_records(
         LOG_MASKING_RULE_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": h.jiuwenclaw_id},
+        {"cluster_id": h.cluster_id},
     )
     return {str(getattr(row, "rule_id", "") or "") for row in rows}
 
@@ -56,7 +56,7 @@ async def test_seed_builtin_log_masking_rules_writes_missing_rows():
     created_rule_ids = {call.args[1]["rule_id"] for call in handler.create.await_args_list}
     assert "builtin_kv_sensitive" in created_rule_ids
     assert all(call.args[1]["source"] == "builtin" for call in handler.create.await_args_list)
-    assert all(call.args[1]["jiuwenclaw_id"] == jiuwenclaw_id for call in handler.create.await_args_list)
+    assert all(call.args[1]["cluster_id"] == jiuwenclaw_id for call in handler.create.await_args_list)
 
 
 @pytest.mark.asyncio
@@ -116,7 +116,7 @@ async def test_push_log_masking_rules_sync_to_gateway():
     rule = args[3] if len(args) > 3 else kwargs.get("business")
     assert rule["rule_id"] == "builtin_email"
     assert "id" not in rule
-    assert "jiuwenclaw_id" not in rule
+    assert "cluster_id" not in rule
 
 
 @pytest.mark.asyncio

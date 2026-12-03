@@ -44,7 +44,7 @@ async def _count_distinct_resources_for_template(
 ) -> int:
     rows = await handler.list_records(
         _GRANT,
-        {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": template_id},
+        {"cluster_id": jiuwenclaw_id, "ref_template_id": template_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -61,7 +61,7 @@ async def _build_agent_resource_payload(
         raise ValueError("resource_id is required")
     rows = await handler.list_records(
         _GRANT,
-        {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": rid},
+        {"cluster_id": jiuwenclaw_id, "resource_id": rid},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -323,11 +323,11 @@ async def push_agent_resources_sync_to_gateway(
     """
     jid = str(jiuwenclaw_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
     rows = await handler.list_records(
         _GRANT,
-        {"jiuwenclaw_id": jid},
+        {"cluster_id": jid},
         limit=_LIST_ALL_CAP,
         offset=0,
     )

@@ -43,3 +43,30 @@ class TableDefinition:
     def get_column_names(self) -> list[str]:
         """获取所有列名"""
         return [col.name for col in self.columns]
+
+
+# 企业版表结构整改：向前兼容预留列（版本升级用）。
+# 业务稳定字段应晋升为具名列，勿长期依赖 reserve*。
+# 启用某一 reserve* 的业务语义时：必须同步 **agent-runtime** 仓
+# docs/jiuwenswarm-ee/zh/开发文档/设计文档/企业版数据库表结构.md
+# （版本记录 + 该表字段「使用说明」从「未使用」改为具体含义）。
+RESERVE_COLUMN_DEFINITIONS: tuple[ColumnDefinition, ...] = (
+    ColumnDefinition("reserve1", "string", length=256, nullable=True),
+    ColumnDefinition("reserve2", "bigint", nullable=True),
+    ColumnDefinition("reserve3", "bigint", nullable=True),
+    ColumnDefinition("reserve4", "text", nullable=True),
+    ColumnDefinition("reserve5", "json", nullable=True),
+)
+
+
+def with_reserve_columns(
+    columns: list[ColumnDefinition],
+) -> list[ColumnDefinition]:
+    """在列列表末尾追加 reserve1~5（若尚未声明）。
+
+    表定义变更后请同步 **agent-runtime** 仓
+    ``docs/jiuwenswarm-ee/zh/开发文档/设计文档/企业版数据库表结构.md``。
+    """
+    names = {col.name for col in columns}
+    extra = [col for col in RESERVE_COLUMN_DEFINITIONS if col.name not in names]
+    return list(columns) + extra

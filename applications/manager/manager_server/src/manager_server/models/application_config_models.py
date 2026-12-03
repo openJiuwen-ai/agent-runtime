@@ -6,13 +6,14 @@ from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     IndexDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 LOG_MASKING_RULE_TABLE_DEF = TableDefinition(
     table_name="log_masking_rule",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
         ColumnDefinition("rule_id", "string", length=64, nullable=False),
         ColumnDefinition("rule_name", "string", length=128, nullable=False),
         ColumnDefinition("description", "string", length=512, nullable=True),
@@ -36,48 +37,48 @@ LOG_MASKING_RULE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
-        IndexDefinition(["jiuwenclaw_id", "rule_id"], unique=True),
+        IndexDefinition(["cluster_id", "rule_id"], unique=True),
     ],
 )
 
 CRON_POLICY_TABLE_DEF = TableDefinition(
     table_name="cron_policy",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
         # 界面上允许同时处于运行中的定时任务数。0 表示不能再从界面启用新任务。
         ColumnDefinition("max_jobs_per_user", "integer", nullable=False, default=5),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
-        IndexDefinition(["jiuwenclaw_id"], unique=True),
+        IndexDefinition(["cluster_id"], unique=True),
     ],
 )
 
 USER_PREFERENCE_DEFAULT_TABLE_DEF = TableDefinition(
     table_name="user_preference_default",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
         ColumnDefinition("preferred_language", "string", length=8, nullable=False),
         # 与 Gateway 默认行对齐；本期 UI 可不暴露。
         ColumnDefinition("extras", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
-        IndexDefinition(["jiuwenclaw_id"], unique=True),
+        IndexDefinition(["cluster_id"], unique=True),
     ],
 )
 
 LOGGING_CONFIG_TABLE_DEF = TableDefinition(
     table_name="logging_config",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
         ColumnDefinition("level", "string", length=16, nullable=False, default="INFO"),
         ColumnDefinition("console_level", "string", length=16, nullable=True),
         ColumnDefinition("gateway", "string", length=16, nullable=True),
@@ -86,18 +87,18 @@ LOGGING_CONFIG_TABLE_DEF = TableDefinition(
         ColumnDefinition("full", "string", length=16, nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
-        IndexDefinition(["jiuwenclaw_id"], unique=True),
+        IndexDefinition(["cluster_id"], unique=True),
     ],
 )
 
 # 网页出站内容脱敏配置：单文档，整段 PUT 覆盖，与 Gateway content_masking_config 对齐。
 CONTENT_MASKING_CONFIG_TABLE_DEF = TableDefinition(
     table_name="content_masking_config",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
         ColumnDefinition("enabled", "boolean", nullable=False, default=False),
         # [{"title": str, "pattern": str}]，最多 32 条
         ColumnDefinition("rules", "json", nullable=False),
@@ -105,17 +106,17 @@ CONTENT_MASKING_CONFIG_TABLE_DEF = TableDefinition(
         ColumnDefinition("revision", "integer", nullable=False, default=1),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
-        IndexDefinition(["jiuwenclaw_id"], unique=True),
+        IndexDefinition(["cluster_id"], unique=True),
     ],
 )
 
 _TASK_MEMORY_CONFIG_TABLE_DEF = TableDefinition(
     table_name="task_memory_config",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
         ColumnDefinition("enabled", "boolean", nullable=False, default=False),
         ColumnDefinition("llm_model", "string", length=256, nullable=True),
         ColumnDefinition("embedding_model", "string", length=256, nullable=True),
@@ -125,33 +126,33 @@ _TASK_MEMORY_CONFIG_TABLE_DEF = TableDefinition(
         ColumnDefinition("summary_algo", "string", length=64, nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
-        IndexDefinition(["jiuwenclaw_id"], unique=True),
+        IndexDefinition(["cluster_id"], unique=True),
     ],
 )
 
 _MEMORY_CONFIG_TABLE_DEF = TableDefinition(
     table_name="memory_config",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
         ColumnDefinition("body", "json", nullable=True),
         ColumnDefinition("source", "string", length=16, nullable=False, default="manager"),
         ColumnDefinition("revision", "integer", nullable=False, default=1),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
-        IndexDefinition(["jiuwenclaw_id"], unique=True),
+        IndexDefinition(["cluster_id"], unique=True),
     ],
 )
 
 AUDIT_LOG_CONFIG_TABLE_DEF = TableDefinition(
     table_name="audit_log_config",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
         ColumnDefinition("schema_version", "string", length=32, nullable=False, default="1.0.0"),
         ColumnDefinition("otel_enabled", "boolean", nullable=False, default=True),
         ColumnDefinition("otel_endpoint", "string", length=512, nullable=True),
@@ -174,8 +175,8 @@ AUDIT_LOG_CONFIG_TABLE_DEF = TableDefinition(
         ColumnDefinition("revision", "integer", nullable=False, default=1),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
-        IndexDefinition(["jiuwenclaw_id"], unique=True),
+        IndexDefinition(["cluster_id"], unique=True),
     ],
 )

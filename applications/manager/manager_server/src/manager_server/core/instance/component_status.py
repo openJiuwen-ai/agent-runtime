@@ -100,7 +100,7 @@ async def build_component_status(
         )
 
     return {
-        "jiuwenclaw_id": str(getattr(row, "jiuwenclaw_id", "") or ""),
+        "cluster_id": str(getattr(row, "cluster_id", "") or ""),
         "namespace": namespace,
         "k8s_error": inventory.k8s_error,
         "components": components,

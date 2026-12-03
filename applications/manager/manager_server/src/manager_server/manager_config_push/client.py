@@ -112,7 +112,7 @@ async def http_request(
     """
     jid = str(jiuwenclaw_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
     if not path.startswith("/"):
         raise ValueError(f"path must start with /: {path!r}")
     base = str(endpoint or "").strip().rstrip("/")

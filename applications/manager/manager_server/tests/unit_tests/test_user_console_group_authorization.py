@@ -27,14 +27,14 @@ def _uuid(label: str) -> str:
 def _resource(
     *,
     resource_id: str,
-    jiuwenclaw_id: str = "gw-1",
+    cluster_id: str = "gw-1",
     resource_name: str = "",
     ref_template_id: str = "",
     match_expr: object = None,
     enabled: bool = True,
 ) -> SimpleNamespace:
     return SimpleNamespace(
-        jiuwenclaw_id=jiuwenclaw_id,
+        cluster_id=cluster_id,
         resource_id=resource_id,
         resource_name=resource_name or resource_id,
         ref_template_id=ref_template_id,
@@ -52,10 +52,10 @@ def _service_resource(
     match_expr: object = None,
     enabled: bool = True,
     expires_at: object = None,
-    jiuwenclaw_id: str = "gw-1",
+    cluster_id: str = "gw-1",
 ) -> SimpleNamespace:
     return SimpleNamespace(
-        jiuwenclaw_id=jiuwenclaw_id,
+        cluster_id=cluster_id,
         resource_id=resource_id,
         ref_template_id=ref_template_id,
         priority=priority,
@@ -69,10 +69,10 @@ def _service_template(template_id: str, *, enabled: bool = True) -> SimpleNamesp
     return SimpleNamespace(template_id=template_id, enabled=enabled)
 
 
-def _instance(jiuwenclaw_id: str = "gw-1", jiuwenclaw_name: str = "") -> SimpleNamespace:
+def _instance(cluster_id: str = "gw-1", cluster_name: str = "") -> SimpleNamespace:
     return SimpleNamespace(
-        jiuwenclaw_id=jiuwenclaw_id,
-        jiuwenclaw_name=jiuwenclaw_name or jiuwenclaw_id,
+        cluster_id=cluster_id,
+        cluster_name=cluster_name or cluster_id,
     )
 
 
@@ -84,10 +84,10 @@ def _filter_resources(table: str, resources: list[SimpleNamespace], args, kwargs
         filters = args[0]
     if not isinstance(filters, dict):
         return resources
-    jid = filters.get("jiuwenclaw_id")
+    jid = filters.get("cluster_id")
     if not jid:
         return resources
-    return [r for r in resources if r.jiuwenclaw_id == jid]
+    return [r for r in resources if r.cluster_id == jid]
 
 
 @pytest.mark.asyncio
@@ -158,8 +158,8 @@ async def test_enumerates_matching_group_and_user_contexts() -> None:
     assert ("bot-alice", "g-other", "alice") in keys
     assert ("bot-all", "g-sales", "alice") in keys
     assert ("bot-all", "g-other", "alice") in keys
-    assert all(x["jiuwenclaw_id"] == "gw-1" for x in result)
-    assert all(x["jiuwenclaw_name"] == "集群一号" for x in result)
+    assert all(x["cluster_id"] == "gw-1" for x in result)
+    assert all(x["cluster_name"] == "集群一号" for x in result)
     sales = next(x for x in result if x["bot_id"] == "bot-sales")
     # 名称统一取管理面 Agent 模板中的名称。
     assert sales["agent_name"] == "Agent One"
@@ -287,8 +287,8 @@ def _context_handler(
             if table == "instance_service_resource"
             else agent_resources
         )
-        jid = (filters or {}).get("jiuwenclaw_id")
-        return [row for row in source if not jid or row.jiuwenclaw_id == jid]
+        jid = (filters or {}).get("cluster_id")
+        return [row for row in source if not jid or row.cluster_id == jid]
 
     async def get(table: str, filters: dict):
         if table == "service_config_template":

@@ -210,7 +210,7 @@ async def sync_data_to_gateway_on_register(
 def _delete_pk_for_row(table: str, row: Any, jiuwenclaw_id: str) -> dict[str, Any]:
     if table == _JID_TEMPLATE_REF_TABLE:
         return {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": jiuwenclaw_id,
             "slot": getattr(row, "slot"),
             "template_id": getattr(row, "template_id"),
         }
@@ -224,7 +224,7 @@ async def _purge_table_rows(
 ) -> int:
     rows = await handler.list_records(
         table,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": jiuwenclaw_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )

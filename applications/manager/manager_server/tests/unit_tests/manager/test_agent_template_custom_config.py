@@ -66,7 +66,7 @@ async def test_custom_config_published_and_updated_on_referencing_gateway(
 ):
     h = manager_api
     jid = await h.create_instance()
-    await h.handler.update("instance_info", {"jiuwenclaw_id": jid}, {"gateway_status": "online"})
+    await h.handler.update("instance_info", {"cluster_id": jid}, {"gateway_status": "online"})
     created = await _create(h, {"custom_config": _CONFIG})
     template_id = created["template_id"]
     response = await h.http.post(

@@ -10,7 +10,7 @@ const server = await createServer({ cacheDir, optimizeDeps: { noDiscovery: true,
 try {
   const { activeAdmissionRules, deriveClusterSetupProgress, isActiveConfiguration, verifyClusterSetupProgress, completedClusterSetupStages } = await server.ssrLoadModule('/src/utils/clusterSetupProgress.ts');
   const now = Date.parse('2026-11-02T12:00:00Z');
-  const instance = { jiuwenclaw_id: 'one', gateway_status: 'pending', runtime_status: 'pending' };
+  const instance = { cluster_id: 'one', gateway_status: 'pending', runtime_status: 'pending' };
   const allow = { enabled: true, expires_at: null, subject_type: 'user', subject_id: 'user-one', login_policy: 'allow' };
   const binding = { enabled: true, expires_at: null };
   const input = { instance, users: [], orgs: [], agents: [], runtimes: [] };
@@ -48,7 +48,7 @@ try {
     assert.equal(progress.configurationComplete, false);
   });
 
-  const savedInstance = { ...instance, jiuwenclaw_name: 'Saved cluster', namespace: 'team-a', gateway_host: 'http://gateway:19000', runtime_host: 'http://runtime:8091', gateway_status: 'online', runtime_status: 'online' };
+  const savedInstance = { ...instance, cluster_name: 'Saved cluster', namespace: 'team-a', gateway_host: 'http://gateway:19000', runtime_host: 'http://runtime:8091', gateway_status: 'online', runtime_status: 'online' };
   const configured = {
     instance: savedInstance, users: [allow], orgs: [],
     agents: [{ ...binding, ref_template_id: 'agent' }], runtimes: [{ ...binding, ref_template_id: 'runtime' }],

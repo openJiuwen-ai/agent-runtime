@@ -52,7 +52,7 @@ try {
     assert.equal(rows[1].dynamic, false);
   });
   await test('bindings include later pages and retain failed instance checks', async () => {
-    api.InstanceApi.list = async () => ({ items: [{ jiuwenclaw_id: 'a' }, { jiuwenclaw_id: 'b' }], total: 2, page_size: 100 });
+    api.InstanceApi.list = async () => ({ items: [{ cluster_id: 'a' }, { cluster_id: 'b' }], total: 2, page_size: 100 });
     api.InstanceAgentResourceApi.listInstanceAgentResources = async (id, { page }) => {
       if (id === 'b') throw new Error('Unavailable');
       return { items: [{ ref_template_id: page === 1 ? 'other' : 'target' }], total: 2, page_size: 1 };

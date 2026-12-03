@@ -22,12 +22,12 @@ class _DB:
         self.tables = {
             "instance_info": {
                 "manager-row-a": {
-                    "jiuwenclaw_id": "manager-row-a",
+                    "cluster_id": "manager-row-a",
                     "gateway_host": "http://gateway:8775",
                     "runtime_host": "http://runtime:8091",
                 },
                 "manager-row-b": {
-                    "jiuwenclaw_id": "manager-row-b",
+                    "cluster_id": "manager-row-b",
                     "gateway_host": "https://gateway-b.example:8775",
                     "runtime_host": "https://runtime-b.example:8091",
                 },
@@ -43,14 +43,14 @@ class _DB:
 
     async def create(self, table, data):
         row = dict(data)
-        self.tables[table][row["jiuwenclaw_id"]] = row
+        self.tables[table][row["cluster_id"]] = row
         return SimpleNamespace(**row)
 
     async def update(self, table, filters, data):
         row = await self.get(table, filters)
         if row is None:
             return None
-        stored = self.tables[table][row.jiuwenclaw_id]
+        stored = self.tables[table][row.cluster_id]
         stored.update(data)
         return SimpleNamespace(**stored)
 

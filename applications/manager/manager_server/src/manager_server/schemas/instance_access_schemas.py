@@ -11,7 +11,7 @@ LoginPolicy = Literal["allow", "deny"]
 
 
 class InstanceBindBody(BaseModel):
-    """把一批用户/组织绑定到某实例（jiuwenclaw_id 走路径）。"""
+    """把一批用户/组织绑定到某实例（cluster_id 走路径）。"""
 
     ids: list[str] = Field(..., min_length=1, max_length=1000)
     login_policy: LoginPolicy = "allow"

@@ -103,7 +103,7 @@ async def build_service_scope_index(
     """
     resources = await handler.list_records(
         INSTANCE_SERVICE_RESOURCE_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": jiuwenclaw_id},
         limit=_CAP,
         offset=0,
     )
@@ -457,7 +457,7 @@ async def build_runtime_config(
     if resource_rows is None:
         resources = await handler.list_records(
             INSTANCE_SERVICE_RESOURCE_TABLE_DEF.table_name,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
             limit=_CAP,
             offset=0,
         )

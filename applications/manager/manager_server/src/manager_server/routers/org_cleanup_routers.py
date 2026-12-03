@@ -85,7 +85,7 @@ async def _fan_out(
     cannot look like a successful cleanup.
     """
     rows = await handler.list_records(_INSTANCE_TABLE, {}, limit=_CAP, offset=0)
-    cluster_ids = [str(_g(row, "jiuwenclaw_id") or "").strip() for row in rows]
+    cluster_ids = [str(_g(row, "cluster_id") or "").strip() for row in rows]
     cluster_ids = [cid for cid in cluster_ids if cid]
 
     async def _one(cid: str) -> dict[str, Any]:

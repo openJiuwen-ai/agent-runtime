@@ -118,13 +118,13 @@ TABLE_SPECS: tuple[TableSpec, ...] = (
     TableSpec(
         "01_Cluster",
         INSTANCE_INFO_TABLE_DEF,
-        ("jiuwenclaw_id",),
+        ("cluster_id",),
         frozenset(_INSTANCE_RUNTIME_FIELDS),
     ),
     TableSpec(
         "04_InstanceGrants",
         INSTANCE_GRANT_TABLE_DEF,
-        ("jiuwenclaw_id", "subject_type", "subject_id"),
+        ("cluster_id", "subject_type", "subject_id"),
     ),
     TableSpec(
         "05_AgentResources",
@@ -138,7 +138,7 @@ TABLE_SPECS: tuple[TableSpec, ...] = (
         ("resource_id",),
         frozenset({"match_expr"}),
     ),
-    TableSpec("08_LogRedactionRules", LOG_MASKING_RULE_TABLE_DEF, ("jiuwenclaw_id", "rule_id")),
+    TableSpec("08_LogRedactionRules", LOG_MASKING_RULE_TABLE_DEF, ("cluster_id", "rule_id")),
     TableSpec(
         "10_AgentTemplates",
         AGENT_TEMPLATE_TABLE_DEF,
@@ -496,7 +496,7 @@ def _referenced_subject_ids(
 
 
 async def _collect_rows(handler: DBHandler, jiuwenclaw_id: str) -> dict[str, list[dict[str, Any]]]:
-    instance = await handler.get("instance_info", {"jiuwenclaw_id": jiuwenclaw_id})
+    instance = await handler.get("instance_info", {"cluster_id": jiuwenclaw_id})
     if instance is None:
         raise LookupError("cluster not found")
     rows: dict[str, list[dict[str, Any]]] = {
@@ -509,7 +509,7 @@ async def _collect_rows(handler: DBHandler, jiuwenclaw_id: str) -> dict[str, lis
         LOG_MASKING_RULE_TABLE_DEF,
         *SETTINGS_DEFS,
     ):
-        table_rows = await _list(handler, table_def.table_name, {"jiuwenclaw_id": jiuwenclaw_id})
+        table_rows = await _list(handler, table_def.table_name, {"cluster_id": jiuwenclaw_id})
         rows[table_def.table_name] = [_row_dict(item, table_def) for item in table_rows]
 
     agent_ids = {str(item.get("ref_template_id")) for item in rows["instance_agent_resource"]}
@@ -780,7 +780,7 @@ def _settings_sheet(rows: dict[str, list[dict[str, Any]]]) -> SheetData:
             value = {
                 key: item
                 for key, item in source.items()
-                if key not in _AUDIT_FIELDS and key != "jiuwenclaw_id"
+                if key not in _AUDIT_FIELDS and key != "cluster_id"
             }
             leaves: list[tuple[str, str, Any]] = []
             _flatten(_redact(value), "", leaves)
@@ -788,7 +788,7 @@ def _settings_sheet(rows: dict[str, list[dict[str, Any]]]) -> SheetData:
                 row_index = len(output)
                 output.append(
                     {
-                        "jiuwenclaw_id": source.get("jiuwenclaw_id"),
+                        "cluster_id": source.get("cluster_id"),
                         "config_domain": table_def.table_name,
                         "field_path": path,
                         "value_type": value_type,
@@ -799,7 +799,7 @@ def _settings_sheet(rows: dict[str, list[dict[str, Any]]]) -> SheetData:
                     sensitive.add((row_index, "value"))
     return SheetData(
         "07_InstanceSettings",
-        ["jiuwenclaw_id", "config_domain", "field_path", "value_type", "value"],
+        ["cluster_id", "config_domain", "field_path", "value_type", "value"],
         output,
         "Instance-level logging, cron policy, task memory, memory, and audit configuration.",
         sensitive,
@@ -906,6 +906,22 @@ def _merge_special_rows(
         target[detail_type][index] = detail
 
 
+def _legacy_cluster_keys(raw: dict[str, Any]) -> dict[str, Any]:
+    """旧工作簿列名 ``jiuwenclaw_*`` → ``cluster_*``（导出已用新名）。"""
+    if not isinstance(raw, dict):
+        return raw
+    out = dict(raw)
+    if "cluster_id" not in out and "jiuwenclaw_id" in out:
+        out["cluster_id"] = out.pop("jiuwenclaw_id")
+    elif "jiuwenclaw_id" in out:
+        out.pop("jiuwenclaw_id", None)
+    if "cluster_name" not in out and "jiuwenclaw_name" in out:
+        out["cluster_name"] = out.pop("jiuwenclaw_name")
+    elif "jiuwenclaw_name" in out:
+        out.pop("jiuwenclaw_name", None)
+    return out
+
+
 def _decode_workbook(
     workbook: WorkbookData,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -920,6 +936,7 @@ def _decode_workbook(
         }
         decoded = []
         for raw in sheet.rows:
+            raw = _legacy_cluster_keys(raw)
             value = {
                 name: _coerce_scalar(raw.get(name), column)
                 for name, column in columns.items()
@@ -959,11 +976,12 @@ def _decode_workbook(
         raise ValueError("missing required sheet: 07_InstanceSettings")
     settings_rows: dict[tuple[str, str], dict[str, Any]] = {}
     for item in settings_sheet.rows:
+        item = _legacy_cluster_keys(item)
         domain = str(item.get("config_domain") or "")
         if domain not in {table.table_name for table in SETTINGS_DEFS}:
             raise ValueError(f"unknown config_domain in 07_InstanceSettings: {domain}")
-        jid = str(item.get("jiuwenclaw_id") or "")
-        target = settings_rows.setdefault((domain, jid), {"jiuwenclaw_id": jid})
+        jid = str(item.get("cluster_id") or "")
+        target = settings_rows.setdefault((domain, jid), {"cluster_id": jid})
         _set_path(
             target,
             str(item.get("field_path") or ""),
@@ -1023,7 +1041,7 @@ def _unique_filters(table: str, row: dict[str, Any]) -> dict[str, Any]:
     if spec:
         return {key: row.get(key) for key in spec.unique}
     if table in {item.table_name for item in SETTINGS_DEFS}:
-        return {"jiuwenclaw_id": row.get("jiuwenclaw_id")}
+        return {"cluster_id": row.get("cluster_id")}
     raise ValueError(f"no unique key registered for table: {table}")
 
 
@@ -1249,14 +1267,14 @@ def _structural_actions(
                 "detail": "01_Cluster must contain exactly one data row",
             }
         )
-    elif str(cluster_rows[0].get("jiuwenclaw_id") or "") != workbook.resource_id:
+    elif str(cluster_rows[0].get("cluster_id") or "") != workbook.resource_id:
         actions.append(
             {
                 "scope": "workbook",
                 "object_type": "instance_info",
-                "object_id": str(cluster_rows[0].get("jiuwenclaw_id") or ""),
+                "object_id": str(cluster_rows[0].get("cluster_id") or ""),
                 "action": "conflict",
-                "detail": "01_Cluster.jiuwenclaw_id differs from 00_ReadMe source_resource_id",
+                "detail": "01_Cluster.cluster_id differs from 00_ReadMe source_resource_id",
             }
         )
 
@@ -1364,8 +1382,8 @@ async def _instance_host_actions(
     """Mirror normal cluster-create host uniqueness checks during preflight."""
     actions: list[dict[str, Any]] = []
     for row in rows.get("instance_info", []):
-        cluster_id = str(row.get("jiuwenclaw_id") or "")
-        if await handler.get("instance_info", {"jiuwenclaw_id": cluster_id}) is not None:
+        cluster_id = str(row.get("cluster_id") or "")
+        if await handler.get("instance_info", {"cluster_id": cluster_id}) is not None:
             continue
         for column in ("gateway_host", "runtime_host"):
             host = str(row.get(column) or "").strip()
@@ -1390,7 +1408,7 @@ async def _instance_host_actions(
                         "action": "conflict",
                         "detail": (
                             f"{column} is already used by instance "
-                            f"{getattr(conflict, 'jiuwenclaw_id', '')}"
+                            f"{getattr(conflict, 'cluster_id', '')}"
                         ),
                     }
                 )
@@ -1629,7 +1647,7 @@ class ClusterImportExportAdapter:
         return WorkbookData(
             resource_type="cluster",
             resource_id=resource_id,
-            resource_name=str(instance.get("jiuwenclaw_name") or resource_id),
+            resource_name=str(instance.get("cluster_name") or resource_id),
             sheets=sheets,
             metadata={"exported_at": datetime.now(UTC).isoformat()},
         )
@@ -1728,9 +1746,9 @@ class ClusterImportExportAdapter:
             for table, row in create_rows:
                 await context.handler.create(table, row)
 
-        cluster_ids = {str(row.get("jiuwenclaw_id") or "") for row in rows.get("instance_info", [])}
+        cluster_ids = {str(row.get("cluster_id") or "") for row in rows.get("instance_info", [])}
         created_cluster_ids = {
-            str(row.get("jiuwenclaw_id") or "")
+            str(row.get("cluster_id") or "")
             for table, row in create_rows
             if table == "instance_info"
         }

@@ -298,7 +298,6 @@ async def seed_authz_defaults(handler: DBHandler) -> None:
         values = {
             **seed,
             "enabled": True,
-            "data": None,
             "updated_at": now,
             "updated_by": "system",
         }
@@ -318,7 +317,6 @@ async def seed_authz_defaults(handler: DBHandler) -> None:
         "scope": "admin",
         "is_system": True,
         "enabled": True,
-        "data": None,
         "updated_at": now,
         "updated_by": "system",
     }
@@ -345,7 +343,6 @@ async def seed_authz_defaults(handler: DBHandler) -> None:
                 _ROLE_PERMISSION_TABLE,
                 {
                     **filters,
-                    "data": None,
                     "created_at": now,
                     "created_by": "system",
                     "updated_at": now,
@@ -366,7 +363,6 @@ async def seed_authz_defaults(handler: DBHandler) -> None:
                 **admin_assignment,
                 "granted_by": "system",
                 "expires_at": None,
-                "data": {"source": "seed_authz_defaults"},
                 "created_at": now,
                 "created_by": "system",
                 "updated_at": now,
@@ -636,7 +632,6 @@ class AuthzService:
                 {
                     "role_id": role_id,
                     "permission_id": permission_id,
-                    "data": None,
                     "created_at": now,
                     "created_by": operator_id,
                     "updated_at": now,
@@ -677,7 +672,6 @@ class AuthzService:
                 "scope": scope,
                 "is_system": False,
                 "enabled": True,
-                "data": None,
                 "created_at": now,
                 "created_by": operator_id,
                 "updated_at": now,
@@ -792,7 +786,6 @@ class AuthzService:
                         **filters,
                         "granted_by": operator_id,
                         "expires_at": normalized_expires,
-                        "data": None,
                         "created_at": now,
                         "created_by": operator_id,
                         "updated_at": now,
@@ -846,7 +839,6 @@ class AuthzService:
                     "user_id": user_id,
                     "granted_by": operator_id,
                     "expires_at": None,
-                    "data": None,
                     "created_at": now,
                     "created_by": operator_id,
                     "updated_at": now,

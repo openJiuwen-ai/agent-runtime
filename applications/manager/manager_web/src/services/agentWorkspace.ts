@@ -52,7 +52,7 @@ export async function loadAgentBindings(templateId: string) {
   const results = [];
   for (const instance of instances) {
     try {
-      const resources = await collectPages((page, page_size) => InstanceAgentResourceApi.listInstanceAgentResources(instance.jiuwenclaw_id, { page, page_size }));
+      const resources = await collectPages((page, page_size) => InstanceAgentResourceApi.listInstanceAgentResources(instance.cluster_id, { page, page_size }));
       results.push({ instance, resources: resources.filter(r => r.ref_template_id === templateId), error: null });
     } catch (error) {
       results.push({ instance, resources: [], error: (error as Error).message });
