@@ -16,7 +16,7 @@ _DEPLOY_KUBECTL_SH=1
 #   ./kubectl.sh --server URL --token TOK    # 覆盖 API server / 凭证
 #
 # 函数库用法（source 后调用）：
-#   check_dependency                           # 校验运行依赖（按 CLUSTER_TYPE: curl/yq/oc 或 yq/kubectl）
+#   check_dependency                           # 校验运行依赖（OpenShift: curl/yq/jq，无 TOKEN 时另需 oc；K8s: yq/kubectl）
 #   kctl_check_vars                            # 校验集群配置并解析 server/NS/TOKEN → KCTL_*（幂等；k8s 免地址、置 kubeconfig 哨兵）
 #   kctl_kind_path Service my-ns               # → stdout: REST 集合路径；未知 kind 返回 1
 #   kctl_http GET "$path/名称" resp文件        # → stdout: http_code（网络瞬断自动重试）
@@ -61,7 +61,7 @@ check_dependency() {
   if is_k8s_cluster; then
     require_cmds "${DEPS_K8S[@]}"
   else
-    require_cmds curl yq
+    require_cmds "${DEPS_OPENSHIFT[@]}"
     [ -n "${TOKEN:-}" ] || require_cmds oc
   fi
 }

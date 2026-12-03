@@ -60,7 +60,7 @@ OPTIONAL_VARS=(
 STORAGE_CLASS_VARS=(DATA_STORAGE_CLASS WORKSPACE_STORAGE_CLASS)
 
 # 运行依赖清单（check_dependency 按 CLUSTER_TYPE 选用；kubectl --raw 需 ≥1.20）
-DEPS_OPENSHIFT=(curl yq oc)
+DEPS_OPENSHIFT=(curl yq jq)  # 未提供 TOKEN 时，check_dependency 另行检查 oc
 DEPS_K8S=(yq kubectl)
 
 # ---------- 部署变量默认值 ----------

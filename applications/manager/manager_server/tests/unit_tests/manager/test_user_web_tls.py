@@ -128,7 +128,10 @@ def test_custom_certificate_covers_registered_and_configured_probe_hosts(tmp_pat
     assert store.objects == {tls.LEAF: leaf}
 
 
-@pytest.mark.skipif(shutil.which("yq") is None, reason="deployment tool requires yq")
+@pytest.mark.skipif(
+    shutil.which("yq") is None or shutil.which("jq") is None,
+    reason="OpenShift Web reconciliation requires yq and jq",
+)
 @pytest.mark.parametrize(("mode", "edge_cert", "termination"), [
     ("True", "", "passthrough"), ("false", "customer-certificate", "edge"),
     ("true", "customer-certificate", "reencrypt"),
