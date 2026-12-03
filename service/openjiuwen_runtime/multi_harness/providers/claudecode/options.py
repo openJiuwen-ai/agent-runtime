@@ -4,12 +4,21 @@
 交给这家 CLI"没有公因子：这家是拼命令行参数，另一家是拼 TOML 覆盖串，还有的要
 现场生成一个插件文件并把数据藏进环境变量。所以这一层必然是每家各写一份。
 
-命令行形态已对真实二进制验证（Claude Code 2.1.x）：
+命令行形态已对真实二进制验证（Claude Code 2.1.332）::
 
-    claude -p --output-format stream-json --input-format stream-json \
-           --include-partial-messages --verbose [--session-id <uuid>] [--resume <id>] ...
+    claude -p --output-format stream-json --input-format stream-json \\
+           --include-partial-messages --verbose --permission-mode <mode> \\
+           [--permission-prompt-tool stdio] --setting-sources "" \\
+           [--session-id <uuid>] [--resume <id>] ...
 
-其中 ``--verbose`` 是必须的：不加它，``--print`` 模式不会吐出中间帧。
+三个参数各有来历：
+
+- ``--verbose``：不加它，``--print`` 模式不吐中间帧，只有最终结果。
+- ``--permission-prompt-tool stdio``：``stdio`` 是保留取值，表示"需要审批时经标准
+  输入输出上的控制协议问宿主"。官方 SDK 设了审批回调时传的也是它。只在宿主能答
+  审批时才加——加了却没人答，这次工具调用会一直挂着。
+- ``--setting-sources ""``：一个本地配置来源都不加载。企业形态下配置只应来自宿主，
+  部署机器上偶然存在的用户配置不该改变权限或端点行为。官方 SDK 的默认值也是空。
 """
 
 from __future__ import annotations
@@ -21,10 +30,28 @@ from typing import Any, Mapping, Sequence
 from ...contract.errors import ProtocolError
 from ...contract.protocol import McpServerConfig, McpTransport, ModelChoice
 
-__all__ = ["ClaudeCodeConfig", "PERMISSION_MODES", "build_argv", "derive_session_id", "mcp_config_payload"]
+__all__ = [
+    "ClaudeCodeConfig",
+    "PERMISSION_MODES",
+    "SETTING_SOURCES",
+    "build_argv",
+    "derive_session_id",
+    "mcp_config_payload",
+]
 
-#: 已验证的取值（``claude --help`` 的 choices）。
-PERMISSION_MODES = ("acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan")
+#: 已验证的取值（``claude --help`` 的 choices，外加同样被接受的 ``default``）。
+PERMISSION_MODES = (
+    "default",
+    "acceptEdits",
+    "auto",
+    "bypassPermissions",
+    "manual",
+    "dontAsk",
+    "plan",
+)
+
+#: ``--setting-sources`` 接受的来源。
+SETTING_SOURCES = ("user", "project", "local")
 
 #: 系统提示注入方式。
 SYSTEM_PROMPT_MODES = ("append", "replace")
@@ -46,15 +73,17 @@ class ClaudeCodeConfig:
         cli_path: 可执行文件路径或名字。
         model: 模型名。
         effort: 推理强度。
-        api_base / api_key: 外部端点。见 :func:`build_argv` 里关于注入位置的说明。
-        permission_mode: 权限模式。**默认 ``manual``**：工具调用要经宿主审批。
-            这是刻意的——把它设成 ``bypassPermissions`` 等于让大厨绕过宿主的全部
-            权限治理，那应当是部署方的显式决定，不是框架的默认值。
+        api_base / api_key: 外部端点。见 :func:`build_env` 里关于注入位置的说明。
+        permission_mode: 权限模式。**默认 ``manual``**：需要权限的工具调用要么问宿主
+            （宿主能答审批时），要么被拒绝。这是刻意的——把它设成 ``bypassPermissions``
+            等于让大厨绕过宿主的全部权限治理，那应当是部署方的显式决定，不是框架的默认值。
+        setting_sources: 要加载的本地配置来源。默认空：配置只来自宿主。
         system_prompt_mode: ``append`` 保留 CLI 自带人设并追加；``replace`` 整体替换。
         allowed_tools / disallowed_tools: 工具白/黑名单。
         add_dirs: 额外可访问目录。
         max_line_bytes: NDJSON 单行上限。
         extra_args: 逃生舱，直接追加到命令行末尾。
+        env: 追加给子进程的环境变量。
     """
 
     cli_path: str = "claude"
@@ -63,6 +92,7 @@ class ClaudeCodeConfig:
     api_base: str | None = None
     api_key: str | None = None
     permission_mode: str = "manual"
+    setting_sources: tuple[str, ...] = ()
     system_prompt_mode: str = "append"
     allowed_tools: tuple[str, ...] = ()
     disallowed_tools: tuple[str, ...] = ()
@@ -79,6 +109,12 @@ class ClaudeCodeConfig:
             raise ProtocolError(
                 f"claudecode: permission_mode must be one of {PERMISSION_MODES}, "
                 f"got {self.permission_mode!r}"
+            )
+        unknown = sorted(set(self.setting_sources) - set(SETTING_SOURCES))
+        if unknown:
+            raise ProtocolError(
+                f"claudecode: setting_sources must be a subset of {SETTING_SOURCES}, "
+                f"got {', '.join(unknown)}"
             )
         if self.system_prompt_mode not in SYSTEM_PROMPT_MODES:
             raise ProtocolError(
@@ -98,7 +134,7 @@ class ClaudeCodeConfig:
         if unknown:
             raise ProtocolError(f"claudecode: unknown config keys: {', '.join(unknown)}")
         payload = dict(data)
-        for key in ("allowed_tools", "disallowed_tools", "add_dirs", "extra_args"):
+        for key in ("allowed_tools", "disallowed_tools", "add_dirs", "extra_args", "setting_sources"):
             if key in payload and payload[key] is not None:
                 payload[key] = tuple(payload[key])
         return cls(**payload)
@@ -141,11 +177,16 @@ def build_argv(
     resume_session_id: str | None = None,
     system_prompt: str = "",
     mcp_config_file: str | None = None,
+    host_approval: bool = False,
 ) -> list[str]:
     """拼出完整命令行。
 
     ``session_id`` 与 ``resume_session_id`` 互斥：前者是"用这个新 id 开"，后者是
     "续这个已有的"。同时给会被 CLI 拒绝，所以这里直接拦住。
+
+    Args:
+        host_approval: 宿主能回答工具审批。为真时把审批交给宿主；为假时 CLI 对需要
+            审批的调用一律自动拒绝（权限模式自己就能放行的调用不受影响）。
     """
     if session_id and resume_session_id:
         raise ProtocolError("claudecode: session_id and resume_session_id are mutually exclusive")
@@ -165,9 +206,11 @@ def build_argv(
         config.permission_mode,
     ]
 
-    # 审批由宿主回答。manual 之外的模式下 CLI 自己就决定了，不需要宿主介入。
-    if config.permission_mode == "manual":
-        argv += ["--permission-prompts", "host"]
+    if host_approval:
+        argv += ["--permission-prompt-tool", "stdio"]
+
+    # 空串也要传：CLI 把"没给这个参数"和"给了空串"区别对待，前者等于加载全部来源。
+    argv += ["--setting-sources", ",".join(config.setting_sources)]
 
     if resume_session_id:
         argv += ["--resume", resume_session_id]
@@ -202,14 +245,15 @@ def build_argv(
 def build_env(config: ClaudeCodeConfig, context_env: Mapping[str, str]) -> dict[str, str]:
     """拼子进程环境变量。
 
-    两件必须做的事：
+    三件事：
 
     1. **剥掉继承来的自家前缀变量**。宿主本身可能就跑在这家 CLI 里（开发机上很常见），
        继承下去会让子进程误认为自己是嵌套会话。
-    2. **外部端点经环境变量注入**。注意这家 CLI 会在进程环境变量**之后**再应用用户
-       自己的配置文件，所以仅靠环境变量可能被用户配置盖掉；要强制生效需要走 CLI 的
-       settings 层。当前实现先用环境变量，这一点记为**未验证假设**，待 P3 用真实
-       企业网关验证。
+    2. **外部端点经环境变量注入**。这家 CLI 会在进程环境变量**之后**再应用用户自己的
+       配置文件，用户配置里的同名字段会盖掉环境变量。所以它与 :func:`build_argv` 里
+       "不加载本地配置来源"的默认值是一对：那个默认值保证了这里注入的值就是最终值。
+       把 ``setting_sources`` 调成非空的部署方，要自己承担被盖掉的风险。
+    3. 子进程读不到宿主进程的 ``os.environ`` 更新，所以每次都现取。
     """
     import os
 
