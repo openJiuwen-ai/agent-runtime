@@ -19,6 +19,7 @@ from openjiuwen_runtime.foundation.db.sqlite_handler import SQLiteHandler
 from sqlalchemy.exc import SAWarning
 
 from manager_server.infrastructure.db import get_db_handler
+from manager_server.infrastructure.errors import register_error_handlers
 from manager_server.models.table_init import init_all_tables
 from manager_server.routers.auth_guards import get_current_user, require_admin
 from manager_server.routers.register import router_register
@@ -243,6 +244,7 @@ async def manager_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: 
     monkeypatch.setattr(db_mod, "_db_handler", handler)
 
     app = FastAPI()
+    register_error_handlers(app)
     router_register(app)
 
     def _override_get_db_handler() -> DBHandler:

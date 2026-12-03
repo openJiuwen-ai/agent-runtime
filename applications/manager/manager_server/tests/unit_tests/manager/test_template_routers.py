@@ -426,3 +426,38 @@ async def test_service_config_default_rawdata(
 
     data = await h.get_json("/service-config-templates/default-rawdata")
     assert data == payload
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("zh", "预置技能模板不存在或已被删除，请刷新列表后重试"),
+        (
+            "en",
+            "Preset skill template not found or deleted. Refresh the list and try again.",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_skill_prebuilt_not_found_detail_localized(
+    manager_api: ManagerApiHarness,
+    language: str,
+    expected: str,
+):
+    """并发删除后保存：404 detail 按 X-Language 返回本地化文案。"""
+    h = manager_api
+    _key, create_body = skill_prebuilt_templates()[0]
+    created = await h.post_json("/skill-prebuilt-templates", create_body)
+    template_id = created["template_id"]
+    await h.delete_ok(f"/skill-prebuilt-templates/{template_id}")
+
+    resp = await h.http.patch(
+        h.templates_url(f"/skill-prebuilt-templates/{template_id}"),
+        json={"description": "并发删除后保存"},
+        headers={"X-Language": language},
+    )
+
+    assert resp.status_code == 404
+    detail = resp.json()["detail"]
+    assert detail["code"] == "skill_prebuilt_template_not_found"
+    assert detail["message"] == expected
