@@ -13,13 +13,15 @@ storage"），新 runtime 另起一套会让同一个会话的状态散在两处
 - 在相同或更低 ``sequence`` 上写不同内容 → :class:`CheckpointConflict`
 - 乐观版本不匹配 → :class:`CheckpointConflict`
 
-``sqlalchemy`` 是**可选依赖**：没装或没配 DB 时退化成进程内存储，单副本开发照样跑，
-但多副本下不保证续跑——所以 :meth:`GatewayDbCheckpointSink.durable` 会如实报告。
+``sqlalchemy`` 是**可选依赖**：没配 DB 时退化成进程内存储，单副本开发照样跑，但多副本
+下不保证续跑——所以 :meth:`GatewayDbCheckpointSink.durable` 会如实报告。配了 DB 却装不上
+驱动则启动失败，不悄悄降级（见 :func:`build_gateway_engine`）。
 """
 
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 from typing import Any
@@ -32,34 +34,47 @@ from ..contract.checkpoints import (
 )
 from ..contract.errors import CheckpointConflict
 
-__all__ = ["GatewayDbCheckpointSink", "InMemoryCheckpointSink", "build_checkpoint_sink"]
+__all__ = [
+    "GatewayDbCheckpointSink",
+    "InMemoryCheckpointSink",
+    "build_gateway_engine",
+    "build_checkpoint_sink",
+    "gateway_db_url",
+]
 
 _TABLE = "multi_harness_checkpoint"
 
-_DDL = f"""
-CREATE TABLE IF NOT EXISTS {_TABLE} (
-    scope_key      VARCHAR(512) NOT NULL,
-    checkpoint_id  VARCHAR(128) NOT NULL,
-    sequence_no    BIGINT       NOT NULL,
-    provider       VARCHAR(128) NOT NULL,
-    agent_id       VARCHAR(256) NOT NULL,
-    host_session_id VARCHAR(256) NOT NULL,
-    provider_session_id VARCHAR(256) NULL,
-    schema_version VARCHAR(32)  NOT NULL,
-    revision       VARCHAR(64)  NOT NULL,
-    payload        LONGTEXT     NOT NULL,
-    PRIMARY KEY (scope_key)
-)
-"""
+
+def _ddl(dialect: str) -> str:
+    """建表语句。只区分两大方言，够用即可。"""
+    payload_type = "TEXT" if dialect in ("postgresql",) else "LONGTEXT"
+    return f"""
+        CREATE TABLE IF NOT EXISTS {_TABLE} (
+            scope_key      VARCHAR(64)  NOT NULL,
+            checkpoint_id  VARCHAR(128) NOT NULL,
+            sequence_no    BIGINT       NOT NULL,
+            provider       VARCHAR(128) NOT NULL,
+            agent_id       VARCHAR(256) NOT NULL,
+            host_session_id VARCHAR(256) NOT NULL,
+            provider_session_id VARCHAR(256) NULL,
+            schema_version VARCHAR(32)  NOT NULL,
+            revision       VARCHAR(64)  NOT NULL,
+            payload        {payload_type} NOT NULL,
+            PRIMARY KEY (scope_key)
+        )
+    """
 
 
-def _scope_key(checkpoint: Checkpoint) -> str:
-    """作用域键：provider + agent + 宿主会话。
+def _scope_key(provider: str, agent_id: str, host_session_id: str) -> str:
+    """作用域键：provider + agent + 宿主会话的摘要。
 
     把 provider 放进键里是刻意的——同一个会话换了大厨之后，旧检查点对新大厨不可解释，
     必须互不覆盖。
+
+    存摘要而不是原样拼接的串：标识的字符集由宿主定，原样拼接可能撞上列的字符集或
+    索引长度限制；定长的十六进制串没有这些问题。
     """
-    return f"{checkpoint.provider}\x00{checkpoint.agent_id}\x00{checkpoint.host_session_id}"
+    return hashlib.sha1(f"{provider}\x00{agent_id}\x00{host_session_id}".encode("utf-8")).hexdigest()
 
 
 class InMemoryCheckpointSink:
@@ -82,7 +97,7 @@ class InMemoryCheckpointSink:
         expected_revision: str | None = None,
     ) -> CheckpointReceipt:
         checkpoint.validate_size()
-        key = _scope_key(checkpoint)
+        key = _scope_key(checkpoint.provider, checkpoint.agent_id, checkpoint.host_session_id)
         async with self._lock:
             existing = self._rows.get(key)
             if existing is not None:
@@ -104,8 +119,7 @@ class InMemoryCheckpointSink:
             return CheckpointReceipt(checkpoint.checkpoint_id, checkpoint.sequence, revision)
 
     async def load(self, *, provider: str, agent_id: str, host_session_id: str) -> Checkpoint | None:
-        key = f"{provider}\x00{agent_id}\x00{host_session_id}"
-        row = self._rows.get(key)
+        row = self._rows.get(_scope_key(provider, agent_id, host_session_id))
         return row[0] if row else None
 
 
@@ -115,6 +129,8 @@ class GatewayDbCheckpointSink:
     durable = True
 
     def __init__(self, engine: Any) -> None:
+        if engine is None:
+            raise ValueError("GatewayDbCheckpointSink needs a database engine")
         self._engine = engine
         self._lock = asyncio.Lock()
         self._ready = False
@@ -125,7 +141,7 @@ class GatewayDbCheckpointSink:
         from sqlalchemy import text
 
         async with self._engine.begin() as conn:
-            await conn.execute(text(_DDL))
+            await conn.execute(text(_ddl(self._engine.dialect.name)))
         self._ready = True
 
     async def save(
@@ -139,7 +155,7 @@ class GatewayDbCheckpointSink:
         from sqlalchemy import text
 
         await self._ensure_table()
-        key = _scope_key(checkpoint)
+        key = _scope_key(checkpoint.provider, checkpoint.agent_id, checkpoint.host_session_id)
 
         # 串行化同一进程内的写，跨副本靠下面的条件更新兜底。
         async with self._lock:
@@ -207,7 +223,7 @@ class GatewayDbCheckpointSink:
         from sqlalchemy import text
 
         await self._ensure_table()
-        key = f"{provider}\x00{agent_id}\x00{host_session_id}"
+        key = _scope_key(provider, agent_id, host_session_id)
         async with self._engine.connect() as conn:
             row = (
                 await conn.execute(
@@ -256,18 +272,39 @@ def gateway_db_url() -> str | None:
     return f"mysql+aiomysql://{user}:{password}@{host}:{port}/{name}"
 
 
-def build_checkpoint_sink() -> Any:
-    """按环境选存储：配了共享库就用它，否则退化成进程内。
+def build_gateway_engine() -> Any:
+    """共享 Gateway DB 的连接池。
 
-    退化是**显式且可报告**的（``durable`` 为假），而不是悄悄降级——多副本下续跑失效
-    是很难从现象反推的故障。
+    没配 ``GATEWAY_DB_HOST`` 时返回 ``None``，调用方退化成进程内存储。**配了却建不起来
+    时直接抛错**：数据库明明配了却悄悄退化成进程内，表现为"重启之后历史和续跑没了"，
+    很难从现象反推——启动时就该失败。
+
+    Raises:
+        RuntimeError: 配了库，但数据库驱动或它的异步支持装得不全。
     """
     url = gateway_db_url()
     if url is None:
-        return InMemoryCheckpointSink()
+        return None
     try:
         from sqlalchemy.ext.asyncio import create_async_engine
-    except ImportError:
+    except ImportError as exc:
+        raise RuntimeError(
+            "GATEWAY_DB_HOST is set but the async database driver is unavailable "
+            f"({exc}); install the 'mysql' or 'postgres' extra of openjiuwen-multi-harness"
+        ) from exc
+    return create_async_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=8)
+
+
+def build_checkpoint_sink(engine: Any = None) -> Any:
+    """按环境选存储：有共享库的连接池就用它，否则退化成进程内。
+
+    退化是**显式且可报告**的（``durable`` 为假），而不是悄悄降级——多副本下续跑失效
+    是很难从现象反推的故障。
+
+    Args:
+        engine: 共享库的连接池，即 :func:`build_gateway_engine` 的结果。``None`` 表示
+            没有共享库。
+    """
+    if engine is None:
         return InMemoryCheckpointSink()
-    engine = create_async_engine(url, pool_pre_ping=True, pool_size=2, max_overflow=8)
     return GatewayDbCheckpointSink(engine)

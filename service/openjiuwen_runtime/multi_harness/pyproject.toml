@@ -18,13 +18,15 @@ server = [
     "starlette>=0.37",
     "uvicorn[standard]>=0.30",
 ]
-# 检查点落共享库。不装则退化为进程内存储（不耐重启、不跨副本）。
+# 检查点和会话历史落共享库。没配库则退化为进程内存储（不耐重启、不跨副本）。
+# sqlalchemy 必须带 [asyncio]：2.1 起它的异步支持依赖 greenlet，成了一个可选安装项；
+# 不带的话导入就失败，而镜像里往往一装就是最新版。
 mysql = [
-    "sqlalchemy>=2.0",
+    "sqlalchemy[asyncio]>=2.0",
     "aiomysql>=0.2",
 ]
 postgres = [
-    "sqlalchemy>=2.0",
+    "sqlalchemy[asyncio]>=2.0",
     "asyncpg>=0.29",
 ]
 

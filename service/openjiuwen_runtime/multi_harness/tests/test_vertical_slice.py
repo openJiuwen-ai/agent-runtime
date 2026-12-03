@@ -17,19 +17,16 @@ import pytest
 
 from ..app import API_PREFIX, ChatService, sse_frame
 from ..contract import (
-    Capability,
     Checkpoint,
     CheckpointReason,
     DiagnosticEvent,
     DiagnosticLevel,
-    HarnessCard,
     HarnessContext,
     HarnessEvent,
     HarnessState,
     OutputChannel,
     OutputEvent,
     OutputOperation,
-    ResourceProfile,
     TurnEvent,
     TurnPhase,
     build_completed,
@@ -357,6 +354,28 @@ async def test_checkpoint_round_trip() -> None:
 def test_memory_sink_reports_itself_as_non_durable() -> None:
     """退化必须是可报告的——多副本下续跑失效很难从现象反推。"""
     assert InMemoryCheckpointSink.durable is False
+
+
+@pytest.mark.asyncio
+async def test_configured_database_without_driver_fails_fast(monkeypatch: pytest.MonkeyPatch) -> None:
+    """数据库配了却建不起来，必须在启动时就失败。
+
+    悄悄退化成进程内存储的话，现象是"重启之后历史和续跑没了"，而启动日志还在提示
+    "请设置数据库地址"——地址明明设了。真机上撞到过：镜像里的 SQLAlchemy 比开发机新，
+    异步支持成了可选安装项。
+    """
+    import sys
+
+    from ..host.checkpoint_store import build_checkpoint_sink, build_gateway_engine
+
+    monkeypatch.delenv("GATEWAY_DB_HOST", raising=False)
+    assert build_gateway_engine() is None
+    assert build_checkpoint_sink(build_gateway_engine()).durable is False
+
+    monkeypatch.setenv("GATEWAY_DB_HOST", "db.example")
+    monkeypatch.setitem(sys.modules, "sqlalchemy.ext.asyncio", None)
+    with pytest.raises(RuntimeError, match="GATEWAY_DB_HOST is set"):
+        build_checkpoint_sink(build_gateway_engine())
 
 
 # --------------------------------------------------------------------------
