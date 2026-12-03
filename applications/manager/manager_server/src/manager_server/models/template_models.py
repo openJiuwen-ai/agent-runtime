@@ -454,7 +454,7 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("main_container_id", "string", length=100, nullable=True),
         ColumnDefinition("sidecar_container_ids", "json", nullable=True),
         ColumnDefinition("volumes", "json", nullable=True),
-        # 自定义 Pod labels（A 类；存量库须手工 ALTER）
+        # 自定义 Pod labels（A 类；存量库由 table_init ensure 补列）
         ColumnDefinition("pod_labels", "json", nullable=True),
         # 策略四列与 Runtime/wire 术语同名（曾用 EE 名 min_idle_services/
         # service_concurrency/service_ttl/session_concurrency；存量库须手工 RENAME）。
@@ -464,7 +464,7 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("scope_concurrency", "integer", nullable=False, default=3),
         ColumnDefinition("session_ttl", "integer", nullable=False, default=60),
         ColumnDefinition("message_timeout", "integer", nullable=False, default=600),
-        # 定期重建 AgentServer（B 类；存量库须手工 ALTER 补列）
+        # 定期重建 AgentServer（B 类；存量库由 table_init ensure 补列）
         ColumnDefinition(
             "periodic_refresh_enabled", "boolean", nullable=False, default=False),
         ColumnDefinition("periodic_refresh_times", "json", nullable=True),

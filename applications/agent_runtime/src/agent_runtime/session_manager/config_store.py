@@ -34,7 +34,9 @@ from dataclasses import dataclass
 from typing import Any, AsyncIterator, Awaitable, Callable
 from uuid import uuid4
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, insert, inspect, select, update
+from sqlalchemy import text as sql_text
+from sqlalchemy.exc import DBAPIError
 
 from openjiuwen_runtime.foundation.config_contract.template_spec import (
     TEMPLATE_INT_FIELDS,
@@ -103,7 +105,7 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("main_container_id", "string", length=100, nullable=True),
         ColumnDefinition("sidecar_container_ids", "json", nullable=True),
         ColumnDefinition("volumes", "json", nullable=True),
-        # 自定义 Pod labels（A 类；存量库须手工 ALTER 补列）
+        # 自定义 Pod labels（A 类；存量库由 ensure_* 启动补列）
         ColumnDefinition("pod_labels", "json", nullable=True),
         # 四列 2026-09 起与 wire 术语同名(曾用 EE 兼容名 min_idle_services/
         # service_concurrency/service_ttl/session_concurrency;存量库须先手工
@@ -113,7 +115,7 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("pod_ttl", "integer", nullable=False, default=300),
         ColumnDefinition("scope_concurrency", "integer", nullable=False, default=3),
         ColumnDefinition("session_ttl", "integer", nullable=False, default=60),
-        # 定期重建（B 类；存量库须手工 ALTER 补列）
+        # 定期重建（B 类；存量库由 ensure_* 启动补列）
         ColumnDefinition(
             "periodic_refresh_enabled", "boolean", nullable=False, default=False),
         ColumnDefinition("periodic_refresh_times", "json", nullable=True),
@@ -127,6 +129,84 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("updated_at", "datetime", nullable=False),
     ],
 )
+
+
+async def ensure_service_config_template_pod_labels_and_periodic_refresh(
+    db: Any,
+) -> None:
+    """旧库补 ``service_config_template`` 的 labels / 定期重建四列。
+
+    框架 ``init_table`` 只 ``create_all`` + 补索引，不会给已有表加列；
+    Runtime 启动在 ``init_table`` 之后调用本函数，幂等 ALTER。
+    """
+    get_engine = getattr(db, "get_engine", None)
+    eng = get_engine() if callable(get_engine) else getattr(db, "engine", None)
+    if eng is None:
+        logger.warning(
+            "skip service_config_template column ensure: db has no engine"
+        )
+        return
+
+    def upgrade(connection):
+        inspector = inspect(connection)
+        table_name = SERVICE_CONFIG_TEMPLATE_TABLE_DEF.table_name
+        if not inspector.has_table(table_name):
+            return
+        cols = {col["name"] for col in inspector.get_columns(table_name)}
+        quote = connection.dialect.identifier_preparer.quote
+        dialect = connection.dialect.name
+        if dialect == "postgresql":
+            json_type = "JSONB"
+            bool_type = "BOOLEAN NOT NULL DEFAULT FALSE"
+        elif dialect in ("mysql", "mariadb"):
+            json_type = "JSON"
+            bool_type = "TINYINT(1) NOT NULL DEFAULT 0"
+        else:
+            json_type = "TEXT"
+            bool_type = "BOOLEAN NOT NULL DEFAULT 0"
+        additions = (
+            ("pod_labels", f"{json_type} NULL"),
+            ("periodic_refresh_enabled", bool_type),
+            ("periodic_refresh_times", f"{json_type} NULL"),
+            (
+                "periodic_refresh_timezone",
+                "VARCHAR(64) NOT NULL DEFAULT 'Asia/Shanghai'",
+            ),
+        )
+        added: list[str] = []
+        for column, col_sql in additions:
+            if column in cols:
+                continue
+            connection.execute(
+                sql_text(
+                    f"ALTER TABLE {quote(table_name)} "
+                    f"ADD COLUMN {quote(column)} {col_sql}"
+                )
+            )
+            added.append(column)
+        if added:
+            logger.info(
+                "added service_config_template columns: %s", ", ".join(added)
+            )
+
+    for attempt in range(3):
+        try:
+            async with eng.begin() as connection:
+                await connection.run_sync(upgrade)
+            return
+        except DBAPIError as exc:
+            dialect = eng.dialect.name
+            sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(
+                exc.orig, "pgcode", None
+            )
+            errno = exc.orig.args[0] if exc.orig.args else None
+            column_race = (
+                (dialect == "postgresql" and sqlstate == "42701")
+                or (dialect == "mysql" and errno == 1060)
+                or "duplicate column" in str(exc.orig).lower()
+            )
+            if not column_race or attempt == 2:
+                raise
 
 ROUTING_SCOPE_TABLE_DEF = TableDefinition(
     table_name=ROUTING_SCOPE_TABLE,

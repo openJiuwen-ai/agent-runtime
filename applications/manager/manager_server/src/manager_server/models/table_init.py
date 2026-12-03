@@ -494,6 +494,77 @@ async def _drop_model_template_retired_flags(handler: DBHandler) -> None:
             )
 
 
+async def _ensure_service_config_template_pod_labels_and_periodic_refresh(
+    handler: DBHandler,
+) -> None:
+    """旧库补 ``service_config_template`` 的 labels / 定期重建四列。
+
+    ``init_table`` 只 ``create_all`` + 补索引，不会给已有表加列；这四列在
+    TableDefinition 中声明后，存量 Manager 库必须启动时幂等 ALTER。
+    """
+
+    def upgrade(connection):
+        inspector = inspect(connection)
+        table_name = SERVICE_CONFIG_TEMPLATE_TABLE_DEF.table_name
+        if not inspector.has_table(table_name):
+            return
+        cols = {col["name"] for col in inspector.get_columns(table_name)}
+        quote = connection.dialect.identifier_preparer.quote
+        dialect = connection.dialect.name
+        if dialect == "postgresql":
+            json_type = "JSONB"
+            bool_type = "BOOLEAN NOT NULL DEFAULT FALSE"
+        elif dialect in ("mysql", "mariadb"):
+            json_type = "JSON"
+            bool_type = "TINYINT(1) NOT NULL DEFAULT 0"
+        else:
+            json_type = "TEXT"
+            bool_type = "BOOLEAN NOT NULL DEFAULT 0"
+        additions = (
+            ("pod_labels", f"{json_type} NULL"),
+            ("periodic_refresh_enabled", bool_type),
+            ("periodic_refresh_times", f"{json_type} NULL"),
+            (
+                "periodic_refresh_timezone",
+                "VARCHAR(64) NOT NULL DEFAULT 'Asia/Shanghai'",
+            ),
+        )
+        added: list[str] = []
+        for column, col_sql in additions:
+            if column in cols:
+                continue
+            connection.execute(
+                text(
+                    f"ALTER TABLE {quote(table_name)} "
+                    f"ADD COLUMN {quote(column)} {col_sql}"
+                )
+            )
+            added.append(column)
+        if added:
+            _log.info(
+                "added service_config_template columns: %s", ", ".join(added)
+            )
+
+    for attempt in range(3):
+        try:
+            async with handler.get_engine().begin() as connection:
+                await connection.run_sync(upgrade)
+            return
+        except DBAPIError as exc:
+            dialect = handler.get_engine().dialect.name
+            sqlstate = getattr(exc.orig, "sqlstate", None) or getattr(
+                exc.orig, "pgcode", None
+            )
+            errno = exc.orig.args[0] if exc.orig.args else None
+            column_race = (
+                (dialect == "postgresql" and sqlstate == "42701")
+                or (dialect == "mysql" and errno == 1060)
+                or "duplicate column" in str(exc.orig).lower()
+            )
+            if not column_race or attempt == 2:
+                raise
+
+
 async def _ensure_agent_definition_data_column(handler: DBHandler) -> None:
     """Add nullable binding storage to existing installations without resetting data."""
     def upgrade(connection):
@@ -591,6 +662,7 @@ async def init_all_tables(handler: DBHandler) -> None:
     await _ensure_expert_package_revision_column(handler)
     await _ensure_expert_package_template_swarmflow_column(handler)
     await _ensure_agent_definition_data_column(handler)
+    await _ensure_service_config_template_pod_labels_and_periodic_refresh(handler)
     from manager_server.core.authz import seed_authz_defaults
 
     await seed_authz_defaults(handler)
