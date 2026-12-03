@@ -148,6 +148,8 @@ spec:
           value: "<<MANAGER_DB_NAME>>"
         - name: MANAGER_PG_SCHEMA
           value: "<<MANAGER_PG_SCHEMA>>"
+        - name: MANAGER_WEB_IDP_TARGET
+          value: "http://jiuwenswarm-identity:8770"
         - name: IDENTITY_PUBLIC_KEY_URL
           value: "http://jiuwenswarm-identity:8770/v1/auth/public_key"
         # nginx 变量 proxy_pass 需 FQDN；短名作回退时由 Manager 扩成 *.svc.cluster.local

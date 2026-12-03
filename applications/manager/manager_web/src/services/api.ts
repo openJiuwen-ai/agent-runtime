@@ -355,8 +355,7 @@ function idpHttp<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 /**
  * IAM 写操作成功后回收团队配额（B1）。
  *
- * 管理面 nginx 把 ``/idp`` 直接反代到 identity，manager-server 的级联钩子不在链路上，
- * 因此由前端在删组织/删用户/移出成员/改组织成功后主动调用 reclaim 接口。
+ * 管理面通过 Manager Server 转发 IAM 请求。前端在删组织/删用户/移出成员/改组织成功后主动调用 reclaim 接口。
  * 只做后台触发：失败仅记录日志，不阻塞也不影响已经完成的主操作。
  */
 function reclaimTeams(path: string): void {

@@ -1,4 +1,4 @@
-"""Serve Manager Web via FastAPI (static dist and management/identity reverse proxies)."""
+"""Serve the Manager UI and forward its API calls to Manager Server."""
 
 from __future__ import annotations
 
@@ -15,10 +15,8 @@ import uvicorn
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import FileResponse, HTMLResponse
 
-_SKIP_REQ_HEADERS = frozenset({"host", "content-length", "transfer-encoding", "connection"})
-_SKIP_RESP_HEADERS = frozenset(
-    {"content-encoding", "content-length", "transfer-encoding", "connection"}
-)
+from manager_server.infrastructure.http_relay import encoded_tail, relay as _relay
+
 _ORG_DELETE = re.compile(r"^v1/orgs/([^/]+)/?$")
 _ORG_MEMBER_DELETE = re.compile(r"^v1/orgs/([^/]+)/members/([^/]+)/?$")
 _USER_DELETE = re.compile(r"^v1/users/([^/]+)/?$")
@@ -57,52 +55,6 @@ def _coerce_backend_url(raw: str) -> str:
     if not url.startswith(("http://", "https://")):
         raise ValueError(f"backend url must be http/https: {raw}")
     return url
-
-
-async def _relay(
-    request: Request,
-    upstream_url: str,
-    tag: str,
-    *,
-    timeout: float = 30.0,
-    follow_redirects: bool = False,
-) -> Response:
-    """反向代理一个请求到 upstream_url（本机目标，trust_env=False 不读环境代理）。"""
-    if request.url.query:
-        upstream_url = f"{upstream_url}?{request.url.query}"
-    outbound_headers = {
-        name: value
-        for name, value in request.headers.items()
-        if name.lower() not in _SKIP_REQ_HEADERS | {"x-jiuwen-web-surface"}
-    }
-    if tag == "idp":
-        outbound_headers["X-Jiuwen-Web-Surface"] = "manager"
-    payload = await request.body()
-    try:
-        async with httpx.AsyncClient(
-            timeout=timeout,
-            trust_env=False,
-            follow_redirects=follow_redirects,
-        ) as client:
-            upstream = await client.request(
-                request.method,
-                upstream_url,
-                content=payload,
-                headers=outbound_headers,
-            )
-    except httpx.HTTPError as exc:
-        logging.getLogger("jiuwenclaw-manager-web").error("%s relay failed: %s", tag, exc)
-        return Response(content=f"{tag} relay failed".encode(), status_code=502)
-    response_headers = {
-        name: value
-        for name, value in upstream.headers.items()
-        if name.lower() not in _SKIP_RESP_HEADERS
-    }
-    return Response(
-        content=upstream.content,
-        status_code=upstream.status_code,
-        headers=response_headers,
-    )
 
 
 def _reclaim_response(response: httpx.Response, tag: str) -> None:
@@ -171,8 +123,10 @@ def _spawn_reclaim(coro: Awaitable[None]) -> None:
 def create_manager_web_app(
     dist_root: Path,
     backend_url: str,
-    idp_url: str,
+    idp_url: str | None = None,  # Accepted for older local launchers.
 ) -> FastAPI:
+    if idp_url is not None:
+        _LOG.warning("Configure MANAGER_WEB_IDP_TARGET on Manager Server to select the Identity upstream.")
     application = FastAPI(title="jiuwenclaw-manager-web", docs_url=None, redoc_url=None)
 
     @application.api_route(
@@ -198,8 +152,8 @@ def create_manager_web_app(
         methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS", "HEAD"],
     )
     async def relay_idp_api(request: Request, tail: str) -> Response:
-        # 认证/目录 API → 独立认证服务(jiuwenclaw_identity, 8770)。单源避免 CORS。
-        response = await _relay(request, f"{idp_url}/{tail}", "idp")
+        upstream_path = encoded_tail(request, b"/idp/", tail)
+        response = await _relay(request, f"{backend_url}/idp/{upstream_path}", "manager")
         if not 200 <= response.status_code < 300:
             return response
         authorization = request.headers.get("authorization")
@@ -295,13 +249,7 @@ def main() -> None:
         default=settings.manager_web_proxy_target,
         help="Claw Manager REST base URL for /api relay.",
     )
-    parser.add_argument(
-        "--idp-target",
-        default=settings.manager_web_idp_target,
-        help="Identity service base URL for /idp relay.",
-    )
-    for legacy_option in ("--gateway-http-target", "--gateway-ws-target", "--user-web-target"):
-        # --user-web-target 仅为兼容旧启动参数，管理面已不再反代 User Web
+    for legacy_option in ("--gateway-http-target", "--gateway-ws-target", "--user-web-target", "--idp-target"):
         parser.add_argument(legacy_option, help=argparse.SUPPRESS)
     parser.add_argument(
         "--log-level",
@@ -314,7 +262,6 @@ def main() -> None:
         raise SystemExit(f"dist directory not found: {dist_root}")
     try:
         backend_url = _coerce_backend_url(args.proxy_target)
-        idp_url = _coerce_backend_url(args.idp_target)
     except ValueError as exc:
         raise SystemExit(str(exc)) from exc
 
@@ -322,8 +269,8 @@ def main() -> None:
     log.info("serving %s", dist_root)
     log.info("http://%s:%s", args.host, args.port)
     log.info("/api relay -> %s", backend_url)
-    log.info("/idp relay -> %s", idp_url)
-    app = create_manager_web_app(dist_root, backend_url, idp_url)
+    log.info("/idp relay -> %s/idp", backend_url)
+    app = create_manager_web_app(dist_root, backend_url, args.idp_target)
     uvicorn.run(app, host=args.host, port=args.port, log_level=args.log_level.lower())
 
 

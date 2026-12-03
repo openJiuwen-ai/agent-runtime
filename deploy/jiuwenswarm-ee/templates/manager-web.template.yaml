@@ -42,8 +42,6 @@ spec:
               value: "5273"
             - name: MANAGER_WEB_PROXY_TARGET
               value: "http://jiuwenswarm-manager-server:8765"
-            - name: MANAGER_WEB_IDP_TARGET
-              value: "http://jiuwenswarm-identity:8770"
             # nginx 变量 proxy_pass 需要 resolver
             - name: MANAGER_WEB_RESOLVER
               value: "<<MANAGER_WEB_RESOLVER>>"
