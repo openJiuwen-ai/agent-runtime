@@ -3,18 +3,21 @@
 # 与本仓其它服务镜像的区别只有一个：**要装厂商 CLI**。外挂 CLI 型大厨（Claude Code、
 # DeepSeek Harness 等）本体是 node 程序，而本仓基础镜像只有 Python，所以这里要补 node。
 #
-# 离线集群的两条路，用 ARG 切换，构建方自己选：
+# 厂商 CLI 从哪来，用 ARG 切换，构建方自己选：
 #
-#   1) 公网 / 有 npm 代理（默认）：
+#   1) 公网 / 有 npm 镜像源（默认）：
 #        docker build -f docker/jiuwenswarm-ee/Dockerfile.multi-harness \
 #          --build-arg BASE_IMAGE=<base> \
 #          --build-arg NPM_REGISTRY=https://registry.npmmirror.com .
 #
-#   2) 完全离线：先把 CLI 打成 tarball 放进构建上下文，再：
-#        --build-arg CLI_TARBALL=vendor/claude-code.tgz
-#      （``npm pack @anthropic-ai/claude-code`` 可以产出这个 tarball）
+#   2) 完全离线：先把 CLI 的**两个**包下载到一个目录，放进构建上下文，再：
+#        npm pack @anthropic-ai/claude-code@2.1.332 \
+#             @anthropic-ai/claude-code-linux-x64@2.1.332 --registry <镜像源>
+#        --build-arg CLI_VENDOR_DIR=vendor/claude-code
+#      之所以是两个：主包里没有可执行文件，它靠 optionalDependencies 按平台去拉
+#      linux-x64 那个包（原生二进制，约 180 MB）。只给主包的话离线下装不上。
 #
-# 两条路产出的镜像一样，只是 CLI 从哪来不同。
+# 两条路产出的镜像一样，只是 CLI 从哪来不同。两种装法都实测过能跑起 2.1.332。
 
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
@@ -24,10 +27,11 @@ USER root
 ARG PIP_EXTRA_ARGS="-i https://mirrors.aliyun.com/pypi/simple/"
 ARG NODE_MAJOR=22
 ARG NPM_REGISTRY=https://registry.npmmirror.com
-# 二选一：从 registry 装（给版本号），或从构建上下文里的 tarball 装（给路径）。
+# 二选一：从镜像源装（给版本号），或从构建上下文里的目录离线装（给目录）。
 ARG CLI_PACKAGE=@anthropic-ai/claude-code
-ARG CLI_VERSION=latest
-ARG CLI_TARBALL=""
+# 钉在适配器验证过的版本上（见 multi_harness/providers/claudecode 的帧抓包）。
+# CLI 升级可能改变帧格式，不要用 latest。
+ARG CLI_VERSION=2.1.332
 
 # ---------------------------------------------------------------------------
 # node：厂商 CLI 的运行环境。基础镜像只有 Python，这一层是本镜像独有的。
@@ -38,6 +42,25 @@ RUN dnf module reset -y nodejs || true \
     && dnf clean all \
     && rm -rf /var/cache/dnf \
     && node --version && npm --version
+
+# ---------------------------------------------------------------------------
+# 厂商 CLI：走镜像源的那条路。
+#
+# 放在拷贝仓库**之前**：这一层只取决于下面几个 ARG，改代码不会让它失效。CLI 的平台包
+# 有一百八十多 MB，跟着每次代码改动重下一遍太浪费。
+#
+# CLI_VENDOR_DIR 在这里才声明，而不是和别的参数放在一起：构建参数一变，它**之后**所有
+# 层的缓存都失效。声明得越晚，与它无关的层（上面的 node）就越不会被连累。
+# ---------------------------------------------------------------------------
+# 二选一：留空走镜像源；给一个构建上下文里的目录则完全离线装（见文件末尾那一层）。
+ARG CLI_VENDOR_DIR=""
+
+RUN npm config set registry "${NPM_REGISTRY}" \
+    && if [ -z "${CLI_VENDOR_DIR}" ]; then \
+         echo "installing CLI from registry: ${CLI_PACKAGE}@${CLI_VERSION}" \
+         && npm install -g "${CLI_PACKAGE}@${CLI_VERSION}"; \
+       fi \
+    && npm cache clean --force
 
 # ---------------------------------------------------------------------------
 # 应用
@@ -52,26 +75,26 @@ WORKDIR /app/agent-runtime
 COPY --chown=1000:0 . /app/agent-runtime/
 RUN chgrp -R 0 /app/agent-runtime && chmod -R g+rwX /app/agent-runtime
 
+# 数据库驱动两种都带上：检查点和会话历史落共享 Gateway DB，库是 MySQL 系还是
+# PostgreSQL 由部署方定，不该为此出两个镜像。
 RUN uv pip install --system \
-      -e "./service/openjiuwen_runtime/multi_harness[server,mysql]" \
+      -e "./service/openjiuwen_runtime/multi_harness[server,mysql,postgres]" \
       ${PIP_EXTRA_ARGS}
 
 # ---------------------------------------------------------------------------
-# 厂商 CLI
+# 厂商 CLI：完全离线的那条路。离线包在构建上下文里，所以只能放在拷贝仓库之后；
+# 上面那一层在给定 CLI_VENDOR_DIR 时什么都不装，这里补上。
+#
+# 代价：离线包已经被上面"拷贝仓库"那一层写进镜像，这里删掉只是让容器里看不见，镜像
+# 并不会变小——离线构建出的镜像比走镜像源的大 180 MB 左右。构建环境能联网就走镜像源；
+# 真正气隙的环境，更常见的做法也是"有网的机器构建好、导出镜像、再导入集群"。
 # ---------------------------------------------------------------------------
-RUN npm config set registry "${NPM_REGISTRY}" \
-    && if [ -n "${CLI_TARBALL}" ]; then \
-         echo "installing CLI from tarball: ${CLI_TARBALL}" \
-         && npm install -g "/app/agent-runtime/${CLI_TARBALL}"; \
-       else \
-         echo "installing CLI from registry: ${CLI_PACKAGE}@${CLI_VERSION}" \
-         && npm install -g "${CLI_PACKAGE}@${CLI_VERSION}"; \
-       fi \
-    && npm cache clean --force
-
-# 构建期就把 CLI 探通。装歪了要在这里失败，而不是等到第一次对话才报
-# "executable not found"——那时排查成本高得多。
-RUN command -v claude && claude --version
+RUN if [ -n "${CLI_VENDOR_DIR}" ]; then \
+         echo "installing CLI from local packages: ${CLI_VENDOR_DIR}" \
+         && npm install -g --offline /app/agent-runtime/${CLI_VENDOR_DIR}/*.tgz \
+         && npm cache clean --force \
+         && rm -rf "/app/agent-runtime/${CLI_VENDOR_DIR}"; \
+    fi
 
 # ---------------------------------------------------------------------------
 # 运行期
@@ -86,6 +109,10 @@ ENV HOME=/home/app \
 # 非 root 运行：厂商 CLI 以 root 身份会拒绝部分权限模式（实测过），而且容器里
 # 用非 root 本来就是基线要求。
 USER 1000
+
+# 构建期就以运行身份把 CLI 探通。装歪了、家目录不可写，都要在这里失败，而不是等到
+# 第一次对话才报错——那时排查成本高得多。
+RUN claude --version
 
 # 端口必须命名为 sse：上层编排只认这个名字（已核对其校验逻辑）。
 EXPOSE 8080
