@@ -21,6 +21,7 @@ export interface InstanceDetail extends InstanceSummary {
 }
 
 export interface CreateInstanceBody {
+  jiuwenclaw_id?: string;
   jiuwenclaw_name: string;
   description?: string;
   namespace?: string;

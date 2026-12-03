@@ -32,6 +32,9 @@ from manager_server.core.application_config.memory_config import (
 from manager_server.core.application_config.task_memory_config import (
     push_task_memory_config_sync_to_gateway,
 )
+from manager_server.core.instance.cluster_identity import (
+    push_cluster_identity_to_gateway,
+)
 from manager_server.core.instance.instance_service import (
     _LOG_MASKING_SEEDED_KEY,
     get_instance_row,
@@ -113,7 +116,8 @@ async def sync_data_to_gateway_on_register(
     1. 模板（含 permissions_template；Agent 资源依赖）
     2. Agent 资源（template_ref.permissions 绑定安全护栏）
     3. 应用配置（logging / task-memory / memory / audit-log / 定时任务上限 / 日志脱敏）
-    4. 重建 Manager 侧 jid_template_ref 索引
+    4. 集群身份。失败只记日志，不打断上面的配置；旧 Gateway 没有该接口时同样跳过
+    5. 重建 Manager 侧 jid_template_ref 索引
 
     注：实例级 ``permissions_config`` 已废弃，企业权限走 ``permissions_template``，
     由步骤 1/2 随模板与 Agent 资源下发，不再单独 push。
@@ -177,6 +181,16 @@ async def sync_data_to_gateway_on_register(
                 exc_info=True,
             )
             raise
+
+    try:
+        results["cluster_identity"] = await push_cluster_identity_to_gateway(handler, jid)
+    except Exception:
+        logger.warning(
+            "[GatewayBootstrap] cluster_identity sync failed jiuwenclaw_id=%s",
+            jid,
+            exc_info=True,
+        )
+        results["cluster_identity"] = {"synced": False}
 
     try:
         await rebuild_jid_template_ref_for_gateway(handler, jid)

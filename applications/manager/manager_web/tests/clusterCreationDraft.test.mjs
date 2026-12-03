@@ -12,7 +12,7 @@ try {
     const map = new Map();
     const storage = { getItem: key => map.get(key) || null, setItem: (key, value) => map.set(key, value), removeItem: key => map.delete(key) };
     const key = clusterCreationDraftKey('admin', 'agent-a', '/agent-templates?search=客服');
-    const draft = { name: '测试集群', description: 'draft', namespace: 'test', hostMode: 'manual', gateway: 'http://gateway:1', runtime: 'http://runtime:2' };
+    const draft = { name: '测试集群', jiuwenclawId: 'cluster-mz', description: 'draft', namespace: 'test', hostMode: 'manual', gateway: 'http://gateway:1', runtime: 'http://runtime:2' };
     saveClusterCreationDraft(storage, key, draft);
     assert.deepEqual(readClusterCreationDraft(storage, key), draft);
     clearClusterCreationDraft(storage, key);

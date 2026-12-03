@@ -159,6 +159,51 @@ async def test_create_validation_errors(manager_api, tool_available):
     ) == 422   # pydantic 枚举校验
 
 
+async def test_create_persists_optional_cluster_id(manager_api, tool_available):
+    resp = await manager_api.http.post(
+        f"{_DEPLOYMENTS}/",
+        json={
+            "namespace": "ns-cluster-id",
+            "jiuwenclaw_name": "named",
+            "jiuwenclaw_id": " cluster-mz ",
+            "env": _BASE_ENV,
+        },
+    )
+    assert resp.status_code == 200, resp.text
+    deployment_id = resp.json()["data"]["deployment_id"]
+    detail = (
+        await manager_api.http.get(f"{_DEPLOYMENTS}/{deployment_id}")
+    ).json()["data"]
+    assert detail["params"]["jiuwenclaw_id"] == "cluster-mz"
+
+    blank = await manager_api.http.post(
+        f"{_DEPLOYMENTS}/",
+        json={
+            "namespace": "ns-cluster-id-blank",
+            "jiuwenclaw_name": "named",
+            "jiuwenclaw_id": "  ",
+            "env": _BASE_ENV,
+        },
+    )
+    assert blank.status_code == 200, blank.text
+    blank_id = blank.json()["data"]["deployment_id"]
+    blank_detail = (
+        await manager_api.http.get(f"{_DEPLOYMENTS}/{blank_id}")
+    ).json()["data"]
+    assert "jiuwenclaw_id" not in blank_detail["params"]
+
+    invalid = await manager_api.http.post(
+        f"{_DEPLOYMENTS}/",
+        json={
+            "namespace": "ns-cluster-id-bad",
+            "jiuwenclaw_name": "named",
+            "jiuwenclaw_id": "-bad",
+            "env": _BASE_ENV,
+        },
+    )
+    assert invalid.status_code == 400
+
+
 async def test_cancel_pending_then_recreate_allowed(manager_api, tool_available):
     body = {"namespace": "ns-cancel", "jiuwenclaw_name": "a", "env": _BASE_ENV}
     resp = await manager_api.http.post(f"{_DEPLOYMENTS}/", json=body)
