@@ -139,7 +139,7 @@ export function ExtensionTemplatesPage() {
   return (
     <>
       <div className="flex min-w-0 flex-col gap-4">
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
           <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
             <div className="page-title truncate" title={t('extensionTemplate.title')}>
               {t('extensionTemplate.title')}
@@ -172,7 +172,7 @@ export function ExtensionTemplatesPage() {
       </div>
 
       <div className="flex w-full min-w-0 shrink-0 flex-col gap-4">
-      <div className="card manager-page-table !p-0">
+      <div className="card manager-page-table manager-page-table--hug !p-0">
         {loading ? (
           <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
         ) : error ? (
@@ -323,7 +323,6 @@ export function ExtensionTemplatesPage() {
                   <td className="mono text-[11px] text-muted whitespace-nowrap">{formatTime(row.updated_at)}</td>
                   <td className="whitespace-nowrap min-w-[9.5rem]">
                       <div className="flex items-center gap-1">
-                        <ResourceExportButton resourceType="extension" resourceIds={[row.template_id]} />
                         <button
                         className="btn sm ghost"
                         onClick={() => {
@@ -333,6 +332,7 @@ export function ExtensionTemplatesPage() {
                       >
                         {t('common.edit')}
                       </button>
+                        <ResourceExportButton resourceType="extension" resourceIds={[row.template_id]} />
                       <button className="btn sm danger" onClick={() => requestDelete(row)}>
                         {t('common.delete')}
                       </button>

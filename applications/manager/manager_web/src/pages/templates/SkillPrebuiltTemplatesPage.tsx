@@ -215,7 +215,7 @@ export function SkillPrebuiltTemplatesPage({
   return (
     <>
       <div className="flex min-w-0 flex-col gap-4">
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
           {header ?? (!embedded && (
             <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
               <div className="page-title truncate" title={t('skillWhitelistTemplate.title')}>
@@ -411,7 +411,6 @@ export function SkillPrebuiltTemplatesPage({
                   <td className="mono text-[11px] text-muted whitespace-nowrap">{formatTime(row.updated_at)}</td>
                   <td className="whitespace-nowrap min-w-[9.5rem]">
                       <div className="flex items-center gap-1">
-                        <ResourceExportButton resourceType="skill" resourceIds={[row.template_id]} />
                         <button
                         className="btn sm ghost"
                         onClick={() => {
@@ -421,6 +420,7 @@ export function SkillPrebuiltTemplatesPage({
                       >
                         {t('common.edit')}
                       </button>
+                        <ResourceExportButton resourceType="skill" resourceIds={[row.template_id]} />
                       <button className="btn sm danger" onClick={() => requestDelete(row)}>
                         {t('common.delete')}
                       </button>

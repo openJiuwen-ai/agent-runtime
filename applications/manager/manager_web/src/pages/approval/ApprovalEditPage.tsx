@@ -198,7 +198,7 @@ export function ApprovalEditPage({ orderNum }: { orderNum: string }) {
 
   return (
     <div className="approval-sheet flex min-w-0 flex-col gap-4 overflow-x-auto">
-      <div className="page-header flex w-full min-w-0 shrink-0 items-start gap-3">
+      <div className="page-header page-hero flex w-full min-w-0 shrink-0 items-start gap-3">
         <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2">
           <button
             type="button"

@@ -89,6 +89,9 @@ export function GuidedClusterSetup({ instanceId, stage }: { instanceId: string; 
   function leave() {
     navigate('/instances/' + encodeURIComponent(instanceId) + '/cluster-config');
   }
+  function returnToClusters() {
+    navigate('/instances');
+  }
   const steps = [
     [tr('接入服务', 'Connect services'), tr('确认命名空间与服务地址', 'Namespace and service endpoints')],
     [tr('集群准入', 'Cluster admission'), tr('配置用户、组织与进入权限', 'Users, organizations and entry access')],
@@ -98,8 +101,23 @@ export function GuidedClusterSetup({ instanceId, stage }: { instanceId: string; 
   ];
 
   return <div className="wizard-workspace guided-cluster">
-    <header className="page-header wizard-header">
-      <div><button type="button" className="btn ghost sm" onClick={leave}>← {tr('配置工作台', 'Configuration workspace')}</button><h1 className="page-title mt-3">{tr('配置集群', 'Configure cluster')} · {currentInstance?.jiuwenclaw_name || instanceId}</h1></div>
+    <header className="page-header page-hero wizard-header">
+      <div>
+        <div className="cluster-workspace-header__identity">
+          <button
+            type="button"
+            className="btn ghost sm shrink-0"
+            onClick={returnToClusters}
+            aria-label={tr('返回集群管理', 'Return to clusters')}
+            title={tr('返回集群管理', 'Return to clusters')}
+          >
+            ←
+          </button>
+          <h1 className="page-title min-w-0">
+            {tr('配置集群', 'Configure cluster')} · {currentInstance?.jiuwenclaw_name || instanceId}
+          </h1>
+        </div>
+      </div>
       <span className="tag">{tr(`第 ${stage} / 5 步`, `Step ${stage} of 5`)}</span>
     </header>
     <div className="wizard-layout">

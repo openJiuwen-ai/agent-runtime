@@ -35,7 +35,7 @@ export function AgentDetailPage({ id }: { id: string }) {
   const bindTemplate = () => navigate(agentClusterReturnPath(params, id) || `/agent-templates/${encodeURIComponent(id)}/connect${templateFlowQuery(params)}`);
 
   return <div className="workspace-overview">
-    <div className="page-header">
+    <div className="page-header page-hero">
       <div><button className="btn ghost sm" onClick={() => navigate(returnTo)}>← {t('agentTemplate.title')}</button><h1 className="page-title">{definition.template_name}</h1><p className="page-subtitle">{definition.description || tr('尚未填写描述', 'No description yet')}</p></div>
       <div className="flex gap-2"><button className="btn" onClick={refresh}>{tr('刷新', 'Refresh')}</button><button className="btn" onClick={() => setEditing(true)}>{tr('编辑模板', 'Edit template')}</button><button className="btn primary" disabled={!definition.enabled} onClick={bindTemplate}>{tr('绑定集群', 'Bind to a cluster')}</button></div>
     </div>

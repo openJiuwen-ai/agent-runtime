@@ -1459,6 +1459,8 @@
   "deployments": {
     "title": "Deployments",
     "subtitle": "Deploy product components into a target namespace from the management plane",
+    "workspaceNoteTitle": "Deployment tasks start or remove services in a target environment",
+    "workspaceNoteBody": "After you create a task, track progress and logs in the task details. When deployment succeeds, the cluster appears under Cluster management so you can continue with admission, runtime resources, and Agent bindings.",
     "create": "New Task",
     "createTitle": "New Deployment Task",
     "createSuccess": "Deployment task created",

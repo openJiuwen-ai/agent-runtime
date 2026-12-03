@@ -103,7 +103,7 @@ export function ExpertPackageTemplatesPage() {
             ? (zh ? '← 返回来源集群的 Agent绑定' : '← Back to source cluster Agent bindings')
             : (zh ? '← 返回 Agent模板' : '← Back to Agent Templates')}
         </button></div>}
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
           <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
             <div className="page-title truncate" title={t('expertPackageTemplate.title')}>
               {t('expertPackageTemplate.title')}
@@ -203,7 +203,6 @@ export function ExpertPackageTemplatesPage() {
                         </td>
                         <td className="whitespace-nowrap">
                           <div className="flex items-center gap-1">
-                            <ResourceExportButton resourceType="expert-package" resourceIds={[row.template_id]} />
                             <button
                               className="btn sm ghost"
                               onClick={() => {
@@ -213,6 +212,7 @@ export function ExpertPackageTemplatesPage() {
                             >
                               {t('common.edit')}
                             </button>
+                            <ResourceExportButton resourceType="expert-package" resourceIds={[row.template_id]} />
                             <button className="btn sm danger" onClick={() => requestDelete(row)}>
                               {t('common.delete')}
                             </button>

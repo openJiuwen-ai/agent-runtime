@@ -359,7 +359,7 @@ export function ApprovalSkillPreviewPage({ orderNum }: { orderNum: string }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="page-header flex w-full min-w-0 shrink-0 flex-wrap items-start gap-3">
+      <div className="page-header page-hero flex w-full min-w-0 shrink-0 flex-wrap items-start gap-3">
         <button
           type="button"
           className="btn ghost sm shrink-0 mt-0.5"

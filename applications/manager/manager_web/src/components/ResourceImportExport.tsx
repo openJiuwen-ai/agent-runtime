@@ -48,7 +48,7 @@ export function ResourceExportButton({
   resourceType,
   resourceIds,
   disabled = false,
-  className = 'btn sm ghost',
+  className = 'btn sm',
 }: {
   resourceType: string;
   resourceIds: string[];

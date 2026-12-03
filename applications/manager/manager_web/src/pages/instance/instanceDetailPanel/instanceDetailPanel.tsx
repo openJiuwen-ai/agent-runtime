@@ -316,9 +316,9 @@ export function InstanceDetailPanel({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="page-header flex-wrap items-start gap-y-3">
+      <div className="page-header cluster-resource-list__header w-full min-w-0 flex-wrap items-start gap-y-3">
         <ClusterContentHeading section="status" />
-        <div className="flex flex-wrap gap-2">
+        <div className="cluster-resource-list__actions">
           <button className="btn sm" disabled={probing} onClick={onRefresh}>
             {probing
               ? zh
