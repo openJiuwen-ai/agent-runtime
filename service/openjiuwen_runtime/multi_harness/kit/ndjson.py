@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 from collections import deque
 from typing import Any, AsyncIterator, Mapping, Sequence
 
@@ -173,6 +172,30 @@ class NdjsonProcess:
             except asyncio.CancelledError:
                 pass
             self._stderr_task = None
+
+    async def settle(self, timeout: float = 2.0) -> int | None:
+        """等子进程退出并把 stderr 读完，返回退出码。
+
+        stdout 关闭不代表 stderr 也读完了，而"进程为什么退出"往往写在 stderr 的最后
+        几行。读到流结束就立刻去看 stderr 尾巴，可能拿不到真正的原因。
+
+        Returns:
+            退出码；``timeout`` 内没退出则返回 ``None``。
+        """
+        proc = self._proc
+        if proc is None:
+            return None
+        try:
+            await asyncio.wait_for(proc.wait(), timeout=timeout)
+        except asyncio.TimeoutError:
+            return None
+        task = self._stderr_task
+        if task is not None:
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
+            except asyncio.TimeoutError:
+                pass
+        return proc.returncode
 
     def _require_proc(self) -> asyncio.subprocess.Process:
         if self._proc is None:

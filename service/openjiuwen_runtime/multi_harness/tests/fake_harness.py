@@ -145,9 +145,15 @@ class FakeHarness(SerialTurnHarness):
                 )
             )
             if index == 0 and self.gate is not None:
-                await self.gate.wait()
-                if turn.abort_requested or turn.stop_requested:
-                    return self._aborted(turn, "".join(text_parts))
+                # 读循环该怎么等的示范：既等"放行"，也等中止信号，先到者为准。只等放行
+                # 的话，卡住的这一轮要等到放行之后才发现该停了。
+                released = asyncio.ensure_future(self.gate.wait())
+                try:
+                    if not await self.wait_next(released, turn.abort_event):
+                        return self._aborted(turn, "".join(text_parts))
+                finally:
+                    if not released.done():
+                        released.cancel()
 
         if self._tool_name:
             allowed, note = await self._ask_approval(turn)
@@ -267,12 +273,34 @@ class FakeCrashingHarness(FakeHarness):
 
 
 class FakeProvider:
-    """工厂，演示 provider SPI。"""
+    """工厂，演示 provider SPI。
 
-    card = FakeHarness.card
+    Args:
+        harness_cls: 要建的 harness 类。
+        gate: 每个实例都带一个"放行"信号，第一段输出之后停下来等它。测试用它把一轮
+            卡在执行中。
+        defaults: 建实例时的默认参数；``create`` 收到的配置可以覆盖它们。
+    """
+
+    def __init__(
+        self, *, harness_cls: type[FakeHarness] = FakeHarness, gate: bool = False, **defaults: Any
+    ) -> None:
+        self._harness_cls = harness_cls
+        self._defaults = defaults
+        self._gate = gate
+        #: 最近一次建出来的放行信号，测试用它放行一轮。
+        self.last_gate: asyncio.Event | None = None
+
+    @property
+    def card(self) -> HarnessCard:
+        return self._harness_cls.card
 
     def create(self, config: Mapping[str, Any]) -> FakeHarness:
-        return FakeHarness(**dict(config))
+        kwargs: dict[str, Any] = {**self._defaults, **dict(config)}
+        if self._gate:
+            self.last_gate = asyncio.Event()
+            kwargs["gate"] = self.last_gate
+        return self._harness_cls(**kwargs)
 
     def model_config(self, choice: ModelChoice) -> Mapping[str, Any]:
         # 宿主给的是抽象选择，这里翻成"自家"的私有字段名。

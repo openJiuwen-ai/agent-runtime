@@ -17,10 +17,11 @@ provider 要实现的：:meth:`_open_session`、:meth:`_close_session`、:meth:`
 from __future__ import annotations
 
 import asyncio
+import logging
 import time
 import uuid
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any, AsyncIterator, Mapping
 
 from ..contract.card import Capability, HarnessCard, HostCapability
 from ..contract.checkpoints import Checkpoint, CheckpointReason
@@ -52,24 +53,28 @@ from ..contract.protocol import (
     HarnessInput,
     SendReceipt,
 )
-from ..contract.results import (
-    TerminationKind,
-    TurnResult,
-    TurnStatus,
-    TurnTermination,
-    build_failed,
-    build_interrupted,
-)
+from ..contract.results import TurnResult, TurnStatus, build_failed
 from ..contract.results import TurnError
 from ..contract.state import HarnessState, is_legal_transition
 from .event_buffer import EventBuffer
 
 __all__ = ["PendingTurn", "SerialTurnHarness"]
 
+logger = logging.getLogger(__name__)
+
+#: 一轮的终态阶段。读到它们就意味着这一轮的事件到此为止。
+_TERMINAL_PHASES = (TurnPhase.FINISHED, TurnPhase.ABORTED, TurnPhase.FAILED)
+
 
 @dataclass
 class PendingTurn:
-    """一个已受理、等待或正在执行的轮次。"""
+    """一个已受理、等待或正在执行的轮次。
+
+    Attributes:
+        abort_event: 中止/停止信号。多数 harness 的读循环阻塞在"等下一帧"上，只轮询
+            ``abort_requested`` 的话，模型长时间不吐字时中止要等到下一帧才生效。
+            读循环应当同时等这个事件和下一帧（用 :meth:`SerialTurnHarness.wait_next`）。
+    """
 
     content: HarnessInput
     message_id: str
@@ -79,6 +84,7 @@ class PendingTurn:
     abort_requested: bool = False
     abort_mode: AbortMode | None = None
     stop_requested: bool = False
+    abort_event: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 class SerialTurnHarness:
@@ -164,6 +170,7 @@ class SerialTurnHarness:
             self._stopping = True
             if self._active is not None:
                 self._active.stop_requested = True
+                self._active.abort_event.set()
 
         await self._cancel_pending_interactions(CancelReason.HARNESS_STOPPED)
 
@@ -188,6 +195,33 @@ class SerialTurnHarness:
     def events(self) -> EventCursor:
         """取得唯一的事件游标。"""
         return self._buffer.cursor()  # type: ignore[return-value]
+
+    async def turn_events(self, turn_id: str) -> AsyncIterator[HarnessEvent]:
+        """只读某一轮的事件：从它的"开始"事件起，到它的终态事件止（含）。
+
+        "一次请求读一轮"的消费方（例如一条 SSE 流）应当用它而不是 :meth:`events`。
+        上一轮没人看到底的事件（客户端中途断开）还留在缓冲里；从头读的话，上一轮的
+        终态会排在这一轮事件流的最前面——这一轮会瞬间"结束"。所以这里先丢掉属于更早
+        轮次的一切，直到本轮的开始事件出现。
+        """
+        cursor = self.events()
+        try:
+            started = False
+            async for event in cursor:
+                payload = event.payload
+                if not started:
+                    started = (
+                        isinstance(payload, TurnEvent)
+                        and payload.phase is TurnPhase.STARTED
+                        and event.turn_id == turn_id
+                    )
+                    if not started:
+                        continue
+                yield event
+                if isinstance(payload, TurnEvent) and payload.phase in _TERMINAL_PHASES:
+                    return
+        finally:
+            await cursor.aclose()
 
     # ---------- 输入 ----------
 
@@ -250,6 +284,7 @@ class SerialTurnHarness:
                 return
             active.abort_requested = True
             active.abort_mode = mode
+            active.abort_event.set()
 
         await self._cancel_pending_interactions(CancelReason.TURN_ABORTED)
         await self._interrupt_turn(active, mode)
@@ -306,8 +341,8 @@ class SerialTurnHarness:
         finally:
             self._pending_interactions.pop(request.request_id, None)
 
-    async def publish_checkpoint(self, data: Mapping[str, Any], **kwargs: Any) -> None:
-        """由子类在合适时机调用，发布一份检查点。"""
+    async def publish_checkpoint(self, data: Mapping[str, Any] | None = None, **kwargs: Any) -> None:
+        """由子类在合适时机调用，发布一份检查点。``data`` 省略时用 :meth:`_checkpoint_data`。"""
         await self._publish_checkpoint(data=data, **kwargs)
 
     def set_provider_session_id(self, value: str | None) -> None:
@@ -317,7 +352,8 @@ class SerialTurnHarness:
         标识随第一帧一起来。这类情况下 :meth:`_open_session` 只能先返回一个推定值
         （例如由宿主会话确定性派生的），等真值到达后调本方法校正。
 
-        变更会触发一次检查点发布，使续跑拿到的是真值而不是推定值。
+        本方法只改值。调用方应在之后调 :meth:`publish_checkpoint`，使续跑拿到的是
+        真值而不是推定值。
         """
         if value == self._provider_session_id:
             return
@@ -349,6 +385,33 @@ class SerialTurnHarness:
         raise UnsupportedCapability(self.card.name, Capability.GRACEFUL_ABORT.value)
 
     # ---------- 内部 ----------
+
+    @staticmethod
+    async def wait_next(
+        read: "asyncio.Future[Any]",
+        abort_event: asyncio.Event,
+        *,
+        timeout: float | None = None,
+    ) -> bool:
+        """等"取下一帧"完成，或中止信号先到，或超时。
+
+        ``read`` 是一个已经在跑的取帧任务。**这里绝不取消它**——异步生成器被取消后
+        就作废了，后续再也取不到帧；要提前结束等待，只能取消那个临时的信号等待任务。
+
+        Args:
+            read: 取帧任务，未完成也未取消。
+            abort_event: 已经置位时立即返回（帧已到则为真，否则为假）。
+            timeout: 最长等待秒数；``None`` 表示不限。
+
+        Returns:
+            ``read`` 是否已完成。为假表示中止信号先到或已超时，帧还没到。
+        """
+        signal = asyncio.ensure_future(abort_event.wait())
+        try:
+            await asyncio.wait({read, signal}, timeout=timeout, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            signal.cancel()
+        return read.done()
 
     def _require_started(self, action: str) -> None:
         if self._state in (HarnessState.CREATED, HarnessState.TERMINATED):
@@ -510,6 +573,16 @@ class SerialTurnHarness:
         except CheckpointConflict:
             # 冲突不致命：下一轮会带着更高的序号重试。
             return
+        except Exception as exc:  # noqa: BLE001 - 检查点是附属品，不能反过来拖垮会话
+            # 存储故障（库不可达、表没建、权限不足）只告警。检查点失败意味着重启后续不上，
+            # 但为此让会话根本起不来，是把附属品的故障放大成了主路径故障。
+            # 只记异常类名：异常文本可能带连接串。
+            logger.warning(
+                "%s: checkpoint save failed (reason=%s); session continues without it: %s",
+                self.card.name,
+                reason.value,
+                exc.__class__.__name__,
+            )
 
     def _checkpoint_data(self) -> Mapping[str, Any] | None:
         """子类覆盖：我的会话身份是什么。

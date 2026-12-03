@@ -21,7 +21,6 @@ from ..contract import (
     HarnessState,
     HarnessStateError,
     HostCapability,
-    HostToolCallRequest,
     InteractionRequest,
     InteractionResponse,
     ItemEvent,

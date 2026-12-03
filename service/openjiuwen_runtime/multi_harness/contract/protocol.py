@@ -13,7 +13,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 from types import MappingProxyType
-from typing import Any, AsyncIterator, Mapping, Protocol, Sequence, runtime_checkable
+from typing import Any, AsyncIterator, Mapping, Protocol, runtime_checkable
 
 from .card import HarnessCard, HostCapability, PROTOCOL_VERSION
 from .checkpoints import Checkpoint, CheckpointSink
@@ -250,6 +250,14 @@ class Harness(Protocol):
         ...
 
     def events(self) -> EventCursor:
+        ...
+
+    def turn_events(self, turn_id: str) -> AsyncIterator[HarnessEvent]:
+        """只读某一轮的事件，从它的开始事件到终态事件。
+
+        "一次请求读一轮"的消费方用它而不是 :meth:`events`：它不会读到更早轮次里
+        没人看到底的残留事件。
+        """
         ...
 
     async def send(self, content: HarnessInput, *, mode: DeliveryMode = DeliveryMode.AUTO) -> SendReceipt:
