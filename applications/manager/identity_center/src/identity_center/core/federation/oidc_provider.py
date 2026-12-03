@@ -171,6 +171,7 @@ class OidcFederationProvider(OidcTokenVerifier, FederationProvider):
             authorization_request_id=request_id,
             identity=self.identity_from_claims(connection, claims),
             token_bundle=bundle,
+            access_expires_at=access_claims.get("exp"),
             external_sid=claims.get("sid"),
         )
 

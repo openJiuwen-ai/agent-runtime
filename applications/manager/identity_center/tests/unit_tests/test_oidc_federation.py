@@ -404,6 +404,7 @@ async def test_customer_access_token_is_sealed_until_browser_exchange(runtime):
         issuer=ISSUER,
     )
     assert verified["sub"] == "subject-1"
+    assert bundle["federation_expires_at"] == verified["exp"]
     assert federation["user_id"] == principal.user_id
     assert federation["token_type"] == "Bearer"
     assert "refresh_token" not in federation
@@ -859,3 +860,14 @@ def test_sso_blank_settings_keep_local_login_configuration():
     )
     assert not settings.federation_oidc_enabled
     assert federation_connections.load_oidc_connections(settings) == []
+
+
+@pytest.mark.parametrize(("settings", "expected"), [({}, True), ({"automatic_silent_renew": False}, False)])
+def test_silent_renew_default_and_override(settings, expected):
+    from identity_center.core.federation.oidc.config import OidcConnectionConfig
+
+    cfg = OidcConnectionConfig.model_validate({
+        "connection_id": "keycloak", "issuer": ISSUER, "client_id": "portal",
+        "organization_id": "users", "access_token_audience": "tools", **settings,
+    })
+    assert cfg.automatic_silent_renew is expected

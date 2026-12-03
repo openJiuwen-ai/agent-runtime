@@ -16,6 +16,7 @@ class FederationAccessToken(BaseModel):
 
 class FederatedTokenResponse(TokenResponse):
     federation: FederationAccessToken | None = None
+    federation_expires_at: int | None = None
 
 
 class FederationConnectionOut(BaseModel):
