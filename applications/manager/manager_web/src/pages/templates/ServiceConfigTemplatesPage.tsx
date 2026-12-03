@@ -304,7 +304,7 @@ export function ServiceConfigTemplatesPage({
             </div>
           </div>
         )}
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
           <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
             <div className="page-title truncate" title={t('serviceConfigTemplate.title')}>
               {t('serviceConfigTemplate.title')}

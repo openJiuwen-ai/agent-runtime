@@ -146,7 +146,7 @@ export function McpTemplatesPage({
   return (
     <>
       <div className="flex min-w-0 flex-col gap-4">
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
           {header ?? (!embedded && (
             <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
               <div className="page-title truncate">{t('mcpTemplate.title')}</div>
@@ -174,7 +174,7 @@ export function McpTemplatesPage({
           </div>
         </div>
         {tabs}
-        <div className="card manager-page-table !p-0">
+        <div className="card manager-page-table manager-page-table--hug !p-0">
           {loading ? (
             <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
           ) : error ? (
@@ -275,7 +275,6 @@ export function McpTemplatesPage({
                       </td>
                       <td className="whitespace-nowrap">
                         <div className="flex gap-1">
-                          <ResourceExportButton resourceType="mcp" resourceIds={[row.template_id]} />
                           <button
                             className="btn sm ghost"
                             onClick={() => {
@@ -285,6 +284,7 @@ export function McpTemplatesPage({
                           >
                             {t('common.edit')}
                           </button>
+                          <ResourceExportButton resourceType="mcp" resourceIds={[row.template_id]} />
                           <button className="btn sm danger" onClick={() => requestDelete(row)}>
                             {t('common.delete')}
                           </button>

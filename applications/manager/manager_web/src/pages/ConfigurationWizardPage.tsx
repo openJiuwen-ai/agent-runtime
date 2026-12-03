@@ -162,11 +162,22 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
   );
 
   return <div className="wizard-workspace">
-    <div className="page-header wizard-header">
+    <div className="page-header page-hero wizard-header">
       <div>
-        <button type="button" className="btn ghost sm" disabled={saving} onClick={() => navigate('/instances')}>← {tr('集群管理', 'Clusters')}</button>
-        <h1 className="page-title mt-3">{tr('新建集群', 'Create cluster')}</h1>
-        <p className="page-subtitle">{tr('连接已有服务或部署新集群，接入后继续配置准入与资源。', 'Connect existing services or deploy a new cluster, then configure admission and resources.')}</p>
+        <div className="cluster-workspace-header__identity">
+          <button
+            type="button"
+            className="btn ghost sm shrink-0"
+            disabled={saving}
+            onClick={() => navigate('/instances')}
+            aria-label={tr('返回集群管理', 'Return to clusters')}
+            title={tr('返回集群管理', 'Return to clusters')}
+          >
+            ←
+          </button>
+          <h1 className="page-title min-w-0">{tr('新建集群', 'Create cluster')}</h1>
+        </div>
+        <p className="page-subtitle pl-3">{tr('连接已有服务或部署新集群，接入后继续配置准入与资源。', 'Connect existing services or deploy a new cluster, then configure admission and resources.')}</p>
       </div>
       <div className="cluster-create-header-actions">
         <span className="tag">{tr('第 1 步 · 接入服务', 'Step 1 · Connect services')}</span>

@@ -21,7 +21,7 @@ export function CreateDeploymentPage() {
     onLeave={leave}
     renderLayout={({ notice, form, saving, toolVersion }) => (
       <div className="wizard-workspace">
-        <div className="page-header wizard-header">
+        <div className="page-header page-hero wizard-header">
           <div>
             <button type="button" className="btn ghost sm" disabled={saving} onClick={leave}>← {t('deployments.title')}</button>
             <h1 className="page-title mt-3">{tr('新建部署任务', 'New deployment task')}</h1>

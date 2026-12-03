@@ -169,7 +169,7 @@ export function SourceConfigTemplatesPage({
   return (
     <>
       <div className="flex min-w-0 flex-col gap-4">
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
           {header ?? (!embedded && (
             <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
               <div className="page-title truncate">{t('sourceConfigTemplate.title')}</div>
@@ -199,7 +199,7 @@ export function SourceConfigTemplatesPage({
         </div>
         {tabs}
         {kindTabs}
-        <div className="card manager-page-table !p-0">
+        <div className="card manager-page-table manager-page-table--hug !p-0">
           {loading ? (
             <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
           ) : error ? (

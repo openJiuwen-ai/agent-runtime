@@ -300,7 +300,7 @@ export function DocsPage() {
   };
 
   return (
-    <div className="min-h-screen flex flex-col bg-[var(--bg)]">
+    <div className="docs-shell min-h-screen flex flex-col bg-[var(--bg)]">
       {/* 顶栏：与管理面 Shell 同款品牌区，sticky 固定在视口顶部，滚动时不随页面滚走 */}
       <header className="topbar">
         <div className="brand">
@@ -323,7 +323,7 @@ export function DocsPage() {
               <h1 className="text-base font-bold leading-snug text-[var(--text-strong)] m-0">
                 {t('docs.title', { productName })}
               </h1>
-              <span className="text-xs mono text-accent px-2 py-0.5 rounded-full bg-[var(--accent-subtle)] border border-[var(--border-accent)]">
+              <span className="docs-version-pill text-xs mono px-2 py-0.5 rounded-full">
                 v1.0
               </span>
             </div>
@@ -356,7 +356,7 @@ export function DocsPage() {
           </nav>
 
           {/* 中间正文 */}
-          <article ref={articleRef} className="docs-body flex-1 min-w-0 card p-8 lg:p-10">
+          <article ref={articleRef} className="docs-body docs-article flex-1 min-w-0 card p-8 lg:p-10">
             <MarkdownView source={DOC_SOURCES[docKey]} onHeadings={handleHeadings} />
           </article>
 

@@ -369,7 +369,7 @@ export function RolesEditPage({ roleId }: { roleId?: string }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-4 overflow-x-auto">
-      <div className="page-header flex w-full min-w-0 shrink-0 flex-col items-stretch gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-4">
+      <div className="page-header page-hero flex w-full min-w-0 shrink-0 flex-col items-stretch gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-4">
         <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 lg:justify-self-start">
           <button
             type="button"

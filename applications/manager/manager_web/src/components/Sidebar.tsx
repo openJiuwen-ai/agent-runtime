@@ -1,12 +1,11 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useRouter } from '../router';
-import { useAsync } from '../hooks/useAsync';
 import { useDefinitionPresence } from '../hooks/useGuideStatus';
 import { WarnBadge, type WarnBadgeLink } from './WarnBadge';
 import { useGuideMissingLabel } from './GuideLink';
 import { useAuth } from '../auth/AuthContext';
-import { hasPermission, InstanceApi, isApprovalEnabled, isPlatformAdmin } from '../services/api';
+import { hasPermission, isApprovalEnabled, isPlatformAdmin } from '../services/api';
 
 type NavItem = {
   key: string;
@@ -66,13 +65,6 @@ export function Sidebar() {
   const missingLabel = useGuideMissingLabel();
   const admin = isPlatformAdmin(user);
 
-  const { data: instancesPage } = useAsync(
-    () =>
-      admin
-        ? InstanceApi.list({ page: 1, page_size: 50 })
-        : Promise.resolve({ items: [], total: 0, page: 1, page_size: 50 }),
-    [admin],
-  );
   const { agentDefined, agentDefinitionDefined, poolDefined, instanceCreated, modelDefined } =
     useDefinitionPresence(admin);
 
@@ -395,7 +387,6 @@ export function Sidebar() {
     );
   };
 
-  const instanceCount = instancesPage?.total ?? instancesPage?.items?.length ?? 0;
   const visibleGroups = groups.filter((group) => group.show && group.items.length > 0);
 
   return (
@@ -429,20 +420,6 @@ export function Sidebar() {
           </div>
         );
       })}
-
-      <div className="flex-1" />
-      {admin && (
-        <div className="nav-footer">
-          <div className="nav-footer__row">
-            <span className="nav-footer__label">{t('nav.instances')}</span>
-            <span className="nav-footer__value">{instanceCount}</span>
-          </div>
-          <div className="nav-footer__row">
-            <span className="nav-footer__label">manager</span>
-            <span className="nav-footer__value">v0.1.0</span>
-          </div>
-        </div>
-      )}
     </aside>
   );
 }

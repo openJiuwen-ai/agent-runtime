@@ -1459,6 +1459,8 @@
   "deployments": {
     "title": "启动部署",
     "subtitle": "从管理面一键部署产品组件到目标命名空间",
+    "workspaceNoteTitle": "部署任务用于在目标环境启动或卸载服务",
+    "workspaceNoteBody": "在此创建部署任务后，可在任务详情查看执行进度与日志。部署成功后集群会出现在集群管理，可继续配置准入、运行资源与 Agent 绑定。",
     "create": "新建任务",
     "createTitle": "新建部署任务",
     "createSuccess": "部署任务已创建",

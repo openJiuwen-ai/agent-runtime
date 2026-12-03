@@ -5,12 +5,12 @@ export function LanguageSwitcher() {
   const isZh = i18n.language.startsWith('zh');
 
   return (
-    <div className="flex items-center gap-1 rounded-lg bg-secondary/60 px-2 py-1" role="group" aria-label={t('auth.language')}>
+    <div className="lang-switcher" role="group" aria-label={t('auth.language')}>
       <button
         type="button"
         aria-pressed={isZh}
         onClick={() => i18n.changeLanguage('zh')}
-        className={`text-xs px-2 py-1 rounded ${isZh ? 'bg-accent text-white font-medium' : 'text-muted hover:text-text'}`}
+        className={`lang-switcher__btn ${isZh ? 'is-active' : ''}`}
       >
         中
       </button>
@@ -18,7 +18,7 @@ export function LanguageSwitcher() {
         type="button"
         aria-pressed={!isZh}
         onClick={() => i18n.changeLanguage('en')}
-        className={`text-xs px-2 py-1 rounded ${!isZh ? 'bg-accent text-white font-medium' : 'text-muted hover:text-text'}`}
+        className={`lang-switcher__btn ${!isZh ? 'is-active' : ''}`}
       >
         En
       </button>
