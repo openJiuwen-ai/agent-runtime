@@ -628,7 +628,17 @@ check_nfs_component_vars() {
   fi
 }
 
+resolve_web_tls_mode() {
+  local mode="${DEPLOY_VARS[WEB_TLS_VERIFY]}"
+  case "${mode,,}" in
+    true)  DEPLOY_VARS[WEB_TLS_VERIFY]=true;  DEPLOY_VARS[WEB_SERVICE_SCHEME]=https;;
+    false) DEPLOY_VARS[WEB_TLS_VERIFY]=false; DEPLOY_VARS[WEB_SERVICE_SCHEME]=http;;
+    *) error "WEB_TLS_VERIFY must be true or false";;
+  esac
+}
+
 check_vars() {
+  resolve_web_tls_mode
   check_cluster_type_var
   check_namespace_var
   resolve_base_svc_ns               # 基础服务所在 ns：k8s→default（共享），openshift→本 ns；须先于 DB/OBS 派生

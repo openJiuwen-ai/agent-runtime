@@ -145,6 +145,7 @@ def test_web_server_parameters_survive_task_generation():
         "WEB_SERVER_DB_USER": "web_server_team_a",
         "WEB_SERVER_DB_PASSWORD": "Readonly@1",
         "WEB_NODE_PORT": "30080",
+        "WEB_TLS_VERIFY": "false",
     }
     merged = merge_env({}, values)
     content = build_env_custom(merged, namespace="team-a")
@@ -157,7 +158,7 @@ def test_web_server_parameters_survive_task_generation():
 
 @pytest.mark.parametrize(
     "key,value",
-    [("WEB_SERVER_IMAGE", "bad image"), ("WEB_SERVER_REPLICAS", "0")],
+    [("WEB_SERVER_IMAGE", "bad image"), ("WEB_SERVER_REPLICAS", "0"), ("WEB_TLS_VERIFY", "flase")],
 )
 def test_web_server_rejects_invalid_task_parameters(key, value):
     with pytest.raises(ValueError):

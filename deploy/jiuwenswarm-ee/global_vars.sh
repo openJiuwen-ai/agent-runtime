@@ -234,6 +234,7 @@ declare -A DEPLOY_VARS=(
     ["NFS_HOST_PATH"]="/data/nfs"        # 部署节点上的数据目录，默认 /data/nfs
     ["NFS_POD_PATH"]="/exports"          # 内置 NFS Pod 内的导出根（hostPath 挂载点）
     # manager-web NodePort Service：外部经 http://<节点IP>:<nodePort> 访问
+    ["WEB_TLS_VERIFY"]="true"
     ["WEB_TLS_HOSTS"]=""
     ["WEB_NODE_PORT"]=""
     ["MANAGER_WEB_NODE_PORT"]=""         # 留空=从下方范围自动分配；.env.custom 可固定端口

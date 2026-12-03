@@ -35,10 +35,10 @@ spec:
           readinessProbe:
             httpGet:
               scheme: HTTPS
-              port: https
+              port: <<WEB_SERVICE_SCHEME>>
               path: /auth
           ports:
-            - name: https
+            - name: <<WEB_SERVICE_SCHEME>>
               containerPort: 5173
               protocol: TCP
             - name: websocket
@@ -56,6 +56,10 @@ spec:
               value: "http://jiuwenswarm-web-server:8780"
             - name: USER_WEB_RESOLVER
               value: "<<MANAGER_WEB_RESOLVER>>"
+            - name: USER_WEB_EDGE_TLS
+              value: "false"
+            - name: WEB_TLS_VERIFY
+              value: "<<WEB_TLS_VERIFY>>"
             - name: WEB_HTTP_PORT
               value: "5173"
             - name: JIUWENSWARM_EDITION
@@ -95,7 +99,7 @@ spec:
   selector:
     app: jiuwenswarm-web
   ports:
-    - name: https
+    - name: <<WEB_SERVICE_SCHEME>>
       port: 5173
       targetPort: 5173
     - name: websocket
@@ -112,7 +116,7 @@ metadata:
     haproxy.router.openshift.io/timeout: 300s
 spec:
   port:
-    targetPort: https
+    targetPort: <<WEB_SERVICE_SCHEME>>
   tls:
     termination: passthrough
     insecureEdgeTerminationPolicy: None

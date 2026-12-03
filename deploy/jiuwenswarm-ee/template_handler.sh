@@ -72,6 +72,20 @@ render_component_files() { # $1=组件 → stdout: 渲染的清单文件名（�
         || error "变量未设置: $var_name（检查 $CUSTOM_ENV_FILE）"
       replace_placeholder "$ph" "$CONF_DIR/$f"
     done
+    if [[ "$f" == web.yaml && "${DEPLOY_VARS[WEB_TLS_VERIFY]}" == false ]]; then
+      yq -i '
+        (select(.kind == "Deployment") | .spec.template.spec) |= (
+          del(.volumes[] | select(.name == "web-tls")) |
+          (.containers[] | select(.name == "web")) |= (
+            del(.volumeMounts[] | select(.name == "web-tls")) | .readinessProbe.httpGet.scheme = "HTTP"
+          )
+        ) |
+        (select(.kind == "Route") | .spec.tls) = {"termination":"edge","insecureEdgeTerminationPolicy":"Redirect"}
+      ' "$CONF_DIR/$f" || error "Cannot render HTTP Web listener"
+      if ! is_k8s_cluster; then
+        yq -i '(select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "web") | .env[] | select(.name == "USER_WEB_EDGE_TLS") | .value) = "true"' "$CONF_DIR/$f" || error "Cannot render edge Web listener"
+      fi
+    fi
     files+=("$f")
   done
   printf '%s\n' "${files[*]}"
