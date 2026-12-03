@@ -94,6 +94,7 @@ def services_fixture(tmp_path_factory):
             "MANAGER_DB_TYPE": "sqlite",
             "IDENTITY_PUBLIC_KEY_URL": append_url_path(urls["identity"], "/v1/auth/public_key"),
             "MANAGER_WEB_PROXY_TARGET": urls["manager"],
+            "MANAGER_WEB_IDP_TARGET": urls["identity"],
             "REDIS_URL": "",
             "MANAGER_HEARTBEAT_SCAN_INTERVAL_SECONDS": "3600",
             "AGENT_RUNTIME_SQLITE_PATH": str(directory / "runtime.db"),
@@ -230,8 +231,6 @@ def services_fixture(tmp_path_factory):
                 str(ports["manager_web"]),
                 "--proxy-target",
                 urls["manager"],
-                "--idp-target",
-                urls["identity"],
             ],
             append_url_path(urls["manager_web"], "/"),
         )
@@ -256,6 +255,16 @@ def login(client, origin, username, password, *, surface="manager"):
     )
     assert response.status_code == 200, f"Identity login failed with status {response.status_code}"
     return response.json()
+
+
+def test_client_can_use_manager_identity_api_without_manager_web(services):
+    client, urls, password, _ = services
+    manager = urls["manager"]
+    session = login(client, manager, "admin", password)
+    headers = {"Authorization": "Bearer " + session["access_token"]}
+    for path in ("/idp/v1/auth/me", "/idp/v1/users/", "/api/v1/authz/me"):
+        assert client.get(append_url_path(manager, path), headers=headers).status_code == 200
+    assert client.get(append_url_path(manager, "/idp/v1/users/")).status_code == 401
 
 
 def test_login_role_crud_proxy_and_downstream_persistence(services):

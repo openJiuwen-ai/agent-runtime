@@ -5,7 +5,6 @@ import path from 'path'
 export default defineConfig(() => {
   const envDir = path.resolve(__dirname, '..')
   const managerTarget = process.env.MANAGER_WEB_PROXY_TARGET || 'http://127.0.0.1:8765'
-  const idpTarget = process.env.MANAGER_WEB_IDP_TARGET || 'http://127.0.0.1:8770'
   const gatewayHttpTarget =
     process.env.MANAGER_WEB_GATEWAY_HTTP_TARGET || 'http://127.0.0.1:19002'
   const gatewayWsTarget =
@@ -25,7 +24,7 @@ export default defineConfig(() => {
     server: {
       port: 5273,
       strictPort: true,
-      // 与生产入口同一套路由前缀：/api→管理 API、/idp→认证中心。
+      // Both management and identity requests go through Manager Server.
       // /chat、/ws、/gateway-api 等用户面路由由独立 User Web 提供，管理面开发代理不再转发。
       // proxy target 统一读 MANAGER_WEB_*（与生产 manager-web 入口同一套 env）
       proxy: {
@@ -45,12 +44,7 @@ export default defineConfig(() => {
           rewrite: (requestPath) => requestPath.replace(/^\/manager-api/, '/api'),
         },
         '/api': { target: managerTarget, changeOrigin: true },
-        '/idp': {
-          target: idpTarget,
-          changeOrigin: true,
-          // 去掉 /idp 前缀，与 manager-web 生产反代行为一致
-          rewrite: (path) => path.replace(/^\/idp/, ''),
-        },
+        '/idp': { target: managerTarget, changeOrigin: true },
       },
     },
   }
