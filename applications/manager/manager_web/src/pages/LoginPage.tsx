@@ -82,7 +82,6 @@ export function LoginPage({ denied = false }: { denied?: boolean }) {
 
   return (
     <div className="login-page relative flex items-center justify-center h-screen p-8">
-      <div className="login-page__glow" aria-hidden="true" />
       <div className="absolute right-6 top-6 z-10" data-testid="login-language-switcher">
         <LanguageSwitcher />
       </div>
