@@ -67,6 +67,7 @@ from .session_manager.config_store import (
     SERVICE_CONFIG_CONTAINER_TABLE_DEF,
     SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
     ConfigStore,
+    ensure_service_config_template_pod_labels_and_periodic_refresh,
 )
 from .session_manager.facade import SessionManagerFacade
 from .session_manager.handlers import register_handlers
@@ -368,6 +369,10 @@ class OrchestratorSystemContext(SystemContext):
                 "SM/RM state + framework locks run on WATCH/MULTI/EXEC"
             )
         await super().start()
+        # init_table 不加列：存量库补 pod_labels / periodic_refresh_*。
+        await ensure_service_config_template_pod_labels_and_periodic_refresh(
+            self.db
+        )
         await sync_local_link_binding_state(self.db, self.link_mtls)
         await self.rm_sysctx.start()
         # 启动即重建路由快照（消除首次 route 的冷启动窗口；失败降级到首次 route 重建）
