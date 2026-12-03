@@ -19,6 +19,9 @@ class ErrorCodes:
     INSTANCE_AGENT_RESOURCE_NOT_FOUND = "instance_agent_resource_not_found"
     INSTANCE_SERVICE_RESOURCE_NOT_FOUND = "instance_service_resource_not_found"
 
+    # —— 模板 ——
+    SKILL_PREBUILT_TEMPLATE_NOT_FOUND = "skill_prebuilt_template_not_found"
+
 
 # locale → { code → template }
 _MESSAGES: dict[str, dict[str, str]] = {
@@ -27,6 +30,7 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ErrorCodes.RESOURCE_ID_INVALID: "资源 ID 格式无效：{resource_id}（仅英文字母、数字、下划线和连字符，最长 100）",
         ErrorCodes.INSTANCE_AGENT_RESOURCE_NOT_FOUND: "Agent 资源不存在：{resource_id}",
         ErrorCodes.INSTANCE_SERVICE_RESOURCE_NOT_FOUND: "运行时资源不存在：{resource_id}",
+        ErrorCodes.SKILL_PREBUILT_TEMPLATE_NOT_FOUND: "预置技能模板不存在或已被删除，请刷新列表后重试",
     },
     "en": {
         ErrorCodes.RESOURCE_ID_ALREADY_EXISTS: "Resource ID already exists: {resource_id}",
@@ -36,6 +40,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ),
         ErrorCodes.INSTANCE_AGENT_RESOURCE_NOT_FOUND: "Agent resource not found: {resource_id}",
         ErrorCodes.INSTANCE_SERVICE_RESOURCE_NOT_FOUND: "Runtime resource not found: {resource_id}",
+        ErrorCodes.SKILL_PREBUILT_TEMPLATE_NOT_FOUND: (
+            "Preset skill template not found or deleted. Refresh the list and try again."
+        ),
     },
 }
 

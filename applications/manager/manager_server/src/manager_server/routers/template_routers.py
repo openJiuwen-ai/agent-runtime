@@ -78,6 +78,7 @@ from manager_server.core.template.skill_prebuilt_template import (
 )
 from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.db import get_db_handler
+from manager_server.infrastructure.errors import AppError, ErrorCodes
 from manager_server.integrations.keycloak.agent_clients import RegistrationError
 from manager_server.routers.auth_guards import require_admin
 from manager_server.schemas.common_schemas import ResponseModel
@@ -847,7 +848,7 @@ async def get_skill_prebuilt_template(
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
     if row is None:
-        raise HTTPException(status_code=404, detail="skill prebuilt template not found")
+        raise AppError(ErrorCodes.SKILL_PREBUILT_TEMPLATE_NOT_FOUND, status_code=404)
     return ResponseModel(code=200, message="success", data=row.model_dump())
 
 
@@ -865,7 +866,7 @@ async def update_skill_prebuilt_template(
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
     if row is None:
-        raise HTTPException(status_code=404, detail="skill prebuilt template not found")
+        raise AppError(ErrorCodes.SKILL_PREBUILT_TEMPLATE_NOT_FOUND, status_code=404)
     return ResponseModel(code=200, message="success", data=row.model_dump())
 
 
@@ -882,7 +883,7 @@ async def delete_skill_prebuilt_template(
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
     if not ok:
-        raise HTTPException(status_code=404, detail="skill prebuilt template not found")
+        raise AppError(ErrorCodes.SKILL_PREBUILT_TEMPLATE_NOT_FOUND, status_code=404)
     return ResponseModel(
         code=200, message="success", data={"deleted": True, "template_id": template_id}
     )
