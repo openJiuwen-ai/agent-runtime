@@ -2,6 +2,31 @@
 
 from __future__ import annotations
 
-from .chat_events import PUSH_READY, ChatFrame, error_frame, final_frame, project_event
+from .chat_events import (
+    PUSH_READY,
+    ChatFrame,
+    assistant_record,
+    error_frame,
+    final_frame,
+    history_done_frame,
+    history_message_frame,
+    interrupt_result_frame,
+    project_event,
+    user_record,
+)
+from .envelope import error_body, ok_body
 
-__all__ = ["ChatFrame", "project_event", "final_frame", "error_frame", "PUSH_READY"]
+__all__ = [
+    "ChatFrame",
+    "project_event",
+    "final_frame",
+    "error_frame",
+    "interrupt_result_frame",
+    "history_message_frame",
+    "history_done_frame",
+    "user_record",
+    "assistant_record",
+    "ok_body",
+    "error_body",
+    "PUSH_READY",
+]

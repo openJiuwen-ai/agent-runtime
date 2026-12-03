@@ -5,46 +5,80 @@
 一句话、静默消失——排查起来非常难受。所以这一层的职责就是：**把中立事件翻成前端
 认的名字，一个不漏、一个不多。**
 
-本模块只做最小集（纯文字对话所需）：
+本模块只做对话所需的最小集：
 
-==================  ========================================
-协议事件             对外事件
-==================  ========================================
-OutputEvent(answer)  ``chat.delta`` / ``chat.final``
-OutputEvent(reason)  ``chat.reasoning``
-TurnEvent(终态)      ``chat.final`` / ``chat.error``
-DiagnosticEvent      ``chat.processing_status``（仅 warning 及以上）
-==================  ========================================
+=====================  ========================================
+协议事件                对外事件
+=====================  ========================================
+OutputEvent(answer)   ``chat.delta``
+OutputEvent(reason)   ``chat.reasoning``
+ItemEvent(工具)        ``chat.processing_status``（"正在做什么"）
+TurnEvent(终态)        ``chat.final`` / ``chat.error``
+DiagnosticEvent        ``chat.processing_status``（仅 warning 及以上）
+=====================  ========================================
 
-工具条目、待办、子任务这些**故意先不映射**——界面上就是少几个面板，不是坏；等竖切
-跑通再逐个加。宁可少映射，不能映射错。
+工具的完整卡片（``chat.tool_call`` / ``chat.tool_result``）、待办、子任务**先不映射**：
+那几个形状字段多、前端分支细，宁可先少显示，不能映射错。
 
-对外帧的形状是 gateway 约定的（已核对）：
-``{"request_id", "channel_id", "payload", "is_complete", "metadata", "sequence"}``，
-其中 ``payload.event_type`` 就是上表右列的名字。
+三个形状细节都是对着消费方源码核实过的：
+
+- ``chat.final`` 默认会**整体替换**本轮正在流式显示的气泡，所以它的正文必须是这一轮
+  的完整回答，不能只是最后一段。
+- ``chat.processing_status`` 要带 ``is_processing``。一轮结束时的"停止处理"不用发：
+  gateway 在流结束时会自己补。
+- 对外帧是 ``{"request_id", "channel_id", "payload", "is_complete", "metadata", "sequence"}``，
+  ``payload.event_type`` 就是上表右列的名字。
 """
 
 from __future__ import annotations
 
+import time
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Mapping
 
 from ..contract.events import (
     DiagnosticEvent,
     DiagnosticLevel,
     HarnessEvent,
+    ItemEvent,
+    ItemPhase,
     OutputChannel,
     OutputEvent,
-    OutputOperation,
     TurnEvent,
     TurnPhase,
 )
 from ..contract.results import TurnStatus
 
-__all__ = ["ChatFrame", "project_event", "final_frame", "error_frame", "PUSH_READY"]
+__all__ = [
+    "ChatFrame",
+    "project_event",
+    "final_frame",
+    "error_frame",
+    "interrupt_result_frame",
+    "queued_frame",
+    "history_message_frame",
+    "history_done_frame",
+    "user_record",
+    "assistant_record",
+    "task_label",
+    "PUSH_READY",
+]
 
 #: SSE 推送通道的首帧。gateway 收到它才认为通道就绪，不发它会卡在连接阶段。
 PUSH_READY = {"event_type": "gateway.push_ready"}
+
+#: "正在思考"的固定说法，与既有实现一致。
+THINKING = "thinking"
+
+#: 这条输入排在了前一轮后面。
+QUEUED = "queued"
+
+#: 工具入参里适合当"正在做什么"的字段，按顺序取第一个非空的。
+_TASK_HINT_KEYS = ("description", "command", "file_path", "path", "pattern", "query", "url")
+
+#: "正在做什么"一行的长度上限。
+_TASK_LABEL_CHARS = 80
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,33 +126,51 @@ def project_event(event: HarnessEvent) -> ChatFrame | None:
     if isinstance(payload, TurnEvent):
         return _project_turn(payload)
 
+    if isinstance(payload, ItemEvent) and payload.phase is ItemPhase.STARTED:
+        return ChatFrame(
+            "chat.processing_status",
+            {"is_processing": True, "current_task": task_label(payload)},
+        )
+
     if isinstance(payload, DiagnosticEvent):
         # 只外发 warning 及以上。debug/info 是给运维看的，推给用户只会制造噪音。
         if payload.level in (DiagnosticLevel.WARNING, DiagnosticLevel.ERROR):
             return ChatFrame(
                 "chat.processing_status",
-                {"current_task": payload.message, "level": payload.level.value},
+                {"is_processing": True, "current_task": payload.message, "level": payload.level.value},
             )
         return None
 
     return None
 
 
+def task_label(payload: ItemEvent) -> str:
+    """"正在做什么"的一行字：工具名加一句要点，例如 ``Bash: run tests``。"""
+    data = payload.data
+    name = str(data.get("name") or "tool")
+    hint = ""
+    arguments = data.get("arguments")
+    if isinstance(arguments, Mapping):
+        for key in _TASK_HINT_KEYS:
+            value = arguments.get(key)
+            if isinstance(value, str) and value.strip():
+                hint = f"{name}: {value.strip()}"
+                break
+    return (hint or name)[:_TASK_LABEL_CHARS]
+
+
 def _project_output(payload: OutputEvent) -> ChatFrame | None:
     if payload.channel is OutputChannel.REASONING:
         return ChatFrame("chat.reasoning", {"content": payload.text})
 
-    if payload.operation is OutputOperation.DELTA:
-        return ChatFrame("chat.delta", {"content": payload.text})
-
-    # 快照与终值：累加器已经做过去重，到这里的都是该发的。
+    # 增量、快照与终值都走 delta：累加器已经做过去重，到这里的都是该发的。
     # 不标 is_complete——一轮的结束由 TurnEvent 决定，而不是某个输出块的结束。
     return ChatFrame("chat.delta", {"content": payload.text})
 
 
 def _project_turn(payload: TurnEvent) -> ChatFrame | None:
     if payload.phase is TurnPhase.STARTED:
-        return ChatFrame("chat.processing_status", {"current_task": "thinking"})
+        return ChatFrame("chat.processing_status", {"is_processing": True, "current_task": THINKING})
 
     result = payload.result
     if result is None:
@@ -146,8 +198,13 @@ def _project_turn(payload: TurnEvent) -> ChatFrame | None:
     return final_frame(_text_of(result))
 
 
+def queued_frame() -> ChatFrame:
+    """前一轮还没跑完，这条输入先排着。"""
+    return ChatFrame("chat.processing_status", {"is_processing": True, "current_task": QUEUED})
+
+
 def final_frame(content: str) -> ChatFrame:
-    """一轮正常结束。"""
+    """一轮正常结束。``content`` 是这一轮的完整回答。"""
     return ChatFrame("chat.final", {"content": content}, is_complete=True)
 
 
@@ -159,6 +216,72 @@ def error_frame(*, message: str, category: str = "unknown") -> ChatFrame:
     """
     return ChatFrame(
         "chat.error", {"error": message, "category": category}, is_complete=True
+    )
+
+
+def interrupt_result_frame(session_id: str, *, success: bool, error: str | None = None) -> ChatFrame:
+    """停止按钮的结果（已核对 gateway 的等待条件）。
+
+    ``session_id`` 必须在 payload 里：gateway 用它核对这条结果属于哪个会话，对不上
+    就会一直等下去直到超时。
+    """
+    payload: dict[str, Any] = {"session_id": session_id, "success": success, "todos": []}
+    if error:
+        payload["error"] = error
+    return ChatFrame("chat.interrupt_result", payload, is_complete=True)
+
+
+def history_message_frame(
+    record: Mapping[str, Any], *, session_id: str, page_idx: int = 1, total_pages: int = 1
+) -> ChatFrame:
+    """历史里的一条记录。gateway 把每帧的 ``message`` 原样收进一个列表。"""
+    return ChatFrame(
+        "history.message",
+        {
+            "message": dict(record),
+            "session_id": session_id,
+            "subagent_id": "",
+            "page_idx": page_idx,
+            "total_pages": total_pages,
+            "has_more": False,
+        },
+    )
+
+
+def history_done_frame(*, session_id: str, page_idx: int = 1, total_pages: int = 1) -> ChatFrame:
+    """历史的结束帧。不发它，gateway 会等到超时才把历史交给页面。"""
+    return ChatFrame(
+        "history.message",
+        {
+            "status": "done",
+            "session_id": session_id,
+            "subagent_id": "",
+            "page_idx": page_idx,
+            "total_pages": total_pages,
+            "has_more": False,
+        },
+        is_complete=True,
+    )
+
+
+def user_record(content: str, *, at: float | None = None) -> dict[str, Any]:
+    """历史里的一条用户消息：没有 ``event_type``，正文放在 ``content``。"""
+    return {"role": "user", "content": content, "timestamp": _iso(at)}
+
+
+def assistant_record(content: str, *, at: float | None = None) -> dict[str, Any]:
+    """历史里的一条助手回答：就是当时的收尾事件，回放时页面按同一条路径渲染。"""
+    return {
+        "role": "assistant",
+        "event_type": "chat.final",
+        "content": content,
+        "timestamp": _iso(at),
+    }
+
+
+def _iso(at: float | None) -> str:
+    return datetime.fromtimestamp(at if at is not None else time.time(), tz=timezone.utc).isoformat(
+        timespec="milliseconds"
     )
 
 
