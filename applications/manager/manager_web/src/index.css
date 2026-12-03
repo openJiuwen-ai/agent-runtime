@@ -469,13 +469,13 @@ button, input, textarea, select { font: inherit; color: inherit; }
     min-height: 0;
     overflow-y: auto; overflow-x: hidden;
     background:
-      radial-gradient(900px 360px at 85% -10%, rgba(10, 89, 247, 0.1), transparent 55%),
+      radial-gradient(900px 360px at 100% 0%, rgba(10, 89, 247, 0.1), transparent 55%),
       linear-gradient(180deg, var(--bg-accent), var(--bg));
     gap: 16px;
   }
   :root[data-theme="light"] .content {
     background:
-      radial-gradient(900px 360px at 85% -10%, rgba(10, 89, 247, 0.08), transparent 55%),
+      radial-gradient(900px 360px at 100% 0%, rgba(10, 89, 247, 0.08), transparent 55%),
       radial-gradient(640px 280px at 8% 0%, rgba(115, 38, 255, 0.05), transparent 60%),
       var(--bg-content);
   }
