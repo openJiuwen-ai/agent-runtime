@@ -433,6 +433,21 @@ prepare_web_tls() {
   else
     fingerprint=$(python3 "$SCRIPT_DIR/web_tls.py" "$KCTL_NS" "$hosts" "$CONF_DIR/web-ca.crt") || error "Cannot prepare user Web TLS"
   fi
+  # An edge Route may already own the customer's public certificate or a path.
+  # Keep these on the router and re-encrypt to the now TLS-enabled Web service.
+  if ! is_k8s_cluster && jq -e '
+    (.spec.path // "") != "" or
+    (.spec.tls | [.certificate, .key, .caCertificate, .externalCertificate.name] | any(. != null and . != ""))
+  ' "$tmp/web-route.json" >/dev/null; then
+    if [ -s "$CONF_DIR/web-ca.crt" ]; then
+      WEB_CA_FILE="$CONF_DIR/web-ca.crt" yq -i '(select(.kind == "Route") | .spec.tls.destinationCACertificate) =
+        load_str(strenv(WEB_CA_FILE))' "$file" || error "Cannot render Web destination CA"
+    elif ! jq -e '.spec.tls.destinationCACertificate | strings | length > 0' "$tmp/web-route.json" >/dev/null; then
+      error "To keep the existing edge certificate or path, supply the Web issuer in jiuwenswarm-web-tls/ca.crt for re-encryption"
+    fi
+    yq -i '(select(.kind == "Route") | .spec.tls) |=
+      (.termination = "reencrypt" | .insecureEdgeTerminationPolicy = "Redirect")' "$file" || error "Cannot render re-encrypt Route"
+  fi
   WEB_TLS_DIGEST="$fingerprint" yq -i 'with(select(.kind == "Deployment"); .spec.template.metadata.annotations."jiuwenswarm.io/web-tls-sha256" = strenv(WEB_TLS_DIGEST))' "$file"
 }
 
@@ -442,19 +457,34 @@ reconcile_web_tls() {
   local file="$CONF_DIR/web.yaml" resp resource patch code
   resp="$(kctl_tmpdir)/web-tls-response"
   resource="$(kctl_kind_path Deployment "$KCTL_NS")/jiuwenswarm-web"
-  patch=$(yq 'select(.kind == "Deployment")' "$file" | yq -o=json -I=0 '.spec.template as $t |
-    {"spec":{"template":{"metadata":{"annotations":$t.metadata.annotations},
-    "spec":{"volumes":[$t.spec.volumes[] | select(.name == "web-tls")],
-    "containers":[$t.spec.containers[] | select(.name == "web") |
-    {"name":.name,"image":.image,"ports":[.ports[] | select(.name == "https")],"readinessProbe":.readinessProbe,
-    "volumeMounts":[.volumeMounts[] | select(.name == "web-tls")]}]}}}}' -) || error "Cannot render Web Deployment patch"
+  patch=$(yq -o=json 'select(.kind == "Deployment")' "$file" | jq -ec '
+    .spec.template as $pod |
+    ($pod.spec.containers[] | select(.name == "web")) as $web |
+    ($pod.spec.volumes // [] | map(select(.name == "web-tls")) | first) as $volume |
+    ($web.volumeMounts // [] | map(select(.name == "web-tls")) | first) as $mount |
+    {spec: {template: {
+      metadata: {annotations: {"jiuwenswarm.io/web-tls-sha256": $pod.metadata.annotations["jiuwenswarm.io/web-tls-sha256"]}},
+      spec: {
+        volumes: [$volume // {name:"web-tls", "$patch":"delete"}],
+        containers: [$web | {
+          name, image, readinessProbe,
+          ports: [.ports[] | select(.containerPort == 5173)],
+          env: [.env[] | select(.name == "WEB_TLS_VERIFY" or .name == "USER_WEB_EDGE_TLS")],
+          volumeMounts: [$mount // {mountPath:"/etc/nginx/web-tls", "$patch":"delete"}]
+        }]
+      }
+    }}}') || error "Cannot render Web Deployment patch"
   code=$(kctl_patch_strategic "$resource" "$patch" "$resp")
   [ "$code" = 200 ] || error "Cannot update user Web Deployment (HTTP $code)"
   resource="$(kctl_kind_path Service "$KCTL_NS")/jiuwenswarm-web"
-  code=$(kctl_patch_strategic "$resource" '{"spec":{"ports":[{"name":"https","port":5173,"protocol":"TCP","targetPort":5173}]}}' "$resp")
+  patch=$(yq -o=json 'select(.kind == "Service")' "$file" | jq -ec '{spec:{ports:[.spec.ports[] | select(.port == 5173)]}}') || error "Cannot render Web Service patch"
+  code=$(kctl_patch_strategic "$resource" "$patch" "$resp")
   [ "$code" = 200 ] || error "Cannot update user Web Service (HTTP $code)"
   resource="$(kctl_kind_path Route "$KCTL_NS")/jiuwenswarm-web"
-  code=$(kctl_patch "$resource" '{"spec":{"port":{"targetPort":"https"},"tls":{"termination":"passthrough","insecureEdgeTerminationPolicy":"None","certificate":null,"key":null,"caCertificate":null,"destinationCACertificate":null}}}' "$resp")
+  # Merge only routing fields. The router's certificate, key and external Secret belong to the customer.
+  patch=$(yq -o=json 'select(.kind == "Route")' "$file" | jq -ec '
+    {spec:{port:.spec.port,tls:(.spec.tls | if .termination == "reencrypt" then . else . + {destinationCACertificate:null} end)}}') || error "Cannot render Web Route patch"
+  code=$(kctl_patch "$resource" "$patch" "$resp")
   [ "$code" = 200 ] || error "Cannot update user Web Route (HTTP $code)"
 }
 
@@ -501,7 +531,7 @@ component_prepare() { # $1=组件
   case "$1" in
     gateway|runtime|web-server) link_mtls_prepare;;
     manager-server) link_mtls_prepare; apply_manager_runtime_defaults;;
-    web) prepare_web_tls;;
+    web) if [ "${DEPLOY_VARS[WEB_TLS_VERIFY]}" = true ]; then prepare_web_tls; fi;;
     nfs)  local p="${DEPLOY_VARS["NFS_HOST_PATH"]}"
           mkdir -p "$p" || error "NFS 导出根目录创建失败: $p（检查部署节点本地权限）"
           chmod -R 777 "$p" || error "NFS 导出根目录授权失败: $p（须 777 供随机 uid 客户端写入）";;

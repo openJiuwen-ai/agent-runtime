@@ -395,7 +395,7 @@ apply_k8s_extras() { # $@=本次渲染的清单文件名
       web.yaml)
         ensure_node_port WEB_NODE_PORT jiuwenswarm-web-nodeport
         append_nodeport_svc "$CONF_DIR/web.yaml" jiuwenswarm-web-nodeport \
-          jiuwenswarm-web "${DEPLOY_VARS["WEB_NODE_PORT"]}" https 5173;;
+          jiuwenswarm-web "${DEPLOY_VARS["WEB_NODE_PORT"]}" "${DEPLOY_VARS[WEB_SERVICE_SCHEME]}" 5173;;
       minio.yaml)
         ensure_node_port MINIO_API_NODE_PORT minio-api-nodeport
         ensure_node_port MINIO_CONSOLE_NODE_PORT minio-console-nodeport
