@@ -92,7 +92,7 @@ async def _ensure_ord_rule(h: LogMaskingIntegrationHarness) -> None:
 
 async def _create_instance_row(
     handler: Any,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     data: dict | None = None,
 ) -> None:
@@ -100,8 +100,8 @@ async def _create_instance_row(
     await handler.create(
         INSTANCE_INFO_TABLE_DEF.table_name,
         {
-            "jiuwenclaw_id": jiuwenclaw_id,
-            "jiuwenclaw_name": "integration-test",
+            "cluster_id": jiuwenclaw_id,
+            "cluster_name": "integration-test",
             "description": None,
             "namespace": "default",
             "gateway_host": "http://127.0.0.1:18080",
@@ -241,23 +241,23 @@ async def test_bootstrap_seed_once_sets_log_masking_seeded_flag(
 ):
     """Gateway 上线 bootstrap：仅首次 seed；``log_masking_seeded=true`` 后不再 seed。"""
     h = log_masking_harness
-    await _create_instance_row(h.manager_handler, h.jiuwenclaw_id)
+    await _create_instance_row(h.manager_handler, h.cluster_id)
 
     with patch(
         "manager_server.core.application_config.log_masking_rule.seed_builtin_log_masking_rules",
         new_callable=AsyncMock,
         return_value=4,
     ) as seed_mock:
-        await bootstrap_gateway_log_masking(h.manager_handler, h.jiuwenclaw_id)
+        await bootstrap_gateway_log_masking(h.manager_handler, h.cluster_id)
 
     seed_mock.assert_awaited_once()
-    assert await is_log_masking_seeded(h.manager_handler, h.jiuwenclaw_id)
+    assert await is_log_masking_seeded(h.manager_handler, h.cluster_id)
 
     with patch(
         "manager_server.core.application_config.log_masking_rule.seed_builtin_log_masking_rules",
         new_callable=AsyncMock,
     ) as seed_mock:
-        await bootstrap_gateway_log_masking(h.manager_handler, h.jiuwenclaw_id)
+        await bootstrap_gateway_log_masking(h.manager_handler, h.cluster_id)
 
     seed_mock.assert_not_awaited()
 
@@ -269,16 +269,16 @@ async def test_merge_instance_data_preserves_log_masking_seeded(
     h = log_masking_harness
     await _create_instance_row(
         h.manager_handler,
-        h.jiuwenclaw_id,
+        h.cluster_id,
         data={"gateway_version": "1.0"},
     )
 
     await merge_instance_data(
-        h.manager_handler, h.jiuwenclaw_id, {"log_masking_seeded": True}
+        h.manager_handler, h.cluster_id, {"log_masking_seeded": True}
     )
     row = await h.manager_handler.get(
         INSTANCE_INFO_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": h.jiuwenclaw_id},
+        {"cluster_id": h.cluster_id},
     )
     assert row.data["log_masking_seeded"] is True
     assert row.data["gateway_version"] == "1.0"

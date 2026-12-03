@@ -190,10 +190,10 @@ class ManagerLinkMTLSConfig:
 
     async def _binding_row(self, handler: DBHandler, jid: str) -> Any:
         if not jid:
-            raise ManagerLinkMTLSError("jiuwenclaw_id is required")
+            raise ManagerLinkMTLSError("cluster_id is required")
         row: Any = await handler.get(
             INSTANCE_LINK_BINDING_TABLE_DEF.table_name,
-            {"jiuwenclaw_id": jid},
+            {"cluster_id": jid},
         )
         if row is None and self.profile is not None:
             from manager_server.core.instance.link_binding_service import (
@@ -211,13 +211,13 @@ class ManagerLinkMTLSConfig:
                 # uniqueness conflicts when no row was created for this ID.
                 concurrent = await handler.get(
                     INSTANCE_LINK_BINDING_TABLE_DEF.table_name,
-                    {"jiuwenclaw_id": jid},
+                    {"cluster_id": jid},
                 )
                 if concurrent is None:
                     raise ManagerLinkMTLSError(str(exc)) from exc
             row = await handler.get(
                 INSTANCE_LINK_BINDING_TABLE_DEF.table_name,
-                {"jiuwenclaw_id": jid},
+                {"cluster_id": jid},
             )
         if row is None or str(getattr(row, "status", "")) != "bound":
             raise ManagerLinkMTLSError(f"no active link binding for jiuwenclaw_id={jid!r}")

@@ -36,7 +36,7 @@ async def _bind_agent(
     await h.handler.create(
         "instance_agent_resource",
         {
-            "jiuwenclaw_id": jid,
+            "cluster_id": jid,
             "resource_id": resource_id,
             "resource_name": resource_id,
             "ref_template_id": template_id,
@@ -97,7 +97,7 @@ async def test_rebuild_counts_agent_template_once_for_multiple_resources(manager
 
     await rebuild_jid_template_ref_for_gateway(h.handler, _JID)
     rows = await h.handler.list_records(
-        "jid_template_ref", {"jiuwenclaw_id": _JID}, limit=20, offset=0
+        "jid_template_ref", {"cluster_id": _JID}, limit=20, offset=0
     )
     counts = {str(row.slot): int(row.ref_count) for row in rows}
     assert counts.get("skill_prebuilt") == 1

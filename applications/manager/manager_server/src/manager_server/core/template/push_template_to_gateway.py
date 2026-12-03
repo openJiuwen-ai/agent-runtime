@@ -190,6 +190,7 @@ _PUSH_DROP_KEYS = frozenset({
     "id",
     "created_at",
     "updated_at",
+    "cluster_id",
     "jiuwenclaw_id",
 })
 _PUSH_KIND_DROP_KEYS: dict[str, frozenset[str]] = {
@@ -373,7 +374,7 @@ async def _count_slot_pairs_from_agent_resources(
     counter: Counter[tuple[str, str]] = Counter()
     rows = await handler.list_records(
         INSTANCE_AGENT_RESOURCE_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": jiuwenclaw_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -401,7 +402,7 @@ async def _count_slot_pairs_from_service_resources(
     counter: Counter[tuple[str, str]] = Counter()
     rows = await handler.list_records(
         INSTANCE_SERVICE_RESOURCE_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": jiuwenclaw_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -486,7 +487,7 @@ async def _agent_template_ids_bound_on_gateway(
 ) -> set[str]:
     rows = await handler.list_records(
         INSTANCE_AGENT_RESOURCE_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": jiuwenclaw_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -513,7 +514,7 @@ async def _jiuwenclaw_ids_binding_agent_template(
     )
     out: set[str] = set()
     for row in rows:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         if jid:
             out.add(jid)
     return out
@@ -535,7 +536,7 @@ async def _count_agent_template_resource_references(
     )
     seen: set[tuple[str, str]] = set()
     for row in rows:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         rid = str(getattr(row, "resource_id", "") or "").strip()
         if jid and rid:
             seen.add((jid, rid))
@@ -603,7 +604,7 @@ async def _scan_agent_resource_references_for_template(
     for row in resource_rows:
         ref_template_id = str(getattr(row, "ref_template_id", "") or "").strip()
         resource_id = str(getattr(row, "resource_id", "") or "").strip()
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         if not ref_template_id or not resource_id or not jid:
             continue
         dedupe_key = (jid, ref_template_id, resource_id)
@@ -644,9 +645,9 @@ async def collect_referenced_jiuwenclaw_ids_for_template(
             handler, template_id, slot_keys=frozenset({_A2A_OUTBOUND_PROJECTION_SLOT})
         )
         return {
-            str(getattr(row, "jiuwenclaw_id", ""))
+            str(getattr(row, "cluster_id", ""))
             for row in rows
-            if getattr(row, "jiuwenclaw_id", None)
+            if getattr(row, "cluster_id", None)
         }
 
     lookup = await _resolve_template_ref_lookup(handler, template_id, normalized)
@@ -657,7 +658,7 @@ async def collect_referenced_jiuwenclaw_ids_for_template(
         rows = await _list_active_jid_template_ref_rows(handler, tid, slot_keys=slot_keys)
         jids: set[str] = set()
         for row in rows:
-            jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+            jid = str(getattr(row, "cluster_id", "") or "").strip()
             if jid:
                 jids.add(jid)
         return jids
@@ -757,7 +758,7 @@ async def _build_sync_payloads(
                 from manager_server.core.agent_definition.keycloak_client import gateway_agent_data
 
                 if not jiuwenclaw_id:
-                    raise ValueError("jiuwenclaw_id is required for Agent credential dispatch")
+                    raise ValueError("cluster_id is required for Agent credential dispatch")
                 payload["data"] = await gateway_agent_data(
                     handler, template_id, payload.get("data"), jiuwenclaw_id=jiuwenclaw_id,
                     runtime_resources=runtime_resources,
@@ -785,7 +786,7 @@ async def sync_referenced_templates_to_gateway(
     """将某 Gateway 引用的全部模板类型 bulk 同步到 Config Receiver。"""
     jid = str(jiuwenclaw_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
     results: dict[str, dict[str, Any]] = {}
     for kind in TEMPLATE_KIND_ORDER:
@@ -925,7 +926,7 @@ async def delete_template_on_referencing_gateways(
 
 def _ref_pk(jiuwenclaw_id: str, slot: str, template_id: str) -> dict[str, str]:
     return {
-        "jiuwenclaw_id": jiuwenclaw_id,
+        "cluster_id": jiuwenclaw_id,
         "slot": slot,
         "template_id": template_id,
     }
@@ -990,7 +991,7 @@ async def _snapshot_template_totals(
         return totals
     rows = await handler.list_records(
         _JID_TEMPLATE_REF_TABLE,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": jiuwenclaw_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -1032,7 +1033,7 @@ async def _reconcile_a2a_projection(
         return
     rows = await handler.list_records(
         _JID_TEMPLATE_REF_TABLE,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": jiuwenclaw_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -1165,7 +1166,7 @@ async def rebuild_jid_template_ref_for_gateway(
 
     existing = await handler.list_records(
         _JID_TEMPLATE_REF_TABLE,
-        {"jiuwenclaw_id": jid},
+        {"cluster_id": jid},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -1189,7 +1190,7 @@ async def rebuild_jid_template_ref_for_gateway(
         await handler.create(
             _JID_TEMPLATE_REF_TABLE,
             {
-                "jiuwenclaw_id": jid,
+                "cluster_id": jid,
                 "slot": slot,
                 "template_id": template_id,
                 "ref_count": ref_count,
@@ -1207,7 +1208,7 @@ async def rebuild_jid_template_ref_for_gateway(
         await handler.create(
             _JID_TEMPLATE_REF_TABLE,
             {
-                "jiuwenclaw_id": jid,
+                "cluster_id": jid,
                 "slot": _A2A_OUTBOUND_PROJECTION_SLOT,
                 "template_id": template_id,
                 "ref_count": 1,
@@ -1231,7 +1232,7 @@ async def collect_jiuwenclaw_ids_referencing_template(
     rows = await _list_active_jid_template_ref_rows(handler, tid, slot_keys=slot_keys)
     jids: set[str] = set()
     for row in rows:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         if jid:
             jids.add(jid)
     return jids
@@ -1302,13 +1303,15 @@ async def sync_new_a2a_outbound_to_gateways(handler: DBHandler, template_id: str
         offset=0,
     )
     reachable = await _reachable_gateway_jiuwenclaw_ids(handler)
-    for jid in sorted({str(getattr(row, "jiuwenclaw_id", "")) for row in rows} & reachable):
-        pair_ids = {
-            str(getattr(row, "template_id", ""))
-            for row in rows
-            if str(getattr(row, "jiuwenclaw_id", "")) == jid
-            and int(getattr(row, "ref_count", 0) or 0) > 0
-        }
+    cluster_ids = {str(getattr(row, "cluster_id", "")) for row in rows}
+    for jid in sorted(cluster_ids & reachable):
+        pair_ids: set[str] = set()
+        for row in rows:
+            if str(getattr(row, "cluster_id", "")) != jid:
+                continue
+            if int(getattr(row, "ref_count", 0) or 0) <= 0:
+                continue
+            pair_ids.add(str(getattr(row, "template_id", "")))
         if not pair_ids or template_id not in await _desired_a2a_outbound_ids(handler, pair_ids):
             continue
         await _reconcile_a2a_projection(
@@ -1397,7 +1400,7 @@ async def count_agent_reference_counts(handler: DBHandler) -> dict[str, int]:
     )
     for row in rows:
         tid = str(getattr(row, "ref_template_id", "") or "").strip()
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         rid = str(getattr(row, "resource_id", "") or "").strip()
         if not tid or not jid or not rid:
             continue

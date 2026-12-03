@@ -1,9 +1,9 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """用户面动态上游解析（nginx auth_request 子请求）。
 
-按 Cookie ``jiuwenclaw_id`` 解析 Manager 可达的 Gateway 上游（HTTP/WS 均取
-``instance_info.gateway_host``）；缺 Cookie 或实例未配置时回退
-``MANAGER_WEB_GATEWAY_*_TARGET``。
+按 Cookie ``cluster_id``（兼容旧名 ``jiuwenclaw_id``）解析 Manager 可达的
+Gateway 上游（HTTP/WS 均取 ``instance_info.gateway_host``）；缺 Cookie 或实例
+未配置时回退 ``MANAGER_WEB_GATEWAY_*_TARGET``。
 
 nginx 变量 ``proxy_pass`` 的 ``resolver`` **不会**使用 ``/etc/resolv.conf`` 的
 search 域，因此短名 ``svc`` / ``svc.ns`` 会 Host not found；下发前扩成
@@ -27,6 +27,8 @@ from manager_server.core.user_console.services import UserConsoleService
 from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.logger import get_logger
 
+CLUSTER_ID_COOKIE = "cluster_id"
+# 过渡期兼容旧 Cookie 名（P3 前端切齐后可删）
 JIUWENCLAW_ID_COOKIE = "jiuwenclaw_id"
 
 _HDR_GATEWAY_HTTP = "X-Gateway-Http-Upstream"
@@ -263,6 +265,7 @@ async def resolve_user_face_upstreams(
 
 
 __all__ = (
+    "CLUSTER_ID_COOKIE",
     "JIUWENCLAW_ID_COOKIE",
     "UserFaceUpstreams",
     "clear_user_face_upstream_cache",

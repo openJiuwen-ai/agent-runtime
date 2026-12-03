@@ -63,7 +63,7 @@ def _active(row: Any) -> bool:
 def grant_out(row: Any) -> dict[str, Any]:
     return {
         "id": _g(row, "id"),
-        "jiuwenclaw_id": _g(row, "jiuwenclaw_id"),
+        "cluster_id": _g(row, "cluster_id"),
         "subject_type": _g(row, "subject_type"),
         "subject_id": _g(row, "subject_id"),
         "granted_by": _g(row, "granted_by"),
@@ -96,7 +96,7 @@ async def ensure_instance_grant(
         return
     policy = normalize_login_policy(login_policy)
     filters = {
-        "jiuwenclaw_id": jiuwenclaw_id,
+        "cluster_id": jiuwenclaw_id,
         "subject_type": subject_type,
         "subject_id": sid,
     }
@@ -111,7 +111,6 @@ async def ensure_instance_grant(
             "login_policy": policy,
             "expires_at": expires_at,
             "enabled": enabled,
-            "data": None,
             "created_at": now,
             "updated_at": now,
         },
@@ -139,7 +138,7 @@ class InstanceGrantService:
     async def list_grants(self, jiuwenclaw_id: str, subject_type: str) -> list[dict[str, Any]]:
         rows = await self._h.list_records(
             _TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id, "subject_type": subject_type},
+            {"cluster_id": jiuwenclaw_id, "subject_type": subject_type},
             limit=_CAP,
             offset=0,
         )
@@ -166,7 +165,7 @@ class InstanceGrantService:
             if not eid:
                 continue
             filters = {
-                "jiuwenclaw_id": jiuwenclaw_id,
+                "cluster_id": jiuwenclaw_id,
                 "subject_type": subject_type,
                 "subject_id": eid,
             }
@@ -202,7 +201,7 @@ class InstanceGrantService:
         row = await self._h.get(
             _TABLE,
             {
-                "jiuwenclaw_id": jiuwenclaw_id,
+                "cluster_id": jiuwenclaw_id,
                 "subject_type": subject_type,
                 "subject_id": sid,
             },
@@ -235,7 +234,7 @@ class InstanceGrantService:
             rows = await self._h.list_records(
                 _TABLE,
                 {
-                    "jiuwenclaw_id": jiuwenclaw_id,
+                    "cluster_id": jiuwenclaw_id,
                     "subject_type": subject_type,
                     "subject_id": eid,
                 },
@@ -261,7 +260,7 @@ class InstanceGrantService:
                 continue
             eid = str(_g(r, "subject_id"))
             if eid in out:
-                out[eid].append(str(_g(r, "jiuwenclaw_id")))
+                out[eid].append(str(_g(r, "cluster_id")))
         return out
 
     async def is_admitted(
@@ -272,7 +271,7 @@ class InstanceGrantService:
         user_row = await self._h.get(
             _TABLE,
             {
-                "jiuwenclaw_id": jiuwenclaw_id,
+                "cluster_id": jiuwenclaw_id,
                 "subject_type": SUBJECT_USER,
                 "subject_id": user_id,
             },
@@ -283,7 +282,7 @@ class InstanceGrantService:
             org_row = await self._h.get(
                 _TABLE,
                 {
-                    "jiuwenclaw_id": jiuwenclaw_id,
+                    "cluster_id": jiuwenclaw_id,
                     "subject_type": SUBJECT_ORG,
                     "subject_id": gid,
                 },

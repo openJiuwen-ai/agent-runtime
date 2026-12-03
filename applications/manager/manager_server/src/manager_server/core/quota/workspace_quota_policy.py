@@ -375,7 +375,6 @@ class WorkspaceQuotaPolicyService:
             "source": SOURCE_MANUAL,
             "source_order_num": None,
             "enabled": True,
-            "data": None,
             "created_at": now,
             "created_by": actor_id,
             "updated_at": now,

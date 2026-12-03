@@ -124,7 +124,7 @@ async def test_import_export_routes_report_identity_unavailable(
             resource_type="cluster",
             resource_id="cluster-1",
             resource_name="Cluster",
-            sheets=[SheetData("01_Cluster", ["jiuwenclaw_id"], [{"jiuwenclaw_id": "cluster-1"}])],
+            sheets=[SheetData("01_Cluster", ["cluster_id"], [{"cluster_id": "cluster-1"}])],
         )
     )
     if operation == "export-one":

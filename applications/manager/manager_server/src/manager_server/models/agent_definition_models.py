@@ -11,11 +11,12 @@ from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     IndexDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 AGENT_DEFINITION_TABLE_DEF = TableDefinition(
     table_name="agent_definition",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id", "integer", primary_key=True, autoincrement=True, nullable=False
         ),
@@ -35,7 +36,7 @@ AGENT_DEFINITION_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["agent_id"], unique=True),
         # PG 标识符上限 63；自动生成的 ix_<table>_<cols...> 会超长

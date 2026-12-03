@@ -66,7 +66,7 @@ async def scan_instance_health_once(handler: DBHandler) -> dict[str, int]:
 
     tasks = []
     for row in rows:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         if not jid:
             continue
         gw_host = getattr(row, "gateway_host", None)

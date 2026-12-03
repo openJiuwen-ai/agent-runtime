@@ -9,7 +9,7 @@ import { clusterEntryState } from '../../utils/clusterEntry';
 import { completeClusterEntry } from '../../services/clusterEntry';
 import { allComponentsConnected } from '../../utils/overview';
 
-const fields = ['jiuwenclaw_name', 'description', 'namespace', 'gateway_host', 'runtime_host'] as const;
+const fields = ['cluster_name', 'description', 'namespace', 'gateway_host', 'runtime_host'] as const;
 const values = (instance: InstanceDetail) => Object.fromEntries(fields.map(key => [key, instance[key] || ''])) as Record<typeof fields[number], string>;
 
 export function WizardConnectionStep({ instance, onSaved, onBusyChange }: { instance: InstanceDetail; onSaved: () => void; onBusyChange: (value: boolean) => void }) {
@@ -39,8 +39,8 @@ export function WizardConnectionStep({ instance, onSaved, onBusyChange }: { inst
     if (requestPending.current) return;
     if (entry.verified || savedLock) { onSaved(); return; }
     setError('');
-    if (!draft.jiuwenclaw_name.trim() || !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(draft.namespace) || draft.namespace.length > 63) { setError(tr('请填写集群名称和有效的部署命名空间。', 'Enter a cluster name and valid deployment namespace.')); return; }
-    const unsafe = findUnsafeTextField([{ label: labels[0], value: draft.jiuwenclaw_name }, { label: labels[1], value: draft.description }]);
+    if (!draft.cluster_name.trim() || !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(draft.namespace) || draft.namespace.length > 63) { setError(tr('请填写集群名称和有效的部署命名空间。', 'Enter a cluster name and valid deployment namespace.')); return; }
+    const unsafe = findUnsafeTextField([{ label: labels[0], value: draft.cluster_name }, { label: labels[1], value: draft.description }]);
     if (unsafe) { setError(tr('请移除不安全的文本：', 'Remove unsafe text: ') + unsafe); return; }
     for (const key of fields.slice(3)) {
       if (!isValidHttpUrl(draft[key])) { setError(tr('请填写有效的服务地址：', 'Enter a valid service URL: ') + labels[fields.indexOf(key)]); return; }
@@ -48,10 +48,10 @@ export function WizardConnectionStep({ instance, onSaved, onBusyChange }: { inst
     requestPending.current = true;
     setSaving(true);
     try {
-      if (dirty) { const saved = await InstanceApi.update(instance.jiuwenclaw_id, draft); setBaseline(values(saved)); setDraft(values(saved)); }
+      if (dirty) { const saved = await InstanceApi.update(instance.cluster_id, draft); setBaseline(values(saved)); setDraft(values(saved)); }
       if (entry.needsVerification) {
         if (!allComponentsConnected(instance) || dirty) await InstanceApi.probeHealth();
-        await completeClusterEntry(instance.jiuwenclaw_id, entry.method);
+        await completeClusterEntry(instance.cluster_id, entry.method);
         setSavedLock(true);
       }
       onSaved();

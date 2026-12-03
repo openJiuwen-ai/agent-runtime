@@ -10,7 +10,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 from manager_server.core.instance_resource import InstanceAgentResourceService, InstanceServiceResourceService
 from manager_server.infrastructure.db import get_db_handler
 from manager_server.infrastructure.errors import AppError, ErrorCodes
-from manager_server.infrastructure.jiuwenclaw_id import validate_jiuwenclaw_id
+from manager_server.infrastructure.jiuwenclaw_id import validate_cluster_id
 from manager_server.schemas.common_schemas import ResponseModel
 from manager_server.schemas.instance_resource_schemas import (
     CreateInstanceAgentResourceBody,
@@ -30,9 +30,9 @@ def _ok(data: Any = None) -> ResponseModel:
     return ResponseModel(code=200, message="success", data=data)
 
 
-async def _jid(handler: DBHandler, jiuwenclaw_id: str) -> str:
+async def _jid(handler: DBHandler, cluster_id: str) -> str:
     try:
-        return await validate_jiuwenclaw_id(handler, jiuwenclaw_id)
+        return await validate_cluster_id(handler, cluster_id)
     except ValueError as e:
         raise HTTPException(status_code=404, detail=str(e)) from e
 
@@ -46,13 +46,13 @@ def _map_write_error(exc: Exception) -> Exception:
     return HTTPException(status_code=400, detail=str(exc))
 
 
-@instance_resource_router.get("/instances/{jiuwenclaw_id}/agent-resources", response_model=ResponseModel)
+@instance_resource_router.get("/instances/{cluster_id}/agent-resources", response_model=ResponseModel)
 async def list_instance_agent_resources(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: _Handler,
     q: Annotated[ListInstanceAgentResourcesQuery, Depends()],
 ):
-    jid = await _jid(handler, jiuwenclaw_id)
+    jid = await _jid(handler, cluster_id)
     return _ok(
         {
             **await InstanceAgentResourceService(handler).list_instance_agent_resources(
@@ -68,11 +68,11 @@ async def list_instance_agent_resources(
     )
 
 
-@instance_resource_router.post("/instances/{jiuwenclaw_id}/agent-resources", response_model=ResponseModel)
+@instance_resource_router.post("/instances/{cluster_id}/agent-resources", response_model=ResponseModel)
 async def create_instance_agent_resource(
-    jiuwenclaw_id: str, body: CreateInstanceAgentResourceBody, handler: _Handler
+    cluster_id: str, body: CreateInstanceAgentResourceBody, handler: _Handler
 ):
-    jid = await _jid(handler, jiuwenclaw_id)
+    jid = await _jid(handler, cluster_id)
     try:
         items = await InstanceAgentResourceService(handler).create_resource(
             jid, body.ref_template_id, body.match_exprs,
@@ -87,16 +87,16 @@ async def create_instance_agent_resource(
 
 
 @instance_resource_router.patch(
-    "/instances/{jiuwenclaw_id}/agent-resources/{resource_id}",
+    "/instances/{cluster_id}/agent-resources/{resource_id}",
     response_model=ResponseModel,
 )
 async def update_instance_agent_resource(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     resource_id: str,
     body: UpdateInstanceAgentResourceBody,
     handler: _Handler,
 ):
-    jid = await _jid(handler, jiuwenclaw_id)
+    jid = await _jid(handler, cluster_id)
     try:
         items = await InstanceAgentResourceService(handler).update_resource(
             jid, resource_id, body.match_exprs,
@@ -111,11 +111,11 @@ async def update_instance_agent_resource(
 
 
 @instance_resource_router.delete(
-    "/instances/{jiuwenclaw_id}/agent-resources/{resource_id}",
+    "/instances/{cluster_id}/agent-resources/{resource_id}",
     response_model=ResponseModel,
 )
-async def remove_instance_agent_resource(jiuwenclaw_id: str, resource_id: str, handler: _Handler):
-    jid = await _jid(handler, jiuwenclaw_id)
+async def remove_instance_agent_resource(cluster_id: str, resource_id: str, handler: _Handler):
+    jid = await _jid(handler, cluster_id)
     removed = await InstanceAgentResourceService(handler).remove_resource(jid, resource_id)
     if not removed:
         raise AppError(
@@ -126,13 +126,13 @@ async def remove_instance_agent_resource(jiuwenclaw_id: str, resource_id: str, h
     return _ok({"removed": True})
 
 
-@instance_resource_router.get("/instances/{jiuwenclaw_id}/service-resources", response_model=ResponseModel)
+@instance_resource_router.get("/instances/{cluster_id}/service-resources", response_model=ResponseModel)
 async def list_instance_service_resources(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: _Handler,
     q: Annotated[ListInstanceServiceResourcesQuery, Depends()],
 ):
-    jid = await _jid(handler, jiuwenclaw_id)
+    jid = await _jid(handler, cluster_id)
     return _ok(
         {
             **await InstanceServiceResourceService(handler).list_instance_resources(
@@ -148,13 +148,13 @@ async def list_instance_service_resources(
     )
 
 
-@instance_resource_router.post("/instances/{jiuwenclaw_id}/service-resources", response_model=ResponseModel)
+@instance_resource_router.post("/instances/{cluster_id}/service-resources", response_model=ResponseModel)
 async def create_instance_service_resource(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     body: CreateInstanceServiceResourceBody,
     handler: _Handler,
 ):
-    jid = await _jid(handler, jiuwenclaw_id)
+    jid = await _jid(handler, cluster_id)
     try:
         items = await InstanceServiceResourceService(handler).create_resource(
             jid, body.ref_template_id, body.match_exprs,
@@ -169,16 +169,16 @@ async def create_instance_service_resource(
 
 
 @instance_resource_router.patch(
-    "/instances/{jiuwenclaw_id}/service-resources/{resource_id}",
+    "/instances/{cluster_id}/service-resources/{resource_id}",
     response_model=ResponseModel,
 )
 async def update_instance_service_resource(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     resource_id: str,
     body: UpdateInstanceServiceResourceBody,
     handler: _Handler,
 ):
-    jid = await _jid(handler, jiuwenclaw_id)
+    jid = await _jid(handler, cluster_id)
     try:
         items = await InstanceServiceResourceService(handler).update_resource(
             jid, resource_id, body.match_exprs,
@@ -193,11 +193,11 @@ async def update_instance_service_resource(
 
 
 @instance_resource_router.delete(
-    "/instances/{jiuwenclaw_id}/service-resources/{resource_id}",
+    "/instances/{cluster_id}/service-resources/{resource_id}",
     response_model=ResponseModel,
 )
-async def remove_instance_service_resource(jiuwenclaw_id: str, resource_id: str, handler: _Handler):
-    jid = await _jid(handler, jiuwenclaw_id)
+async def remove_instance_service_resource(cluster_id: str, resource_id: str, handler: _Handler):
+    jid = await _jid(handler, cluster_id)
     try:
         removed = await InstanceServiceResourceService(handler).remove_resource(jid, resource_id)
     except (AppError, ValueError) as e:

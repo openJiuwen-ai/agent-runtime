@@ -19,35 +19,35 @@ async def test_instance_create_list_get_patch_delete(manager_api: ManagerApiHarn
 
     create_resp = await h.http.post(
         h.instances_url(),
-        json=instance_create_body(jiuwenclaw_name="ut-instance-crud"),
+        json=instance_create_body(cluster_name="ut-instance-crud"),
     )
     assert create_resp.status_code == 200
     created = create_resp.json()["data"]
-    jid = created["jiuwenclaw_id"]
+    jid = created["cluster_id"]
     parsed = uuid.UUID(jid)
     assert str(parsed) == jid
 
     get_after_create = await h.http.get(h.instances_url(f"/{jid}"))
     assert get_after_create.status_code == 200
-    assert get_after_create.json()["data"]["jiuwenclaw_name"] == "ut-instance-crud"
+    assert get_after_create.json()["data"]["cluster_name"] == "ut-instance-crud"
 
     list_resp = await h.http.get(h.instances_url(), params={"page": 1, "page_size": 20})
     assert list_resp.status_code == 200
     items = list_resp.json()["data"]["items"]
-    assert any(item["jiuwenclaw_id"] == jid for item in items)
+    assert any(item["cluster_id"] == jid for item in items)
 
     get_resp = await h.http.get(h.instances_url(f"/{jid}"))
     assert get_resp.status_code == 200
-    assert get_resp.json()["data"]["jiuwenclaw_name"] == "ut-instance-crud"
+    assert get_resp.json()["data"]["cluster_name"] == "ut-instance-crud"
 
     patch_resp = await h.http.patch(
         h.instances_url(f"/{jid}"),
-        json={"description": "updated by ut", "jiuwenclaw_name": "ut-renamed"},
+        json={"description": "updated by ut", "cluster_name": "ut-renamed"},
     )
     assert patch_resp.status_code == 200
     patched = patch_resp.json()["data"]
     assert patched["description"] == "updated by ut"
-    assert patched["jiuwenclaw_name"] == "ut-renamed"
+    assert patched["cluster_name"] == "ut-renamed"
 
     delete_resp = await h.http.delete(h.instances_url(f"/{jid}"))
     assert delete_resp.status_code == 200
@@ -61,17 +61,17 @@ async def test_instance_list_search(manager_api: ManagerApiHarness):
     h = manager_api
     create_resp = await h.http.post(
         h.instances_url(),
-        json=instance_create_body(jiuwenclaw_name="ut-search-target"),
+        json=instance_create_body(cluster_name="ut-search-target"),
     )
     assert create_resp.status_code == 200
-    jid = create_resp.json()["data"]["jiuwenclaw_id"]
+    jid = create_resp.json()["data"]["cluster_id"]
     try:
         by_name = await h.http.get(
             h.instances_url(),
             params={"page": 1, "page_size": 50, "search": "ut-search-target"},
         )
         assert by_name.status_code == 200
-        names = [item["jiuwenclaw_name"] for item in by_name.json()["data"]["items"]]
+        names = [item["cluster_name"] for item in by_name.json()["data"]["items"]]
         assert "ut-search-target" in names
 
         by_id = await h.http.get(
@@ -79,7 +79,7 @@ async def test_instance_list_search(manager_api: ManagerApiHarness):
             params={"page": 1, "page_size": 50, "search": jid[:8]},
         )
         assert by_id.status_code == 200
-        ids = [item["jiuwenclaw_id"] for item in by_id.json()["data"]["items"]]
+        ids = [item["cluster_id"] for item in by_id.json()["data"]["items"]]
         assert jid in ids
 
         missing = await h.http.get(
@@ -102,28 +102,28 @@ async def test_instance_list_sort_by_name(manager_api: ManagerApiHarness):
             create_resp = await h.http.post(
                 h.instances_url(),
                 json=instance_create_body(
-                    jiuwenclaw_name=name,
+                    cluster_name=name,
                     gateway_host=f"http://127.0.0.1:{base}",
                     runtime_host=f"http://127.0.0.1:{base + 1}",
                 ),
             )
             assert create_resp.status_code == 200
-            created_ids.append(create_resp.json()["data"]["jiuwenclaw_id"])
+            created_ids.append(create_resp.json()["data"]["cluster_id"])
 
         asc_resp = await h.http.get(
             h.instances_url(),
             params={
                 "page": 1,
                 "page_size": 50,
-                "sort_by": "jiuwenclaw_name",
+                "sort_by": "cluster_name",
                 "sort_order": "asc",
             },
         )
         assert asc_resp.status_code == 200
         asc_names = [
-            item["jiuwenclaw_name"]
+            item["cluster_name"]
             for item in asc_resp.json()["data"]["items"]
-            if item["jiuwenclaw_id"] in created_ids
+            if item["cluster_id"] in created_ids
         ]
         assert asc_names == sorted(asc_names)
 
@@ -132,15 +132,15 @@ async def test_instance_list_sort_by_name(manager_api: ManagerApiHarness):
             params={
                 "page": 1,
                 "page_size": 50,
-                "sort_by": "jiuwenclaw_name",
+                "sort_by": "cluster_name",
                 "sort_order": "desc",
             },
         )
         assert desc_resp.status_code == 200
         desc_names = [
-            item["jiuwenclaw_name"]
+            item["cluster_name"]
             for item in desc_resp.json()["data"]["items"]
-            if item["jiuwenclaw_id"] in created_ids
+            if item["cluster_id"] in created_ids
         ]
         assert desc_names == sorted(desc_names, reverse=True)
     finally:
@@ -178,15 +178,15 @@ async def test_instance_create_rejects_duplicate_gateway_host(
     manager_api: ManagerApiHarness,
 ):
     h = manager_api
-    body = instance_create_body(jiuwenclaw_name="ut-host-dup-gateway-a")
+    body = instance_create_body(cluster_name="ut-host-dup-gateway-a")
     create_resp = await h.http.post(h.instances_url(), json=body)
     assert create_resp.status_code == 200
-    jid = create_resp.json()["data"]["jiuwenclaw_id"]
+    jid = create_resp.json()["data"]["cluster_id"]
     try:
         dup_resp = await h.http.post(
             h.instances_url(),
             json=instance_create_body(
-                jiuwenclaw_name="ut-host-dup-gateway-b",
+                cluster_name="ut-host-dup-gateway-b",
             ),
         )
         assert dup_resp.status_code == 400
@@ -200,12 +200,12 @@ async def test_instance_create_rejects_duplicate_runtime_host(
     manager_api: ManagerApiHarness,
 ):
     h = manager_api
-    body = instance_create_body(jiuwenclaw_name="ut-host-dup-runtime-a")
+    body = instance_create_body(cluster_name="ut-host-dup-runtime-a")
     create_resp = await h.http.post(h.instances_url(), json=body)
     assert create_resp.status_code == 200
-    jid = create_resp.json()["data"]["jiuwenclaw_id"]
+    jid = create_resp.json()["data"]["cluster_id"]
     try:
-        dup_body = instance_create_body(jiuwenclaw_name="ut-host-dup-runtime-b")
+        dup_body = instance_create_body(cluster_name="ut-host-dup-runtime-b")
         dup_body["gateway_host"] = "http://127.0.0.1:28080"
         dup_resp = await h.http.post(h.instances_url(), json=dup_body)
         assert dup_resp.status_code == 400
@@ -219,19 +219,19 @@ async def test_instance_create_allows_cross_column_config_host(
     manager_api: ManagerApiHarness,
 ):
     h = manager_api
-    body = instance_create_body(jiuwenclaw_name="ut-host-cross-col-a")
+    body = instance_create_body(cluster_name="ut-host-cross-col-a")
     create_resp = await h.http.post(h.instances_url(), json=body)
     assert create_resp.status_code == 200
-    first_jid = create_resp.json()["data"]["jiuwenclaw_id"]
+    first_jid = create_resp.json()["data"]["cluster_id"]
     existing_gateway = body["gateway_host"]
     second_jid = ""
     try:
-        dup_body = instance_create_body(jiuwenclaw_name="ut-host-cross-col-b")
+        dup_body = instance_create_body(cluster_name="ut-host-cross-col-b")
         dup_body["gateway_host"] = "http://127.0.0.1:28080"
         dup_body["runtime_host"] = existing_gateway
         dup_resp = await h.http.post(h.instances_url(), json=dup_body)
         assert dup_resp.status_code == 200
-        second_jid = dup_resp.json()["data"]["jiuwenclaw_id"]
+        second_jid = dup_resp.json()["data"]["cluster_id"]
     finally:
         await h.http.delete(h.instances_url(f"/{first_jid}"))
         if second_jid:
@@ -243,17 +243,17 @@ async def test_instance_update_rejects_duplicate_config_host(
     manager_api: ManagerApiHarness,
 ):
     h = manager_api
-    first_body = instance_create_body(jiuwenclaw_name="ut-host-update-a")
+    first_body = instance_create_body(cluster_name="ut-host-update-a")
     first_resp = await h.http.post(h.instances_url(), json=first_body)
     assert first_resp.status_code == 200
-    first_jid = first_resp.json()["data"]["jiuwenclaw_id"]
+    first_jid = first_resp.json()["data"]["cluster_id"]
 
-    second_body = instance_create_body(jiuwenclaw_name="ut-host-update-b")
+    second_body = instance_create_body(cluster_name="ut-host-update-b")
     second_body["gateway_host"] = "http://127.0.0.1:38080"
     second_body["runtime_host"] = "http://127.0.0.1:38081"
     second_resp = await h.http.post(h.instances_url(), json=second_body)
     assert second_resp.status_code == 200
-    second_jid = second_resp.json()["data"]["jiuwenclaw_id"]
+    second_jid = second_resp.json()["data"]["cluster_id"]
     try:
         patch_resp = await h.http.patch(
             h.instances_url(f"/{second_jid}"),

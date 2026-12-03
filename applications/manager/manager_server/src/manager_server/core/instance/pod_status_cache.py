@@ -41,10 +41,10 @@ def update_pod_status_snapshot(
     """保存某个 Gateway 最近一次上报的 Pod 状态。"""
     jid = str(jiuwenclaw_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
     stored = {
         "source": "gateway_report",
-        "jiuwenclaw_id": jid,
+        "cluster_id": jid,
         "snapshot_time": snapshot_time or _iso_now(),
         "received_at": _iso_now(),
         **deepcopy(data),

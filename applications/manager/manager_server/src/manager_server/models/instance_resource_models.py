@@ -10,15 +10,16 @@ from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     IndexDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 # 实例 Agent 资源（授权即实例化）。替换原 bot_visibility / agent_grant / instance_agent。
 # 每次添加生成独立 resource_id；同一模板可多实例；谁可用由 match_expr 判定。
 INSTANCE_AGENT_RESOURCE_TABLE_DEF = TableDefinition(
     table_name="instance_agent_resource",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
         ColumnDefinition("resource_id", "string", length=100, nullable=False),
         ColumnDefinition("resource_name", "string", length=128, nullable=False),
         ColumnDefinition("resource_desc", "string", length=512, nullable=True),
@@ -30,7 +31,7 @@ INSTANCE_AGENT_RESOURCE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["resource_id"], unique=True),
     ],
@@ -41,9 +42,9 @@ INSTANCE_AGENT_RESOURCE_TABLE_DEF = TableDefinition(
 # priority 与 Runtime routing_scope.index 同义：升序 first-fit（越小越优先）。
 INSTANCE_SERVICE_RESOURCE_TABLE_DEF = TableDefinition(
     table_name="instance_service_resource",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
         ColumnDefinition("resource_id", "string", length=100, nullable=False),
         ColumnDefinition("resource_name", "string", length=128, nullable=False),
         ColumnDefinition("resource_desc", "string", length=512, nullable=True),
@@ -56,7 +57,7 @@ INSTANCE_SERVICE_RESOURCE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["resource_id"], unique=True),
     ],

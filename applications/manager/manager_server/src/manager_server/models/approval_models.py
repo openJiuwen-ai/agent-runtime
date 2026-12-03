@@ -6,11 +6,12 @@ from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     IndexDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 APPROVAL_ORDER_TABLE_DEF = TableDefinition(
     table_name="approval_order",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "bigint", primary_key=True, autoincrement=True, nullable=False),
         ColumnDefinition("cluster_id", "string", length=64, nullable=False),
         ColumnDefinition("order_num", "string", length=64, nullable=False),
@@ -31,7 +32,7 @@ APPROVAL_ORDER_TABLE_DEF = TableDefinition(
         ColumnDefinition("created_by", "string", length=64, nullable=True),
         ColumnDefinition("updated_at", "datetime3", nullable=False),
         ColumnDefinition("updated_by", "string", length=64, nullable=True),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["order_num"], unique=True),
         IndexDefinition(["business_type", "status", "expires_at"]),
@@ -41,7 +42,7 @@ APPROVAL_ORDER_TABLE_DEF = TableDefinition(
 
 APPROVAL_RECORD_TABLE_DEF = TableDefinition(
     table_name="approval_record",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "bigint", primary_key=True, autoincrement=True, nullable=False),
         ColumnDefinition("record_id", "string", length=64, nullable=False),
         ColumnDefinition("order_num", "string", length=64, nullable=False),
@@ -53,7 +54,7 @@ APPROVAL_RECORD_TABLE_DEF = TableDefinition(
         ColumnDefinition("created_by", "string", length=64, nullable=True),
         ColumnDefinition("updated_at", "datetime3", nullable=False),
         ColumnDefinition("updated_by", "string", length=64, nullable=True),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["record_id"], unique=True),
     ],

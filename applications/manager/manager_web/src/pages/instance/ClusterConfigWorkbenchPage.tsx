@@ -84,7 +84,7 @@ export function ClusterConfigWorkbenchPage({ instanceId }: { instanceId: string 
     <div className="flex min-w-0 flex-col gap-4">
       <ClusterWorkspaceNavigation
         instanceId={instanceId}
-        name={data.instance.jiuwenclaw_name}
+        name={data.instance.cluster_name}
         section="cluster-config"
         onRefresh={() => void state.reload()}
       />

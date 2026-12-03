@@ -14,7 +14,7 @@ try {
   const { InstanceAgentResourceApi, InstanceServiceResourceApi } = await server.ssrLoadModule('/src/services/api.ts');
   const binding = {
     id: 4,
-    jiuwenclaw_id: 'cluster-1',
+    cluster_id: 'cluster-1',
     resource_id: 'binding-1',
     resource_name: 'Saved binding',
     resource_desc: 'Saved description',

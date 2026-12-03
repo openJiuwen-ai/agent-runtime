@@ -39,8 +39,8 @@ async def _bind_template(manager_api, jiuwenclaw_id: str, template_id: str) -> N
     await manager_api.handler.create(
         "instance_service_resource",
         {
-            "resource_id": f"binding-{jiuwenclaw_id}",
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "resource_id": f"binding-{cluster_id}",
+            "cluster_id": jiuwenclaw_id,
             "ref_template_id": template_id,
             "resource_name": "runtime",
             "priority": 0,
@@ -61,7 +61,7 @@ async def _bound_online_cluster(manager_api, monkeypatch) -> str:
     monkeypatch.setattr(rcs, "runtime_request", _ack)
     cluster_id = await manager_api.create_instance()
     await manager_api.handler.update(
-        "instance_info", {"jiuwenclaw_id": cluster_id}, {"runtime_status": "online"}
+        "instance_info", {"cluster_id": cluster_id}, {"runtime_status": "online"}
     )
     _c_key, container_body = container_templates()[0]
     await manager_api.post_json("/container-templates", container_body)
@@ -79,15 +79,15 @@ async def _add_online_instance(manager_api, template_id: str, *, name: str, port
     resp = await manager_api.http.post(
         manager_api.instances_url(),
         json=instance_create_body(
-            jiuwenclaw_name=name,
+            cluster_name=name,
             gateway_host=f"http://127.0.0.1:{port}",
             runtime_host=f"http://127.0.0.1:{port + 1}",
         ),
     )
     assert resp.status_code == 200, resp.text
-    jiuwenclaw_id = resp.json()["data"]["jiuwenclaw_id"]
+    jiuwenclaw_id = resp.json()["data"]["cluster_id"]
     await manager_api.handler.update(
-        "instance_info", {"jiuwenclaw_id": jiuwenclaw_id}, {"runtime_status": "online"}
+        "instance_info", {"cluster_id": jiuwenclaw_id}, {"runtime_status": "online"}
     )
     await _bind_template(manager_api, jiuwenclaw_id, template_id)
     return jiuwenclaw_id
@@ -245,7 +245,7 @@ async def test_partial_apply_names_already_switched_instances(manager_api, monke
         manager_api, template_id, name="ut-second-instance", port=28080
     )
     # 推送按 jiuwenclaw_id 字典序进行：排前面的接受，排后面的被拒
-    accepted, rejected = sorted([manager_api.jiuwenclaw_id, second])
+    accepted, rejected = sorted([manager_api.cluster_id, second])
 
     class _RejectLast(_RuntimeSim):
         async def __call__(self, jid, method, path, payload=None, **kwargs):

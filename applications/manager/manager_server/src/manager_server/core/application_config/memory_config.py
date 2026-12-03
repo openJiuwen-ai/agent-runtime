@@ -28,7 +28,7 @@ def _row_to_dict(obj: Any) -> dict[str, Any]:
     body = getattr(obj, "body", None)
     return {
         "id": getattr(obj, "id"),
-        "jiuwenclaw_id": getattr(obj, "jiuwenclaw_id"),
+        "cluster_id": getattr(obj, "cluster_id"),
         "body": dict(body) if isinstance(body, dict) else body,
         "source": getattr(obj, "source", "manager"),
         "revision": getattr(obj, "revision", 1),
@@ -65,9 +65,9 @@ async def push_memory_config_sync_to_gateway(
     """全量同步：将 Manager MDB 中该实例 memory 配置 PUT 到 Gateway。"""
     jid = str(jiuwenclaw_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
-    row = await handler.get(_MEMORY_CONFIG_TABLE, {"jiuwenclaw_id": jid})
+    row = await handler.get(_MEMORY_CONFIG_TABLE, {"cluster_id": jid})
     if row is None:
         return {
             "success_flag": True,
@@ -95,7 +95,7 @@ class MemoryConfigService:
     async def get(self, jiuwenclaw_id: str) -> dict[str, Any] | None:
         existing = await self._handler.get(
             _MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if existing is None:
             return None
@@ -114,7 +114,7 @@ class MemoryConfigService:
         now = utc_now()
         existing = await self._handler.get(
             _MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
 
         try:
@@ -136,7 +136,7 @@ class MemoryConfigService:
             }
             updated = await self._handler.update(
                 _MEMORY_CONFIG_TABLE,
-                {"jiuwenclaw_id": jiuwenclaw_id},
+                {"cluster_id": jiuwenclaw_id},
                 update_data,
             )
             if updated is None:
@@ -144,7 +144,7 @@ class MemoryConfigService:
             return _row_to_dict(updated)
 
         row_data = {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": jiuwenclaw_id,
             "body": body,
             "source": source,
             "revision": 1,
@@ -159,7 +159,7 @@ class MemoryConfigService:
     async def delete(self, jiuwenclaw_id: str) -> None:
         existing = await self._handler.get(
             _MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if existing is None:
             raise ValueError("memory config not found")
@@ -171,7 +171,7 @@ class MemoryConfigService:
 
         deleted = await self._handler.delete(
             _MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if not deleted:
             raise ValueError("failed to delete memory config")

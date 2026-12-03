@@ -157,7 +157,7 @@ export function InstanceDetailPage({ instanceId, tab = 'access' }: Props) {
     <div className={`cluster-detail-page cluster-detail-page--${tab} flex min-w-0 flex-col gap-4`}>
       <ClusterWorkspaceNavigation
         instanceId={instanceId}
-        name={instance.data?.jiuwenclaw_name ?? instanceId}
+        name={instance.data?.cluster_name ?? instanceId}
         section={section}
       />
       <div className="cluster-detail-body w-full min-w-0">

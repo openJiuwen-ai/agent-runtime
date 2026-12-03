@@ -6,13 +6,14 @@ from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     IndexDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 INSTANCE_INFO_TABLE_DEF = TableDefinition(
     table_name="instance_info",
-    columns=[
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, primary_key=True, nullable=False),
-        ColumnDefinition("jiuwenclaw_name", "string", length=128, nullable=False),
+    columns=with_reserve_columns([
+        ColumnDefinition("cluster_id", "string", length=64, primary_key=True, nullable=False),
+        ColumnDefinition("cluster_name", "string", length=128, nullable=False),
         ColumnDefinition("description", "string", length=4096, nullable=True),
         # 共用命名空间
         ColumnDefinition(
@@ -45,7 +46,7 @@ INSTANCE_INFO_TABLE_DEF = TableDefinition(
         ColumnDefinition("created_by", "string", length=64, nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
         ColumnDefinition("updated_by", "string", length=64, nullable=True),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["updated_at"], unique=False),
     ],

@@ -1,6 +1,6 @@
 export interface InstanceSummary {
-  jiuwenclaw_id: string;
-  jiuwenclaw_name: string;
+  cluster_id: string;
+  cluster_name: string;
   namespace: string;
   space_id: string;
   gateway_host: string;
@@ -21,8 +21,9 @@ export interface InstanceDetail extends InstanceSummary {
 }
 
 export interface CreateInstanceBody {
-  jiuwenclaw_id?: string;
-  jiuwenclaw_name: string;
+  /** 可选。创建后作为集群主键；留空则生成 UUID。 */
+  cluster_id?: string;
+  cluster_name: string;
   description?: string;
   namespace?: string;
   space_id?: string;
@@ -33,7 +34,7 @@ export interface CreateInstanceBody {
 }
 
 export interface UpdateInstanceBody {
-  jiuwenclaw_name?: string;
+  cluster_name?: string;
   description?: string;
   namespace?: string;
   space_id?: string;
@@ -48,7 +49,7 @@ export interface ManagerWsStatus {
   running: boolean;
   host?: string;
   port?: number;
-  registered_jiuwenclaw_ids: string[];
+  registered_cluster_ids: string[];
   pid: number;
 }
 
@@ -76,7 +77,7 @@ export interface InstanceComponentBlock {
 }
 
 export interface InstanceComponentStatus {
-  jiuwenclaw_id: string;
+  cluster_id: string;
   namespace: string;
   k8s_error?: string | null;
   components: InstanceComponentBlock[];

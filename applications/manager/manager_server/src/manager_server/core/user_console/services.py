@@ -184,7 +184,7 @@ class UserConsoleService:
         matched = 0
         for jid in sorted(admitted):
             rows = await self._h.list_records(
-                _GRANT, {"jiuwenclaw_id": jid}, limit=_CAP, offset=0
+                _GRANT, {"cluster_id": jid}, limit=_CAP, offset=0
             )
             cluster_name = name_by_jid.get(jid) or jid
             scope_index = (
@@ -233,7 +233,7 @@ class UserConsoleService:
                             "bot_id": bot_id,
                             "group_id": group_id,
                             "user_id": uid,
-                            "jiuwenclaw_id": jid,
+                            "cluster_id": jid,
                             "runtime_template_id": runtime_template_id,
                             "agent_template_id": agent_template_id,
                             "agent_id": agent_id,
@@ -250,7 +250,7 @@ class UserConsoleService:
                                 ).get("allow_custom_connector")
                             ),
                             "group_name": group_name,
-                            "jiuwenclaw_name": cluster_name,
+                            "cluster_name": cluster_name,
                         }
                     )
         # 用户面下拉只展示 agent_name（默认 agent_ + agent_id，可由管理员改名），
@@ -259,10 +259,10 @@ class UserConsoleService:
             key=lambda x: (
                 str(x.get("agent_name") or ""),
                 str(x.get("group_name") or ""),
-                str(x.get("jiuwenclaw_name") or ""),
+                str(x.get("cluster_name") or ""),
                 str(x.get("bot_id") or ""),
                 str(x.get("group_id") or ""),
-                str(x.get("jiuwenclaw_id") or ""),
+                str(x.get("cluster_id") or ""),
             )
         )
         return out, matched
@@ -308,16 +308,16 @@ class UserConsoleService:
         return names
 
     async def _instance_display_names(self, jids: set[str]) -> dict[str, str]:
-        """``jiuwenclaw_id`` → ``jiuwenclaw_name``（缺省回退为 id）。"""
+        """``cluster_id`` → ``cluster_name``（缺省回退为 id）。"""
         if not jids:
             return {}
         rows = await self._h.list_records(_INSTANCE_INFO, {}, limit=_CAP, offset=0)
         out: dict[str, str] = {}
         for r in rows:
-            jid = str(_g(r, "jiuwenclaw_id") or "").strip()
+            jid = str(_g(r, "cluster_id") or "").strip()
             if jid not in jids:
                 continue
-            name = str(_g(r, "jiuwenclaw_name") or "").strip() or jid
+            name = str(_g(r, "cluster_name") or "").strip() or jid
             out[jid] = name
         return out
 
@@ -380,7 +380,7 @@ class UserConsoleService:
         )
         for item in contexts:
             if (
-                str(item.get("jiuwenclaw_id") or "") == jid
+                str(item.get("cluster_id") or "") == jid
                 and str(item.get("bot_id") or "") == bid
                 and str(item.get("group_id") or "") == gid
             ):

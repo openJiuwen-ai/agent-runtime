@@ -161,7 +161,7 @@ async def test_manager_disable_is_pushed_without_removing_projection(
     await manager_api.handler.create(
         "instance_agent_resource",
         {
-            "jiuwenclaw_id": "gateway-m5",
+            "cluster_id": "gateway-m5",
             "resource_id": "resource-m5",
             "resource_name": "M5 bound agent",
             "ref_template_id": agent["template_id"],

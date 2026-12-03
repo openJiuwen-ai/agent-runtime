@@ -8,5 +8,5 @@ export function useClusterSetupProgress(instanceId: string, localRevision = 0) {
   const { path } = useRouter();
   const state = useAsync(() => loadClusterSetupProgress(instanceId), [instanceId, revision, path, localRevision]);
   // Never render another cluster's cached data while a new request is loading.
-  return { ...state, data: state.data?.instance.jiuwenclaw_id === instanceId ? state.data : null };
+  return { ...state, data: state.data?.instance.cluster_id === instanceId ? state.data : null };
 }

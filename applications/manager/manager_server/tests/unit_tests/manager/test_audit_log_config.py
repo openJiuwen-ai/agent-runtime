@@ -94,7 +94,7 @@ async def test_upsert_pushes_gateway_before_create():
         result = await svc.upsert("jid-1", _valid_payload())
 
     assert order == ["gateway", "create"]
-    assert result["jiuwenclaw_id"] == "jid-1"
+    assert result["cluster_id"] == "jid-1"
     assert result["revision"] == 1
     assert "service" not in (result.get("body") or {})
     gw_mock.assert_awaited_once()

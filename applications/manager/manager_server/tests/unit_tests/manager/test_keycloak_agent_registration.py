@@ -265,7 +265,7 @@ async def _create_agent(manager_api, *, data=None):
 async def _grant_runtime(manager_api, runtime_id, gateway_id="gateway-1", **changes):
     now = utc_now()
     return await manager_api.handler.create("instance_service_resource", {
-        "jiuwenclaw_id": gateway_id, "resource_id": new_uuid4(), "resource_name": "Runtime",
+        "cluster_id": gateway_id, "resource_id": new_uuid4(), "resource_name": "Runtime",
         "ref_template_id": runtime_id, "enabled": True, "priority": 0,
         "match_expr": [], "created_at": now, "updated_at": now, **changes,
     })
@@ -642,7 +642,7 @@ async def _registered_agent_pair(manager_api):
 async def _grant_config(manager_api, config_id, gateway_id):
     now = utc_now()
     await manager_api.handler.create("instance_agent_resource", {
-        "jiuwenclaw_id": gateway_id, "resource_id": new_uuid4(), "resource_name": "Agent",
+        "cluster_id": gateway_id, "resource_id": new_uuid4(), "resource_name": "Agent",
         "ref_template_id": config_id, "enabled": True, "match_expr": [],
         "created_at": now, "updated_at": now,
     })

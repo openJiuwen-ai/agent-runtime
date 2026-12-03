@@ -149,11 +149,11 @@ async def test_disabling_offline_restores_real_push_failure(monkeypatch, role):
 async def test_offline_scanner_skips_without_claiming_online(offline_mode, monkeypatch):
     rows = [
         SimpleNamespace(
-            jiuwenclaw_id="cluster-1", gateway_host="http://gw",
+            cluster_id="cluster-1", gateway_host="http://gw",
             runtime_host="http://rt",
         ),
         SimpleNamespace(
-            jiuwenclaw_id="cluster-2", gateway_host="http://gw2",
+            cluster_id="cluster-2", gateway_host="http://gw2",
             runtime_host=None,
         ),
     ]
@@ -187,13 +187,13 @@ async def test_offline_instance_create_update_persist_with_pending_health(
     monkeypatch.setattr(instance_service, "apply_health_probe_result", health_update)
     monkeypatch.setattr(config_host_probe.httpx, "AsyncClient", network)
     body = instance_create_body(
-        jiuwenclaw_name="Offline integration cluster",
+        cluster_name="Offline integration cluster",
         gateway_host="http://gw.local-dev.invalid:19000",
         runtime_host="http://rt.local-dev.invalid:8091",
     )
     created = await manager_api.http.post(manager_api.instances_url(), json=body)
     assert created.status_code == 200, created.text
-    jid = created.json()["data"]["jiuwenclaw_id"]
+    jid = created.json()["data"]["cluster_id"]
     for side in ("gateway", "runtime"):
         assert created.json()["data"][f"{side}_status"] == "pending"
 
@@ -204,7 +204,7 @@ async def test_offline_instance_create_update_persist_with_pending_health(
     )
     assert updated.status_code == 200, updated.text
     stored = await manager_api.handler.get(
-        INSTANCE_INFO_TABLE_DEF.table_name, {"jiuwenclaw_id": jid}
+        INSTANCE_INFO_TABLE_DEF.table_name, {"cluster_id": jid}
     )
     assert stored is not None
     assert stored.gateway_host == updated_host

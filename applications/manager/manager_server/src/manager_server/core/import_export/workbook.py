@@ -73,7 +73,7 @@ def _apply_sheet_style(ws, headers: list[str]) -> None:
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     for col_index, header in enumerate(headers, start=1):
         if header.endswith("_id") or header in {
-            "jiuwenclaw_id",
+            "cluster_id",
             "resource_id",
             "template_id",
             "container_id",

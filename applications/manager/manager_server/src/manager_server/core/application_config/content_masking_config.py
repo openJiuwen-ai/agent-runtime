@@ -75,7 +75,7 @@ def _row_to_dict(obj: Any) -> dict[str, Any]:
             rules = []
     return {
         "id": getattr(obj, "id"),
-        "jiuwenclaw_id": getattr(obj, "jiuwenclaw_id"),
+        "cluster_id": getattr(obj, "cluster_id"),
         "enabled": bool(getattr(obj, "enabled", False)),
         "rules": rules if isinstance(rules, list) else [],
         "source": getattr(obj, "source", "manager"),
@@ -92,9 +92,9 @@ async def push_content_masking_config_sync_to_gateway(
     """全量同步：将 Manager 库中该实例的内容脱敏配置 PUT 到 Gateway。"""
     jid = str(jiuwenclaw_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
-    row = await handler.get(_CONTENT_MASKING_TABLE, {"jiuwenclaw_id": jid})
+    row = await handler.get(_CONTENT_MASKING_TABLE, {"cluster_id": jid})
     if row is None:
         return {
             "success_flag": True,
@@ -119,7 +119,7 @@ class ContentMaskingConfigService:
     async def get(self, jiuwenclaw_id: str) -> dict[str, Any] | None:
         existing = await self._handler.get(
             _CONTENT_MASKING_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if existing is None:
             return None
@@ -151,12 +151,12 @@ class ContentMaskingConfigService:
         now = utc_now()
         existing = await self._handler.get(
             _CONTENT_MASKING_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if existing is not None:
             updated = await self._handler.update(
                 _CONTENT_MASKING_TABLE,
-                {"jiuwenclaw_id": jiuwenclaw_id},
+                {"cluster_id": jiuwenclaw_id},
                 {
                     "enabled": bool(enabled),
                     "rules": cleaned,
@@ -172,7 +172,7 @@ class ContentMaskingConfigService:
         created = await self._handler.create(
             _CONTENT_MASKING_TABLE,
             {
-                "jiuwenclaw_id": jiuwenclaw_id,
+                "cluster_id": jiuwenclaw_id,
                 "enabled": bool(enabled),
                 "rules": cleaned,
                 "source": "manager",
@@ -188,7 +188,7 @@ class ContentMaskingConfigService:
     async def delete(self, jiuwenclaw_id: str) -> None:
         existing = await self._handler.get(
             _CONTENT_MASKING_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if existing is None:
             raise ValueError("content masking config not found")
@@ -205,7 +205,7 @@ class ContentMaskingConfigService:
 
         deleted = await self._handler.delete(
             _CONTENT_MASKING_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if not deleted:
             raise ValueError("failed to delete content masking config")

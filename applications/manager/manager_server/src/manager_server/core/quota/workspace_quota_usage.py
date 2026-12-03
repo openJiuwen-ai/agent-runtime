@@ -333,7 +333,6 @@ class WorkspaceQuotaUsageService:
                 {
                     **key,
                     **payload,
-                    "data": None,
                     "created_at": now,
                     "created_by": actor_id,
                 },

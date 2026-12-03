@@ -562,7 +562,7 @@ async def test_http_submit_and_mine_routes(monkeypatch):
             submit = await client.post(
                 "/api/v1/user-console/workspace/expand-requests",
                 json={
-                    "jiuwenclaw_id": "cluster_01",
+                    "cluster_id": "cluster_01",
                     "group_id": "g_sales",
                     "bot_id": "bot_writer",
                     "requested_limit_bytes": 20000,

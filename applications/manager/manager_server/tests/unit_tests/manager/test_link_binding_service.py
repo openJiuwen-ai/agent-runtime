@@ -26,17 +26,17 @@ class _DB:
         self.tables = {
             "instance_info": {
                 "jid-a": {
-                    "jiuwenclaw_id": "jid-a",
+                    "cluster_id": "jid-a",
                     "gateway_host": "http://gateway-a:8775",
                     "runtime_host": "http://runtime-a:8091",
                 },
                 "jid-b": {
-                    "jiuwenclaw_id": "jid-b",
+                    "cluster_id": "jid-b",
                     "gateway_host": "http://gateway-a:8775",
                     "runtime_host": "http://runtime-b:8091",
                 },
                 "jid-c": {
-                    "jiuwenclaw_id": "jid-c",
+                    "cluster_id": "jid-c",
                     "gateway_host": "http://gateway-c:8775",
                     "runtime_host": "http://runtime-a:8091",
                 },
@@ -52,14 +52,14 @@ class _DB:
 
     async def create(self, table: str, data: dict):
         row = dict(data)
-        self.tables[table][row.get("jiuwenclaw_id")] = row
+        self.tables[table][row.get("cluster_id")] = row
         return SimpleNamespace(**row)
 
     async def update(self, table: str, filters: dict, data: dict):
         current = await self.get(table, filters)
         if current is None:
             return None
-        row = self.tables[table][current.jiuwenclaw_id]
+        row = self.tables[table][current.cluster_id]
         row.update(data)
         return SimpleNamespace(**row)
 
@@ -67,7 +67,7 @@ class _DB:
         current = await self.get(table, filters)
         if current is None:
             return False
-        del self.tables[table][current.jiuwenclaw_id]
+        del self.tables[table][current.cluster_id]
         return True
 
 
@@ -143,7 +143,7 @@ async def test_deleted_instance_releases_binding_for_reregistration() -> None:
     assert "jid-a" not in db.tables["instance_link_binding"]
 
     db.tables["instance_info"]["jid-new"] = {
-        "jiuwenclaw_id": "jid-new",
+        "cluster_id": "jid-new",
         "gateway_host": "http://gateway-a:8775",
         "runtime_host": "http://runtime-a:8091",
     }

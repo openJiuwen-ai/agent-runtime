@@ -179,11 +179,15 @@ class SQLAlchemyHandler(DBHandler):
             return self.engine.dialect.name
         return make_url(self.database_url).get_backend_name()
 
-    def _quote_identifier(self, identifier: str) -> str:
+    def quote_identifier(self, identifier: str) -> str:
+        """Quote a SQL identifier for the active dialect (MySQL/MariaDB vs others)."""
         if self._get_dialect_name() == "mysql":
             return "`" + identifier.replace("`", "``") + "`"
         escaped = identifier.replace('"', '""')
         return f'"{escaped}"'
+
+    def _quote_identifier(self, identifier: str) -> str:
+        return self.quote_identifier(identifier)
 
     def _get_column_sql_type(self, col_def: ColumnDefinition) -> str:
         data_type = col_def.data_type.lower()
@@ -255,8 +259,9 @@ class SQLAlchemyHandler(DBHandler):
         )
 
     def _sync_missing_columns(self, sync_conn, table_def: TableDefinition) -> None:
-        logger.warning(f"_sync_missing_columns {table_def.table_name}")
         inspector = inspect(sync_conn)
+        if not inspector.has_table(table_def.table_name):
+            return
         existing_columns = {
             column["name"] for column in inspector.get_columns(table_def.table_name)
         }
@@ -267,7 +272,7 @@ class SQLAlchemyHandler(DBHandler):
         for col_def in missing_columns:
             alter_sql = self._build_add_column_sql(table_def.table_name, col_def)
             sync_conn.execute(text(alter_sql))
-            logger.warning(
+            logger.info(
                 "Added missing column during table init: table=%s, column=%s",
                 table_def.table_name,
                 col_def.name,
@@ -362,6 +367,8 @@ class SQLAlchemyHandler(DBHandler):
                     Base.metadata.create_all(
                         sync_conn, tables=[table.__table__]
                     )
+                    # 存量表：幂等补齐 TableDefinition 中新增的可空列（reserve / 时间戳等）
+                    self._sync_missing_columns(sync_conn, table_def)
                     self._create_table_indexes(sync_conn, table_def)
 
                 await conn.run_sync(init_sync)

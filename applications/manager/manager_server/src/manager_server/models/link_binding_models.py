@@ -10,12 +10,13 @@ from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     IndexDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 INSTANCE_LINK_BINDING_TABLE_DEF = TableDefinition(
     table_name="instance_link_binding",
-    columns=[
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, primary_key=True, nullable=False),
+    columns=with_reserve_columns([
+        ColumnDefinition("cluster_id", "string", length=64, primary_key=True, nullable=False),
         ColumnDefinition("mtls_binding_id", "string", length=64, nullable=False),
         ColumnDefinition("mtls_binding_epoch", "integer", nullable=False),
         ColumnDefinition("protocol_version", "string", length=32, nullable=False),
@@ -34,7 +35,7 @@ INSTANCE_LINK_BINDING_TABLE_DEF = TableDefinition(
         ColumnDefinition("updated_at", "datetime", nullable=False),
         ColumnDefinition("updated_by", "string", length=64, nullable=False),
         ColumnDefinition("data", "json", nullable=True),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["mtls_binding_id"], unique=True, name="uq_link_binding_mtls_binding_id"),
         IndexDefinition(

@@ -90,7 +90,7 @@ def probe_sample(label: str) -> str:
 class LogMaskingIntegrationHarness:
     """串联 Manager MDB、Gateway GDB 与脱敏引擎的测试夹具。"""
 
-    jiuwenclaw_id: str
+    cluster_id: str
     manager_handler: DBHandler
     gateway_handler: DBHandler
     gateway_db_mod: Any
@@ -98,7 +98,7 @@ class LogMaskingIntegrationHarness:
     http: AsyncClient
 
     def api_prefix(self) -> str:
-        return f"/api/v1/instances/{self.jiuwenclaw_id}/log-masking-rules"
+        return f"/api/v1/instances/{self.cluster_id}/log-masking-rules"
 
     @staticmethod
     def sanitize(text: str) -> str:
@@ -110,9 +110,9 @@ class LogMaskingIntegrationHarness:
             seed_builtin_log_masking_rules,
         )
 
-        await seed_builtin_log_masking_rules(self.manager_handler, self.jiuwenclaw_id)
+        await seed_builtin_log_masking_rules(self.manager_handler, self.cluster_id)
         await push_log_masking_rules_sync_to_gateway(
-            self.manager_handler, self.jiuwenclaw_id
+            self.manager_handler, self.cluster_id
         )
 
     async def agentserver_cold_start_reload(self) -> None:
@@ -136,14 +136,14 @@ class LogMaskingIntegrationHarness:
     async def gdb_rule_ids(self) -> set[str]:
         rows = await self.gateway_handler.list_records(
             LOG_MASKING_RULE_TABLE_DEF.table_name,
-            {"jiuwenclaw_id": self.jiuwenclaw_id},
+            {"cluster_id": self.cluster_id},
         )
         return {str(getattr(row, "rule_id", "") or "") for row in rows}
 
     async def mdb_rule_ids(self) -> set[str]:
         rows = await self.manager_handler.list_records(
             LOG_MASKING_RULE_TABLE_DEF.table_name,
-            {"jiuwenclaw_id": self.jiuwenclaw_id},
+            {"cluster_id": self.cluster_id},
         )
         return {str(getattr(row, "rule_id", "") or "") for row in rows}
 
@@ -174,6 +174,7 @@ async def log_masking_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         business: dict[str, Any] | None = None,
         **_kwargs: Any,
     ) -> dict[str, Any]:
+        # 参数名与 manager_config_push.client.gateway_request 对齐
         _ = jiuwenclaw_id
         m = method.upper()
         body = dict(business or {})
@@ -211,7 +212,7 @@ async def log_masking_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as client:
         harness = LogMaskingIntegrationHarness(
-            jiuwenclaw_id=jid,
+            cluster_id=jid,
             manager_handler=manager_handler,
             gateway_handler=gateway_handler,
             gateway_db_mod=gateway_db_mod,

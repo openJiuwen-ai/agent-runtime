@@ -29,7 +29,7 @@ from manager_server.infrastructure.log_masking.engine import (
 def _builtin_seed_rows(jiuwenclaw_id: str) -> list[dict]:
     return [
         {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": jiuwenclaw_id,
             "rule_id": rule.rule_id,
             "rule_name": rule.name,
             "description": f"builtin seed: {rule.rule_id}",
@@ -49,7 +49,7 @@ _REST_LOG_MASKING_SOURCE = "custom"
 
 _TABLE = LOG_MASKING_RULE_TABLE_DEF.table_name
 _LIST_ALL_CAP = 10_000
-_GATEWAY_PUSH_DROP_KEYS = frozenset({"id", "created_at", "updated_at", "jiuwenclaw_id"})
+_GATEWAY_PUSH_DROP_KEYS = frozenset({"id", "created_at", "updated_at", "cluster_id"})
 
 
 def _clean_for_gateway_push(payload: dict[str, Any]) -> dict[str, Any]:
@@ -97,7 +97,7 @@ async def seed_builtin_log_masking_rules(
     if not jid:
         return 0
 
-    existing_rows = await handler.list_records(_TABLE, {"jiuwenclaw_id": jid})
+    existing_rows = await handler.list_records(_TABLE, {"cluster_id": jid})
     existing_rule_ids = {
         str(getattr(row, "rule_id", "") or "") for row in existing_rows
     }
@@ -123,7 +123,7 @@ async def seed_builtin_log_masking_rules(
 def _row_to_out(obj: Any) -> LogMaskingRuleOut:
     return LogMaskingRuleOut(
         id=int(getattr(obj, "id", 0) or 0),
-        jiuwenclaw_id=str(getattr(obj, "jiuwenclaw_id", "")),
+        cluster_id=str(getattr(obj, "cluster_id", "")),
         rule_id=str(getattr(obj, "rule_id", "")),
         rule_name=str(getattr(obj, "rule_name", "")),
         description=getattr(obj, "description", None),
@@ -155,9 +155,9 @@ async def push_log_masking_rules_sync_to_gateway(
     """Gateway 注册后：将 MDB 中该实例全部规则 bulk push 到 GDB。"""
     jid = str(jiuwenclaw_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
-    rows = await handler.list_records(_TABLE, {"jiuwenclaw_id": jid})
+    rows = await handler.list_records(_TABLE, {"cluster_id": jid})
     rules = [_row_to_sync_payload(row) for row in rows]
     last: dict[str, Any] | None = None
     for idx, rule in enumerate(rules):
@@ -192,7 +192,7 @@ class LogMaskingRuleService:
             return
         rows = await self._handler.list_records(
             _TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id, "enabled": True},
+            {"cluster_id": jiuwenclaw_id, "enabled": True},
             limit=_LIST_ALL_CAP,
             offset=0,
         )
@@ -214,7 +214,7 @@ class LogMaskingRuleService:
         rule_id = normalize_rule_id(new_uuid4())
         now = utc_now()
         created_payload = {
-            "jiuwenclaw_id": jid,
+            "cluster_id": jid,
             "rule_id": rule_id,
             "rule_name": body.rule_name.strip(),
             "description": body.description,
@@ -253,7 +253,7 @@ class LogMaskingRuleService:
         query: LogMaskingRuleListQuery,
     ) -> dict[str, Any]:
         jid = str(jiuwenclaw_id).strip()
-        filters: dict[str, Any] = {"jiuwenclaw_id": jid}
+        filters: dict[str, Any] = {"cluster_id": jid}
         if query.enabled is not None:
             filters["enabled"] = query.enabled
         source = (query.source or "").strip()
@@ -284,7 +284,7 @@ class LogMaskingRuleService:
     async def get(self, jiuwenclaw_id: str, rule_id: str) -> LogMaskingRuleOut | None:
         jid = str(jiuwenclaw_id).strip()
         rid = normalize_rule_id(rule_id)
-        row = await self._handler.get(_TABLE, {"jiuwenclaw_id": jid, "rule_id": rid})
+        row = await self._handler.get(_TABLE, {"cluster_id": jid, "rule_id": rid})
         if row is None:
             return None
         return _row_to_out(row)
@@ -302,7 +302,7 @@ class LogMaskingRuleService:
             return await self.get(jid, rid)
 
         existing = await self._handler.get(
-            _TABLE, {"jiuwenclaw_id": jid, "rule_id": rid}
+            _TABLE, {"cluster_id": jid, "rule_id": rid}
         )
         if existing is None:
             return None
@@ -349,7 +349,7 @@ class LogMaskingRuleService:
 
         updates["updated_at"] = utc_now()
         updated = await self._handler.update(
-            _TABLE, {"jiuwenclaw_id": jid, "rule_id": rid}, updates
+            _TABLE, {"cluster_id": jid, "rule_id": rid}, updates
         )
         if updated is None:
             return None
@@ -359,7 +359,7 @@ class LogMaskingRuleService:
         jid = str(jiuwenclaw_id).strip()
         rid = normalize_rule_id(rule_id)
         existing = await self._handler.get(
-            _TABLE, {"jiuwenclaw_id": jid, "rule_id": rid}
+            _TABLE, {"cluster_id": jid, "rule_id": rid}
         )
         if existing is None:
             raise ValueError("log masking rule not found")
@@ -372,7 +372,7 @@ class LogMaskingRuleService:
             raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         deleted = await self._handler.delete(
-            _TABLE, {"jiuwenclaw_id": jid, "rule_id": rid}
+            _TABLE, {"cluster_id": jid, "rule_id": rid}
         )
         if not deleted:
             raise ValueError("failed to delete log masking rule")

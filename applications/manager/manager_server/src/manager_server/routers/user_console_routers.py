@@ -2,8 +2,8 @@
 
 路径：
 - ``GET /v1/user-console/agent-contexts``
-- ``POST /v1/user-console/active-cluster``（写入 Cookie ``jiuwenclaw_id``）
-- ``DELETE /v1/user-console/active-cluster``（清除 Cookie ``jiuwenclaw_id``）
+- ``POST /v1/user-console/active-cluster``（写入 Cookie ``cluster_id``，兼容旧名）
+- ``DELETE /v1/user-console/active-cluster``（清除 Cookie ``cluster_id`` / 旧名）
 - ``GET /v1/user-console/user-face-upstream``（nginx auth_request 解析上游）
 - ``POST /v1/user-console/workspace/expand-requests``
 - ``GET /v1/user-console/approvals/candidates``
@@ -19,7 +19,7 @@ from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Query, Response
 from openjiuwen_runtime.foundation.db.handler import DBHandler
-from pydantic import BaseModel, Field
+from pydantic import AliasChoices, BaseModel, ConfigDict, Field
 
 from manager_server.core.approval import ApprovalService, PendingWorkspaceExpandExistsError
 from manager_server.core.authz.service import AuthzService
@@ -27,6 +27,7 @@ from manager_server.core.skill_upload.errors import SkillUploadError
 from manager_server.core.skill_upload.service import SkillUploadService
 from manager_server.core.user_console import UserConsoleService
 from manager_server.core.user_console.user_face_upstream import (
+    CLUSTER_ID_COOKIE,
     JIUWENCLAW_ID_COOKIE,
     resolve_user_face_upstreams,
 )
@@ -88,7 +89,14 @@ def _user_id(user: Any) -> str:
 
 
 class ActiveClusterBody(BaseModel):
-    jiuwenclaw_id: str = Field(..., min_length=1, max_length=64)
+    model_config = ConfigDict(populate_by_name=True)
+
+    cluster_id: str = Field(
+        ...,
+        min_length=1,
+        max_length=64,
+        validation_alias=AliasChoices("cluster_id", "jiuwenclaw_id"),
+    )
 
 
 user_console_router = APIRouter()
@@ -112,7 +120,7 @@ async def list_my_agent_contexts(
     业务键：``bot_id`` / ``group_id`` / ``user_id``（均为 id）。
     返回 ``agent_name``、``agent_id`` / ``runtime_template_id`` /
     ``agent_template_id``、``resource_name``、``group_name`` /
-    ``jiuwenclaw_name``；列表为空时附带 ``empty_reason``：
+    ``cluster_name``；列表为空时附带 ``empty_reason``：
     ``no_grant``（无授权/无匹配）或 ``no_agent_template``（未配置 Agent 模板）。
     """
     data = await UserConsoleService(handler).list_accessible_contexts_with_meta(
@@ -134,8 +142,8 @@ async def set_active_cluster(
     handler: _Handler,
     user: _CurUser,
 ):
-    """设置用户面动态反代 Cookie（``jiuwenclaw_id``）。"""
-    jid = body.jiuwenclaw_id.strip()
+    """设置用户面动态反代 Cookie（``cluster_id``；过渡期同步旧名）。"""
+    jid = body.cluster_id.strip()
     allowed = await UserConsoleService(handler).user_can_access_instance(
         getattr(user, "user_id"),
         jid,
@@ -143,30 +151,33 @@ async def set_active_cluster(
     )
     if not allowed:
         raise HTTPException(status_code=403, detail="instance not admitted")
-    response.set_cookie(
-        key=JIUWENCLAW_ID_COOKIE,
+    cookie_kwargs = dict(
         value=jid,
         path="/",
         httponly=True,
         samesite="lax",
         max_age=60 * 60 * 24 * 30,
     )
-    return _ok({"jiuwenclaw_id": jid})
+    response.set_cookie(key=CLUSTER_ID_COOKIE, **cookie_kwargs)
+    # 过渡期双写，兼容尚未切换的前端 / Gateway
+    response.set_cookie(key=JIUWENCLAW_ID_COOKIE, **cookie_kwargs)
+    return _ok({"cluster_id": jid})
 
 
 @public_user_console_router.delete("/active-cluster", response_model=ResponseModel)
 async def clear_active_cluster(response: Response):
     """清除用户面动态反代 Cookie（登出 / 换用户 / 无上下文进入 /chat 前调用）。
 
-    不要求登录：登出时 token 可能已失效，但仍须清掉 HttpOnly ``jiuwenclaw_id``，
+    不要求登录：登出时 token 可能已失效，但仍须清掉 HttpOnly 选集群 Cookie，
     否则下一用户会被 ``user-face-upstream`` 按旧实例鉴权拒绝（403）。
     """
-    response.delete_cookie(
-        key=JIUWENCLAW_ID_COOKIE,
-        path="/",
-        httponly=True,
-        samesite="lax",
-    )
+    for key in (CLUSTER_ID_COOKIE, JIUWENCLAW_ID_COOKIE):
+        response.delete_cookie(
+            key=key,
+            path="/",
+            httponly=True,
+            samesite="lax",
+        )
     return _ok({"cleared": True})
 
 
@@ -177,6 +188,7 @@ async def clear_active_cluster(response: Response):
 async def resolve_user_face_upstream(
     handler: _Handler,
     user: _CurUser,
+    cluster_id: Annotated[str | None, Cookie(alias=CLUSTER_ID_COOKIE)] = None,
     jiuwenclaw_id: Annotated[str | None, Cookie(alias=JIUWENCLAW_ID_COOKIE)] = None,
 ) -> Response:
     """鉴权 + 按 Cookie 下发用户面上游 origin（供 nginx ``auth_request_set``）。
@@ -200,7 +212,7 @@ async def resolve_user_face_upstream(
             handler,
             user_id=uid,
             groups=list(getattr(user, "groups", []) or []),
-            jiuwenclaw_id=jiuwenclaw_id,
+            jiuwenclaw_id=(cluster_id or jiuwenclaw_id),
             bypass_admission=bypass_admission,
         )
     except PermissionError as exc:
@@ -230,7 +242,7 @@ async def submit_workspace_expand(
     uid = _user_id(user)
     allowed = await UserConsoleService(handler).user_can_access_context(
         uid,
-        jiuwenclaw_id=body.jiuwenclaw_id,
+        jiuwenclaw_id=body.cluster_id,
         group_id=body.group_id,
         bot_id=body.bot_id,
         groups=list(getattr(user, "groups", []) or []),
@@ -243,7 +255,7 @@ async def submit_workspace_expand(
             applicant_id=uid,
             group_id=body.group_id,
             bot_id=body.bot_id,
-            cluster_id=body.jiuwenclaw_id,
+            cluster_id=body.cluster_id,
             requested_limit_bytes=body.requested_limit_bytes,
             reason=body.reason,
             used_bytes=body.used_bytes,
@@ -320,7 +332,7 @@ async def submit_skill_upload_request(
     uid = _user_id(user)
     allowed = await UserConsoleService(handler).user_can_access_context(
         uid,
-        jiuwenclaw_id=body.jiuwenclaw_id,
+        jiuwenclaw_id=body.cluster_id,
         group_id=body.group_id,
         bot_id=body.bot_id,
         groups=list(getattr(user, "groups", []) or []),
@@ -331,7 +343,7 @@ async def submit_skill_upload_request(
     try:
         result = await SkillUploadService(handler).submit(
             applicant_id=uid,
-            jiuwenclaw_id=body.jiuwenclaw_id,
+            jiuwenclaw_id=body.cluster_id,
             group_id=body.group_id,
             bot_id=body.bot_id,
             reason=body.reason,
@@ -351,7 +363,7 @@ async def submit_skill_upload_request(
 async def list_skill_upload_requests(
     handler: _Handler,
     user: _CurUser,
-    jiuwenclaw_id: Annotated[str | None, Query(max_length=64)] = None,
+    cluster_id: Annotated[str | None, Query(max_length=64)] = None,
     scope: Literal["active", "history", "all"] = "all",
     status: Literal["pending", "approved", "rejected", "expired"] | None = None,
     page: Annotated[int, Query(ge=1)] = 1,
@@ -361,7 +373,7 @@ async def list_skill_upload_requests(
     try:
         result = await SkillUploadService(handler).list_mine(
             applicant_id=_user_id(user),
-            cluster_id=jiuwenclaw_id,
+            cluster_id=cluster_id,
             scope=scope,
             status=status,
             page=page,
@@ -379,7 +391,7 @@ async def list_skill_upload_requests(
 async def find_active_skill_upload_request(
     handler: _Handler,
     user: _CurUser,
-    jiuwenclaw_id: Annotated[str, Query(max_length=64)],
+    cluster_id: Annotated[str, Query(max_length=64)],
     skill_name: Annotated[str, Query(max_length=128)] = "",
     digest: Annotated[str, Query(max_length=71)] = "",
 ):
@@ -387,7 +399,7 @@ async def find_active_skill_upload_request(
     try:
         result = await SkillUploadService(handler).find_active(
             applicant_id=_user_id(user),
-            cluster_id=jiuwenclaw_id,
+            cluster_id=cluster_id,
             skill_name=skill_name,
             digest=digest,
         )
@@ -405,6 +417,7 @@ async def get_skill_upload_request(
     handler: _Handler,
     user: _CurUser,
     view: Literal["full", "authorization"] = "full",
+    cluster_id: Annotated[str | None, Query(max_length=64)] = None,
     jiuwenclaw_id: Annotated[str | None, Query(max_length=64)] = None,
 ):
     """单据详情；``view=authorization`` 只给 Gateway 复核用的摘要。"""
@@ -413,7 +426,7 @@ async def get_skill_upload_request(
             order_num=order_num,
             viewer_id=_user_id(user),
             view=view,
-            jiuwenclaw_id=jiuwenclaw_id,
+            jiuwenclaw_id=(cluster_id or jiuwenclaw_id),
         )
     except SkillUploadError as exc:
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
@@ -435,7 +448,7 @@ async def record_skill_upload_install_result(
         result = await SkillUploadService(handler).record_install_result(
             order_num=order_num,
             viewer_id=_user_id(user),
-            jiuwenclaw_id=body.jiuwenclaw_id,
+            jiuwenclaw_id=body.cluster_id,
             upload_id=body.upload_id,
             digest=body.digest,
             status=body.status,

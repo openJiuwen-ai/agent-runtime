@@ -114,7 +114,7 @@ export function GuidedClusterSetup({ instanceId, stage }: { instanceId: string; 
             ←
           </button>
           <h1 className="page-title min-w-0">
-            {tr('配置集群', 'Configure cluster')} · {currentInstance?.jiuwenclaw_name || instanceId}
+            {tr('配置集群', 'Configure cluster')} · {currentInstance?.cluster_name || instanceId}
           </h1>
         </div>
       </div>

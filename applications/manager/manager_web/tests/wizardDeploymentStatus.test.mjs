@@ -26,8 +26,8 @@ const server = await createServer({
   esbuild: { jsx: 'automatic' }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom',
 });
 const reply = (data, status = 200) => new Response(JSON.stringify(status === 200 ? { code: 200, data } : { detail: data }), { status });
-const initialTask = { deployment_id: 'task-one', namespace: 'team-a', jiuwenclaw_name: 'Test cluster', status: 'pending', action: 'up', instance_jid: null, progress: { phases: {}, components: {} }, params: {} };
-const initialInstance = { jiuwenclaw_id: 'cluster-one', gateway_status: 'online', runtime_status: 'online', data: { deploy_source: 'manager-deploy', deployment_id: 'task-one' } };
+const initialTask = { deployment_id: 'task-one', namespace: 'team-a', cluster_name: 'Test cluster', status: 'pending', action: 'up', instance_jid: null, progress: { phases: {}, components: {} }, params: {} };
+const initialInstance = { cluster_id: 'cluster-one', gateway_status: 'online', runtime_status: 'online', data: { deploy_source: 'manager-deploy', deployment_id: 'task-one' } };
 let task, instance, taskError, probeError, saveError, beforeSave, requests, now, timers, timerId;
 
 try {

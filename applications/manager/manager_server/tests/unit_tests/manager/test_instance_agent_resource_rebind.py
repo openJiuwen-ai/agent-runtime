@@ -12,7 +12,7 @@ import pytest
 def _row(**kwargs):
     defaults = {
         "id": 1,
-        "jiuwenclaw_id": "sp-1",
+        "cluster_id": "sp-1",
         "resource_id": "res-1",
         "resource_name": "agent",
         "resource_desc": None,
@@ -86,7 +86,7 @@ async def test_update_rebinds_agent_template_keeps_resource_id():
 
     delete_where.assert_awaited()
     assert delete_where.await_args.args[2] == {
-        "jiuwenclaw_id": "sp-1",
+        "cluster_id": "sp-1",
         "resource_id": "res-1",
     }
     created = handler.create.await_args.args[1]

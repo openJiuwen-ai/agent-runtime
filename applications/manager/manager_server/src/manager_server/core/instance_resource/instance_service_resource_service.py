@@ -63,7 +63,7 @@ def grant_out(row: Any) -> dict[str, Any]:
         expr = []
     return {
         "id": _g(row, "id"),
-        "jiuwenclaw_id": _g(row, "jiuwenclaw_id"),
+        "cluster_id": _g(row, "cluster_id"),
         "resource_id": _g(row, "resource_id"),
         "resource_name": _g(row, "resource_name"),
         "resource_desc": _g(row, "resource_desc"),
@@ -97,7 +97,7 @@ class InstanceServiceResourceService:
     async def list_grants(self, template_id: str, jiuwenclaw_id: str | None = None) -> list[dict[str, Any]]:
         filters: dict[str, Any] = {"ref_template_id": template_id}
         if jiuwenclaw_id:
-            filters["jiuwenclaw_id"] = jiuwenclaw_id
+            filters["cluster_id"] = jiuwenclaw_id
         rows = await self._h.list_records(_GRANT, filters, limit=_CAP, offset=0)
         return [grant_out(r) for r in rows]
 
@@ -172,7 +172,7 @@ class InstanceServiceResourceService:
             raise ValueError("match_exprs must not be empty")
         existing = await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": rid},
+            {"cluster_id": jiuwenclaw_id, "resource_id": rid},
             limit=_CAP,
             offset=0,
         )
@@ -200,7 +200,7 @@ class InstanceServiceResourceService:
     async def _list_instance_rows(self, jiuwenclaw_id: str) -> list[Any]:
         return await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
             limit=_CAP,
             offset=0,
         )
@@ -218,7 +218,7 @@ class InstanceServiceResourceService:
             return
         rows = await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id, "enabled": True},
+            {"cluster_id": jiuwenclaw_id, "enabled": True},
             limit=_CAP,
             offset=0,
         )
@@ -270,7 +270,7 @@ class InstanceServiceResourceService:
         if normalized_resource_id:
             existing = await self._h.list_records(
                 _GRANT,
-                {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": normalized_resource_id},
+                {"cluster_id": jiuwenclaw_id, "resource_id": normalized_resource_id},
                 limit=_CAP,
                 offset=0,
             )
@@ -300,7 +300,7 @@ class InstanceServiceResourceService:
         if created_at is None:
             created_at = now
         grant_row = {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": jiuwenclaw_id,
             "resource_id": resolved_resource_id,
             "resource_name": resolved_name,
             "resource_desc": resolved_desc,
@@ -339,7 +339,7 @@ class InstanceServiceResourceService:
             await _delete_where(
                 self._h,
                 _GRANT,
-                {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": normalized_resource_id},
+                {"cluster_id": jiuwenclaw_id, "resource_id": normalized_resource_id},
                 "id",
             )
         await self._h.create(_GRANT, grant_row)
@@ -353,7 +353,7 @@ class InstanceServiceResourceService:
         if old_template_id and old_template_id != template_id:
             remaining = await self._h.list_records(
                 _GRANT,
-                {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": old_template_id},
+                {"cluster_id": jiuwenclaw_id, "ref_template_id": old_template_id},
                 limit=_CAP,
                 offset=0,
             )
@@ -380,7 +380,7 @@ class InstanceServiceResourceService:
         rid = str(resource_id).strip()
         if not rid:
             return False
-        filters = {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": rid}
+        filters = {"cluster_id": jiuwenclaw_id, "resource_id": rid}
         rows = await self._h.list_records(_GRANT, filters, limit=_CAP, offset=0)
         if not rows:
             return False
@@ -402,7 +402,7 @@ class InstanceServiceResourceService:
         if ref_template_id:
             siblings = await self._h.list_records(
                 _GRANT,
-                {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": ref_template_id},
+                {"cluster_id": jiuwenclaw_id, "ref_template_id": ref_template_id},
                 limit=_CAP,
                 offset=0,
             )
@@ -425,7 +425,7 @@ class InstanceServiceResourceService:
     async def remove_from_instance(
         self, jiuwenclaw_id: str, template_id: str, *, resource_id: str | None = None
     ) -> bool:
-        filters: dict[str, Any] = {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": template_id}
+        filters: dict[str, Any] = {"cluster_id": jiuwenclaw_id, "ref_template_id": template_id}
         if resource_id:
             filters["resource_id"] = resource_id
         rows = await self._h.list_records(_GRANT, filters, limit=_CAP, offset=0)
@@ -506,7 +506,7 @@ class InstanceServiceResourceService:
         )
         rows = await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
             limit=_CAP,
             offset=0,
             order_by=order_by,

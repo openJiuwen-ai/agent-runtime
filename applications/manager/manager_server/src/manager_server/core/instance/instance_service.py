@@ -46,7 +46,7 @@ _RETIRED_DATA_KEYS = (
 ServiceSide = Literal["gateway", "runtime"]
 
 _DB_INSTANCE_SORT_FIELDS = frozenset({
-    "jiuwenclaw_name",
+    "cluster_name",
     "namespace",
     "gateway_status",
     "gateway_last_alive",
@@ -97,7 +97,7 @@ async def _find_config_host_conflict(
         offset=0,
     )
     for row in rows:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "")
+        jid = str(getattr(row, "cluster_id", "") or "")
         if exclude and jid == exclude:
             continue
         return row
@@ -120,7 +120,7 @@ async def _assert_config_host_available(
     if conflict is not None:
         raise ValueError(
             f"{column} already in use by instance "
-            f"{getattr(conflict, 'jiuwenclaw_id', '')}"
+            f"{getattr(conflict, 'cluster_id', '')}"
         )
 
 
@@ -129,8 +129,8 @@ def _matches_instance_search(row: Any, query: str) -> bool:
     if not needle:
         return True
     fields = [
-        str(getattr(row, "jiuwenclaw_id", "") or ""),
-        str(getattr(row, "jiuwenclaw_name", "") or ""),
+        str(getattr(row, "cluster_id", "") or ""),
+        str(getattr(row, "cluster_name", "") or ""),
         str(getattr(row, "gateway_status", "") or ""),
         str(getattr(row, "runtime_status", "") or ""),
         str(getattr(row, "namespace", "") or ""),
@@ -140,8 +140,8 @@ def _matches_instance_search(row: Any, query: str) -> bool:
 
 def _instance_row_to_summary(row: Any) -> dict:
     summary = InstanceSummary(
-        jiuwenclaw_id=row.jiuwenclaw_id,
-        jiuwenclaw_name=row.jiuwenclaw_name,
+        cluster_id=row.cluster_id,
+        cluster_name=row.cluster_name,
         namespace=getattr(row, "namespace", None) or "default",
         space_id=row.space_id,
         gateway_host=str(getattr(row, "gateway_host", "") or ""),
@@ -253,16 +253,16 @@ async def create_instance_row(handler: DBHandler, row_data: dict[str, Any]) -> A
 
 
 async def get_instance_row(handler: DBHandler, jiuwenclaw_id: str) -> Any | None:
-    return await handler.get(_INSTANCE_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+    return await handler.get(_INSTANCE_TABLE, {"cluster_id": jiuwenclaw_id})
 
 
 async def generate_unique_jiuwenclaw_id(handler: DBHandler) -> str:
-    """生成 ``instance_info`` 中尚未占用的 ``jiuwenclaw_id``。"""
+    """生成 ``instance_info`` 中尚未占用的 ``cluster_id``。"""
     for _ in range(_MAX_JIUWENCLAW_ID_ATTEMPTS):
         jiuwenclaw_id = new_uuid4()
         if await get_instance_row(handler, jiuwenclaw_id) is None:
             return jiuwenclaw_id
-    raise RuntimeError("failed to generate unique jiuwenclaw_id after retries")
+    raise RuntimeError("failed to generate unique cluster_id after retries")
 
 
 def normalize_requested_jiuwenclaw_id(raw: str) -> str:
@@ -470,7 +470,7 @@ async def apply_health_probe_result(
             "updated_at": now,
             "updated_by": "health-probe",
         }
-        await handler.update(_INSTANCE_TABLE, {"jiuwenclaw_id": jid}, updates)
+        await handler.update(_INSTANCE_TABLE, {"cluster_id": jid}, updates)
         if side == "gateway":
             await maybe_full_sync_gateway_on_online(
                 handler,
@@ -491,7 +491,7 @@ async def apply_health_probe_result(
     if prev_status == "online":
         await handler.update(
             _INSTANCE_TABLE,
-            {"jiuwenclaw_id": jid},
+            {"cluster_id": jid},
             {
                 status_key: "offline",
                 "updated_at": now,
@@ -616,9 +616,9 @@ async def list_instance_rows(
 async def delete_instance_row(handler: DBHandler, jiuwenclaw_id: str) -> None:
     await handler.delete(
         INSTANCE_LINK_BINDING_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": jiuwenclaw_id},
     )
-    await handler.delete(_INSTANCE_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+    await handler.delete(_INSTANCE_TABLE, {"cluster_id": jiuwenclaw_id})
     from manager_server.security.keys import delete_instance_enc_pubkey
 
     await delete_instance_enc_pubkey(handler, jiuwenclaw_id)
@@ -637,7 +637,7 @@ async def merge_instance_data(
     now = utc_now()
     return await handler.update(
         _INSTANCE_TABLE,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": jiuwenclaw_id},
         {"data": merged, "updated_at": now, "updated_by": "system"},
     )
 
@@ -649,7 +649,7 @@ class InstanceService:
     async def create(self, body: CreateInstanceBody) -> dict:
         offline = offline_dev_enabled()
         jiuwenclaw_id = await resolve_jiuwenclaw_id(
-            self._handler, body.jiuwenclaw_id
+            self._handler, body.cluster_id
         )
         gateway_host = _norm_host(body.gateway_host)
         runtime_host = _norm_host(body.runtime_host)
@@ -674,8 +674,8 @@ class InstanceService:
         )
         namespace = _norm_namespace(body.namespace)
         row_data = {
-            "jiuwenclaw_id": jiuwenclaw_id,
-            "jiuwenclaw_name": body.jiuwenclaw_name.strip(),
+            "cluster_id": jiuwenclaw_id,
+            "cluster_name": body.cluster_name.strip(),
             "description": body.description,
             "namespace": namespace,
             "gateway_host": gateway_host,
@@ -719,7 +719,7 @@ class InstanceService:
             row = await get_instance_row(self._handler, jiuwenclaw_id) or row
 
         return {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": jiuwenclaw_id,
             "namespace": getattr(row, "namespace", namespace),
             "gateway_host": getattr(row, "gateway_host", gateway_host),
             "gateway_status": getattr(row, "gateway_status", "pending"),
@@ -732,6 +732,9 @@ class InstanceService:
         page_size = min(max(query.page_size, 1), 200)
         search_query = (query.search or "").strip()
         sort_by = str(query.sort_by or "").strip() or None
+        # 兼容旧排序字段名
+        if sort_by == "jiuwenclaw_name":
+            sort_by = "cluster_name"
         needs_memory = bool(search_query)
 
         filters: dict[str, Any] = {}
@@ -815,8 +818,11 @@ class InstanceService:
     ) -> InstanceDetail | None:
         jid = str(jiuwenclaw_id or "").strip()
         if not jid:
-            raise ValueError("jiuwenclaw_id is required")
+            raise ValueError("cluster_id is required")
         updates = body.model_dump(exclude_unset=True)
+        # 兼容旧请求体键名
+        if "jiuwenclaw_name" in updates:
+            updates["cluster_name"] = updates.pop("jiuwenclaw_name")
         if not updates:
             return await self.get(jid)
         row = await get_instance_row(self._handler, jid)
@@ -824,7 +830,7 @@ class InstanceService:
             return None
 
         strip_fields = (
-            "jiuwenclaw_name",
+            "cluster_name",
             "description",
             "namespace",
             "space_id",
@@ -885,7 +891,7 @@ class InstanceService:
         if not updates.get("updated_by"):
             updates["updated_by"] = "api"
         if await self._handler.update(
-            _INSTANCE_TABLE, {"jiuwenclaw_id": jid}, updates
+            _INSTANCE_TABLE, {"cluster_id": jid}, updates
         ) is None:
             return None
         if "jiuwenclaw_name" in updates or "namespace" in updates:

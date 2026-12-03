@@ -19,7 +19,7 @@ def test_gateway_request_exported() -> None:
     assert inspect.iscoroutinefunction(runtime_request)
     assert inspect.iscoroutinefunction(http_request)
     sig = inspect.signature(gateway_request)
-    assert "jiuwenclaw_id" in sig.parameters
+    assert "cluster_id" in sig.parameters
     assert "method" in sig.parameters
     assert "path" in sig.parameters
     assert "business" in sig.parameters

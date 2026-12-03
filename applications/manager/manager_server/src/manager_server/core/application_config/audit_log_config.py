@@ -126,7 +126,7 @@ def _row_to_dict(obj: Any) -> dict[str, Any]:
     body = getattr(obj, "body", None)
     return {
         "id": getattr(obj, "id"),
-        "jiuwenclaw_id": getattr(obj, "jiuwenclaw_id"),
+        "cluster_id": getattr(obj, "cluster_id"),
         "schema_version": getattr(obj, "schema_version", "1.0.0"),
         "otel_enabled": bool(getattr(obj, "otel_enabled", True)),
         "otel_endpoint": getattr(obj, "otel_endpoint", None),
@@ -188,9 +188,9 @@ async def push_audit_log_config_sync_to_gateway(
     """全量同步：将 Manager MDB 中该实例 audit-log 配置 PUT 到 Gateway。"""
     jid = str(jiuwenclaw_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
-    row = await handler.get(_AUDIT_LOG_CONFIG_TABLE, {"jiuwenclaw_id": jid})
+    row = await handler.get(_AUDIT_LOG_CONFIG_TABLE, {"cluster_id": jid})
     if row is None:
         return {
             "success_flag": True,
@@ -214,7 +214,7 @@ class AuditLogConfigService:
     async def get(self, jiuwenclaw_id: str) -> dict[str, Any] | None:
         existing = await self._handler.get(
             _AUDIT_LOG_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if existing is None:
             return None
@@ -234,7 +234,7 @@ class AuditLogConfigService:
         now = utc_now()
         existing = await self._handler.get(
             _AUDIT_LOG_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
 
         if existing is not None:
@@ -268,7 +268,7 @@ class AuditLogConfigService:
             }
             updated = await self._handler.update(
                 _AUDIT_LOG_CONFIG_TABLE,
-                {"jiuwenclaw_id": jiuwenclaw_id},
+                {"cluster_id": jiuwenclaw_id},
                 update_data,
             )
             if updated is None:
@@ -276,7 +276,7 @@ class AuditLogConfigService:
             return _row_to_dict(updated)
 
         row_data = {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": jiuwenclaw_id,
             **flat,
             "body": body,
             "source": source,
@@ -292,7 +292,7 @@ class AuditLogConfigService:
     async def delete(self, jiuwenclaw_id: str) -> None:
         existing = await self._handler.get(
             _AUDIT_LOG_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if existing is None:
             raise ValueError("audit log config not found")
@@ -304,7 +304,7 @@ class AuditLogConfigService:
 
         deleted = await self._handler.delete(
             _AUDIT_LOG_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": jiuwenclaw_id},
         )
         if not deleted:
             raise ValueError("failed to delete audit log config")

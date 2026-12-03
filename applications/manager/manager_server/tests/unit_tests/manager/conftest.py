@@ -41,6 +41,7 @@ class _GatewayAckSimulator:
         business: dict[str, Any] | None = None,
         **_kwargs: Any,
     ) -> dict[str, Any]:
+        # 参数名与 manager_config_push.client.gateway_request 对齐
         _ = jiuwenclaw_id
         self.calls.append((jiuwenclaw_id, method, path, dict(business or {})))
         return {
@@ -69,7 +70,7 @@ class ManagerApiHarness:
     http: AsyncClient
     handler: DBHandler
     app: FastAPI
-    jiuwenclaw_id: str = field(default="")
+    cluster_id: str = field(default="")
     gateway_sim: _GatewayAckSimulator = field(default_factory=_GatewayAckSimulator)
 
     @staticmethod
@@ -83,19 +84,19 @@ class ManagerApiHarness:
         return f"/api/v1/instances{suffix}"
 
     def scoped_url(self, path: str) -> str:
-        if not self.jiuwenclaw_id:
-            raise ValueError("jiuwenclaw_id required for instance-scoped API")
-        return f"/api/v1/instances/{self.jiuwenclaw_id}{path}"
+        if not self.cluster_id:
+            raise ValueError("cluster_id required for instance-scoped API")
+        return f"/api/v1/instances/{self.cluster_id}{path}"
 
     async def create_instance(self, *, name: str = "ut-demo-instance") -> str:
         resp = await self.http.post(
             self.instances_url(),
-            json=instance_create_body(jiuwenclaw_name=name),
+            json=instance_create_body(cluster_name=name),
         )
         _require_http_ok(resp)
         data = resp.json()["data"]
-        self.jiuwenclaw_id = data["jiuwenclaw_id"]
-        return self.jiuwenclaw_id
+        self.cluster_id = data["cluster_id"]
+        return self.cluster_id
 
     async def post_json(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         if path.startswith(

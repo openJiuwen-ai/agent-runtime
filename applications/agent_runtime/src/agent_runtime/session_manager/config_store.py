@@ -47,6 +47,7 @@ from openjiuwen_runtime.foundation.config_contract.template_spec import (
 from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 from ..errors import ConfigNotFound, ConfigSyncBusy, InvalidParams
@@ -80,14 +81,15 @@ logger = logging.getLogger("agent_runtime.session_manager")
 
 TENANT_ID = ""  # v1 单租户；列保留为 EE 兼容
 
+# 表结构变更须同步 **agent-runtime** 仓 docs/jiuwenswarm-ee/zh/开发文档/设计文档/企业版数据库表结构.md
 TEMPLATE_TABLE = "service_config_template"
 ROUTING_SCOPE_TABLE = "routing_scope"
 
 SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name=TEMPLATE_TABLE,
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False, default=""),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False, default=""),
         ColumnDefinition("template_id", "string", length=100, nullable=False, unique=True),
         ColumnDefinition("template_name", "string", length=128, nullable=False, default=""),
         ColumnDefinition("description", "string", length=512, nullable=True),
@@ -127,7 +129,7 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
 )
 
 
@@ -210,9 +212,9 @@ async def ensure_service_config_template_pod_labels_and_periodic_refresh(
 
 ROUTING_SCOPE_TABLE_DEF = TableDefinition(
     table_name=ROUTING_SCOPE_TABLE,
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False, default=""),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False, default=""),
         ColumnDefinition("scope_id", "string", length=128, nullable=False, unique=True),
         # 列名不用 index（SQL 保留字）
         ColumnDefinition("match_index", "integer", nullable=False, default=0),
@@ -225,7 +227,7 @@ ROUTING_SCOPE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
 )
 
 # Template 字段 ↔ DB 列名（模板级;容器级字段由容器表携带）
@@ -261,7 +263,7 @@ def _scope_row(scope: RoutingScopeDef) -> dict[str, Any]:
     routing-scope 扩展字段随三段式载荷透传;enabled 已删,生命周期=存在性）。"""
     data = getattr(scope, "data", None)
     return {
-        "jiuwenclaw_id": TENANT_ID,
+        "cluster_id": TENANT_ID,
         "scope_id": scope.scope_id,
         "match_index": scope.index,
         "template_id": scope.template_id,
@@ -340,7 +342,7 @@ def row_from_template_split(
         volumes_column: list[dict[str, Any]] | None,
 ) -> dict[str, Any]:
     """三段式模板行:模板级列 + 引用列 + volumes 列。"""
-    row: dict[str, Any] = {"jiuwenclaw_id": TENANT_ID}
+    row: dict[str, Any] = {"cluster_id": TENANT_ID}
     for field_name in TEMPLATE_LEVEL_FIELDS:
         row[_COLUMN_OF[field_name]] = getattr(t, field_name)
     row["main_container_id"] = main_container_id
@@ -916,7 +918,7 @@ class ConfigStore:
                 for cid, row in parsed.container_rows.items():
                     await self._upsert_row_tx(
                         session, CONTAINER_TABLE, "container_id", cid,
-                        {**row, "jiuwenclaw_id": TENANT_ID})
+                        {**row, "cluster_id": TENANT_ID})
                 for tid, ts in parsed.templates.items():
                     await self._upsert_row_tx(
                         session, TEMPLATE_TABLE, "template_id", tid,

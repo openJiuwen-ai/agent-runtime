@@ -178,15 +178,15 @@ export function OverviewPage() {
               </thead>
               <tbody>
                 {[...attention, ...healthy].slice(0, 8).map(r => (
-                  <tr key={r.jiuwenclaw_id}>
+                  <tr key={r.cluster_id}>
                     <td>
-                      <b>{r.jiuwenclaw_name}</b>
+                      <b>{r.cluster_name}</b>
                       <div className="text-muted text-xs">{r.namespace || '—'}</div>
                     </td>
                     <td><StatusBadge status={r.gateway_status} /></td>
                     <td><StatusBadge status={r.runtime_status} /></td>
                     <td>
-                      <button className="btn ghost sm" onClick={() => navigate(`/instances/${r.jiuwenclaw_id}/status`)}>
+                      <button className="btn ghost sm" onClick={() => navigate(`/instances/${r.cluster_id}/status`)}>
                         {tr('检查', 'Inspect')} →
                       </button>
                     </td>

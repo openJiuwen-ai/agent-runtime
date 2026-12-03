@@ -17,7 +17,7 @@ export function ClusterCard({ instance, catalog, revision, onChanged }: {
 }) {
   const { t } = useTranslation();
   const { navigate } = useRouter();
-  const id = instance.jiuwenclaw_id;
+  const id = instance.cluster_id;
   const bindings = useAsync(() => loadClusterBindings(id), [id, revision]);
   const progress = bindings.data ? catalog.data
     ? verifyClusterSetupProgress({ instance, ...bindings.data, ...catalog.data })
@@ -47,7 +47,7 @@ export function ClusterCard({ instance, catalog, revision, onChanged }: {
     <div className="cluster-card__head">
       <div className="cluster-card__identity min-w-0">
         <div className="cluster-card__identity-icon" aria-hidden="true">⌁</div>
-        <div className="min-w-0"><div className="flex items-center gap-2"><h2 className="truncate text-base font-semibold">{instance.jiuwenclaw_name}</h2></div><p className="mono mt-1 truncate text-xs text-muted">{id} · {instance.namespace || 'default'}</p></div>
+        <div className="min-w-0"><div className="flex items-center gap-2"><h2 className="truncate text-base font-semibold">{instance.cluster_name}</h2></div><p className="mono mt-1 truncate text-xs text-muted">{id} · {instance.namespace || 'default'}</p></div>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {links.length > 0 && <WarnBadge className="opacity-100" links={links} />}
@@ -63,7 +63,7 @@ export function ClusterCard({ instance, catalog, revision, onChanged }: {
           {t('redesign.continueClusterSetup')}
         </button>
       )}
-      <div className="cluster-card__management-actions"><ClusterManagementActions compact size="md" instanceId={id} name={instance.jiuwenclaw_name} namespace={instance.namespace} onDeleted={onChanged} /></div>
+      <div className="cluster-card__management-actions"><ClusterManagementActions compact size="md" instanceId={id} name={instance.cluster_name} namespace={instance.namespace} onDeleted={onChanged} /></div>
     </div>
   </article>;
 }

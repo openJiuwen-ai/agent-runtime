@@ -72,34 +72,34 @@ def _audit_log_config_svc(handler: DBHandler) -> AuditLogConfigService:
 
 
 @application_config_router.get(
-    "/{jiuwenclaw_id}/log-masking-rules",
+    "/{cluster_id}/log-masking-rules",
     response_model=ResponseModel,
 )
 async def list_log_masking_rules(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
     query: Annotated[LogMaskingRuleListQuery, Query()],
 ):
     svc = _log_masking_rule_svc(handler)
     try:
-        data = await svc.list(jiuwenclaw_id, query)
+        data = await svc.list(cluster_id, query)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ResponseModel(code=200, message="success", data=data)
 
 
 @application_config_router.get(
-    "/{jiuwenclaw_id}/log-masking-rules/{rule_id}",
+    "/{cluster_id}/log-masking-rules/{rule_id}",
     response_model=ResponseModel,
 )
 async def get_log_masking_rule(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     rule_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _log_masking_rule_svc(handler)
     try:
-        row = await svc.get(jiuwenclaw_id, rule_id)
+        row = await svc.get(cluster_id, rule_id)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if row is None:
@@ -108,35 +108,35 @@ async def get_log_masking_rule(
 
 
 @application_config_router.post(
-    "/{jiuwenclaw_id}/log-masking-rules",
+    "/{cluster_id}/log-masking-rules",
     response_model=ResponseModel,
 )
 async def create_log_masking_rule(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     body: LogMaskingRuleCreateBody,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _log_masking_rule_svc(handler)
     try:
-        row = await svc.create(jiuwenclaw_id, body)
+        row = await svc.create(cluster_id, body)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ResponseModel(code=200, message="success", data=row.model_dump(mode="json"))
 
 
 @application_config_router.patch(
-    "/{jiuwenclaw_id}/log-masking-rules/{rule_id}",
+    "/{cluster_id}/log-masking-rules/{rule_id}",
     response_model=ResponseModel,
 )
 async def patch_log_masking_rule(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     rule_id: str,
     body: LogMaskingRuleUpdateBody,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _log_masking_rule_svc(handler)
     try:
-        row = await svc.update(jiuwenclaw_id, rule_id, body)
+        row = await svc.update(cluster_id, rule_id, body)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if row is None:
@@ -145,17 +145,17 @@ async def patch_log_masking_rule(
 
 
 @application_config_router.delete(
-    "/{jiuwenclaw_id}/log-masking-rules/{rule_id}",
+    "/{cluster_id}/log-masking-rules/{rule_id}",
     response_model=ResponseModel,
 )
 async def delete_log_masking_rule(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     rule_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _log_masking_rule_svc(handler)
     try:
-        await svc.delete(jiuwenclaw_id, rule_id)
+        await svc.delete(cluster_id, rule_id)
     except ValueError as exc:
         if "not found" in str(exc):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -173,17 +173,17 @@ class LoggingConfigUpsertRequest(BaseModel):
 
 
 @application_config_router.put(
-    "/{jiuwenclaw_id}/logging", response_model=ResponseModel
+    "/{cluster_id}/logging", response_model=ResponseModel
 )
 async def upsert_logging_config(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     body: LoggingConfigUpsertRequest,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _logging_config_svc(handler)
     try:
         data = await svc.upsert(
-            jiuwenclaw_id=jiuwenclaw_id,
+            jiuwenclaw_id=cluster_id,
             level=body.level,
             console_level=body.console_level,
             gateway=body.gateway,
@@ -197,29 +197,29 @@ async def upsert_logging_config(
 
 
 @application_config_router.get(
-    "/{jiuwenclaw_id}/logging", response_model=ResponseModel
+    "/{cluster_id}/logging", response_model=ResponseModel
 )
 async def get_logging_config(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _logging_config_svc(handler)
-    data = await svc.get(jiuwenclaw_id=jiuwenclaw_id)
+    data = await svc.get(jiuwenclaw_id=cluster_id)
     if data is None:
         raise HTTPException(status_code=404, detail="logging config not found")
     return ResponseModel(code=200, message="success", data=data)
 
 
 @application_config_router.delete(
-    "/{jiuwenclaw_id}/logging", response_model=ResponseModel
+    "/{cluster_id}/logging", response_model=ResponseModel
 )
 async def delete_logging_config(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _logging_config_svc(handler)
     try:
-        await svc.delete(jiuwenclaw_id=jiuwenclaw_id)
+        await svc.delete(jiuwenclaw_id=cluster_id)
     except ValueError as exc:
         if "not found" in str(exc):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -246,17 +246,17 @@ class ContentMaskingUpsertRequest(BaseModel):
 
 
 @application_config_router.put(
-    "/{jiuwenclaw_id}/content-masking", response_model=ResponseModel
+    "/{cluster_id}/content-masking", response_model=ResponseModel
 )
 async def upsert_content_masking(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     body: ContentMaskingUpsertRequest,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _content_masking_svc(handler)
     try:
         data = await svc.upsert(
-            jiuwenclaw_id=jiuwenclaw_id,
+            jiuwenclaw_id=cluster_id,
             enabled=body.enabled,
             rules=[rule.model_dump() for rule in body.rules],
         )
@@ -266,29 +266,29 @@ async def upsert_content_masking(
 
 
 @application_config_router.get(
-    "/{jiuwenclaw_id}/content-masking", response_model=ResponseModel
+    "/{cluster_id}/content-masking", response_model=ResponseModel
 )
 async def get_content_masking(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _content_masking_svc(handler)
-    data = await svc.get(jiuwenclaw_id=jiuwenclaw_id)
+    data = await svc.get(jiuwenclaw_id=cluster_id)
     if data is None:
         raise HTTPException(status_code=404, detail="content masking config not found")
     return ResponseModel(code=200, message="success", data=data)
 
 
 @application_config_router.delete(
-    "/{jiuwenclaw_id}/content-masking", response_model=ResponseModel
+    "/{cluster_id}/content-masking", response_model=ResponseModel
 )
 async def delete_content_masking(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _content_masking_svc(handler)
     try:
-        await svc.delete(jiuwenclaw_id=jiuwenclaw_id)
+        await svc.delete(jiuwenclaw_id=cluster_id)
     except ValueError as exc:
         if "not found" in str(exc):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -308,17 +308,17 @@ class CronPolicyUpsertRequest(BaseModel):
 
 
 @application_config_router.put(
-    "/{jiuwenclaw_id}/cron-policy", response_model=ResponseModel
+    "/{cluster_id}/cron-policy", response_model=ResponseModel
 )
 async def upsert_cron_policy(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     body: CronPolicyUpsertRequest,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _cron_policy_svc(handler)
     try:
         data = await svc.upsert(
-            jiuwenclaw_id=jiuwenclaw_id,
+            jiuwenclaw_id=cluster_id,
             max_jobs_per_user=body.max_jobs_per_user,
         )
     except ValueError as exc:
@@ -327,29 +327,29 @@ async def upsert_cron_policy(
 
 
 @application_config_router.get(
-    "/{jiuwenclaw_id}/cron-policy", response_model=ResponseModel
+    "/{cluster_id}/cron-policy", response_model=ResponseModel
 )
 async def get_cron_policy(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _cron_policy_svc(handler)
-    data = await svc.get(jiuwenclaw_id=jiuwenclaw_id)
+    data = await svc.get(jiuwenclaw_id=cluster_id)
     if data is None:
         raise HTTPException(status_code=404, detail="cron policy not found")
     return ResponseModel(code=200, message="success", data=data)
 
 
 @application_config_router.delete(
-    "/{jiuwenclaw_id}/cron-policy", response_model=ResponseModel
+    "/{cluster_id}/cron-policy", response_model=ResponseModel
 )
 async def delete_cron_policy(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _cron_policy_svc(handler)
     try:
-        await svc.delete(jiuwenclaw_id=jiuwenclaw_id)
+        await svc.delete(jiuwenclaw_id=cluster_id)
     except ValueError as exc:
         if "not found" in str(exc):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -364,10 +364,10 @@ class UserPreferenceDefaultUpsertRequest(BaseModel):
 
 
 @application_config_router.put(
-    "/{jiuwenclaw_id}/user-preference-default", response_model=ResponseModel
+    "/{cluster_id}/user-preference-default", response_model=ResponseModel
 )
 async def upsert_user_preference_default(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     body: UserPreferenceDefaultUpsertRequest,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
@@ -377,7 +377,7 @@ async def upsert_user_preference_default(
     preferred_language = fields.pop("preferred_language")
     try:
         data = await svc.upsert(
-            jiuwenclaw_id=jiuwenclaw_id,
+            jiuwenclaw_id=cluster_id,
             preferred_language=preferred_language,
             **fields,
         )
@@ -387,14 +387,14 @@ async def upsert_user_preference_default(
 
 
 @application_config_router.get(
-    "/{jiuwenclaw_id}/user-preference-default", response_model=ResponseModel
+    "/{cluster_id}/user-preference-default", response_model=ResponseModel
 )
 async def get_user_preference_default(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _user_preference_default_svc(handler)
-    data = await svc.get(jiuwenclaw_id=jiuwenclaw_id)
+    data = await svc.get(jiuwenclaw_id=cluster_id)
     if data is None:
         raise HTTPException(status_code=404, detail="user preference default not found")
     return ResponseModel(code=200, message="success", data=data)
@@ -411,17 +411,17 @@ class TaskMemoryUpsertRequest(BaseModel):
 
 
 @application_config_router.put(
-    "/{jiuwenclaw_id}/task-memory", response_model=ResponseModel
+    "/{cluster_id}/task-memory", response_model=ResponseModel
 )
 async def upsert_task_memory(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     body: TaskMemoryUpsertRequest,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _task_memory_config_svc(handler)
     try:
         data = await svc.upsert(
-            jiuwenclaw_id=jiuwenclaw_id,
+            jiuwenclaw_id=cluster_id,
             params=TaskMemoryUpsertParams(
                 enabled=body.enabled,
                 llm_model=body.llm_model,
@@ -438,15 +438,15 @@ async def upsert_task_memory(
 
 
 @application_config_router.get(
-    "/{jiuwenclaw_id}/task-memory", response_model=ResponseModel
+    "/{cluster_id}/task-memory", response_model=ResponseModel
 )
 async def get_task_memory(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _task_memory_config_svc(handler)
     try:
-        data = await svc.get(jiuwenclaw_id=jiuwenclaw_id)
+        data = await svc.get(jiuwenclaw_id=cluster_id)
     except ValueError as exc:
         if "not found" in str(exc):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -455,15 +455,15 @@ async def get_task_memory(
 
 
 @application_config_router.delete(
-    "/{jiuwenclaw_id}/task-memory", response_model=ResponseModel
+    "/{cluster_id}/task-memory", response_model=ResponseModel
 )
 async def delete_task_memory(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _task_memory_config_svc(handler)
     try:
-        await svc.delete(jiuwenclaw_id=jiuwenclaw_id)
+        await svc.delete(jiuwenclaw_id=cluster_id)
     except ValueError as exc:
         if "not found" in str(exc):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -482,45 +482,45 @@ class MemoryConfigUpsertRequest(BaseModel):
 
 
 @application_config_router.put(
-    "/{jiuwenclaw_id}/memory", response_model=ResponseModel
+    "/{cluster_id}/memory", response_model=ResponseModel
 )
 async def upsert_memory_config(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     body: MemoryConfigUpsertRequest,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _memory_config_svc(handler)
     try:
-        data = await svc.upsert(jiuwenclaw_id=jiuwenclaw_id, body=body.body)
+        data = await svc.upsert(jiuwenclaw_id=cluster_id, body=body.body)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ResponseModel(code=200, message="success", data=data)
 
 
 @application_config_router.get(
-    "/{jiuwenclaw_id}/memory", response_model=ResponseModel
+    "/{cluster_id}/memory", response_model=ResponseModel
 )
 async def get_memory_config(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _memory_config_svc(handler)
-    data = await svc.get(jiuwenclaw_id=jiuwenclaw_id)
+    data = await svc.get(jiuwenclaw_id=cluster_id)
     if data is None:
         raise HTTPException(status_code=404, detail="memory config not found")
     return ResponseModel(code=200, message="success", data=data)
 
 
 @application_config_router.delete(
-    "/{jiuwenclaw_id}/memory", response_model=ResponseModel
+    "/{cluster_id}/memory", response_model=ResponseModel
 )
 async def delete_memory_config(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _memory_config_svc(handler)
     try:
-        await svc.delete(jiuwenclaw_id=jiuwenclaw_id)
+        await svc.delete(jiuwenclaw_id=cluster_id)
     except ValueError as exc:
         if "not found" in str(exc):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -542,46 +542,46 @@ class AuditLogUpsertRequest(BaseModel):
 
 
 @application_config_router.put(
-    "/{jiuwenclaw_id}/audit-log", response_model=ResponseModel
+    "/{cluster_id}/audit-log", response_model=ResponseModel
 )
 async def upsert_audit_log_config(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     body: AuditLogUpsertRequest,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _audit_log_config_svc(handler)
     payload = body.model_dump(exclude_unset=True)
     try:
-        data = await svc.upsert(jiuwenclaw_id=jiuwenclaw_id, payload=payload)
+        data = await svc.upsert(jiuwenclaw_id=cluster_id, payload=payload)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ResponseModel(code=200, message="success", data=data)
 
 
 @application_config_router.get(
-    "/{jiuwenclaw_id}/audit-log", response_model=ResponseModel
+    "/{cluster_id}/audit-log", response_model=ResponseModel
 )
 async def get_audit_log_config(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _audit_log_config_svc(handler)
-    data = await svc.get(jiuwenclaw_id=jiuwenclaw_id)
+    data = await svc.get(jiuwenclaw_id=cluster_id)
     if data is None:
         raise HTTPException(status_code=404, detail="audit log config not found")
     return ResponseModel(code=200, message="success", data=data)
 
 
 @application_config_router.delete(
-    "/{jiuwenclaw_id}/audit-log", response_model=ResponseModel
+    "/{cluster_id}/audit-log", response_model=ResponseModel
 )
 async def delete_audit_log_config(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _audit_log_config_svc(handler)
     try:
-        await svc.delete(jiuwenclaw_id=jiuwenclaw_id)
+        await svc.delete(jiuwenclaw_id=cluster_id)
     except ValueError as exc:
         if "not found" in str(exc):
             raise HTTPException(status_code=404, detail=str(exc)) from exc

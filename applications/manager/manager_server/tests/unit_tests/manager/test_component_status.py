@@ -31,7 +31,7 @@ def test_format_cpu_and_memory():
 async def test_build_component_status_aggregates_agentserver_from_pods():
     handler = AsyncMock()
     row = SimpleNamespace(
-        jiuwenclaw_id="jc-1",
+        cluster_id="jc-1",
         namespace="wx",
         gateway_host="http://gw:19000",
         runtime_host="http://rt:8091",

@@ -33,7 +33,7 @@ class LinkBindingConflict(ValueError):
 def _view(row: Any) -> LinkBindingView:
     data = row.data if isinstance(row.data, dict) else None
     return LinkBindingView(
-        jiuwenclaw_id=row.jiuwenclaw_id,
+        cluster_id=row.cluster_id,
         mtls_binding_id=row.mtls_binding_id,
         mtls_binding_epoch=int(row.mtls_binding_epoch),
         protocol_version=row.protocol_version,
@@ -88,14 +88,14 @@ class InstanceLinkBindingService:
         self.handler = handler
 
     async def get(self, jiuwenclaw_id: str) -> LinkBindingView | None:
-        row = await self.handler.get(_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+        row = await self.handler.get(_TABLE, {"cluster_id": jiuwenclaw_id})
         return _view(row) if row is not None else None
 
     async def bind(
         self, jiuwenclaw_id: str, body: LinkBindingCreateBody, *,
         profile: LinkProfile | None = None,
     ) -> LinkBindingView:
-        instance = await self.handler.get(_INSTANCE_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+        instance = await self.handler.get(_INSTANCE_TABLE, {"cluster_id": jiuwenclaw_id})
         if instance is None:
             raise LookupError("instance not found")
 
@@ -119,7 +119,7 @@ class InstanceLinkBindingService:
             supplied=body.mtls_runtime_endpoint,
             aliases=runtime_aliases,
         )
-        current = await self.handler.get(_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+        current = await self.handler.get(_TABLE, {"cluster_id": jiuwenclaw_id})
         if current is not None and current.status == "bound":
             if _same_active_binding(
                 current,
@@ -169,7 +169,7 @@ class InstanceLinkBindingService:
                 row = await self.handler.create(
                     _TABLE,
                     {
-                        "jiuwenclaw_id": jiuwenclaw_id,
+                        "cluster_id": jiuwenclaw_id,
                         "created_at": now,
                         **payload,
                     },
@@ -178,7 +178,7 @@ class InstanceLinkBindingService:
                 row = await self.handler.update(
                     _TABLE,
                     {
-                        "jiuwenclaw_id": jiuwenclaw_id,
+                        "cluster_id": jiuwenclaw_id,
                         "status": current.status,
                         "mtls_binding_epoch": previous_epoch,
                     },
@@ -193,7 +193,7 @@ class InstanceLinkBindingService:
         return _view(row)
 
     async def unbind(self, jiuwenclaw_id: str, *, updated_by: str) -> tuple[LinkBindingView, bool]:
-        current = await self.handler.get(_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+        current = await self.handler.get(_TABLE, {"cluster_id": jiuwenclaw_id})
         if current is None:
             raise LookupError("link binding not found")
         if current.status != "bound":
@@ -203,7 +203,7 @@ class InstanceLinkBindingService:
         row = await self.handler.update(
             _TABLE,
             {
-                "jiuwenclaw_id": jiuwenclaw_id,
+                "cluster_id": jiuwenclaw_id,
                 "status": "bound",
                 "mtls_binding_epoch": int(current.mtls_binding_epoch),
             },
@@ -220,7 +220,7 @@ class InstanceLinkBindingService:
             },
         )
         if row is None:
-            latest = await self.handler.get(_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+            latest = await self.handler.get(_TABLE, {"cluster_id": jiuwenclaw_id})
             if latest is not None and latest.status != "bound":
                 return _view(latest), False
             raise LinkBindingConflict("link binding changed concurrently; retry")
@@ -238,7 +238,7 @@ class InstanceLinkBindingService:
         Runtime declared by that profile. Other instances use
         the explicit binding API and retain their independent IDs/materials.
         """
-        instance = await self.handler.get(_INSTANCE_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+        instance = await self.handler.get(_INSTANCE_TABLE, {"cluster_id": jiuwenclaw_id})
         if instance is None:
             raise LookupError("instance not found")
         profile_data = profile.current()
@@ -281,7 +281,7 @@ class InstanceLinkBindingService:
         # Older rows may use a qualified DNS name as their unique key.
         for authority in authorities:
             row = await self.handler.get(_TABLE, {active_key: authority})
-            if row is not None and row.jiuwenclaw_id != jiuwenclaw_id:
+            if row is not None and row.cluster_id != jiuwenclaw_id:
                 raise LinkBindingConflict(
                     f"{active_key.removesuffix('_active_key')} is already actively bound"
                 )
