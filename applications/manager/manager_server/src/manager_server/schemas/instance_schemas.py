@@ -15,6 +15,11 @@ def _norm_host(value: str | None) -> str | None:
 
 
 class CreateInstanceBody(BaseModel):
+    jiuwenclaw_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="不传则由管理面生成 UUID。创建后作为主键，不能再改。",
+    )
     jiuwenclaw_name: str = Field(..., min_length=1, max_length=128)
     description: str | None = Field(default=None, max_length=4096)
     namespace: str = Field(default="default", max_length=64)

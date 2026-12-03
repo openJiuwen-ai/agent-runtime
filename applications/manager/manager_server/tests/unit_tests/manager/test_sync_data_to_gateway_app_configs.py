@@ -71,6 +71,11 @@ async def test_sync_data_pushes_application_configs():
             return_value=ack,
         ) as content_masking_mock,
         patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_cluster_identity_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
             "manager_server.core.instance.instance_data_lifecycle._seed_log_masking_if_needed",
             new_callable=AsyncMock,
         ),
@@ -96,6 +101,88 @@ async def test_sync_data_pushes_application_configs():
     assert "user_preference_default" in results
     assert results["content_masking"] == ack
     assert "permissions" not in results
+
+
+@pytest.mark.asyncio
+async def test_cluster_identity_failure_does_not_stop_later_sync():
+    from manager_server.core.instance.instance_data_lifecycle import (
+        sync_data_to_gateway_on_register,
+    )
+
+    handler = AsyncMock()
+    ack = {"success_flag": True, "result": {"synced": True}, "transport": "http"}
+
+    with (
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.sync_referenced_templates_to_gateway",
+            new_callable=AsyncMock,
+            return_value={"model": ack},
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_agent_resources_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_logging_config_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ) as logging_mock,
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_task_memory_config_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_memory_config_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_audit_log_config_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_cron_policy_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_user_preference_default_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_log_masking_rules_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_content_masking_config_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle._seed_log_masking_if_needed",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_cluster_identity_to_gateway",
+            new_callable=AsyncMock,
+            side_effect=RuntimeError("404"),
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.rebuild_jid_template_ref_for_gateway",
+            new_callable=AsyncMock,
+        ) as rebuild_mock,
+    ):
+        results = await sync_data_to_gateway_on_register(handler, "jid-app")
+
+    logging_mock.assert_awaited_once()
+    rebuild_mock.assert_awaited_once()
+    assert results["logging"] == ack
+    assert results["cluster_identity"] == {"synced": False}
 
 
 @pytest.mark.asyncio

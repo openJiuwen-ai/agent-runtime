@@ -109,6 +109,11 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
     event.preventDefault();
     if (requestInFlight.current || templateUnavailable) return;
     if (!draft.name.trim()) { setError(tr('请填写集群名称。', 'Enter a cluster name.')); return; }
+    const clusterId = draft.jiuwenclawId.trim();
+    if (clusterId && !/^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,62}[A-Za-z0-9])?$/.test(clusterId)) {
+      setError(tr('集群 ID 须为 1–64 位字母、数字、下划线或连字符，且不能以符号开头或结尾。', 'Cluster ID must be 1–64 letters, digits, underscores or hyphens, and cannot start or end with a symbol.'));
+      return;
+    }
     const namespace = draft.namespace.trim();
     if (!namespace) { setError(tr('请填写已有服务实际部署的命名空间，可从部署命令的 -n 参数确认。', 'Enter the namespace used to deploy the existing services. Check the -n argument in the deployment command.')); return; }
     if (namespace.length > 63 || !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(namespace)) {
@@ -127,6 +132,7 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
     setError('');
     try {
       const created = await InstanceApi.create({
+        ...(clusterId ? { jiuwenclaw_id: clusterId } : {}),
         jiuwenclaw_name: draft.name.trim(), description: draft.description.trim() || undefined,
         namespace, space_id: 'default', created_by: user?.user_id || 'manager',
         gateway_host: hosts.gateway.trim(), runtime_host: hosts.runtime.trim(),
@@ -205,6 +211,7 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
           <fieldset disabled={saving} className="m-0 min-w-0 border-0 p-0">
             <div className="wizard-form-grid">
               <label className="label" htmlFor="cluster-create-name">{tr('集群名称', 'Cluster name')} <span className="text-danger">*</span><input id="cluster-create-name" className="input" required maxLength={128} value={draft.name} onChange={event => update({ name: event.target.value })} placeholder={tr('例如：测试集群', 'e.g. Test cluster')} /><span className="wizard-field-help">{tr('用于在 Manager 中识别这套服务，可自行命名。', 'A display name to identify these services in Manager.')}</span></label>
+              <label className="label" htmlFor="cluster-create-id">{tr('集群 ID', 'Cluster ID')} <span className="text-muted">{tr('（可选）', '(optional)')}</span><input id="cluster-create-id" className="input mono" maxLength={64} value={draft.jiuwenclawId} onChange={event => update({ jiuwenclawId: event.target.value })} placeholder={tr('留空则生成 UUID', 'Leave blank to generate a UUID')} autoCapitalize="none" autoCorrect="off" spellCheck={false} /><span className="wizard-field-help">{tr('填写后使用该 ID；留空则由管理面生成 UUID。创建后不能修改。', 'Use this ID when set. Leave it blank and Manager generates a UUID. It cannot be changed after creation.')}</span></label>
               <label className="label" htmlFor="cluster-create-description">{tr('集群描述', 'Description')} <span className="text-muted">{tr('（可选）', '(optional)')}</span><input id="cluster-create-description" className="input" maxLength={4096} value={draft.description} onChange={event => update({ description: event.target.value })} placeholder={tr('例如：团队测试环境', 'e.g. Team test environment')} /></label>
             </div>
             <div className="wizard-section-heading"><strong>{tr('连接配置', 'Connection settings')}</strong><span>{tr('与已有服务的部署信息保持一致', 'Match your existing deployment')}</span></div>

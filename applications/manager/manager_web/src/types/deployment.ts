@@ -89,6 +89,8 @@ export interface CreateDeploymentBody {
   action?: 'up' | 'down';
   namespace: string;
   jiuwenclaw_name: string;
+  /** 可选。部署成功后作为集群主键；留空则生成 UUID。 */
+  jiuwenclaw_id?: string;
   deploy_mode?: DeploymentDeployMode;
   env?: Record<string, string>;
   wait_timeout_secs?: number;

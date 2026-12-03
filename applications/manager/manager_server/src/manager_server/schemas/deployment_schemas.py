@@ -15,6 +15,11 @@ class DeploymentCreateBody(BaseModel):
     jiuwenclaw_name: str = Field(
         ..., min_length=1, max_length=128, description="部署成功后自动注册的实例名称"
     )
+    jiuwenclaw_id: str | None = Field(
+        default=None,
+        max_length=64,
+        description="可选。部署成功后作为集群主键；不传则生成 UUID。创建后不能修改。",
+    )
     deploy_mode: Literal["routing", "full"] = Field(
         default="full", description="AGENT_RUNTIME_DEPLOY_MODE"
     )

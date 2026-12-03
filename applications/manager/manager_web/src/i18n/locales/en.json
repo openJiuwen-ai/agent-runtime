@@ -1503,6 +1503,11 @@
     "form": {
       "instanceName": "Instance Name",
       "instanceNameHint": "Instance name auto-registered after a successful deployment",
+      "clusterId": "Cluster ID",
+      "optional": "(optional)",
+      "clusterIdPlaceholder": "Leave blank to generate a UUID",
+      "clusterIdHint": "Leave blank to generate one automatically. When filled in, this becomes the cluster ID and cannot be changed after registration.",
+      "clusterIdInvalid": "Cluster ID must be 1–64 letters, digits, underscores or hyphens, and cannot start or end with a symbol.",
       "namespaceHint": "Target Kubernetes namespace for the deployment",
       "deployMode": "Deploy Mode",
       "waitTimeout": "Wait Budget (seconds)",

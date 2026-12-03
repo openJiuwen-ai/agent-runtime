@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Sequence
 from typing import Any, Literal
 
 from openjiuwen_runtime.foundation.db.handler import DBHandler
+from sqlalchemy.exc import IntegrityError
 
 from manager_server.core.instance.config_host_probe import (
     require_config_hosts_reachable,
@@ -29,6 +31,9 @@ logger = logging.getLogger(__name__)
 
 _INSTANCE_TABLE = INSTANCE_INFO_TABLE_DEF.table_name
 _LOG_MASKING_SEEDED_KEY = "log_masking_seeded"
+# 只存在 instance_info.data 里，接口响应会剥掉。名称/命名空间下发瞬时失败后，
+# 下次 Gateway 探活成功再补一次。4xx 不记，避免旧 Gateway 或单机没有该接口时被心跳打。
+_CLUSTER_IDENTITY_PUSH_PENDING_KEY = "cluster_identity_push_pending"
 # 历史曾写入 data JSON 的废弃字段；读写时剥离
 _RETIRED_DATA_KEYS = (
     "user_web_host",
@@ -52,6 +57,7 @@ _DB_INSTANCE_SORT_FIELDS = frozenset({
 _DEFAULT_INSTANCE_ORDER_BY: list[tuple[str, bool]] = [("updated_at", True)]
 
 _MAX_JIUWENCLAW_ID_ATTEMPTS = 10
+_JIUWENCLAW_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,62}[A-Za-z0-9])?$")
 _HOST_MAX_LEN = 512
 _NAMESPACE_MAX_LEN = 64
 
@@ -154,11 +160,23 @@ def _instance_row_to_summary(row: Any) -> dict:
     return summary.model_dump()
 
 
+def _public_instance_data(data: Any) -> Any:
+    """响应里不带下发重试标记，避免被前端整包写回。"""
+    if not isinstance(data, dict) or _CLUSTER_IDENTITY_PUSH_PENDING_KEY not in data:
+        return data
+    public = {
+        key: value
+        for key, value in data.items()
+        if key != _CLUSTER_IDENTITY_PUSH_PENDING_KEY
+    }
+    return public or None
+
+
 def _instance_row_to_detail(row: Any) -> InstanceDetail:
     return InstanceDetail(
         **_instance_row_to_summary(row),
         description=row.description,
-        data=row.data if isinstance(row.data, dict) else row.data,
+        data=_public_instance_data(row.data),
         created_by=row.created_by,
         updated_by=getattr(row, "updated_by", None),
     )
@@ -167,6 +185,31 @@ def _instance_row_to_detail(row: Any) -> InstanceDetail:
 def _instance_data_dict(row: Any | None) -> dict[str, Any]:
     data = getattr(row, "data", None) if row is not None else None
     return dict(data) if isinstance(data, dict) else {}
+
+
+def _cluster_identity_push_pending(row: Any | None) -> bool:
+    return _instance_data_dict(row).get(_CLUSTER_IDENTITY_PUSH_PENDING_KEY) is True
+
+
+def _cluster_identity_failure_is_transient(exc: BaseException) -> bool:
+    """超时和 5xx 再试。4xx（含旧 Gateway / 单机没有该接口）不重试。"""
+    text = str(exc)
+    if "HTTP push failed" in text:
+        return True
+    matched = re.search(r"HTTP push rejected status=(\d+)", text)
+    return bool(matched and matched.group(1).startswith("5"))
+
+
+def _instance_data_for_store(incoming: Any, *, push_pending: bool) -> dict[str, Any] | None:
+    """写入 data 时丢掉客户端带来的重试标记；已有的待推送状态由服务端保留。"""
+    if isinstance(incoming, dict):
+        cleaned = _strip_retired_data_keys(dict(incoming))
+        cleaned.pop(_CLUSTER_IDENTITY_PUSH_PENDING_KEY, None)
+    else:
+        cleaned = {}
+    if push_pending:
+        cleaned[_CLUSTER_IDENTITY_PUSH_PENDING_KEY] = True
+    return cleaned or None
 
 
 def _strip_retired_data_keys(data: dict[str, Any]) -> dict[str, Any]:
@@ -201,7 +244,12 @@ async def create_instance_row(handler: DBHandler, row_data: dict[str, Any]) -> A
     payload.setdefault("user_web_status", "pending")
     payload.setdefault("user_web_last_alive", None)
     payload.setdefault("space_id", "default")
-    return await handler.create(_INSTANCE_TABLE, payload)
+    try:
+        return await handler.create(_INSTANCE_TABLE, payload)
+    except IntegrityError as exc:
+        # 查重与插入之间没有互斥。主键冲突是占用失败的最终判定。
+        jiuwenclaw_id = str(payload.get("jiuwenclaw_id") or "")
+        raise ValueError(f"jiuwenclaw_id already exists: {jiuwenclaw_id}") from exc
 
 
 async def get_instance_row(handler: DBHandler, jiuwenclaw_id: str) -> Any | None:
@@ -215,6 +263,27 @@ async def generate_unique_jiuwenclaw_id(handler: DBHandler) -> str:
         if await get_instance_row(handler, jiuwenclaw_id) is None:
             return jiuwenclaw_id
     raise RuntimeError("failed to generate unique jiuwenclaw_id after retries")
+
+
+def normalize_requested_jiuwenclaw_id(raw: str) -> str:
+    """创建时指定的集群 ID：1–64 位字母、数字、下划线或连字符。"""
+    text = str(raw or "").strip()
+    if not _JIUWENCLAW_ID_RE.fullmatch(text):
+        raise ValueError(
+            "jiuwenclaw_id must be 1-64 characters of letters, digits, '_' or '-'"
+        )
+    return text
+
+
+async def resolve_jiuwenclaw_id(handler: DBHandler, requested: str | None) -> str:
+    """创建实例用的 ID。传入则占用该值，不传则生成 UUID。"""
+    text = str(requested or "").strip()
+    if not text:
+        return await generate_unique_jiuwenclaw_id(handler)
+    jiuwenclaw_id = normalize_requested_jiuwenclaw_id(text)
+    if await get_instance_row(handler, jiuwenclaw_id) is not None:
+        raise ValueError(f"jiuwenclaw_id already exists: {jiuwenclaw_id}")
+    return jiuwenclaw_id
 
 
 async def bootstrap_gateway_log_masking(
@@ -408,6 +477,9 @@ async def apply_health_probe_result(
                 jid,
                 previous_gateway_status=prev_status,
             )
+            # 用探活开始时读到的行判断。状态更新不改 data，没有标记时不多读一次库。
+            if _cluster_identity_push_pending(row):
+                await _push_cluster_identity(handler, jid)
         elif side == "runtime":
             await maybe_full_sync_runtime_on_online(
                 handler,
@@ -428,6 +500,69 @@ async def apply_health_probe_result(
         )
         return True
     return False
+
+
+async def _write_cluster_identity_push_pending(
+    handler: DBHandler,
+    jiuwenclaw_id: str,
+    *,
+    pending: bool,
+) -> None:
+    """记下或清掉待推送标记。只改 data，不改 updated_at。失败只记日志。"""
+    try:
+        jid = str(jiuwenclaw_id or "").strip()
+        if not jid:
+            return
+        row = await get_instance_row(handler, jid)
+        if row is None:
+            return
+        data = _instance_data_dict(row)
+        if (data.get(_CLUSTER_IDENTITY_PUSH_PENDING_KEY) is True) == pending:
+            return
+        if pending:
+            data[_CLUSTER_IDENTITY_PUSH_PENDING_KEY] = True
+        else:
+            data.pop(_CLUSTER_IDENTITY_PUSH_PENDING_KEY, None)
+        await handler.update(
+            _INSTANCE_TABLE,
+            {"jiuwenclaw_id": jid},
+            {"data": data or None},
+        )
+    except Exception:
+        logger.warning(
+            "[Instance] cluster identity push marker update failed jiuwenclaw_id=%s",
+            jiuwenclaw_id,
+            exc_info=True,
+        )
+
+
+async def _push_cluster_identity(handler: DBHandler, jiuwenclaw_id: str) -> None:
+    """名称或命名空间变更后补下发。失败只记日志，不回滚实例更新。
+
+    超时或 5xx 留下待推送标记，下次 Gateway 探活成功再试。4xx 清掉标记，
+    单机或旧 Gateway 没有该接口时不会被心跳反复调用。
+    """
+    try:
+        from manager_server.core.instance.cluster_identity import (
+            push_cluster_identity_to_gateway,
+        )
+
+        await push_cluster_identity_to_gateway(handler, jiuwenclaw_id)
+    except Exception as exc:
+        logger.warning(
+            "[Instance] cluster identity push failed jiuwenclaw_id=%s",
+            jiuwenclaw_id,
+            exc_info=True,
+        )
+        await _write_cluster_identity_push_pending(
+            handler,
+            jiuwenclaw_id,
+            pending=_cluster_identity_failure_is_transient(exc),
+        )
+        return
+    await _write_cluster_identity_push_pending(
+        handler, jiuwenclaw_id, pending=False
+    )
 
 
 async def mark_instance_offline(
@@ -513,7 +648,9 @@ class InstanceService:
 
     async def create(self, body: CreateInstanceBody) -> dict:
         offline = offline_dev_enabled()
-        jiuwenclaw_id = await generate_unique_jiuwenclaw_id(self._handler)
+        jiuwenclaw_id = await resolve_jiuwenclaw_id(
+            self._handler, body.jiuwenclaw_id
+        )
         gateway_host = _norm_host(body.gateway_host)
         runtime_host = _norm_host(body.runtime_host)
         if not gateway_host:
@@ -530,11 +667,7 @@ class InstanceService:
             runtime_host,
             column="runtime_host",
         )
-        data = (
-            _strip_retired_data_keys(dict(body.data))
-            if isinstance(body.data, dict)
-            else {}
-        )
+        data = _instance_data_for_store(body.data, push_pending=False)
         await require_config_hosts_reachable(
             gateway_host=gateway_host,
             runtime_host=runtime_host if runtime_probe_enabled() else None,
@@ -549,7 +682,7 @@ class InstanceService:
             "gateway_status": "pending",
             "runtime_host": runtime_host,
             "runtime_status": "pending",
-            "data": data or None,
+            "data": data,
             "space_id": (body.space_id or "default").strip() or "default",
             "created_by": (body.created_by or "system").strip() or "system",
             "updated_by": (body.created_by or "system").strip() or "system",
@@ -707,12 +840,10 @@ class InstanceService:
         if "runtime_host" in updates:
             updates["runtime_host"] = _norm_host(updates["runtime_host"])
         if "data" in updates:
-            incoming = updates["data"]
-            updates["data"] = (
-                _strip_retired_data_keys(dict(incoming))
-                if isinstance(incoming, dict)
-                else None
-            ) or None
+            updates["data"] = _instance_data_for_store(
+                updates["data"],
+                push_pending=_cluster_identity_push_pending(row),
+            )
 
         if "gateway_host" in updates:
             gateway_host = updates["gateway_host"]
@@ -757,4 +888,6 @@ class InstanceService:
             _INSTANCE_TABLE, {"jiuwenclaw_id": jid}, updates
         ) is None:
             return None
+        if "jiuwenclaw_name" in updates or "namespace" in updates:
+            await _push_cluster_identity(self._handler, jid)
         return await self.get(jid)
