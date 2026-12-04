@@ -60,10 +60,10 @@ def _row_to_gateway_body(obj: Any) -> dict[str, Any]:
 
 async def push_logging_config_sync_to_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any]:
     """全量同步：将 Manager MDB 中该实例 logging 配置 PUT 到 Gateway。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         raise ValueError("cluster_id is required")
 
@@ -88,10 +88,10 @@ class LoggingConfigService:
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
 
-    async def get(self, jiuwenclaw_id: str) -> dict[str, Any] | None:
+    async def get(self, cluster_id: str) -> dict[str, Any] | None:
         existing = await self._handler.get(
             _LOGGING_CONFIG_TABLE,
-            {"cluster_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is None:
             return None
@@ -99,7 +99,7 @@ class LoggingConfigService:
 
     async def upsert(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         *,
         level: str = "INFO",
         console_level: str | None = None,
@@ -120,7 +120,7 @@ class LoggingConfigService:
         now = utc_now()
         existing = await self._handler.get(
             _LOGGING_CONFIG_TABLE,
-            {"cluster_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
 
         if existing is not None:
@@ -152,7 +152,7 @@ class LoggingConfigService:
 
         try:
             await gateway_request(
-                jiuwenclaw_id,
+                cluster_id,
                 "PUT",
                 "/api/v1/logging",
                 gateway_body,
@@ -178,7 +178,7 @@ class LoggingConfigService:
 
             updated = await self._handler.update(
                 _LOGGING_CONFIG_TABLE,
-                {"cluster_id": jiuwenclaw_id},
+                {"cluster_id": cluster_id},
                 update_data,
             )
             if updated is None:
@@ -186,7 +186,7 @@ class LoggingConfigService:
             return _row_to_dict(updated)
 
         row_data = {
-            "cluster_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "level": level,
             "console_level": console_level,
             "gateway": gateway,
@@ -201,22 +201,22 @@ class LoggingConfigService:
             raise ValueError("failed to create logging config")
         return _row_to_dict(created)
 
-    async def delete(self, jiuwenclaw_id: str) -> None:
+    async def delete(self, cluster_id: str) -> None:
         existing = await self._handler.get(
             _LOGGING_CONFIG_TABLE,
-            {"cluster_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is None:
             raise ValueError("logging config not found")
 
         try:
-            await gateway_request(jiuwenclaw_id, "DELETE", "/api/v1/logging", {})
+            await gateway_request(cluster_id, "DELETE", "/api/v1/logging", {})
         except Exception as exc:
             raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         deleted = await self._handler.delete(
             _LOGGING_CONFIG_TABLE,
-            {"cluster_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if not deleted:
             raise ValueError("failed to delete logging config")

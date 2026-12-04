@@ -20,7 +20,7 @@ const HOST_PORT = {
 
 /** K8s DNS label：小写字母/数字/连字符，不以连字符首尾，最长 63 */
 const K8S_NS_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
-/** 与 instance_service.normalize_requested_jiuwenclaw_id 一致。 */
+/** 与 instance_service.normalize_requested_cluster_id 一致。 */
 const CLUSTER_ID_RE = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,62}[A-Za-z0-9])?$/;
 
 const NAME_MAX_LENGTH = 128;

@@ -20,7 +20,7 @@ async def test_upsert_pushes_gateway_then_creates_row():
     handler.get = AsyncMock(return_value=None)
     created = MagicMock(
         id=1,
-        jiuwenclaw_id="jid-1",
+        cluster_id="jid-1",
         preferred_language="en",
         extras=None,
         created_at=None,

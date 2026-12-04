@@ -107,7 +107,7 @@ async def test_build_component_status_aggregates_agentserver_from_pods():
             return_value=True,
         ),
     ):
-        data = await build_component_status(handler, jiuwenclaw_id="jc-1")
+        data = await build_component_status(handler, cluster_id="jc-1")
 
     assert data is not None
     assert data["namespace"] == "wx"
@@ -125,4 +125,4 @@ async def test_build_component_status_missing_instance():
         "manager_server.core.instance.component_status.get_instance_row",
         AsyncMock(return_value=None),
     ):
-        assert await build_component_status(AsyncMock(), jiuwenclaw_id="missing") is None
+        assert await build_component_status(AsyncMock(), cluster_id="missing") is None

@@ -1,7 +1,7 @@
 """用户控制台业务逻辑：当前用户可访问的 Agent 上下文组合。
 
 instance_grant 在 core/instance_access；instance_agent_resource 在 core/instance_resource。
-返回 (bot_id, group_id, user_id, jiuwenclaw_id) 组合；任选其一即可访问对应 Agent。
+返回 (bot_id, group_id, user_id, cluster_id) 组合；任选其一即可访问对应 Agent。
 """
 
 from __future__ import annotations
@@ -143,7 +143,7 @@ class UserConsoleService:
     ) -> tuple[list[dict[str, Any]], int]:
         """返回 ``(上下文列表, 过滤前有授权的组合数)``。
 
-        业务键均为 id：``bot_id`` / ``group_id`` / ``user_id`` / ``jiuwenclaw_id``。
+        业务键均为 id：``bot_id`` / ``group_id`` / ``user_id`` / ``cluster_id``。
 
         ``agent_id`` 由 ``runtime_template_id`` + ``agent_template_id`` 经 base62
         可逆编码得到（43 字符，见 ``agent_identity`` 模块）；只返回已在管理面
@@ -342,11 +342,11 @@ class UserConsoleService:
     async def user_can_access_instance(
         self,
         user_id: str,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         groups: list[str] | None = None,
     ) -> bool:
         """当前用户是否对指定集群有 instance_grant 准入。"""
-        jid = str(jiuwenclaw_id or "").strip()
+        jid = str(cluster_id or "").strip()
         if not jid:
             return False
         member_groups = {
@@ -362,7 +362,7 @@ class UserConsoleService:
         self,
         user_id: str,
         *,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         group_id: str,
         bot_id: str,
         groups: list[str] | None = None,
@@ -370,7 +370,7 @@ class UserConsoleService:
     ) -> bool:
         """当前用户是否可对指定三元组 + 集群提交扩容（与 agent-contexts 同一准入口径）。"""
         uid = str(user_id or "").strip()
-        jid = str(jiuwenclaw_id or "").strip()
+        jid = str(cluster_id or "").strip()
         gid = str(group_id or "").strip()
         bid = str(bot_id or "").strip()
         if not uid or not jid or not bid:

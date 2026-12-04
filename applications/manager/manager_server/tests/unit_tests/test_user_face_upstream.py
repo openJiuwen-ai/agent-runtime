@@ -82,7 +82,7 @@ async def test_resolve_falls_back_to_defaults_without_cookie(
         handler=object(),  # type: ignore[arg-type]
         user_id="u1",
         groups=[],
-        jiuwenclaw_id=None,
+        cluster_id=None,
     )
     assert result.gateway_http == "http://default-gw:19002"
     assert result.gateway_ws == "http://default-gw:19000"
@@ -123,7 +123,7 @@ async def test_resolve_uses_instance_hosts_when_admitted(
         handler=object(),  # type: ignore[arg-type]
         user_id="u1",
         groups=["g1"],
-        jiuwenclaw_id="jid-1",
+        cluster_id="jid-1",
     )
     assert result.gateway_http == "http://inst-gw:19000"
     assert result.gateway_ws == "http://inst-gw:19000"
@@ -145,7 +145,7 @@ async def test_resolve_rejects_unadmitted_instance(
             handler=object(),  # type: ignore[arg-type]
             user_id="u1",
             groups=[],
-            jiuwenclaw_id="jid-denied",
+            cluster_id="jid-denied",
         )
 
 
@@ -181,7 +181,7 @@ async def test_resolve_rejects_incomplete_instance_without_gateway(
             handler=object(),  # type: ignore[arg-type]
             user_id="u1",
             groups=["g1"],
-            jiuwenclaw_id="jid-1",
+            cluster_id="jid-1",
         )
 
 
@@ -199,13 +199,13 @@ async def test_cached_upstream_rechecks_grant_and_current_groups(monkeypatch):
     monkeypatch.setattr(upstream, "get_instance_row", lookup)
     for groups in (["g1"], ["g2"]):
         await upstream.resolve_user_face_upstreams(
-            object(), user_id="u1", groups=groups, jiuwenclaw_id="jid-1"
+            object(), user_id="u1", groups=groups, cluster_id="jid-1"
         )
     # Upstream lookup is cached, but the admission decision is NOT.
     assert lookup.await_count == 1
     assert admit.await_args.args[-1] == ["g2"]
     with pytest.raises(PermissionError, match="instance not admitted"):
         await upstream.resolve_user_face_upstreams(
-            object(), user_id="u1", groups=[], jiuwenclaw_id="jid-1"
+            object(), user_id="u1", groups=[], cluster_id="jid-1"
         )
     assert admit.await_count == 3

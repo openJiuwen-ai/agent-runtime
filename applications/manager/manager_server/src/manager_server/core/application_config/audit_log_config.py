@@ -183,10 +183,10 @@ def _gateway_body_from_parts(
 
 async def push_audit_log_config_sync_to_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any]:
     """全量同步：将 Manager MDB 中该实例 audit-log 配置 PUT 到 Gateway。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         raise ValueError("cluster_id is required")
 
@@ -211,10 +211,10 @@ class AuditLogConfigService:
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
 
-    async def get(self, jiuwenclaw_id: str) -> dict[str, Any] | None:
+    async def get(self, cluster_id: str) -> dict[str, Any] | None:
         existing = await self._handler.get(
             _AUDIT_LOG_CONFIG_TABLE,
-            {"cluster_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is None:
             return None
@@ -222,7 +222,7 @@ class AuditLogConfigService:
 
     async def upsert(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         payload: Mapping[str, Any],
         *,
         source: str = "manager",
@@ -234,7 +234,7 @@ class AuditLogConfigService:
         now = utc_now()
         existing = await self._handler.get(
             _AUDIT_LOG_CONFIG_TABLE,
-            {"cluster_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
 
         if existing is not None:
@@ -250,7 +250,7 @@ class AuditLogConfigService:
         )
         try:
             await gateway_request(
-                jiuwenclaw_id,
+                cluster_id,
                 "PUT",
                 _GATEWAY_PATH,
                 gateway_body,
@@ -268,7 +268,7 @@ class AuditLogConfigService:
             }
             updated = await self._handler.update(
                 _AUDIT_LOG_CONFIG_TABLE,
-                {"cluster_id": jiuwenclaw_id},
+                {"cluster_id": cluster_id},
                 update_data,
             )
             if updated is None:
@@ -276,7 +276,7 @@ class AuditLogConfigService:
             return _row_to_dict(updated)
 
         row_data = {
-            "cluster_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             **flat,
             "body": body,
             "source": source,
@@ -289,22 +289,22 @@ class AuditLogConfigService:
             raise ValueError("failed to create audit log config")
         return _row_to_dict(created)
 
-    async def delete(self, jiuwenclaw_id: str) -> None:
+    async def delete(self, cluster_id: str) -> None:
         existing = await self._handler.get(
             _AUDIT_LOG_CONFIG_TABLE,
-            {"cluster_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is None:
             raise ValueError("audit log config not found")
 
         try:
-            await gateway_request(jiuwenclaw_id, "DELETE", _GATEWAY_PATH, {})
+            await gateway_request(cluster_id, "DELETE", _GATEWAY_PATH, {})
         except Exception as exc:
             raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         deleted = await self._handler.delete(
             _AUDIT_LOG_CONFIG_TABLE,
-            {"cluster_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if not deleted:
             raise ValueError("failed to delete audit log config")

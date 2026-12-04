@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, AliasChoices
+from pydantic import BaseModel, Field
 
 
 def _norm_host(value: str | None) -> str | None:
@@ -15,20 +15,12 @@ def _norm_host(value: str | None) -> str | None:
 
 
 class CreateInstanceBody(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
     cluster_id: str | None = Field(
         default=None,
         max_length=64,
         description="不传则由管理面生成 UUID。创建后作为主键，不能再改。",
-        validation_alias=AliasChoices("cluster_id", "jiuwenclaw_id"),
     )
-    cluster_name: str = Field(
-        ...,
-        min_length=1,
-        max_length=128,
-        validation_alias=AliasChoices("cluster_name", "jiuwenclaw_name"),
-    )
+    cluster_name: str = Field(..., min_length=1, max_length=128)
     description: str | None = Field(default=None, max_length=4096)
     namespace: str = Field(default="default", max_length=64)
     space_id: str = Field(default="default", max_length=64)
@@ -45,13 +37,7 @@ class InstanceUpdateBody(BaseModel):
     不可通过本接口修改。
     """
 
-    model_config = ConfigDict(populate_by_name=True)
-
-    cluster_name: str | None = Field(
-        default=None,
-        max_length=128,
-        validation_alias=AliasChoices("cluster_name", "jiuwenclaw_name"),
-    )
+    cluster_name: str | None = Field(default=None, max_length=128)
     description: str | None = Field(default=None, max_length=4096)
     namespace: str | None = Field(default=None, max_length=64)
     space_id: str | None = Field(default=None, max_length=64)
@@ -62,14 +48,8 @@ class InstanceUpdateBody(BaseModel):
 
 
 class InstanceSummary(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    cluster_id: str = Field(
-        validation_alias=AliasChoices("cluster_id", "jiuwenclaw_id"),
-    )
-    cluster_name: str = Field(
-        validation_alias=AliasChoices("cluster_name", "jiuwenclaw_name"),
-    )
+    cluster_id: str
+    cluster_name: str
     namespace: str
     space_id: str
     gateway_host: str
@@ -97,7 +77,6 @@ class InstanceListQuery(BaseModel):
         description=(
             "排序字段：cluster_name、gateway_status、gateway_last_alive、"
             "runtime_status、runtime_last_alive、namespace、updated_at"
-            "（兼容旧名 jiuwenclaw_name）"
         ),
     )
     sort_order: str | None = Field(default=None, description="排序方向：asc、desc")

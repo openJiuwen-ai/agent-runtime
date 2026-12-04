@@ -291,7 +291,7 @@ MANAGER_WEB_GATEWAY_WS_TARGET=http://127.0.0.1:19000
 MANAGER_WEB_RESOLVER=kube-dns.kube-system.svc.cluster.local
 ```
 
-用户面独立入口按 Cookie `jiuwenclaw_id` 经 `user-face-upstream` 解析各集群 `gateway_host`（空则回退上述 `MANAGER_WEB_GATEWAY_*_TARGET`）。管理面不再配置或反代 User Web。
+用户面独立入口按 Cookie `cluster_id` 经 `user-face-upstream` 解析各集群 `gateway_host`（空则回退上述 `MANAGER_WEB_GATEWAY_*_TARGET`）。管理面不再配置或反代 User Web。
 
 完整变量列表见 `applications/manager/.env.example`。
 ---

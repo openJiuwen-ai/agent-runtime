@@ -81,7 +81,7 @@ def grant_out(row: Any) -> dict[str, Any]:
 
 async def ensure_instance_grant(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     subject_type: str,
     subject_id: str,
     *,
@@ -96,7 +96,7 @@ async def ensure_instance_grant(
         return
     policy = normalize_login_policy(login_policy)
     filters = {
-        "cluster_id": jiuwenclaw_id,
+        "cluster_id": cluster_id,
         "subject_type": subject_type,
         "subject_id": sid,
     }
@@ -117,13 +117,13 @@ async def ensure_instance_grant(
     )
 
 
-async def auto_bind_from_match_expr(handler: DBHandler, jiuwenclaw_id: str, expr: Any) -> None:
+async def auto_bind_from_match_expr(handler: DBHandler, cluster_id: str, expr: Any) -> None:
     """从 match_expr 中的 user_id / group_id 等式绑定自动写入 instance_grant。"""
     for name, value in iter_equality_binds(expr):
         if name == "group_id":
-            await ensure_instance_grant(handler, jiuwenclaw_id, SUBJECT_ORG, value)
+            await ensure_instance_grant(handler, cluster_id, SUBJECT_ORG, value)
         elif name == "user_id":
-            await ensure_instance_grant(handler, jiuwenclaw_id, SUBJECT_USER, value)
+            await ensure_instance_grant(handler, cluster_id, SUBJECT_USER, value)
 
 
 
@@ -135,21 +135,21 @@ class InstanceGrantService:
     def __init__(self, handler: DBHandler) -> None:
         self._h = handler
 
-    async def list_grants(self, jiuwenclaw_id: str, subject_type: str) -> list[dict[str, Any]]:
+    async def list_grants(self, cluster_id: str, subject_type: str) -> list[dict[str, Any]]:
         rows = await self._h.list_records(
             _TABLE,
-            {"cluster_id": jiuwenclaw_id, "subject_type": subject_type},
+            {"cluster_id": cluster_id, "subject_type": subject_type},
             limit=_CAP,
             offset=0,
         )
         return [grant_out(r) for r in rows]
 
-    async def list_subject_ids(self, jiuwenclaw_id: str, subject_type: str) -> list[str]:
-        return [str(g["subject_id"]) for g in await self.list_grants(jiuwenclaw_id, subject_type)]
+    async def list_subject_ids(self, cluster_id: str, subject_type: str) -> list[str]:
+        return [str(g["subject_id"]) for g in await self.list_grants(cluster_id, subject_type)]
 
     async def bind(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         subject_type: str,
         entity_ids: list[str],
         *,
@@ -165,7 +165,7 @@ class InstanceGrantService:
             if not eid:
                 continue
             filters = {
-                "cluster_id": jiuwenclaw_id,
+                "cluster_id": cluster_id,
                 "subject_type": subject_type,
                 "subject_id": eid,
             }
@@ -174,7 +174,7 @@ class InstanceGrantService:
                 continue
             await ensure_instance_grant(
                 self._h,
-                jiuwenclaw_id,
+                cluster_id,
                 subject_type,
                 eid,
                 granted_by=granted_by,
@@ -187,7 +187,7 @@ class InstanceGrantService:
 
     async def update_grant(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         subject_type: str,
         subject_id: str,
         *,
@@ -201,7 +201,7 @@ class InstanceGrantService:
         row = await self._h.get(
             _TABLE,
             {
-                "cluster_id": jiuwenclaw_id,
+                "cluster_id": cluster_id,
                 "subject_type": subject_type,
                 "subject_id": sid,
             },
@@ -224,7 +224,7 @@ class InstanceGrantService:
         return grant_out(updated) if updated is not None else None
 
     async def unbind(
-        self, jiuwenclaw_id: str, subject_type: str, entity_ids: list[str]
+        self, cluster_id: str, subject_type: str, entity_ids: list[str]
     ) -> dict[str, Any]:
         removed = []
         for raw in entity_ids:
@@ -234,7 +234,7 @@ class InstanceGrantService:
             rows = await self._h.list_records(
                 _TABLE,
                 {
-                    "cluster_id": jiuwenclaw_id,
+                    "cluster_id": cluster_id,
                     "subject_type": subject_type,
                     "subject_id": eid,
                 },
@@ -264,14 +264,14 @@ class InstanceGrantService:
         return out
 
     async def is_admitted(
-        self, jiuwenclaw_id: str, user_id: str, member_groups: set[str]
+        self, cluster_id: str, user_id: str, member_groups: set[str]
     ) -> bool:
         """准入：命中启用且未过期的绑定；deny 优先于 allow。"""
         matched: list[Any] = []
         user_row = await self._h.get(
             _TABLE,
             {
-                "cluster_id": jiuwenclaw_id,
+                "cluster_id": cluster_id,
                 "subject_type": SUBJECT_USER,
                 "subject_id": user_id,
             },
@@ -282,7 +282,7 @@ class InstanceGrantService:
             org_row = await self._h.get(
                 _TABLE,
                 {
-                    "cluster_id": jiuwenclaw_id,
+                    "cluster_id": cluster_id,
                     "subject_type": SUBJECT_ORG,
                     "subject_id": gid,
                 },
@@ -305,15 +305,15 @@ class GatewayBindingService:
         self._svc = InstanceGrantService(handler)
         self._subject_type = subject_type
 
-    async def list_members(self, jiuwenclaw_id: str) -> list[str]:
-        return await self._svc.list_subject_ids(jiuwenclaw_id, self._subject_type)
+    async def list_members(self, cluster_id: str) -> list[str]:
+        return await self._svc.list_subject_ids(cluster_id, self._subject_type)
 
-    async def list_grants(self, jiuwenclaw_id: str) -> list[dict[str, Any]]:
-        return await self._svc.list_grants(jiuwenclaw_id, self._subject_type)
+    async def list_grants(self, cluster_id: str) -> list[dict[str, Any]]:
+        return await self._svc.list_grants(cluster_id, self._subject_type)
 
     async def bind(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         entity_ids: list[str],
         *,
         granted_by: str | None = None,
@@ -322,7 +322,7 @@ class GatewayBindingService:
         enabled: bool = True,
     ) -> dict[str, Any]:
         return await self._svc.bind(
-            jiuwenclaw_id,
+            cluster_id,
             self._subject_type,
             entity_ids,
             granted_by=granted_by,
@@ -333,7 +333,7 @@ class GatewayBindingService:
 
     async def update_grant(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         subject_id: str,
         *,
         enabled: bool | None = None,
@@ -343,7 +343,7 @@ class GatewayBindingService:
         granted_by: str | None = None,
     ) -> dict[str, Any] | None:
         return await self._svc.update_grant(
-            jiuwenclaw_id,
+            cluster_id,
             self._subject_type,
             subject_id,
             enabled=enabled,
@@ -353,8 +353,8 @@ class GatewayBindingService:
             granted_by=granted_by,
         )
 
-    async def unbind(self, jiuwenclaw_id: str, entity_ids: list[str]) -> dict[str, Any]:
-        return await self._svc.unbind(jiuwenclaw_id, self._subject_type, entity_ids)
+    async def unbind(self, cluster_id: str, entity_ids: list[str]) -> dict[str, Any]:
+        return await self._svc.unbind(cluster_id, self._subject_type, entity_ids)
 
     async def list_instances_for(self, entity_ids: list[str]) -> dict[str, list[str]]:
         return await self._svc.list_instances_for(self._subject_type, entity_ids)

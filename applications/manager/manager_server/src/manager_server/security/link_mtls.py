@@ -134,11 +134,11 @@ class ManagerLinkMTLSConfig:
             )
 
     async def binding_headers(
-        self, handler: DBHandler | None, jiuwenclaw_id: str
+        self, handler: DBHandler | None, cluster_id: str
     ) -> dict[str, str]:
         if not self.enforced:
             return {}
-        jid = str(jiuwenclaw_id or "").strip()
+        jid = str(cluster_id or "").strip()
         if handler is None:
             raise ManagerLinkMTLSError("binding database is required in enforce mode")
         row = await self._binding_row(handler, jid)
@@ -147,7 +147,7 @@ class ManagerLinkMTLSConfig:
     async def target(
         self,
         handler: DBHandler | None,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         *,
         role: str,
         endpoint: str,
@@ -162,7 +162,7 @@ class ManagerLinkMTLSConfig:
             raise ManagerLinkMTLSError("enforce requires a pinned manager profile")
         if handler is None:
             raise ManagerLinkMTLSError("binding database is required in enforce mode")
-        jid = str(jiuwenclaw_id or "").strip()
+        jid = str(cluster_id or "").strip()
         row = await self._binding_row(handler, jid)
         bound_endpoint = str(getattr(row, f"mtls_{role}_endpoint", "") or "").strip()
         resolved_authority = _endpoint_authority(resolved)
@@ -220,7 +220,7 @@ class ManagerLinkMTLSConfig:
                 {"cluster_id": jid},
             )
         if row is None or str(getattr(row, "status", "")) != "bound":
-            raise ManagerLinkMTLSError(f"no active link binding for jiuwenclaw_id={jid!r}")
+            raise ManagerLinkMTLSError(f"no active link binding for cluster_id={jid!r}")
         self._validate_manager_identity(row)
         return row
 

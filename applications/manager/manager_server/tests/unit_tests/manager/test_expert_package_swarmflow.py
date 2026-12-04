@@ -18,6 +18,7 @@ from pydantic import ValidationError
 from openjiuwen_runtime.foundation.db.sqlite_handler import SQLiteHandler
 from openjiuwen_runtime.foundation.db.table_def import TableDefinition
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -27,6 +28,7 @@ from sqlalchemy import (
     MetaData,
     String,
     Table,
+    Text,
     inspect,
 )
 
@@ -35,10 +37,7 @@ from manager_server.core.template.expert_package_template import (
     row_to_out,
 )
 from manager_server.infrastructure.utils import utc_now
-from manager_server.models.table_init import (
-    _ensure_expert_package_template_swarmflow_column,
-    init_all_tables,
-)
+from manager_server.models.table_init import init_all_tables
 from manager_server.models.template_models import EXPERT_PACKAGE_TEMPLATE_TABLE_DEF
 from manager_server.schemas.template_schemas import (
     ExpertPackageTemplateCreateBody,
@@ -49,7 +48,9 @@ _PACKAGES = [{"kind": "agent_group", "asset_id": "presentation-generation", "ver
 
 _TYPES = {
     "integer": Integer,
+    "bigint": BigInteger,
     "string": String,
+    "text": Text,
     "datetime": DateTime,
     "json": JSON,
     "boolean": Boolean,
@@ -185,9 +186,9 @@ async def test_swarmflow_column_migrates_legacy_sqlite(tmp_path) -> None:
             )
         )
 
-    await _ensure_expert_package_template_swarmflow_column(handler)
+    await handler.init_table(definition)
     # 重复执行幂等
-    await _ensure_expert_package_template_swarmflow_column(handler)
+    await handler.init_table(definition)
 
     async with handler.engine.begin() as connection:
         columns = await connection.run_sync(

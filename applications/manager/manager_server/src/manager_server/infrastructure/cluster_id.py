@@ -1,8 +1,4 @@
-"""实例 ID（DB 列 ``cluster_id``）校验。
-
-模块名与 ``validate_jiuwenclaw_id`` 暂保留，供路由层（P2）过渡导入；
-内部按 ``cluster_id`` 查库。
-"""
+"""实例 ID（DB 列 ``cluster_id``）校验。"""
 
 from __future__ import annotations
 
@@ -20,8 +16,3 @@ async def validate_cluster_id(handler: DBHandler, cluster_id: str) -> str:
     if inst is None:
         raise ValueError(f"unknown cluster_id={normalized!r}")
     return normalized
-
-
-async def validate_jiuwenclaw_id(handler: DBHandler, jiuwenclaw_id: str) -> str:
-    """兼容旧名：等价于 ``validate_cluster_id``。"""
-    return await validate_cluster_id(handler, jiuwenclaw_id)

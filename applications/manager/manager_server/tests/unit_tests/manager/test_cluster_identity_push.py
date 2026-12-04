@@ -99,7 +99,7 @@ async def test_missing_instance_skips_push(monkeypatch: pytest.MonkeyPatch) -> N
 
 class _Store:
     def __init__(self, data):
-        self.row = SimpleNamespace(jiuwenclaw_id="id-1", data=data)
+        self.row = SimpleNamespace(cluster_id="id-1", data=data)
         self.updates: list[dict] = []
 
     async def get(self, _table, _filters):
@@ -123,7 +123,7 @@ def _patch_push(monkeypatch: pytest.MonkeyPatch, impl) -> None:
 async def test_transient_push_failure_marks_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _fail(*_args, **_kwargs):
         raise ValueError(
-            "gateway HTTP push failed jiuwenclaw_id='id-1' url=http://gw: timed out"
+            "gateway HTTP push failed cluster_id='id-1' url=http://gw: timed out"
         )
 
     _patch_push(monkeypatch, _fail)
@@ -216,7 +216,7 @@ async def test_gateway_probe_retries_only_when_marker_is_set() -> None:
         ) as push_mock,
     ):
         assert await apply_health_probe_result(
-            handler, jiuwenclaw_id="id-1", service_type="gateway", alive=True
+            handler, cluster_id="id-1", service_type="gateway", alive=True
         )
     push_mock.assert_awaited_once_with(handler, "id-1")
     sync_mock.assert_awaited_once()
@@ -238,7 +238,7 @@ async def test_gateway_probe_retries_only_when_marker_is_set() -> None:
         ) as push_mock,
     ):
         assert await apply_health_probe_result(
-            handler, jiuwenclaw_id="id-1", service_type="gateway", alive=True
+            handler, cluster_id="id-1", service_type="gateway", alive=True
         )
     push_mock.assert_not_awaited()
 
@@ -265,7 +265,7 @@ async def test_runtime_probe_does_not_retry_cluster_identity() -> None:
         ) as push_mock,
     ):
         assert await apply_health_probe_result(
-            AsyncMock(), jiuwenclaw_id="id-1", service_type="runtime", alive=True
+            AsyncMock(), cluster_id="id-1", service_type="runtime", alive=True
         )
     push_mock.assert_not_awaited()
 

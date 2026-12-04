@@ -49,9 +49,9 @@ def _component_status_from_instance(row: Any, ctype: ComponentType) -> tuple[str
 async def build_component_status(
     handler: DBHandler,
     *,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any] | None:
-    row = await get_instance_row(handler, jiuwenclaw_id)
+    row = await get_instance_row(handler, cluster_id)
     if row is None:
         return None
 

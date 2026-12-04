@@ -165,17 +165,17 @@ async def log_masking_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setattr(gateway_db_mod, "ensure_db_handler", _ensure_db_handler)
     monkeypatch.setattr(gateway_rule_mod, "ensure_db_handler", _ensure_db_handler)
-    monkeypatch.setattr(gateway_rule_mod, "get_jiuwenclaw_id", lambda: jid)
+    monkeypatch.setattr(gateway_rule_mod, "get_cluster_id", lambda: jid)
 
     async def _bridge_gateway_request(
-        jiuwenclaw_id: str,
+        cluster_id: str,
         method: str,
         path: str,
         business: dict[str, Any] | None = None,
         **_kwargs: Any,
     ) -> dict[str, Any]:
         # 参数名与 manager_config_push.client.gateway_request 对齐
-        _ = jiuwenclaw_id
+        _ = cluster_id
         m = method.upper()
         body = dict(business or {})
         if m == "POST" and path == "/api/v1/log-masking-rules":

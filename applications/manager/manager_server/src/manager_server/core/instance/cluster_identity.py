@@ -27,10 +27,10 @@ def cluster_identity_body(row: Any) -> dict[str, str]:
 
 async def push_cluster_identity_to_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any]:
     """把该实例的 id、显示名、命名空间 PUT 到 Gateway。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         raise ValueError("cluster_id is required")
     row = await handler.get(INSTANCE_INFO_TABLE_DEF.table_name, {"cluster_id": jid})
