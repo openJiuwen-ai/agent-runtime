@@ -45,4 +45,3 @@ kctl_patch() {
 }
 component_prepare web
 reconcile_web_tls
-reconcile_manager_web_probe
