@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 from manager_server.schemas.common_schemas import INT32_MAX, INT32_MIN
 
@@ -51,12 +51,8 @@ class LogMaskingRuleListQuery(BaseModel):
 
 
 class LogMaskingRuleOut(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
     id: int
-    cluster_id: str = Field(
-        validation_alias=AliasChoices("cluster_id", "jiuwenclaw_id"),
-    )
+    cluster_id: str
     rule_id: str
     rule_name: str
     description: str | None

@@ -91,7 +91,7 @@ def _scope_id(resource_id: str) -> str:
 
 
 async def build_service_scope_index(
-    handler: DBHandler, jiuwenclaw_id: str
+    handler: DBHandler, cluster_id: str
 ) -> list[dict[str, Any]]:
     """Build the runtime scope index for one instance.
 
@@ -103,7 +103,7 @@ async def build_service_scope_index(
     """
     resources = await handler.list_records(
         INSTANCE_SERVICE_RESOURCE_TABLE_DEF.table_name,
-        {"cluster_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_CAP,
         offset=0,
     )
@@ -443,7 +443,7 @@ def preflight_template_binding(
 
 async def build_runtime_config(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     resource_rows: list[Any] | None = None,
     template_overrides: dict[str, Any] | None = None,
@@ -457,7 +457,7 @@ async def build_runtime_config(
     if resource_rows is None:
         resources = await handler.list_records(
             INSTANCE_SERVICE_RESOURCE_TABLE_DEF.table_name,
-            {"cluster_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
             limit=_CAP,
             offset=0,
         )
@@ -540,7 +540,7 @@ def validate_runtime_config_payload(rawdata: dict[str, Any]) -> list[dict[str, s
 
 async def sync_runtime_config(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     resource_rows: list[Any] | None = None,
     template_overrides: dict[str, Any] | None = None,
@@ -557,7 +557,7 @@ async def sync_runtime_config(
     """
     rawdata = await build_runtime_config(
         handler,
-        jiuwenclaw_id,
+        cluster_id,
         resource_rows=resource_rows,
         template_overrides=template_overrides,
         container_overrides=container_overrides,
@@ -568,7 +568,7 @@ async def sync_runtime_config(
             raise_from_validation_errors,
         )
 
-        raise_from_validation_errors(errors, template_id=str(jiuwenclaw_id or ""))
+        raise_from_validation_errors(errors, template_id=str(cluster_id or ""))
     envelope = {
         "type": "config_sync",
         "metadata": {
@@ -576,13 +576,13 @@ async def sync_runtime_config(
             "session_id": None,
             "user_id": "manager",
             "bot_id": "manager",
-            "extra": {"group_id": jiuwenclaw_id},
+            "extra": {"group_id": cluster_id},
         },
         "rawdata": rawdata,
     }
     try:
         body = await runtime_request(
-            jiuwenclaw_id,
+            cluster_id,
             "POST",
             "/api/session/config_sync",
             envelope,
@@ -592,14 +592,14 @@ async def sync_runtime_config(
         msg = str(exc)
         if "no runtime_host" in msg or "instance not found" in msg:
             _log.info(
-                "no runtime endpoint for jiuwenclaw_id=%s; runtime sync skipped",
-                jiuwenclaw_id,
+                "no runtime endpoint for cluster_id=%s; runtime sync skipped",
+                cluster_id,
             )
             return {"skipped": True}
         raise
     _log.info(
         "runtime config synced",
-        jiuwenclaw_id=jiuwenclaw_id,
+        cluster_id=cluster_id,
         containers=len(rawdata["containers"]),
         templates=len(rawdata["templates"]),
         scopes=len(rawdata["scopes"]),
@@ -608,16 +608,16 @@ async def sync_runtime_config(
     # Pod 名固定 {prefix}-{0..N-1}（StatefulSet 稳定命名），host 为 headless
     # service DNS（Pod 重建后域名自愈）。pending 由 runtime 后台 adopt 循环自愈。
     try:
-        await register_external_pods(handler, jiuwenclaw_id, rawdata=rawdata)
+        await register_external_pods(handler, cluster_id, rawdata=rawdata)
     except Exception:
         _log.exception(
-            "register external pods failed jiuwenclaw_id=%s", jiuwenclaw_id)
+            "register external pods failed cluster_id=%s", cluster_id)
     return body
 
 
 async def register_external_pods(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     rawdata: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
@@ -633,11 +633,11 @@ async def register_external_pods(
     if not dns_env:
         _log.info(
             "register external pods skipped: AGENTSERVER_POD_DNS_LIST not set "
-            "jiuwenclaw_id=%s", jiuwenclaw_id,
+            "cluster_id=%s", cluster_id,
         )
         return None
     if rawdata is None:
-        rawdata = await build_runtime_config(handler, jiuwenclaw_id)
+        rawdata = await build_runtime_config(handler, cluster_id)
     scope_ids = [
         str(s.get("scope_id"))
         for s in rawdata.get("scopes", [])
@@ -661,12 +661,12 @@ async def register_external_pods(
                 "session_id": None,
                 "user_id": "manager",
                 "bot_id": "manager",
-                "extra": {"group_id": jiuwenclaw_id},
+                "extra": {"group_id": cluster_id},
             },
             "rawdata": {"scope_id": scope_id, "pods": pods},
         }
         result["scopes"][scope_id] = await runtime_request(
-            jiuwenclaw_id,
+            cluster_id,
             "POST",
             "/api/session/register_pods",
             envelope,
@@ -674,7 +674,7 @@ async def register_external_pods(
         )
         _log.info(
             "external agentserver pods registered",
-            jiuwenclaw_id=jiuwenclaw_id,
+            cluster_id=cluster_id,
             scope_id=scope_id,
             pods=len(pods),
         )

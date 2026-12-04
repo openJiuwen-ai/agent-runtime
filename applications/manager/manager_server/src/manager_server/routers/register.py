@@ -95,8 +95,6 @@ def _build_api_router() -> APIRouter:
             "enabled": False,
             "running": False,
             "registered_cluster_ids": [],
-            # 过渡期兼容旧键
-            "registered_jiuwenclaw_ids": [],
             "pid": os.getpid(),
             "transport": "http",
         }

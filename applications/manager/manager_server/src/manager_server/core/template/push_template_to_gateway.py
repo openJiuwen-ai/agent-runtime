@@ -20,7 +20,7 @@ from manager_server.infrastructure.template_ref import (
 from manager_server.infrastructure.utils import utc_now
 from manager_server.manager_config_push import (
     gateway_request,
-    list_reachable_jiuwenclaw_ids,
+    list_reachable_cluster_ids,
 )
 from manager_server.models.instance_resource_models import (
     INSTANCE_AGENT_RESOURCE_TABLE_DEF,
@@ -191,7 +191,6 @@ _PUSH_DROP_KEYS = frozenset({
     "created_at",
     "updated_at",
     "cluster_id",
-    "jiuwenclaw_id",
 })
 _PUSH_KIND_DROP_KEYS: dict[str, frozenset[str]] = {
     "expert_package_templates": frozenset({"revision"}),
@@ -239,7 +238,7 @@ def _clean_template(template: dict[str, Any], kind: str) -> dict[str, Any]:
 
 
 async def _create_template_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     kind: str,
     template: dict[str, Any],
     **kwargs: Any,
@@ -249,7 +248,7 @@ async def _create_template_on_gateway(
     if section in {"a2a_outbound_templates", "a2a_access_policies"}:
         payload["updated_at"] = template.get("updated_at")
     return await gateway_request(
-        jiuwenclaw_id,
+        cluster_id,
         "POST",
         _template_base_path(section),
         payload,
@@ -258,7 +257,7 @@ async def _create_template_on_gateway(
 
 
 async def _update_template_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     kind: str,
     template_id: str,
     updates: dict[str, Any],
@@ -269,7 +268,7 @@ async def _update_template_on_gateway(
     if not tid:
         raise ValueError("template_id is required")
     return await gateway_request(
-        jiuwenclaw_id,
+        cluster_id,
         "PATCH",
         f"{_template_base_path(section)}/{tid}",
         dict(updates),
@@ -278,7 +277,7 @@ async def _update_template_on_gateway(
 
 
 async def _delete_template_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     kind: str,
     template_id: str,
     **kwargs: Any,
@@ -287,7 +286,7 @@ async def _delete_template_on_gateway(
     if not tid:
         raise ValueError("template_id is required")
     return await gateway_request(
-        jiuwenclaw_id,
+        cluster_id,
         "DELETE",
         f"{_template_base_path(kind)}/{tid}",
         {},
@@ -296,7 +295,7 @@ async def _delete_template_on_gateway(
 
 
 async def _sync_templates_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     kind: str,
     templates: list[dict[str, Any]],
     **kwargs: Any,
@@ -307,7 +306,7 @@ async def _sync_templates_on_gateway(
         if not isinstance(tmpl, dict):
             continue
         last = await _create_template_on_gateway(
-            jiuwenclaw_id,
+            cluster_id,
             section,
             tmpl,
             **kwargs,
@@ -363,7 +362,7 @@ def extract_template_ids_from_template_ref(
 
 async def _count_slot_pairs_from_agent_resources(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> Counter[tuple[str, str]]:
     """每个 Agent 模板对其 ``agent_template.template_ref`` 贡献一组 slot 引用。
 
@@ -374,7 +373,7 @@ async def _count_slot_pairs_from_agent_resources(
     counter: Counter[tuple[str, str]] = Counter()
     rows = await handler.list_records(
         INSTANCE_AGENT_RESOURCE_TABLE_DEF.table_name,
-        {"cluster_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -396,13 +395,13 @@ async def _count_slot_pairs_from_agent_resources(
 
 async def _count_slot_pairs_from_service_resources(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> Counter[tuple[str, str]]:
     """每个 ``resource_id`` 对其 ``ref_template_id`` 贡献一条 ``service_config`` 引用。"""
     counter: Counter[tuple[str, str]] = Counter()
     rows = await handler.list_records(
         INSTANCE_SERVICE_RESOURCE_TABLE_DEF.table_name,
-        {"cluster_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -422,27 +421,27 @@ async def _count_slot_pairs_from_service_resources(
 
 async def _count_slot_pairs_for_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> Counter[tuple[str, str]]:
     """合并 Gateway 普通模板引用与 Runtime 服务配置引用（同表、不同 slot）。"""
-    counter = await _count_slot_pairs_from_agent_resources(handler, jiuwenclaw_id)
-    counter.update(await _count_slot_pairs_from_service_resources(handler, jiuwenclaw_id))
+    counter = await _count_slot_pairs_from_agent_resources(handler, cluster_id)
+    counter.update(await _count_slot_pairs_from_service_resources(handler, cluster_id))
     return counter
 
 
 async def _slot_pairs_for_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     slot_keys: frozenset[str],
 ) -> set[tuple[str, str]]:
-    counter = await _count_slot_pairs_for_gateway(handler, jiuwenclaw_id)
+    counter = await _count_slot_pairs_for_gateway(handler, cluster_id)
     return {pair for pair in counter if pair[0] in slot_keys}
 
 
 async def collect_referenced_template_ids_for_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     kind: str,
 ) -> set[str]:
     """汇总某 Gateway 需要同步的某类模板 ``template_id``。
@@ -450,7 +449,7 @@ async def collect_referenced_template_ids_for_gateway(
     普通模板：从 Agent 资源绑定的 ``agent_template.template_ref`` 抽取。
     Agent 模板：从 ``instance_agent_resource.ref_template_id`` 抽取。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return set()
     normalized = _normalize_kind(kind)
@@ -483,11 +482,11 @@ async def collect_referenced_template_ids_for_gateway(
 
 async def _agent_template_ids_bound_on_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> set[str]:
     rows = await handler.list_records(
         INSTANCE_AGENT_RESOURCE_TABLE_DEF.table_name,
-        {"cluster_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -499,7 +498,7 @@ async def _agent_template_ids_bound_on_gateway(
     return out
 
 
-async def _jiuwenclaw_ids_binding_agent_template(
+async def _cluster_ids_binding_agent_template(
     handler: DBHandler,
     template_id: str,
 ) -> set[str]:
@@ -524,7 +523,7 @@ async def _count_agent_template_resource_references(
     handler: DBHandler,
     template_id: str,
 ) -> int:
-    """统计绑定了指定 agent 模板的 distinct ``(jiuwenclaw_id, resource_id)`` 数。"""
+    """统计绑定了指定 agent 模板的 distinct ``(cluster_id, resource_id)`` 数。"""
     tid = str(template_id or "").strip()
     if not tid:
         return 0
@@ -627,19 +626,19 @@ async def _scan_agent_resource_references_for_template(
     return jids, count
 
 
-async def collect_referenced_jiuwenclaw_ids_for_template(
+async def collect_referenced_cluster_ids_for_template(
     handler: DBHandler,
     template_id: str,
     kind: str,
 ) -> set[str]:
-    """查找引用了指定 ``template_id`` 的全部 ``jiuwenclaw_id``。
+    """查找引用了指定 ``template_id`` 的全部 ``cluster_id``。
 
     普通模板：``jid_template_ref`` 或扫描 Agent 资源的 ``template_ref``。
     Agent 模板：``instance_agent_resource.ref_template_id``。
     """
     normalized = _normalize_kind(kind)
     if normalized == AGENT_TEMPLATES_KIND:
-        return await _jiuwenclaw_ids_binding_agent_template(handler, template_id)
+        return await _cluster_ids_binding_agent_template(handler, template_id)
     if normalized == "a2a_outbound_templates":
         rows = await _list_active_jid_template_ref_rows(
             handler, template_id, slot_keys=frozenset({_A2A_OUTBOUND_PROJECTION_SLOT})
@@ -666,9 +665,9 @@ async def collect_referenced_jiuwenclaw_ids_for_template(
     return jids
 
 
-async def _reachable_gateway_jiuwenclaw_ids(handler: DBHandler) -> set[str]:
+async def _reachable_gateway_cluster_ids(handler: DBHandler) -> set[str]:
     """已上报 ``gateway_endpoint`` 的实例集合（HTTP 可达目标）。"""
-    return set(await list_reachable_jiuwenclaw_ids(handler))
+    return set(await list_reachable_cluster_ids(handler))
 
 
 async def _referencing_reachable_jids(
@@ -681,8 +680,8 @@ async def _referencing_reachable_jids(
     tid = str(template_id or "").strip()
     if not tid:
         return []
-    jids = await collect_referenced_jiuwenclaw_ids_for_template(handler, tid, normalized)
-    reachable = await _reachable_gateway_jiuwenclaw_ids(handler)
+    jids = await collect_referenced_cluster_ids_for_template(handler, tid, normalized)
+    reachable = await _reachable_gateway_cluster_ids(handler)
     return sorted(jid for jid in jids if jid in reachable)
 
 
@@ -744,7 +743,7 @@ async def _build_sync_payloads(
     kind: str,
     template_ids: set[str],
     *,
-    jiuwenclaw_id: str | None = None,
+    cluster_id: str | None = None,
     runtime_resources: list | None = None,
 ) -> list[dict[str, Any]]:
     spec = TEMPLATE_KIND_SPECS[_normalize_kind(kind)]
@@ -757,10 +756,10 @@ async def _build_sync_payloads(
             if _normalize_kind(kind) == AGENT_TEMPLATES_KIND:
                 from manager_server.core.agent_definition.keycloak_client import gateway_agent_data
 
-                if not jiuwenclaw_id:
+                if not cluster_id:
                     raise ValueError("cluster_id is required for Agent credential dispatch")
                 payload["data"] = await gateway_agent_data(
-                    handler, template_id, payload.get("data"), jiuwenclaw_id=jiuwenclaw_id,
+                    handler, template_id, payload.get("data"), cluster_id=cluster_id,
                     runtime_resources=runtime_resources,
                 )
             if _normalize_kind(kind) == "a2a_outbound_templates":
@@ -781,10 +780,10 @@ async def _with_a2a_network_policy(
 
 async def sync_referenced_templates_to_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, dict[str, Any]]:
     """将某 Gateway 引用的全部模板类型 bulk 同步到 Config Receiver。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         raise ValueError("cluster_id is required")
 
@@ -792,7 +791,7 @@ async def sync_referenced_templates_to_gateway(
     for kind in TEMPLATE_KIND_ORDER:
         normalized = _normalize_kind(kind)
         referenced_ids = await collect_referenced_template_ids_for_gateway(handler, jid, normalized)
-        templates = await _build_sync_payloads(handler, normalized, referenced_ids, jiuwenclaw_id=jid)
+        templates = await _build_sync_payloads(handler, normalized, referenced_ids, cluster_id=jid)
         results[kind] = await _sync_templates_on_gateway(jid, normalized, templates)
     return results
 
@@ -821,7 +820,7 @@ async def update_template_on_referencing_gateways(
             updates = {**updates, "data": getattr(row, "data", None)}
         updates = await _with_a2a_network_policy(handler, updates, network_policy)
     reachable = set(await _referencing_reachable_jids(handler, normalized, tid))
-    all_refs = await collect_referenced_jiuwenclaw_ids_for_template(handler, tid, normalized)
+    all_refs = await collect_referenced_cluster_ids_for_template(handler, tid, normalized)
 
     old_template_ref: Any | None = None
     new_template_ref = updates.get("template_ref")
@@ -837,7 +836,7 @@ async def update_template_on_referencing_gateways(
     for jid in sorted(all_refs):
         if jid not in reachable:
             logger.info(
-                "[push_template] skip unreachable gateway jiuwenclaw_id=%s "
+                "[push_template] skip unreachable gateway cluster_id=%s "
                 "kind=%s action=update template_id=%s",
                 jid,
                 normalized,
@@ -864,7 +863,7 @@ async def update_template_on_referencing_gateways(
                 from manager_server.core.agent_definition.keycloak_client import gateway_agent_data
 
                 gateway_updates = {**updates, "data": await gateway_agent_data(
-                    handler, tid, updates["data"], jiuwenclaw_id=jid, overrides=agent_client_overrides,
+                    handler, tid, updates["data"], cluster_id=jid, overrides=agent_client_overrides,
                 )}
             await _update_template_on_gateway(jid, normalized, tid, gateway_updates)
         except Exception as exc:
@@ -910,11 +909,11 @@ async def delete_template_on_referencing_gateways(
     if not tid:
         return
     reachable = set(await _referencing_reachable_jids(handler, normalized, tid))
-    all_refs = await collect_referenced_jiuwenclaw_ids_for_template(handler, tid, normalized)
+    all_refs = await collect_referenced_cluster_ids_for_template(handler, tid, normalized)
     for jid in sorted(all_refs):
         if jid not in reachable:
             logger.info(
-                "[push_template] skip unreachable gateway jiuwenclaw_id=%s "
+                "[push_template] skip unreachable gateway cluster_id=%s "
                 "kind=%s action=delete template_id=%s",
                 jid,
                 normalized,
@@ -924,9 +923,9 @@ async def delete_template_on_referencing_gateways(
         await _delete_template_on_gateway(jid, normalized, tid)
 
 
-def _ref_pk(jiuwenclaw_id: str, slot: str, template_id: str) -> dict[str, str]:
+def _ref_pk(cluster_id: str, slot: str, template_id: str) -> dict[str, str]:
     return {
-        "cluster_id": jiuwenclaw_id,
+        "cluster_id": cluster_id,
         "slot": slot,
         "template_id": template_id,
     }
@@ -934,7 +933,7 @@ def _ref_pk(jiuwenclaw_id: str, slot: str, template_id: str) -> dict[str, str]:
 
 async def _adjust_ref_count(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     slot: str,
     template_id: str,
     delta: int,
@@ -943,7 +942,7 @@ async def _adjust_ref_count(
 ) -> None:
     if delta == 0:
         return
-    pk = _ref_pk(jiuwenclaw_id, slot, template_id)
+    pk = _ref_pk(cluster_id, slot, template_id)
     row = await handler.get(_JID_TEMPLATE_REF_TABLE, pk)
     if delta > 0:
         if row is None:
@@ -983,7 +982,7 @@ async def _adjust_ref_count(
 
 async def _snapshot_template_totals(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     template_ids: set[str],
 ) -> dict[str, int]:
     totals: dict[str, int] = dict.fromkeys(template_ids, 0)
@@ -991,7 +990,7 @@ async def _snapshot_template_totals(
         return totals
     rows = await handler.list_records(
         _JID_TEMPLATE_REF_TABLE,
-        {"cluster_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -1024,7 +1023,7 @@ async def _desired_a2a_outbound_ids(handler: DBHandler, policy_ids: set[str]) ->
 
 async def _reconcile_a2a_projection(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     added: set[tuple[str, str]],
     removed: set[tuple[str, str]],
@@ -1033,7 +1032,7 @@ async def _reconcile_a2a_projection(
         return
     rows = await handler.list_records(
         _JID_TEMPLATE_REF_TABLE,
-        {"cluster_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -1059,14 +1058,14 @@ async def _reconcile_a2a_projection(
     for tid in sorted(desired - current):
         payloads = await _build_sync_payloads(handler, "a2a_outbound_templates", {tid})
         if payloads:
-            await _create_template_on_gateway(jiuwenclaw_id, "a2a_outbound_templates", payloads[0])
+            await _create_template_on_gateway(cluster_id, "a2a_outbound_templates", payloads[0])
             await _adjust_ref_count(
-                handler, jiuwenclaw_id, _A2A_OUTBOUND_PROJECTION_SLOT, tid, 1, now=now
+                handler, cluster_id, _A2A_OUTBOUND_PROJECTION_SLOT, tid, 1, now=now
             )
     for tid in sorted(current - desired):
-        await _delete_template_on_gateway(jiuwenclaw_id, "a2a_outbound_templates", tid)
+        await _delete_template_on_gateway(cluster_id, "a2a_outbound_templates", tid)
         await _adjust_ref_count(
-            handler, jiuwenclaw_id, _A2A_OUTBOUND_PROJECTION_SLOT, tid, -1, now=now
+            handler, cluster_id, _A2A_OUTBOUND_PROJECTION_SLOT, tid, -1, now=now
         )
 
 
@@ -1082,7 +1081,7 @@ async def _resolve_template_kind(handler: DBHandler, template_id: str) -> str | 
 
 async def _apply_slot_pair_delta(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     added: set[tuple[str, str]],
     removed: set[tuple[str, str]],
@@ -1094,7 +1093,7 @@ async def _apply_slot_pair_delta(
     触发 create/delete，避免「Manager 已记账、Gateway 缺模板」的不一致。
     """
     _ = skip_runtime_update
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid or (not added and not removed):
         return
 
@@ -1135,7 +1134,7 @@ async def _apply_slot_pair_delta(
 
 async def sync_gateway_templates_after_template_ref_change(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     old_template_ref: Any,
     new_template_ref: Any,
@@ -1145,7 +1144,7 @@ async def sync_gateway_templates_after_template_ref_change(
     new_pairs = slot_template_pairs_from_template_ref(new_template_ref)
     await _apply_slot_pair_delta(
         handler,
-        jiuwenclaw_id,
+        cluster_id,
         added=new_pairs - old_pairs,
         removed=old_pairs - new_pairs,
         skip_runtime_update=skip_runtime_update,
@@ -1154,13 +1153,13 @@ async def sync_gateway_templates_after_template_ref_change(
 
 async def rebuild_jid_template_ref_for_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> None:
     """从 Agent / Service 资源引用重建某实例的 ``jid_template_ref`` 索引。
 
     Gateway 普通模板槽位与 Runtime ``service_config`` 槽位同表共存。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return
 
@@ -1219,7 +1218,7 @@ async def rebuild_jid_template_ref_for_gateway(
         )
 
 
-async def collect_jiuwenclaw_ids_referencing_template(
+async def collect_cluster_ids_referencing_template(
     handler: DBHandler,
     template_id: str,
     *,
@@ -1265,7 +1264,7 @@ async def count_config_effective_policy_references_for_template(
 
 async def ensure_referenced_templates_on_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     template_ref: Any,
 ) -> None:
     """确保 ``template_ref`` 中的普通模板已存在于 Gateway（不调整引用计数）。"""
@@ -1273,7 +1272,7 @@ async def ensure_referenced_templates_on_gateway(
     if not pairs:
         return
     if any(slot == A2A_ACCESS_POLICY_SLOT for slot, _ in pairs):
-        await _reconcile_a2a_projection(handler, jiuwenclaw_id, added=pairs, removed=pairs)
+        await _reconcile_a2a_projection(handler, cluster_id, added=pairs, removed=pairs)
     by_kind: dict[str, set[str]] = {}
     for _slot, tid in pairs:
         kind = await _resolve_template_kind(handler, tid)
@@ -1283,7 +1282,7 @@ async def ensure_referenced_templates_on_gateway(
     for kind, template_ids in sorted(by_kind.items()):
         payloads = await _build_sync_payloads(handler, kind, template_ids)
         for tmpl in payloads:
-            await _create_template_on_gateway(jiuwenclaw_id, kind, tmpl)
+            await _create_template_on_gateway(cluster_id, kind, tmpl)
 
 
 async def reconcile_a2a_projection_on_referencing_gateways(
@@ -1302,7 +1301,7 @@ async def sync_new_a2a_outbound_to_gateways(handler: DBHandler, template_id: str
         limit=_LIST_ALL_CAP,
         offset=0,
     )
-    reachable = await _reachable_gateway_jiuwenclaw_ids(handler)
+    reachable = await _reachable_gateway_cluster_ids(handler)
     cluster_ids = {str(getattr(row, "cluster_id", "")) for row in rows}
     for jid in sorted(cluster_ids & reachable):
         pair_ids: set[str] = set()
@@ -1324,7 +1323,7 @@ async def sync_new_a2a_outbound_to_gateways(handler: DBHandler, template_id: str
 
 async def upsert_agent_template_on_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     template_id: str,
     *,
     runtime_resources: list | None = None,
@@ -1334,20 +1333,20 @@ async def upsert_agent_template_on_gateway(
     if not tid:
         raise ValueError("template_id is required")
     payloads = await _build_sync_payloads(
-        handler, AGENT_TEMPLATES_KIND, {tid}, jiuwenclaw_id=jiuwenclaw_id,
+        handler, AGENT_TEMPLATES_KIND, {tid}, cluster_id=cluster_id,
         runtime_resources=runtime_resources,
     )
     if not payloads:
         raise ValueError(f"agent_template not found: {tid}")
-    await _create_template_on_gateway(jiuwenclaw_id, AGENT_TEMPLATES_KIND, payloads[0])
+    await _create_template_on_gateway(cluster_id, AGENT_TEMPLATES_KIND, payloads[0])
 
 
 async def delete_agent_template_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     template_id: str,
 ) -> None:
     """从 Gateway 删除单个 agent 模板。"""
-    await _delete_template_on_gateway(jiuwenclaw_id, AGENT_TEMPLATES_KIND, template_id)
+    await _delete_template_on_gateway(cluster_id, AGENT_TEMPLATES_KIND, template_id)
 
 
 async def assert_template_not_referenced(
@@ -1384,7 +1383,7 @@ async def assert_template_deletable(
 
 
 async def count_agent_references_for_template(handler: DBHandler, template_id: str) -> int:
-    """统计仍绑定指定 Agent 模板的 Agent 数（distinct ``(jiuwenclaw_id, resource_id)``）。"""
+    """统计仍绑定指定 Agent 模板的 Agent 数（distinct ``(cluster_id, resource_id)``）。"""
     return await _count_agent_template_resource_references(handler, template_id)
 
 

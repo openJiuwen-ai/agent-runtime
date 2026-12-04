@@ -9,20 +9,10 @@
 from __future__ import annotations
 
 from openjiuwen_runtime.foundation.db.handler import DBHandler
-from openjiuwen_runtime.foundation.db.schema_migration import drop_columns
 
 from identity_center.models.identity_models import IDENTITY_TABLE_DEFINITIONS
-
-# 闲置 data → 已换 reserve1~5（密钥/短命态表不动）
-_UNUSED_DATA_DROPS: tuple[tuple[str, str], ...] = (
-    ("identity_user", "data"),
-    ("identity_org", "data"),
-    ("federated_identity", "data"),
-    ("federation_role_mapping", "data"),
-)
 
 
 async def init_all_tables(handler: DBHandler) -> None:
     for table_def in IDENTITY_TABLE_DEFINITIONS:
         await handler.init_table(table_def)
-    await drop_columns(handler, _UNUSED_DATA_DROPS)

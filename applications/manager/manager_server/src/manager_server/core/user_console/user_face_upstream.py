@@ -1,9 +1,9 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 """用户面动态上游解析（nginx auth_request 子请求）。
 
-按 Cookie ``cluster_id``（兼容旧名 ``jiuwenclaw_id``）解析 Manager 可达的
-Gateway 上游（HTTP/WS 均取 ``instance_info.gateway_host``）；缺 Cookie 或实例
-未配置时回退 ``MANAGER_WEB_GATEWAY_*_TARGET``。
+按 Cookie ``cluster_id`` 解析 Manager 可达的 Gateway 上游（HTTP/WS 均取
+``instance_info.gateway_host``）；缺 Cookie 或实例未配置时回退
+``MANAGER_WEB_GATEWAY_*_TARGET``。
 
 nginx 变量 ``proxy_pass`` 的 ``resolver`` **不会**使用 ``/etc/resolv.conf`` 的
 search 域，因此短名 ``svc`` / ``svc.ns`` 会 Host not found；下发前扩成
@@ -28,8 +28,6 @@ from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.logger import get_logger
 
 CLUSTER_ID_COOKIE = "cluster_id"
-# 过渡期兼容旧 Cookie 名（P3 前端切齐后可删）
-JIUWENCLAW_ID_COOKIE = "jiuwenclaw_id"
 
 _HDR_GATEWAY_HTTP = "X-Gateway-Http-Upstream"
 _HDR_GATEWAY_WS = "X-Gateway-Ws-Upstream"
@@ -188,7 +186,7 @@ async def resolve_user_face_upstreams(
     *,
     user_id: str,
     groups: list[str] | None,
-    jiuwenclaw_id: str | None,
+    cluster_id: str | None,
     bypass_admission: bool = False,
 ) -> UserFaceUpstreams:
     """解析当前请求应反代的 Gateway 上游；无 Cookie 时直接回退默认。
@@ -204,7 +202,7 @@ async def resolve_user_face_upstreams(
             上游造成跨集群写错目标——issue #124 审查 #4）。
     """
     defaults = _defaults()
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     uid = str(user_id or "").strip()
     # Cache only upstream mappings, not authorization decisions: grants may be
     # revoked/disabled/expired and a refreshed token can have different groups.
@@ -218,7 +216,7 @@ async def resolve_user_face_upstreams(
         _log.info(
             "user_face_upstream_cache_hit",
             user_id=uid,
-            jiuwenclaw_id=jid or None,
+            cluster_id=jid or None,
             gateway_http=cached.gateway_http,
             gateway_ws=cached.gateway_ws,
         )
@@ -256,7 +254,7 @@ async def resolve_user_face_upstreams(
     _log.info(
         "user_face_upstream_resolved",
         user_id=uid,
-        jiuwenclaw_id=jid,
+        cluster_id=jid,
         raw_gateway_host=raw_gateway,
         gateway_http=resolved.gateway_http,
         gateway_ws=resolved.gateway_ws,
@@ -266,7 +264,6 @@ async def resolve_user_face_upstreams(
 
 __all__ = (
     "CLUSTER_ID_COOKIE",
-    "JIUWENCLAW_ID_COOKIE",
     "UserFaceUpstreams",
     "clear_user_face_upstream_cache",
     "coerce_http_upstream",

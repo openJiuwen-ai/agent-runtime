@@ -4,12 +4,10 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from pydantic import BaseModel, Field
 
 
 class DeploymentCreateBody(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
     action: Literal["up", "down"] = Field(
         default="up", description="up=部署/升级（幂等重跑）；down=卸载该命名空间产品面"
     )
@@ -19,13 +17,11 @@ class DeploymentCreateBody(BaseModel):
         min_length=1,
         max_length=128,
         description="部署成功后自动注册的实例名称",
-        validation_alias=AliasChoices("cluster_name", "jiuwenclaw_name"),
     )
     cluster_id: str | None = Field(
         default=None,
         max_length=64,
         description="可选。部署成功后作为集群主键；不传则生成 UUID。创建后不能修改。",
-        validation_alias=AliasChoices("cluster_id", "jiuwenclaw_id"),
     )
     deploy_mode: Literal["routing", "full"] = Field(
         default="full", description="AGENT_RUNTIME_DEPLOY_MODE"
@@ -45,14 +41,10 @@ class DeploymentCreateBody(BaseModel):
 
 
 class DeploymentTaskSummary(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
     deployment_id: str
     action: str = Field(default="up", description="up=部署；down=卸载")
     namespace: str
-    cluster_name: str = Field(
-        validation_alias=AliasChoices("cluster_name", "jiuwenclaw_name"),
-    )
+    cluster_name: str
     deploy_mode: str
     status: str
     phase: str

@@ -380,7 +380,6 @@ async def test_public_logout_cleanup_works_with_expired_token(secure_api, signin
     assert response.status_code == 200
     set_cookie = response.headers["set-cookie"]
     assert "cluster_id=" in set_cookie
-    assert "jiuwenclaw_id=" in set_cookie  # 过渡期双删旧 Cookie
     assert "Max-Age=0" in set_cookie
     assert (await client.get("/api/health", headers=headers)).status_code == 200
 

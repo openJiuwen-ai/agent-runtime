@@ -6,7 +6,7 @@
 （``alg``/``key_id``/``ts``/``nonce``），经确定性 JSON 规范化后由 Manager
 的 Ed25519 私钥计算；Gateway 用握手分发的 Manager 公钥验签。
 
-线协议实例键为 ``cluster_id``；读入时兼容旧键 ``jiuwenclaw_id``。
+线协议实例键为 ``cluster_id``。
 """
 
 from __future__ import annotations
@@ -81,9 +81,7 @@ def _utc_now_iso_ms() -> str:
 
 
 def _payload_cluster_id(payload: dict[str, Any]) -> str:
-    """优先 ``cluster_id``，兼容旧帧 ``jiuwenclaw_id``。"""
-    value = payload.get("cluster_id", payload.get("jiuwenclaw_id"))
-    return str(value or "")
+    return str(payload.get("cluster_id") or "")
 
 
 def attach_signature(
@@ -101,11 +99,6 @@ def attach_signature(
     ts = ts or _utc_now_iso_ms()
     nonce = nonce or secrets.token_hex(16)
     cluster_id = _payload_cluster_id(payload)
-    # 规范化载荷键：签名后帧统一写 cluster_id
-    if "jiuwenclaw_id" in payload and "cluster_id" not in payload:
-        payload["cluster_id"] = payload.pop("jiuwenclaw_id")
-    elif "jiuwenclaw_id" in payload:
-        payload.pop("jiuwenclaw_id", None)
     signing = build_signing_string(
         revision=payload["revision"],
         cluster_id=cluster_id,

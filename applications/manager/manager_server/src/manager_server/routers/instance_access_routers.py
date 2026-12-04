@@ -16,7 +16,7 @@ from manager_server.core.authz import count_org_references, count_user_reference
 from manager_server.core.instance_access import org_gateway_service, user_gateway_service
 
 from manager_server.infrastructure.db import get_db_handler
-from manager_server.infrastructure.jiuwenclaw_id import validate_cluster_id
+from manager_server.infrastructure.cluster_id import validate_cluster_id
 from manager_server.routers.auth_guards import require_admin
 from manager_server.schemas.common_schemas import ResponseModel
 from manager_server.schemas.instance_access_schemas import (

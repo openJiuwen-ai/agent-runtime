@@ -75,7 +75,7 @@ async def _submit(
     ):
         return await service.submit(
             applicant_id=applicant_id,
-            jiuwenclaw_id="cluster_a",
+            cluster_id="cluster_a",
             group_id="g1",
             bot_id="bot1",
             reason=reason,
@@ -415,7 +415,7 @@ async def test_authorization_view_requires_same_cluster(
         order_num=order_num,
         viewer_id="u_app",
         view="authorization",
-        jiuwenclaw_id="cluster_a",
+        cluster_id="cluster_a",
     )
 
     assert view["upload_id"] == UPLOAD_A
@@ -427,7 +427,7 @@ async def test_authorization_view_requires_same_cluster(
             order_num=order_num,
             viewer_id="u_app",
             view="authorization",
-            jiuwenclaw_id="cluster_b",
+            cluster_id="cluster_b",
         )
 
 
@@ -445,7 +445,7 @@ async def test_install_result_is_recorded_once(
     first = await service.record_install_result(
         order_num=order_num,
         viewer_id="u_app",
-        jiuwenclaw_id="cluster_a",
+        cluster_id="cluster_a",
         upload_id=UPLOAD_A,
         digest=descriptor["digest"],
         status="installed",
@@ -454,7 +454,7 @@ async def test_install_result_is_recorded_once(
     second = await service.record_install_result(
         order_num=order_num,
         viewer_id="u_app",
-        jiuwenclaw_id="cluster_a",
+        cluster_id="cluster_a",
         upload_id=UPLOAD_A,
         digest=descriptor["digest"],
         status="installed",
@@ -484,7 +484,7 @@ async def test_install_result_rejects_digest_mismatch(
         await service.record_install_result(
             order_num=order_num,
             viewer_id="u_app",
-            jiuwenclaw_id="cluster_a",
+            cluster_id="cluster_a",
             upload_id=UPLOAD_A,
             digest="sha256:" + "9" * 64,
             status="installed",
@@ -592,7 +592,7 @@ async def test_list_mine_exposes_install_failure_detail(
     await service.record_install_result(
         order_num=order_num,
         viewer_id="u_app",
-        jiuwenclaw_id="cluster_a",
+        cluster_id="cluster_a",
         upload_id=UPLOAD_A,
         digest=descriptor["digest"],
         status="failed",

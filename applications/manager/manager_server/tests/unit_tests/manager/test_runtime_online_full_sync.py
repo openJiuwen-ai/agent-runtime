@@ -101,7 +101,7 @@ async def test_apply_health_probe_triggers_runtime_full_sync():
     ):
         ok = await apply_health_probe_result(
             handler,
-            jiuwenclaw_id="jid-1",
+            cluster_id="jid-1",
             service_type="runtime",
             alive=True,
         )

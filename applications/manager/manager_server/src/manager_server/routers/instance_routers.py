@@ -216,7 +216,7 @@ async def get_instance_component_status(
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     """组件连接状态 + 命名空间内 Gateway/Runtime/AgentServer Pod 与 CPU/内存用量。"""
-    data = await build_component_status(handler, jiuwenclaw_id=cluster_id)
+    data = await build_component_status(handler, cluster_id=cluster_id)
     if data is None:
         raise HTTPException(status_code=404, detail="instance not found")
     return ResponseModel(code=200, message="success", data=data)

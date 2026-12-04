@@ -495,8 +495,8 @@ def _referenced_subject_ids(
     return users, groups
 
 
-async def _collect_rows(handler: DBHandler, jiuwenclaw_id: str) -> dict[str, list[dict[str, Any]]]:
-    instance = await handler.get("instance_info", {"cluster_id": jiuwenclaw_id})
+async def _collect_rows(handler: DBHandler, cluster_id: str) -> dict[str, list[dict[str, Any]]]:
+    instance = await handler.get("instance_info", {"cluster_id": cluster_id})
     if instance is None:
         raise LookupError("cluster not found")
     rows: dict[str, list[dict[str, Any]]] = {
@@ -509,7 +509,7 @@ async def _collect_rows(handler: DBHandler, jiuwenclaw_id: str) -> dict[str, lis
         LOG_MASKING_RULE_TABLE_DEF,
         *SETTINGS_DEFS,
     ):
-        table_rows = await _list(handler, table_def.table_name, {"cluster_id": jiuwenclaw_id})
+        table_rows = await _list(handler, table_def.table_name, {"cluster_id": cluster_id})
         rows[table_def.table_name] = [_row_dict(item, table_def) for item in table_rows]
 
     agent_ids = {str(item.get("ref_template_id")) for item in rows["instance_agent_resource"]}
@@ -906,22 +906,6 @@ def _merge_special_rows(
         target[detail_type][index] = detail
 
 
-def _legacy_cluster_keys(raw: dict[str, Any]) -> dict[str, Any]:
-    """旧工作簿列名 ``jiuwenclaw_*`` → ``cluster_*``（导出已用新名）。"""
-    if not isinstance(raw, dict):
-        return raw
-    out = dict(raw)
-    if "cluster_id" not in out and "jiuwenclaw_id" in out:
-        out["cluster_id"] = out.pop("jiuwenclaw_id")
-    elif "jiuwenclaw_id" in out:
-        out.pop("jiuwenclaw_id", None)
-    if "cluster_name" not in out and "jiuwenclaw_name" in out:
-        out["cluster_name"] = out.pop("jiuwenclaw_name")
-    elif "jiuwenclaw_name" in out:
-        out.pop("jiuwenclaw_name", None)
-    return out
-
-
 def _decode_workbook(
     workbook: WorkbookData,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -936,7 +920,6 @@ def _decode_workbook(
         }
         decoded = []
         for raw in sheet.rows:
-            raw = _legacy_cluster_keys(raw)
             value = {
                 name: _coerce_scalar(raw.get(name), column)
                 for name, column in columns.items()
@@ -976,7 +959,6 @@ def _decode_workbook(
         raise ValueError("missing required sheet: 07_InstanceSettings")
     settings_rows: dict[tuple[str, str], dict[str, Any]] = {}
     for item in settings_sheet.rows:
-        item = _legacy_cluster_keys(item)
         domain = str(item.get("config_domain") or "")
         if domain not in {table.table_name for table in SETTINGS_DEFS}:
             raise ValueError(f"unknown config_domain in 07_InstanceSettings: {domain}")

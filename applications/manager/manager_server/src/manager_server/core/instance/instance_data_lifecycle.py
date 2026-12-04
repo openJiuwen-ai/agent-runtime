@@ -72,7 +72,7 @@ logger = logging.getLogger(__name__)
 
 _LIST_ALL_CAP = 10_000
 
-# 按 jiuwenclaw_id 归属的实例级数据（不含 instance_info 本身）。
+# 按 cluster_id 归属的实例级数据（不含 instance_info 本身）。
 _MANAGER_INSTANCE_TABLES = (
     LOG_MASKING_RULE_TABLE_DEF.table_name,
     LOGGING_CONFIG_TABLE_DEF.table_name,
@@ -90,22 +90,22 @@ _MANAGER_INSTANCE_TABLES = (
 _JID_TEMPLATE_REF_TABLE = JID_TEMPLATE_REF_TABLE_DEF.table_name
 
 
-async def _seed_log_masking_if_needed(handler: DBHandler, jiuwenclaw_id: str) -> None:
-    if await is_log_masking_seeded(handler, jiuwenclaw_id):
+async def _seed_log_masking_if_needed(handler: DBHandler, cluster_id: str) -> None:
+    if await is_log_masking_seeded(handler, cluster_id):
         return
-    seeded = await seed_builtin_log_masking_rules(handler, jiuwenclaw_id)
-    await merge_instance_data(handler, jiuwenclaw_id, {_LOG_MASKING_SEEDED_KEY: True})
+    seeded = await seed_builtin_log_masking_rules(handler, cluster_id)
+    await merge_instance_data(handler, cluster_id, {_LOG_MASKING_SEEDED_KEY: True})
     if seeded:
         logger.info(
             "[GatewayBootstrap] seeded %d builtin log_masking_rule row(s) for %s",
             seeded,
-            jiuwenclaw_id,
+            cluster_id,
         )
 
 
 async def sync_data_to_gateway_on_register(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any]:
     """向 Gateway 全量同步 Manager 权威配置。
 
@@ -122,7 +122,7 @@ async def sync_data_to_gateway_on_register(
     注：实例级 ``permissions_config`` 已废弃，企业权限走 ``permissions_template``，
     由步骤 1/2 随模板与 Agent 资源下发，不再单独 push。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return {}
 
@@ -131,7 +131,7 @@ async def sync_data_to_gateway_on_register(
         results["templates"] = await sync_referenced_templates_to_gateway(handler, jid)
     except Exception:
         logger.warning(
-            "[GatewayBootstrap] template sync failed jiuwenclaw_id=%s",
+            "[GatewayBootstrap] template sync failed cluster_id=%s",
             jid,
             exc_info=True,
         )
@@ -141,7 +141,7 @@ async def sync_data_to_gateway_on_register(
         results["agent_resources"] = await push_agent_resources_sync_to_gateway(handler, jid)
     except Exception:
         logger.warning(
-            "[GatewayBootstrap] agent resource sync failed jiuwenclaw_id=%s",
+            "[GatewayBootstrap] agent resource sync failed cluster_id=%s",
             jid,
             exc_info=True,
         )
@@ -175,7 +175,7 @@ async def sync_data_to_gateway_on_register(
             results[name] = await push_fn(handler, jid)
         except Exception:
             logger.warning(
-                "[GatewayBootstrap] %s sync failed jiuwenclaw_id=%s",
+                "[GatewayBootstrap] %s sync failed cluster_id=%s",
                 name,
                 jid,
                 exc_info=True,
@@ -186,7 +186,7 @@ async def sync_data_to_gateway_on_register(
         results["cluster_identity"] = await push_cluster_identity_to_gateway(handler, jid)
     except Exception:
         logger.warning(
-            "[GatewayBootstrap] cluster_identity sync failed jiuwenclaw_id=%s",
+            "[GatewayBootstrap] cluster_identity sync failed cluster_id=%s",
             jid,
             exc_info=True,
         )
@@ -197,20 +197,20 @@ async def sync_data_to_gateway_on_register(
         results["jid_template_ref_rebuilt"] = True
     except Exception:
         logger.warning(
-            "[GatewayBootstrap] jid_template_ref rebuild failed jiuwenclaw_id=%s",
+            "[GatewayBootstrap] jid_template_ref rebuild failed cluster_id=%s",
             jid,
             exc_info=True,
         )
         raise
 
-    logger.info("[GatewayBootstrap] completed jiuwenclaw_id=%s sections=%s", jid, list(results))
+    logger.info("[GatewayBootstrap] completed cluster_id=%s sections=%s", jid, list(results))
     return results
 
 
-def _delete_pk_for_row(table: str, row: Any, jiuwenclaw_id: str) -> dict[str, Any]:
+def _delete_pk_for_row(table: str, row: Any, cluster_id: str) -> dict[str, Any]:
     if table == _JID_TEMPLATE_REF_TABLE:
         return {
-            "cluster_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "slot": getattr(row, "slot"),
             "template_id": getattr(row, "template_id"),
         }
@@ -220,17 +220,17 @@ def _delete_pk_for_row(table: str, row: Any, jiuwenclaw_id: str) -> dict[str, An
 async def _purge_table_rows(
     handler: DBHandler,
     table: str,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> int:
     rows = await handler.list_records(
         table,
-        {"cluster_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
     deleted = 0
     for row in rows:
-        pk = _delete_pk_for_row(table, row, jiuwenclaw_id)
+        pk = _delete_pk_for_row(table, row, cluster_id)
         if await handler.delete(table, pk):
             deleted += 1
     return deleted
@@ -238,10 +238,10 @@ async def _purge_table_rows(
 
 async def purge_manager_instance_data(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, int]:
     """删除 Manager MDB 中指定实例的全部配置数据（不含 ``instance_info``）。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return {}
 
@@ -256,16 +256,16 @@ async def purge_manager_instance_data(
         deleted_counts[_JID_TEMPLATE_REF_TABLE] = count
 
     logger.info(
-        "[InstanceDataLifecycle] purged manager instance data jiuwenclaw_id=%s counts=%s",
+        "[InstanceDataLifecycle] purged manager instance data cluster_id=%s counts=%s",
         jid,
         deleted_counts,
     )
     return deleted_counts
 
 
-async def _purge_gateway_via_http(jiuwenclaw_id: str) -> bool:
+async def _purge_gateway_via_http(cluster_id: str) -> bool:
     """有 gateway_host 则 HTTP purge；否则返回 False（不抛错）。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return False
     try:
@@ -278,16 +278,16 @@ async def _purge_gateway_via_http(jiuwenclaw_id: str) -> bool:
         return True
     except ValueError:
         logger.warning(
-            "[InstanceDataLifecycle] gateway purge failed jiuwenclaw_id=%s",
+            "[InstanceDataLifecycle] gateway purge failed cluster_id=%s",
             jid,
             exc_info=True,
         )
         return False
 
 
-async def purge_gateway_instance_data(jiuwenclaw_id: str) -> dict[str, Any]:
+async def purge_gateway_instance_data(cluster_id: str) -> dict[str, Any]:
     """通过 HTTP 通知 Gateway 清理 GDB；无 endpoint 则跳过。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return {"purged": False}
 
@@ -295,7 +295,7 @@ async def purge_gateway_instance_data(jiuwenclaw_id: str) -> dict[str, Any]:
         return {"purged": True}
 
     logger.info(
-        "[InstanceDataLifecycle] gateway purge skipped jiuwenclaw_id=%s (no endpoint)",
+        "[InstanceDataLifecycle] gateway purge skipped cluster_id=%s (no endpoint)",
         jid,
     )
     return {"purged": False}
@@ -303,7 +303,7 @@ async def purge_gateway_instance_data(jiuwenclaw_id: str) -> dict[str, Any]:
 
 async def purge_runtime_instance_data(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any]:
     """向该实例 Runtime 推空 ``config_sync``，清掉此前下发的 template/scope。
 
@@ -315,7 +315,7 @@ async def purge_runtime_instance_data(
         sync_runtime_config,
     )
 
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return {"purged": False}
     try:
@@ -323,19 +323,19 @@ async def purge_runtime_instance_data(
         result = await sync_runtime_config(handler, jid, resource_rows=[])
         if isinstance(result, dict) and result.get("skipped"):
             logger.info(
-                "[InstanceDataLifecycle] runtime purge skipped jiuwenclaw_id=%s "
+                "[InstanceDataLifecycle] runtime purge skipped cluster_id=%s "
                 "(no runtime endpoint)",
                 jid,
             )
             return {"purged": False, "skipped": True}
         logger.info(
-            "[InstanceDataLifecycle] runtime config cleared jiuwenclaw_id=%s",
+            "[InstanceDataLifecycle] runtime config cleared cluster_id=%s",
             jid,
         )
         return {"purged": True}
     except Exception:
         logger.warning(
-            "[InstanceDataLifecycle] runtime purge failed jiuwenclaw_id=%s",
+            "[InstanceDataLifecycle] runtime purge failed cluster_id=%s",
             jid,
             exc_info=True,
         )
@@ -344,13 +344,13 @@ async def purge_runtime_instance_data(
 
 async def purge_instance_all_data(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any]:
     """删除实例关联数据：先清 Runtime / Gateway，再清 Manager MDB。
 
     顺序：Remote 先于 local，避免 Manager 已删行后远程仍残留旧投影。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     runtime_result = await purge_runtime_instance_data(handler, jid)
     gateway_result = await purge_gateway_instance_data(jid)
     manager_counts = await purge_manager_instance_data(handler, jid)

@@ -164,8 +164,8 @@ async def test_create_persists_optional_cluster_id(manager_api, tool_available):
         f"{_DEPLOYMENTS}/",
         json={
             "namespace": "ns-cluster-id",
-            "jiuwenclaw_name": "named",
-            "jiuwenclaw_id": " cluster-mz ",
+            "cluster_name": "named",
+            "cluster_id": " cluster-mz ",
             "env": _BASE_ENV,
         },
     )
@@ -174,14 +174,14 @@ async def test_create_persists_optional_cluster_id(manager_api, tool_available):
     detail = (
         await manager_api.http.get(f"{_DEPLOYMENTS}/{deployment_id}")
     ).json()["data"]
-    assert detail["params"]["jiuwenclaw_id"] == "cluster-mz"
+    assert detail["params"]["cluster_id"] == "cluster-mz"
 
     blank = await manager_api.http.post(
         f"{_DEPLOYMENTS}/",
         json={
             "namespace": "ns-cluster-id-blank",
-            "jiuwenclaw_name": "named",
-            "jiuwenclaw_id": "  ",
+            "cluster_name": "named",
+            "cluster_id": "  ",
             "env": _BASE_ENV,
         },
     )
@@ -190,14 +190,14 @@ async def test_create_persists_optional_cluster_id(manager_api, tool_available):
     blank_detail = (
         await manager_api.http.get(f"{_DEPLOYMENTS}/{blank_id}")
     ).json()["data"]
-    assert "jiuwenclaw_id" not in blank_detail["params"]
+    assert "cluster_id" not in blank_detail["params"]
 
     invalid = await manager_api.http.post(
         f"{_DEPLOYMENTS}/",
         json={
             "namespace": "ns-cluster-id-bad",
-            "jiuwenclaw_name": "named",
-            "jiuwenclaw_id": "-bad",
+            "cluster_name": "named",
+            "cluster_id": "-bad",
             "env": _BASE_ENV,
         },
     )

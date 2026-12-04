@@ -33,13 +33,13 @@ def _parse_snapshot_time(value: Any) -> datetime | None:
 
 
 def update_pod_status_snapshot(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     snapshot_time: str | None,
     data: dict[str, Any],
 ) -> dict[str, Any]:
     """保存某个 Gateway 最近一次上报的 Pod 状态。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         raise ValueError("cluster_id is required")
     stored = {
@@ -54,12 +54,12 @@ def update_pod_status_snapshot(
 
 
 def get_pod_status_snapshot(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     stale_after_seconds: int = 90,
 ) -> dict[str, Any] | None:
     """读取某个 Gateway 最近一次 Pod 状态快照，并补充 stale 信息。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return None
     snapshot = _CACHE.get(jid)

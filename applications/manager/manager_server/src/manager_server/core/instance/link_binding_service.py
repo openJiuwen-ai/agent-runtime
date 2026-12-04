@@ -87,15 +87,15 @@ class InstanceLinkBindingService:
     def __init__(self, handler: DBHandler) -> None:
         self.handler = handler
 
-    async def get(self, jiuwenclaw_id: str) -> LinkBindingView | None:
-        row = await self.handler.get(_TABLE, {"cluster_id": jiuwenclaw_id})
+    async def get(self, cluster_id: str) -> LinkBindingView | None:
+        row = await self.handler.get(_TABLE, {"cluster_id": cluster_id})
         return _view(row) if row is not None else None
 
     async def bind(
-        self, jiuwenclaw_id: str, body: LinkBindingCreateBody, *,
+        self, cluster_id: str, body: LinkBindingCreateBody, *,
         profile: LinkProfile | None = None,
     ) -> LinkBindingView:
-        instance = await self.handler.get(_INSTANCE_TABLE, {"cluster_id": jiuwenclaw_id})
+        instance = await self.handler.get(_INSTANCE_TABLE, {"cluster_id": cluster_id})
         if instance is None:
             raise LookupError("instance not found")
 
@@ -119,7 +119,7 @@ class InstanceLinkBindingService:
             supplied=body.mtls_runtime_endpoint,
             aliases=runtime_aliases,
         )
-        current = await self.handler.get(_TABLE, {"cluster_id": jiuwenclaw_id})
+        current = await self.handler.get(_TABLE, {"cluster_id": cluster_id})
         if current is not None and current.status == "bound":
             if _same_active_binding(
                 current,
@@ -131,10 +131,10 @@ class InstanceLinkBindingService:
             raise LinkBindingConflict("instance already has an active link binding")
 
         await self._assert_endpoint_available(
-            "mtls_gateway_active_key", gateway_authorities, jiuwenclaw_id,
+            "mtls_gateway_active_key", gateway_authorities, cluster_id,
         )
         await self._assert_endpoint_available(
-            "mtls_runtime_active_key", runtime_authorities, jiuwenclaw_id,
+            "mtls_runtime_active_key", runtime_authorities, cluster_id,
         )
 
         now = utc_now()
@@ -169,7 +169,7 @@ class InstanceLinkBindingService:
                 row = await self.handler.create(
                     _TABLE,
                     {
-                        "cluster_id": jiuwenclaw_id,
+                        "cluster_id": cluster_id,
                         "created_at": now,
                         **payload,
                     },
@@ -178,7 +178,7 @@ class InstanceLinkBindingService:
                 row = await self.handler.update(
                     _TABLE,
                     {
-                        "cluster_id": jiuwenclaw_id,
+                        "cluster_id": cluster_id,
                         "status": current.status,
                         "mtls_binding_epoch": previous_epoch,
                     },
@@ -192,8 +192,8 @@ class InstanceLinkBindingService:
             raise LinkBindingConflict("link binding changed concurrently; retry")
         return _view(row)
 
-    async def unbind(self, jiuwenclaw_id: str, *, updated_by: str) -> tuple[LinkBindingView, bool]:
-        current = await self.handler.get(_TABLE, {"cluster_id": jiuwenclaw_id})
+    async def unbind(self, cluster_id: str, *, updated_by: str) -> tuple[LinkBindingView, bool]:
+        current = await self.handler.get(_TABLE, {"cluster_id": cluster_id})
         if current is None:
             raise LookupError("link binding not found")
         if current.status != "bound":
@@ -203,7 +203,7 @@ class InstanceLinkBindingService:
         row = await self.handler.update(
             _TABLE,
             {
-                "cluster_id": jiuwenclaw_id,
+                "cluster_id": cluster_id,
                 "status": "bound",
                 "mtls_binding_epoch": int(current.mtls_binding_epoch),
             },
@@ -220,7 +220,7 @@ class InstanceLinkBindingService:
             },
         )
         if row is None:
-            latest = await self.handler.get(_TABLE, {"cluster_id": jiuwenclaw_id})
+            latest = await self.handler.get(_TABLE, {"cluster_id": cluster_id})
             if latest is not None and latest.status != "bound":
                 return _view(latest), False
             raise LinkBindingConflict("link binding changed concurrently; retry")
@@ -228,7 +228,7 @@ class InstanceLinkBindingService:
 
     async def adopt_deployment_profile(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         profile: LinkProfile,
     ) -> LinkBindingView:
         """Bind the co-deployed target without changing Manager's instance ID.
@@ -238,7 +238,7 @@ class InstanceLinkBindingService:
         Runtime declared by that profile. Other instances use
         the explicit binding API and retain their independent IDs/materials.
         """
-        instance = await self.handler.get(_INSTANCE_TABLE, {"cluster_id": jiuwenclaw_id})
+        instance = await self.handler.get(_INSTANCE_TABLE, {"cluster_id": cluster_id})
         if instance is None:
             raise LookupError("instance not found")
         profile_data = profile.current()
@@ -261,7 +261,7 @@ class InstanceLinkBindingService:
             )
         except (KeyError, LinkProfileError, ValueError) as exc:
             raise LinkBindingConflict("installed deployment profile is incomplete") from exc
-        return await self.bind(jiuwenclaw_id, body, profile=profile)
+        return await self.bind(cluster_id, body, profile=profile)
 
     @staticmethod
     def _profile_instance_endpoint(
@@ -276,12 +276,12 @@ class InstanceLinkBindingService:
         return configured
 
     async def _assert_endpoint_available(
-        self, active_key: str, authorities: tuple[str, ...], jiuwenclaw_id: str,
+        self, active_key: str, authorities: tuple[str, ...], cluster_id: str,
     ) -> None:
         # Older rows may use a qualified DNS name as their unique key.
         for authority in authorities:
             row = await self.handler.get(_TABLE, {active_key: authority})
-            if row is not None and row.cluster_id != jiuwenclaw_id:
+            if row is not None and row.cluster_id != cluster_id:
                 raise LinkBindingConflict(
                     f"{active_key.removesuffix('_active_key')} is already actively bound"
                 )
