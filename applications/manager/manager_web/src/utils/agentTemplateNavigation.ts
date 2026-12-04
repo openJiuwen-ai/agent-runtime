@@ -10,6 +10,7 @@ export const agentReferenceSlots: Record<string, string[]> = {
   extension: ['extension_config'], 'source-config': ['source_config'],
   permission: ['permissions'], 'execution-guard': ['execution_guard'],
   'advanced-config': ['advanced_config'],
+  a2ui: ['a2ui'],
   'a2a-policy': ['a2a_access_policy'],
   'a2a-outbound': ['a2a_access_policy'], 'expert-package': ['expert_package'],
 };
@@ -30,6 +31,7 @@ export function agentResourceCatalogPath(type: string | null | undefined): strin
     permission: '/safety-guardrails',
     'execution-guard': '/execution-guard-templates',
     'advanced-config': '/advanced-config-templates',
+    a2ui: '/a2ui-templates',
     // A2A 管理页暂隐藏：a2a-policy / a2a-outbound 不提供返回目录链接
     'expert-package': '/expert-package-templates',
   };

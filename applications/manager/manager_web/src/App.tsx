@@ -35,6 +35,7 @@ import { AgentDefinitionsPage } from './pages/templates/AgentDefinitionsPage';
 import { SafetyGuardrailsPage } from './pages/templates/SafetyGuardrailsPage';
 import { ExecutionGuardrailsPage } from './pages/templates/ExecutionGuardrailsPage';
 import { AdvancedConfigPage } from './pages/templates/AdvancedConfigPage';
+import { A2uiConfigPage } from './pages/templates/A2uiConfigPage';
 import { matchRoute, RouterProvider, useRouter } from './router';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { LoginPage } from './pages/LoginPage';
@@ -201,6 +202,9 @@ function RouteView() {
   }
   if (path === '/advanced-config-templates') {
     return <ResourceWorkspaceFrame><AdvancedConfigPage /></ResourceWorkspaceFrame>;
+  }
+  if (path === '/a2ui-templates') {
+    return <ResourceWorkspaceFrame><A2uiConfigPage /></ResourceWorkspaceFrame>;
   }
   // A2A 管理页签暂时隐藏：旧书签与残留入口显式回到总览，避免静默落到末尾 OverviewPage
   if (path === '/a2a-management') {

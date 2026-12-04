@@ -20,6 +20,7 @@ EMBEDDING_MODEL_SLOT = "embedding_model"
 PERMISSIONS_SLOT = "permissions"
 EXECUTION_GUARD_SLOT = "execution_guard"
 ADVANCED_CONFIG_SLOT = "advanced_config"
+A2UI_SLOT = "a2ui"
 A2A_ACCESS_POLICY_SLOT = "a2a_access_policy"
 # 单值槽。写入值是 expert_package_template.template_id。一行里的 packages 才是 Hub 包。
 EXPERT_PACKAGE_SLOT = "expert_package"
@@ -36,6 +37,7 @@ _TEMPLATE_REF_SLOTS: tuple[str, ...] = (
     PERMISSIONS_SLOT,
     EXECUTION_GUARD_SLOT,
     ADVANCED_CONFIG_SLOT,
+    A2UI_SLOT,
     A2A_ACCESS_POLICY_SLOT,
     EXPERT_PACKAGE_SLOT,
 )
@@ -53,6 +55,7 @@ SINGLE_VALUE_TEMPLATE_REF_SLOTS: frozenset[str] = frozenset(
         PERMISSIONS_SLOT,
         EXECUTION_GUARD_SLOT,
         ADVANCED_CONFIG_SLOT,
+        A2UI_SLOT,
         A2A_ACCESS_POLICY_SLOT,
         EXPERT_PACKAGE_SLOT,
     )
@@ -72,6 +75,7 @@ DefaultTemplateMappingTypeLiteral = Literal[
     "permissions",
     "execution_guard",
     "advanced_config",
+    "a2ui",
     "a2a_access_policy",
     "expert_package",
 ]
@@ -89,6 +93,7 @@ __all__ = (
     "PERMISSIONS_SLOT",
     "EXECUTION_GUARD_SLOT",
     "ADVANCED_CONFIG_SLOT",
+    "A2UI_SLOT",
     "A2A_ACCESS_POLICY_SLOT",
     "EXPERT_PACKAGE_SLOT",
     "SERVICE_CONFIG_SLOT",
