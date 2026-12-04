@@ -80,6 +80,8 @@ systemctl show containerd -p ActiveEnterTimestamp        # 是不是"刚刚"才�
 ```
 
 真机上踩过：节点的 `/dev/null` 被换成了普通文件，守护进程的健康检查因此失败，containerd
+每 140 秒被重启一次，第一次导入就是这样断掉的。把它重建成设备节点能止住重启，但那个文件
+后来又被换掉过，原因没有追查。
 每 140 秒被重启一次，第一次导入就是这样断掉的。
 
 ## 登记：让 agent-runtime 认识并拉起它
@@ -150,9 +152,9 @@ PYTHONPATH=applications/agent_runtime/src:service:foundation:management <python>
 
 | 路 | 做法 | 适用 |
 |---|---|---|
-| 管理面界面 / API（推荐） | 在管理面里逐条加容器模板、服务配置模板和作用域 | 需要管理员登录；逐条新增，不会误删已有的 |
+| 管理面界面（推荐） | 在"运行时模板"页导入 JSON，再到实例的"运行资源"里添加一条 | 持久，逐条新增，不会误删已有的；步骤见下 |
 | 部署套件 | 把载荷渲染进 ConfigMap `jiuwenswarm-manager-runtime-defaults`，管理面启动时读它、**只补缺失的**条目 | 新环境首次铺底；对已有的条目不生效 |
-| 直接调 runtime | `POST http://<agent-runtime 服务>:8091/api/session/config_sync` | 全量替换，风险见上；而且管理面下次全量推送会把它冲掉。只适合能确认"当前配置是什么"的场合 |
+| 直接调 runtime | `POST http://<agent-runtime 服务>:8091/api/session/config_sync` | 全量替换，风险见上；而且管理面下一次保存就会把它冲掉。只适合能确认"当前配置是什么"的场合 |
 
 ### 持久卷上的目录要先建好
 
@@ -174,6 +176,34 @@ kubectl -n <ns> exec <agentserver Pod> -c jiuwenswarm-agentserver -- \
 
 契约不允许在持久卷挂载上写 `subPath`，所以做法是把卷挂在一个父目录，工作目录用它的
 子目录。
+
+### 走管理面登记的三步
+
+管理面里**没有"作用域"这个概念**，路由来自"运行资源"。完整流程：
+
+1. **导入运行时模板**："运行时模板"页 → "导入配置" → 选 JSON 文件。它只导文件里的**第一个**
+   模板，容器 id 会被换成新的并新建一行（纯追加）；文件里的 `scopes` 段只随模板保存，不会
+   变成路由。所以给管理面导入的文件里只放一组定义。
+2. **添加运行资源**：实例详情 → "运行资源" → "添加运行时" → 运行时模板选刚导入的那个，
+   "授权范围"选谁可以用，"优先级"填一个整数（越小越优先，同一集群里启用中的不能重复）。
+   这一步才决定路由：授权范围翻成路由规则，优先级翻成作用域的排序。
+3. **让用户面看得到 Agent**：在管理面配置 Agent 模板并授权给用户。这一步不做，用户登录后
+   会看到"No Agent is available for this account"。
+
+要知道的一点：管理面每次保存都会把库里**全部**运行资源投影出去，同样是对 runtime 的全量
+替换。所以直接下发给 runtime 的东西活不过管理面的下一次保存。
+
+### 换命名空间时
+
+文件里有两个值跟着命名空间走，换地方部署时要一起改：
+
+- **模型令牌的 Secret**（`jiuwenswarm-multi-harness-model`）——每个命名空间都要建一份。
+  缺了 Pod 起不来，报 `CreateContainerConfigError`，事件里写着 `secret … not found`。
+- **网关库名**（`GATEWAY_DB_NAME`，形如 `gateway_wmq-<后缀>`）——看该命名空间里
+  `jiuwenswarm-agentserver-env` 这个 ConfigMap 的同名键。**错了不会报错**：几个命名空间共用
+  一个数据库实例，检查点和会话历史会静默写进别的部署的库。
+
+其余的值（持久卷名、存数据库口令的 Secret、库的主机端口用户）不随命名空间变。
 
 ## 凭据与模型端点
 
