@@ -569,6 +569,12 @@ resolve_obs_vars() {
 # nfs-sc（双形态通用）：openshift 形态无内置 NFS server，须指定外挂地址。
 # 前置：parse_args 已完成（TARGETS 可用）、resolve_nfs_vars 已派生 ENABLE_EXTERNAL_NFS
 
+# 管理面「直接启动部署」功能总开关校验（语义同款：渲染/下发两侧字面量判定依赖规范值）
+check_manager_deploy_switch() {
+  [[ "${DEPLOY_VARS["MANAGER_DEPLOY_ENABLED"]}" =~ ^(true|false)$ ]] \
+    || error "MANAGER_DEPLOY_ENABLED 非法（仅支持 true | false）: ${DEPLOY_VARS["MANAGER_DEPLOY_ENABLED"]}"
+}
+
 # 管理面默认运行时模板交付开关校验：渲染（manager_defaults_handler `= false`）与
 # 下发（apply_manager_runtime_defaults `= true`）两侧均按字面量判定，值不规范会出现
 # "注入 runtime-defaults 挂载但不建 ConfigMap"的组合——Pod 卡 ContainerCreating，
@@ -666,6 +672,7 @@ check_vars() {
   check_web_server_vars
   resolve_deploy_mode_vars         # 三模式派生：gateway 条件 env + off 单副本校验
   resolve_sandbox_type_vars        # 沙箱类型：未设置按 CLUSTER_TYPE 派生（k8s→jiuwenbox、openshift→off）；显式设置走枚举校验
+  check_manager_deploy_switch
   check_manager_runtime_defaults_switch
   check_storage_class_vars
   check_optional_vars

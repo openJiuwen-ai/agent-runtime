@@ -175,6 +175,11 @@ declare -A DEPLOY_VARS=(
     # MANAGER_DEPLOY_KUBECONFIG / MANAGER_DEPLOY_TOKEN / MANAGER_DEPLOY_API_SERVER），
     # 供 manager-server「管理面启动部署」功能以子进程代跑 deploy.sh（凭证仅传部署
     # 子进程，manager-server SA 自身保持零集群 RBAC）。已存在不覆盖；down 不回收。
+    # 管理面「直接启动部署」功能总开关：false 时关闭部署实例功能——不创建部署凭证
+    # Secret、不注入凭证卷/env（manager-server 零集群 RBAC，部署 API 任务 validate
+    # 阶段返回明确 403）；下方凭证名配置被忽略，存量凭证 Secret 不受影响（down 时
+    # 按名回收）
+    ["MANAGER_DEPLOY_ENABLED"]="true"
     # 默认开（开箱即用）：manager up 自动从部署机 kubeconfig 创建同名 Secret 并注入；
     # 显式置空（MANAGER_DEPLOY_KUBECONFIG_SECRET=）可禁用（回落 pod SA，零 RBAC）
     ["MANAGER_DEPLOY_KUBECONFIG_SECRET"]="manager-deploy-kubeconfig"
