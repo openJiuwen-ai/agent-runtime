@@ -1,6 +1,13 @@
 # coding: utf-8
 """Config 层（scope 重构版）：template / routing_scope 持久化 + 快照 + config_sync。
 
+Runtime 库无独立 ``table_init.py``；本模块与 ``link_binding_state``、
+foundation security、``runtime_capabilities`` 等处分表定义，由 ``main.py``
+``table_definitions`` 等路径 ``init_table``。表结构演进冻结：禁止改已有列/
+索引/约束，不提供版本升级兼容迁移；后续只允许启用 ``reserve*`` 或新增整表。
+文档见 **agent-runtime**
+``docs/jiuwenswarm-ee/zh/开发文档/设计文档/企业版数据库表结构.md``。
+
 - 存储在共享 DB（config system-of-record），表 ``service_config_template`` /
   ``service_config_container``（容器规格，三段式契约;模板持 main_container_id +
   sidecar_container_ids 引用与 Pod 级 volumes,见 ``container_spec.py``）/
