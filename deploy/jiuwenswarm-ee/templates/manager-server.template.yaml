@@ -96,17 +96,8 @@ spec:
         app: jiuwenswarm-manager-server
     spec:
       serviceAccountName: jiuwenswarm-manager-server-sa
-      volumes:
-        - name: web-probe-ca
-          configMap:
-            name: jiuwenswarm-web-probe-ca
-            optional: true
       containers:
       - name: manager
-        volumeMounts:
-        - name: web-probe-ca
-          mountPath: /etc/manager/web-probe-ca
-          readOnly: true
         image: <<MANAGER_SERVER_IMAGE>>
         imagePullPolicy: IfNotPresent
         ports:

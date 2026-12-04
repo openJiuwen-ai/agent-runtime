@@ -488,21 +488,6 @@ reconcile_web_tls() {
   [ "$code" = 200 ] || error "Cannot update user Web Route (HTTP $code)"
 }
 
-# Existing OCP Deployments are reused. Reconcile the Manager probe CA volume (legacy mount).
-reconcile_manager_web_probe() {
-  local resource patch code
-  resource="$(kctl_kind_path Deployment "$KCTL_NS")/jiuwenswarm-manager-server"
-  patch=$(yq 'select(.kind == "Deployment")' "$CONF_DIR/manager-server.yaml" | yq -o=json -I=0 '
-    .spec.template.spec as $s | {"spec":{"template":{"spec":{
-      "volumes":[$s.volumes[] | select(.name == "web-probe-ca")],
-      "containers":[$s.containers[] | select(.name == "manager") | {
-        "name":.name,"image":.image,"volumeMounts":[.volumeMounts[] | select(.name == "web-probe-ca")]
-      }]
-    }}}}' -) || error "Cannot render Manager Web probe patch"
-  code=$(kctl_patch_strategic "$resource" "$patch" "$(kctl_tmpdir)/manager-probe-response")
-  [ "$code" = 200 ] || error "Cannot update Manager Web probe (HTTP $code)"
-}
-
 # 专用 SA 不会自动继承 default 的镜像拉取凭据；从同 ns default SA 复制 imagePullSecrets。
 sync_manager_server_sa_pull_secrets() {
   local sa_name="${1:-jiuwenswarm-manager-server-sa}"
@@ -561,7 +546,6 @@ deploy_component() { # $1=组件 $2=序号 $3=总数
     reconcile_link_mtls "$comp"
     case "$comp" in
       web) reconcile_web_tls;;
-      manager-server) reconcile_manager_web_probe;;
     esac
   fi
   case "$comp" in
@@ -660,31 +644,16 @@ delete_component() { # $1=组件 $2=序号 $3=总数
 # 按清单对账删不到；随所属组件在 component_teardown 兜底回收。
 # 全部 best-effort：单资源回收失败仅告警，不中断卸载主流程
 
-# web：prepare_web_tls 经 web_tls.py 直建的 TLS 资源（叶子/CA Secret、探针 CA
-# ConfigMap）。客户自备证书（无 deploy 属主注解）与探针 CA 中其他服务的条目保留；
-# 其余按名回收（ignore-not-found 幂等）。
-# 探针 CA ConfigMap 同时被 manager-server 挂载，而 web 不在任何组件的依赖表内
-# （has_alive_dependents 保护不到）：manager-server 仍在集群时跳过该 ConfigMap
-# 的回收——防运行中 manager-server 卷内 CA 文件消失、Pod 重建卡 ContainerCreating。
-# fail-safe 与全局探测口径一致：仅 404 确认 manager-server 不存在才整份回收，
-# 探测异常按存活处理
+# web：prepare_web_tls 经 web_tls.py 直建的 TLS 资源（叶子/CA Secret）。
+# 客户自备证书（无 deploy 属主注解）保留；其余按名回收（ignore-not-found 幂等）
 teardown_web_tls() {
-  local cmd=(python3 "$SCRIPT_DIR/web_tls.py" "$KCTL_NS" --delete)
-  local probe resp code
-  probe=$(component_probe manager-server)
-  resp="$(kctl_tmpdir)/teardown-web-manager-probe"
-  code=$(kctl_http GET "$(kctl_kind_path "${probe%%/*}" "$KCTL_NS")/${probe#*/}" "$resp")
-  case "$code" in
-    404) ;;
-    *)   info "manager-server 仍在集群（HTTP $code），保留探针 CA ConfigMap"
-         cmd+=(--keep-probe-trust);;
-  esac
   if ! is_k8s_cluster; then
     WEB_TLS_CLUSTER_SERVER="$KCTL_SERVER" WEB_TLS_CLUSTER_TOKEN="$KCTL_TOKEN" \
-      WEB_TLS_CLUSTER_INSECURE="${DEPLOY_VARS[CLUSTER_API_INSECURE]:-true}" "${cmd[@]}"
+      WEB_TLS_CLUSTER_INSECURE="${DEPLOY_VARS[CLUSTER_API_INSECURE]:-true}" \
+      python3 "$SCRIPT_DIR/web_tls.py" "$KCTL_NS" --delete
   else
-    "${cmd[@]}"
-  fi || warning "Web TLS 资源回收失败（保留现场，人工检查: kubectl -n $KCTL_NS get secret,configmap -o name | grep -E 'web-(tls|dev-ca|probe-ca)'）"
+    python3 "$SCRIPT_DIR/web_tls.py" "$KCTL_NS" --delete
+  fi || warning "Web TLS 资源回收失败（保留现场，人工检查: kubectl -n $KCTL_NS get secret -o name | grep -E 'web-(tls|dev-ca)'）"
 }
 
 # manager-server：
@@ -697,11 +666,6 @@ teardown_manager_server() {
   resp="$(kctl_tmpdir)/teardown-manager-server"
   kctl_delete_named ConfigMap "$KCTL_NS" jiuwenswarm-manager-runtime-defaults "$resp" \
     || warning "configmap/jiuwenswarm-manager-runtime-defaults 回收失败（人工检查: kubectl -n $KCTL_NS get configmap jiuwenswarm-manager-runtime-defaults）"
-  # 探针 CA ConfigMap（jiuwenswarm-web-probe-ca）唯一消费方是本组件（模板挂载
-  # /etc/manager/web-probe-ca），随本组件卸载整份回收；web 侧卸载会探测本组件，
-  # 404 时同样回收——双路径幂等（后删方 no-op）
-  kctl_delete_named ConfigMap "$KCTL_NS" jiuwenswarm-web-probe-ca "$resp" \
-    || warning "configmap/jiuwenswarm-web-probe-ca 回收失败（人工检查: kubectl -n $KCTL_NS get configmap jiuwenswarm-web-probe-ca）"
   if is_k8s_cluster; then
     secret="${DEPLOY_VARS["MANAGER_DEPLOY_KUBECONFIG_SECRET"]}"
   else
