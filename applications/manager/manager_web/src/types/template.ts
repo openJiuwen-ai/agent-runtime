@@ -326,6 +326,37 @@ export interface AdvancedConfigTemplateCreateBody {
 
 export type AdvancedConfigTemplateUpdateBody = Partial<AdvancedConfigTemplateCreateBody>;
 
+export interface A2uiTemplate {
+  id: number;
+  template_id: string;
+  template_name: string;
+  description?: string | null;
+  enabled: boolean;
+  /** 界面功能开关，对应运行时 config.a2ui.enabled。配方本身是否启用看 enabled。 */
+  a2ui_enabled: boolean;
+  protocol_version: string;
+  stream_validation_enabled: boolean;
+  dev_smoke_tools_enabled: boolean;
+  /** 只读：在 Agent 配置模板 a2ui 槽位引用本模板的 Agent 配置模板数 */
+  reference_count: number;
+  data?: Record<string, unknown> | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface A2uiTemplateCreateBody {
+  template_name: string;
+  description?: string | null;
+  enabled?: boolean;
+  a2ui_enabled?: boolean;
+  protocol_version?: string;
+  stream_validation_enabled?: boolean;
+  dev_smoke_tools_enabled?: boolean;
+  data?: Record<string, unknown> | null;
+}
+
+export type A2uiTemplateUpdateBody = Partial<A2uiTemplateCreateBody>;
+
 export interface ServiceConfigTemplate {
   id: number;
   template_id: string;

@@ -139,6 +139,7 @@
     "safetyGuardrails": "Tool Safety Policies",
     "executionGuardrails": "Execution Guard",
     "advancedConfigTemplates": "Advanced Config",
+    "a2uiTemplates": "A2UI Config",
     "a2aManagement": "A2A Management",
     "extensionTemplates": "Extension Config",
     "mcpTemplates": "Connectors",
@@ -228,6 +229,37 @@
       "progressive_tool_optimize": "Enable progressive tool optimization",
       "a4p_enabled": "Enable A4P",
       "enable_kv_cache_affinity": "Enable KV cache affinity"
+    }
+  },
+  "a2uiTemplates": {
+    "title": "A2UI config",
+    "subtitle": "Manage interactive UI recipes for Agent templates to reference",
+    "new": "New A2UI config",
+    "edit": "Edit A2UI config",
+    "searchPlaceholder": "Search template ID, name, or description",
+    "referenceCount": "References",
+    "referenceHint": "Click to view Agent config templates referencing this template",
+    "templateName": "Template name",
+    "templateDescription": "Description",
+    "updatedAt": "Updated at",
+    "switchesSummary": "Enabled capabilities",
+    "noSwitchesOn": "None enabled",
+    "deleteConfirm": "Delete this A2UI config?",
+    "fieldRequired": "Please fill in {{field}}",
+    "unsafeText": "{{field}} contains unsafe content",
+    "sections": {
+      "switches": "UI switches",
+      "switchesHint": "Recipe enablement is toggled on the list. Enable A2UI here to show an interactive UI for Agents that reference this recipe. Protocol version is fixed at 0.8."
+    },
+    "switchShort": {
+      "a2ui_enabled": "A2UI",
+      "stream_validation_enabled": "Stream check",
+      "dev_smoke_tools_enabled": "Dev tools"
+    },
+    "fields": {
+      "a2ui_enabled": "Enable A2UI",
+      "stream_validation_enabled": "Enable stream validation",
+      "dev_smoke_tools_enabled": "Enable dev tools"
     }
   },
   "executionGuardrails": {
@@ -1421,6 +1453,7 @@
         "permissions": "Safety guardrails",
         "execution_guard": "Execution guard",
         "advanced_config": "Advanced config",
+        "a2ui": "A2UI config",
         "a2a_access_policy": "A2A access policy",
         "expert_package": "Expert packages",
         "source_config": "Source configs"

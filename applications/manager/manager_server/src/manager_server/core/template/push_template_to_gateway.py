@@ -42,6 +42,7 @@ from manager_server.models.template_models import (
     PERMISSIONS_TEMPLATE_TABLE_DEF,
     EXECUTION_GUARD_TEMPLATE_TABLE_DEF,
     ADVANCED_CONFIG_TEMPLATE_TABLE_DEF,
+    A2UI_TEMPLATE_TABLE_DEF,
     SKILL_PREBUILT_TEMPLATE_TABLE_DEF,
 )
 from manager_server.schemas.template_slot_schemas import (
@@ -54,6 +55,7 @@ from manager_server.schemas.template_slot_schemas import (
     MODEL_TEMPLATE_SLOTS,
     EXECUTION_GUARD_SLOT,
     ADVANCED_CONFIG_SLOT,
+    A2UI_SLOT,
     PERMISSIONS_SLOT,
     SERVICE_CONFIG_SLOT,
     SKILL_PREBUILT_SLOT,
@@ -139,6 +141,11 @@ TEMPLATE_KIND_SPECS: dict[str, TemplateKindSpec] = {
         table_name=ADVANCED_CONFIG_TEMPLATE_TABLE_DEF.table_name,
         slot_keys=frozenset({ADVANCED_CONFIG_SLOT}),
     ),
+    "a2ui_templates": TemplateKindSpec(
+        config_section="a2ui_templates",
+        table_name=A2UI_TEMPLATE_TABLE_DEF.table_name,
+        slot_keys=frozenset({A2UI_SLOT}),
+    ),
     "extension_config_templates": TemplateKindSpec(
         config_section="extension_config_templates",
         table_name=EXTENSION_CONFIG_TEMPLATE_TABLE_DEF.table_name,
@@ -182,6 +189,7 @@ _TEMPLATE_HTTP_PATHS: dict[str, str] = {
     "permissions_templates": "/api/v1/permissions-templates",
     "execution_guard_templates": "/api/v1/execution-guard-templates",
     "advanced_config_templates": "/api/v1/advanced-config-templates",
+    "a2ui_templates": "/api/v1/a2ui-templates",
     "mcp_templates": "/api/v1/mcp-templates",
     "source_config_templates": "/api/v1/source-config-templates",
     AGENT_TEMPLATES_KIND: "/api/v1/agent-templates",
@@ -206,6 +214,7 @@ _ROW_TO_OUT_MODULES: dict[str, str] = {
     "permissions_templates": "manager_server.core.template.permissions_template",
     "execution_guard_templates": "manager_server.core.template.execution_guard_template",
     "advanced_config_templates": "manager_server.core.template.advanced_config_template",
+    "a2ui_templates": "manager_server.core.template.a2ui_template",
     "extension_config_templates": "manager_server.core.template.extension_config_template",
     "mcp_templates": "manager_server.core.template.mcp_template",
     "source_config_templates": "manager_server.core.template.source_config_template",

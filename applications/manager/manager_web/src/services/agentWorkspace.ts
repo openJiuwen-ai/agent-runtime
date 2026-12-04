@@ -1,7 +1,7 @@
 import {
   A2AAccessPolicyTemplateApi, AgentTemplateApi, EmbeddingTemplateApi, ExtensionTemplateApi, ExpertPackageTemplateApi,
   InstanceAgentResourceApi, InstanceApi, McpTemplateApi, ModelTemplateApi,
-  ExecutionGuardTemplateApi, AdvancedConfigTemplateApi, PermissionsTemplateApi, SkillPrebuiltTemplateApi, SourceConfigTemplateApi, type AgentTemplate,
+  ExecutionGuardTemplateApi, AdvancedConfigTemplateApi, A2uiTemplateApi, PermissionsTemplateApi, SkillPrebuiltTemplateApi, SourceConfigTemplateApi, type AgentTemplate,
 } from './api';
 import { collectPages } from '../utils/overview';
 import { parseRefChain } from '../utils/templateRef';
@@ -17,6 +17,7 @@ const catalogs: Record<string, { get: (id: string) => Promise<{ template_name: s
   permissions: { get: id => PermissionsTemplateApi.get(id), path: '/safety-guardrails' },
   execution_guard: { get: id => ExecutionGuardTemplateApi.get(id), path: '/execution-guard-templates' },
   advanced_config: { get: id => AdvancedConfigTemplateApi.get(id), path: '/advanced-config-templates' },
+  a2ui: { get: id => A2uiTemplateApi.get(id), path: '/a2ui-templates' },
   // A2A 管理页暂隐藏：仍解析策略名称，但不提供目录跳转
   a2a_access_policy: { get: async id => { const policy = await A2AAccessPolicyTemplateApi.get(id); return { template_name: policy.policy_name, enabled: policy.enabled }; } },
 };

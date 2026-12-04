@@ -39,6 +39,9 @@ import type {
   AdvancedConfigTemplate,
   AdvancedConfigTemplateCreateBody,
   AdvancedConfigTemplateUpdateBody,
+  A2uiTemplate,
+  A2uiTemplateCreateBody,
+  A2uiTemplateUpdateBody,
   ServiceConfigTemplate,
   ServiceConfigTemplateCreateBody,
   ServiceConfigTemplateUpdateBody,
@@ -1900,6 +1903,31 @@ export const ExecutionGuardTemplateApi = {
   remove: (id: string) =>
     http<{ deleted: boolean; template_id: string }>(
       `/v1/execution-guard-templates/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+};
+
+export const A2uiTemplateApi = {
+  list: (params?: {
+    page?: number;
+    page_size?: number;
+    enabled?: boolean;
+    search?: string;
+    sort_by?: 'template_name' | 'description' | 'updated_at';
+    sort_order?: 'asc' | 'desc';
+  }) => http<PageResult<A2uiTemplate>>('/v1/a2ui-templates', { query: params }),
+  get: (id: string) =>
+    http<A2uiTemplate>(`/v1/a2ui-templates/${encodeURIComponent(id)}`),
+  create: (body: A2uiTemplateCreateBody) =>
+    http<A2uiTemplate>('/v1/a2ui-templates', { method: 'POST', body }),
+  update: (id: string, body: A2uiTemplateUpdateBody) =>
+    http<A2uiTemplate>(`/v1/a2ui-templates/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  remove: (id: string) =>
+    http<{ deleted: boolean; template_id: string }>(
+      `/v1/a2ui-templates/${encodeURIComponent(id)}`,
       { method: 'DELETE' }
     ),
 };
