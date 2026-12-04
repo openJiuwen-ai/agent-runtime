@@ -41,6 +41,7 @@ from manager_server.core.instance.instance_service import (
     is_log_masking_seeded,
     merge_instance_data,
 )
+from manager_server.core.quota.cluster_sync import sync_quota_policies_to_gateway
 from manager_server.manager_config_push import gateway_request
 from manager_server.core.template.push_agent_template_to_gateway import (
     push_agent_resources_sync_to_gateway,
@@ -168,6 +169,7 @@ async def sync_data_to_gateway_on_register(
             push_content_masking_config_sync_to_gateway,
             None,
         ),
+        ("quota_policies", sync_quota_policies_to_gateway, None),
     ):
         try:
             if before_fn is not None:

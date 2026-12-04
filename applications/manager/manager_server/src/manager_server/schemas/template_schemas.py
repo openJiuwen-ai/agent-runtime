@@ -1337,6 +1337,10 @@ class ServiceConfigTemplateCreateBody(SafeTextMixin):
         return self
 
 
+class ServiceConfigTemplateImportBody(BaseModel):
+    templates: list[ServiceConfigTemplateCreateBody] = Field(min_length=1)
+
+
 class DeploymentDefaultsRestoreBody(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

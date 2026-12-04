@@ -154,7 +154,7 @@ export function DeploymentTaskForm({
       toast('warn', t('deployments.form.envImportEmpty'));
       return;
     }
-    setEnvDraft((prev) => ({ ...imported, ...prev }));
+    setEnvDraft((prev) => ({ ...prev, ...imported }));
     toast('success', t('deployments.form.envImportDone', { count: keys.length }));
   };
 

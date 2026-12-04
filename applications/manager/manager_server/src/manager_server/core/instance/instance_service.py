@@ -371,7 +371,11 @@ async def maybe_full_sync_gateway_on_online(
         )
         return
     try:
-        await sync_data_to_gateway_on_register(handler, jid)
+        results = await sync_data_to_gateway_on_register(handler, jid)
+        quota_results = results.get("quota_policies", {})
+        if any(outcome["failed_policy_ids"] for outcome in quota_results.values()):
+            logger.warning("Gateway configuration sync partially failed cluster_id=%s", jid)
+            return
         logger.info(
             "[Instance] full sync after gateway online cluster_id=%s "
             "prev_status=%s",

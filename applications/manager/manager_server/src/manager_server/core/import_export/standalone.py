@@ -21,6 +21,7 @@ from manager_server.core.template.push_template_to_gateway import (
 )
 
 from .cluster import (
+    _IMPORT_ORDER,
     _INLINE_LIST_FIELDS,
     _SHEET_ORDER,
     _SLOT_TABLE,
@@ -73,6 +74,7 @@ class CatalogKind:
     primary_table: str
     label: str
     allowed_tables: tuple[str, ...]
+    source_kind: str | None = None
 
 
 _SIMPLE_KINDS = (
@@ -87,23 +89,32 @@ _SIMPLE_KINDS = (
     ),
     CatalogKind("guardrail", "permissions_template", "SafetyGuardrail", ("permissions_template",)),
     CatalogKind(
+        "execution-guard", "execution_guard_template", "ExecutionGuard", ("execution_guard_template",)
+    ),
+    CatalogKind(
+        "advanced-config", "advanced_config_template", "AdvancedConfig", ("advanced_config_template",)
+    ),
+    CatalogKind("source-config", "source_config_template", "SourceConfig", ("source_config_template",)),
+    CatalogKind(
+        "skill-source", "source_config_template", "SkillSource",
+        ("source_config_template",), source_kind="skill",
+    ),
+    CatalogKind(
+        "connector-source", "source_config_template", "ConnectorSource",
+        ("source_config_template",), source_kind="connector",
+    ),
+    CatalogKind(
+        "plugin-source", "source_config_template", "PluginSource",
+        ("source_config_template",), source_kind="plugin",
+    ),
+    CatalogKind(
         "extension", "extension_config_template", "ExtensionConfig", ("extension_config_template",)
     ),
     CatalogKind("mcp", "mcp_template", "MCPConfig", ("mcp_template",)),
     CatalogKind("a2a-agent", "a2a_outbound_template", "A2AAgent", ("a2a_outbound_template",)),
 )
 
-_AGENT_DEP_TABLES = (
-    "model_template",
-    "embedding_template",
-    "skill_prebuilt_template",
-    "expert_package_template",
-    "extension_config_template",
-    "mcp_template",
-    "permissions_template",
-    "a2a_outbound_template",
-    "a2a_access_policy_template",
-)
+_AGENT_DEP_TABLES = tuple(dict.fromkeys((*_SLOT_TABLE.values(), "a2a_outbound_template")))
 
 
 def _report(resource_type: str, resource_id: str, actions: list[dict[str, Any]]) -> dict[str, Any]:
@@ -329,20 +340,8 @@ class StandaloneCatalogImportService:
         self._handler = handler
 
     async def create_missing(self, rows: dict[str, list[dict[str, Any]]]) -> int:
-        order = (
-            "model_template",
-            "embedding_template",
-            "skill_prebuilt_template",
-            "expert_package_template",
-            "extension_config_template",
-            "mcp_template",
-            "permissions_template",
-            "a2a_outbound_template",
-            "a2a_access_policy_template",
-            "agent_template",
-        )
         create_rows: list[tuple[str, dict[str, Any]]] = []
-        for table in order:
+        for table in _IMPORT_ORDER:
             for row in rows.get(table, []):
                 if await self._handler.get(table, _unique_filters(table, row)) is None:
                     create_rows.append((table, _prepare_insert(DEF_BY_TABLE[table], row)))
@@ -364,10 +363,15 @@ class CatalogAdapter:
     async def export(self, context: ImportExportContext, resource_id: str) -> WorkbookData:
         return await self.export_many(context, [resource_id])
 
+    def _check_source_kind(self, rows: list[dict[str, Any]]) -> None:
+        if self.kind.source_kind and any(row.get("kind") != self.kind.source_kind for row in rows):
+            raise ValueError(f"workbook can only contain {self.kind.source_kind} source configurations")
+
     async def export_many(
         self, context: ImportExportContext, resource_ids: list[str]
     ) -> WorkbookData:
         rows = await _rows_by_ids(context.handler, self.kind.primary_table, resource_ids)
+        self._check_source_kind(rows)
         return _manager_workbook(
             resource_type=self.resource_type,
             resource_ids=resource_ids,
@@ -386,6 +390,7 @@ class CatalogAdapter:
         )
         actions = _catalog_structural_actions(rows, self.kind.primary_table)
         actions.extend(_validate_import_rows(rows))
+        self._check_source_kind(rows.get(self.kind.primary_table, []))
         actions.extend(await _manager_actions(context.handler, rows))
         actions.extend(await _dependency_actions(context.handler, rows))
         actions.extend(await _a2a_policy_dependency_actions(context.handler, rows))

@@ -17,6 +17,7 @@ from manager_server.core.import_export.registry import (
 from manager_server.core.import_export.standalone import OrganizationAdapter, RoleAdapter
 from manager_server.core.import_export.workbook import SENSITIVE_REDACTED
 from manager_server.models.authz_models import AUTHZ_ROLE_USER_TABLE_DEF
+from manager_server.schemas.execution_guard_body import DEFAULT_EXECUTION_GUARD_BODY
 
 
 def _fill_model_api_key(payload: bytes, api_key: str) -> bytes:
@@ -139,6 +140,75 @@ async def test_expert_package_xlsx_round_trip_preserves_business_id(manager_api:
     )
     assert duplicate.status_code == 200
     assert duplicate.json()["data"]["summary"]["reuse"] == 1
+
+
+@pytest.mark.asyncio
+async def test_extension_export_reuses_normally_created_config(manager_api: ManagerApiHarness):
+    created = await manager_api.post_json("/extension-config-templates", {
+        "template_name": "No optional hook fields",
+        "component": "gateway",
+        "hook_type": "pre_request",
+        "hook_config": {"handler": "test.handler"},
+    })
+    export = await manager_api.http.post(
+        "/api/v1/import-export/extension/export", json={"resource_ids": [created["template_id"]]},
+    )
+    assert export.status_code == 200, export.text
+
+    async def preflight():
+        result = await manager_api.http.post(
+            "/api/v1/import-export/extension/preflight", content=export.content,
+        )
+        assert result.status_code == 200, result.text
+        return result.json()["data"]
+
+    assert (await preflight())["summary"] == {"reuse": 1}
+    await manager_api.patch_json(f"/extension-config-templates/{created['template_id']}", {
+        "hook_config": {"handler": "test.handler", "params": {"mode": "different"}},
+    })
+    assert (await preflight())["summary"] == {"conflict": 1}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("kind", "resource", "config"), [
+    ("execution-guard", "execution-guard-templates", {"body": DEFAULT_EXECUTION_GUARD_BODY}),
+    ("advanced-config", "advanced-config-templates", {"progressive_tool_enabled": False}),
+    ("skill-source", "source-config-templates", {"kind": "skill"}),
+    ("connector-source", "source-config-templates", {"kind": "connector"}),
+])
+async def test_new_catalog_workbooks_export_and_restore(
+    manager_api: ManagerApiHarness, kind, resource, config,
+):
+    body = {"template_name": f"Test {kind}", **config}
+    if "kind" in config:
+        body["source_entry"] = {
+            "source_id": kind, "provider_type": "openjiuwen_hub",
+            "options": {"display_name": kind},
+            "download_policy": {"allowed_hosts": ["example.invalid"]},
+        }
+    api = manager_api.http
+    resp = await api.post(f"/api/v1/{resource}", json=body)
+    assert resp.status_code == 200, resp.text
+    template_id = resp.json()["data"]["template_id"]
+    exported = await api.post(
+        f"/api/v1/import-export/{kind}/export", json={"resource_ids": [template_id]},
+    )
+    assert exported.status_code == 200, exported.text
+    deleted = await api.delete(f"/api/v1/{resource}/{template_id}")
+    assert deleted.status_code == 200, deleted.text
+    preflight = await api.post(f"/api/v1/import-export/{kind}/preflight", content=exported.content)
+    assert preflight.status_code == 200, preflight.text
+    data = preflight.json()["data"]
+    assert data["summary"] == {"create": 1}, data
+    restored = await api.post(
+        f"/api/v1/import-export/{kind}/import", content=exported.content,
+        params={"confirmation_token": data["confirmation_token"]},
+    )
+    assert restored.status_code == 200, restored.text
+    reloaded = await api.get(f"/api/v1/{resource}/{template_id}")
+    assert reloaded.status_code == 200, reloaded.text
+    for key, value in body.items():
+        assert reloaded.json()["data"][key] == value
 
 
 @pytest.mark.asyncio

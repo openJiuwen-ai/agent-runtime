@@ -421,7 +421,7 @@ export function UsersPage() {
   );
 }
 
-type BatchRow = { username: string; password: string; display_name?: string };
+type BatchRow = { username: string; password: string; display_name?: string; orgs: string[] };
 type BatchResp = {
   summary: { total: number; ok: number; failed: number };
   results: Array<{ row: number; username: string; ok: boolean; user_id?: string; warnings?: string[]; error?: string }>;
@@ -438,8 +438,8 @@ function BatchImportModal({
 
   function downloadTemplate() {
     const ws = XLSX.utils.aoa_to_sheet([
-      ['username', 'password', 'display_name'],
-      ['zhangsan', 'Pass@123', '张三'],
+      ['username', 'password', 'display_name', 'orgs'],
+      ['zhangsan', 'Pass@123', '张三', ''],
     ]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'users');
@@ -465,6 +465,7 @@ function BatchImportModal({
           username: String(r.username ?? '').trim(),
           password: String(r.password ?? '').trim(),
           display_name: String(r.display_name ?? '').trim() || undefined,
+          orgs: String(r.orgs ?? '').split(/[,，;；\r\n]+/).map((org) => org.trim()).filter(Boolean),
         })));
       } catch (err) {
         toast('danger', String(err));
@@ -526,12 +527,13 @@ function BatchImportModal({
           </div>
           <div style={{ maxHeight: 220, overflow: 'auto', border: '1px solid #ddd', borderRadius: 6 }}>
             <table className="table" style={{ width: '100%', fontSize: 12 }}>
-              <thead><tr><th>{t('iam.username')}</th><th>{t('iam.displayName')}</th></tr></thead>
+              <thead><tr><th>{t('iam.username')}</th><th>{t('iam.displayName')}</th><th>{t('nav.orgs')}</th></tr></thead>
               <tbody>
                 {rows.map((r, i) => (
                   <tr key={i} style={!r.username || !r.password || !isValidIdentityId(r.username) ? { background: 'rgba(192,57,43,0.08)' } : undefined}>
                     <td>{r.username || '—'}{!r.password && <span style={{ color: '#c0392b' }}> ·{t('iam.batchNoPwd')}</span>}{!!r.username && !isValidIdentityId(r.username) && <span style={{ color: '#c0392b' }}> ·{t('iam.idCharsetInvalid', { field: t('iam.username') })}</span>}</td>
                     <td>{r.display_name || r.username}</td>
+                    <td>{r.orgs.join(", ") || "—"}</td>
                   </tr>
                 ))}
               </tbody>

@@ -54,6 +54,11 @@ def _gateway_body(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def gateway_upsert_request(row: Any) -> tuple[str, dict[str, Any]]:
+    """Return the Gateway path and upsert payload for a stored policy."""
+    return _GATEWAY, _gateway_body(_policy_dict(row))
+
+
 class TeamQuotaPolicyService:
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler

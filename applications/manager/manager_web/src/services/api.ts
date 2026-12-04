@@ -1999,6 +1999,11 @@ export const ServiceConfigTemplateApi = {
   getDefaultRawdata: () => http<unknown>('/v1/service-config-templates/default-rawdata'),
   create: (body: ServiceConfigTemplateCreateBody) =>
     http<ServiceConfigTemplate>('/v1/service-config-templates', { method: 'POST', body }),
+  importTemplates: (templates: ServiceConfigTemplateCreateBody[]) =>
+    http<ServiceConfigTemplate[]>('/v1/service-config-templates/import', {
+      method: 'POST',
+      body: { templates },
+    }),
   update: (id: string, body: ServiceConfigTemplateUpdateBody) =>
     http<ServiceConfigTemplate>(`/v1/service-config-templates/${encodeURIComponent(id)}`, {
       method: 'PATCH',

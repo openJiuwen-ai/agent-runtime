@@ -11,6 +11,7 @@
  */
 import type {
   ContainerTemplate,
+  ContainerTemplateCreateBody,
   ServiceConfigTemplate,
   ServiceConfigTemplateCreateBody,
 } from '../types';
@@ -78,6 +79,8 @@ export function remapContainerId(oldId: string, suffix: string): string {
  */
 export function remapCreateBodyContainerIds(
   body: ServiceConfigTemplateCreateBody,
+  idMap = new Map<string, string>(),
+  suffix = shortImportSuffix(),
 ): ServiceConfigTemplateCreateBody {
   const data = asRecord(body.data);
   const sync = asRecord(data?.config_sync);
@@ -87,14 +90,15 @@ export function remapCreateBodyContainerIds(
   >[];
   if (!containers.length) return body;
 
-  const suffix = shortImportSuffix();
-  const idMap = new Map<string, string>();
   const remappedContainers = containers.map((c) => {
     const oldId = optStr(c.container_id);
     if (!oldId) return { ...c };
     let newId = idMap.get(oldId);
     if (!newId) {
       newId = remapContainerId(oldId, suffix);
+      while ([...idMap.values()].includes(newId)) {
+        newId = remapContainerId(oldId, shortImportSuffix());
+      }
       idMap.set(oldId, newId);
     }
     return { ...c, container_id: newId };
@@ -311,6 +315,8 @@ function containerTemplateToWire(tpl: ContainerTemplate): Record<string, unknown
     ['resources', tpl.resources],
     ['volumeMounts', tpl.volume_mounts],
     ['securityContext', tpl.security_context],
+    ['command', tpl.command],
+    ['args', tpl.args],
     ['readinessProbe', tpl.readiness_probe],
   ] as const) {
     if (value != null) wire[wireKey] = value;
@@ -338,41 +344,23 @@ export async function exportTemplateRawdata(
         .filter((id): id is string => Boolean(id && id.trim())),
     ),
   ];
-  const containers: Record<string, unknown>[] = [];
-  const missingIds: string[] = [];
-  if (boundIds.length) {
-    let catalogRows = catalog;
-    if (!catalogRows) {
+  const byId = new Map(catalog?.map((tpl) => [tpl.container_id, tpl]));
+  const inlineById = new Map(stored.containers?.map((container) => [container.container_id, container]));
+  const api = !catalog && boundIds.length ? await import('../services/api') : undefined;
+  const containers = await Promise.all(boundIds.map(async (id) => {
+    let tpl = byId.get(id);
+    if (api) {
       try {
-        // 动态导入，避免本模块被纯解析/单测加载时拉起 api.ts（依赖 localStorage）
-        const { ContainerTemplateApi } = await import('../services/api');
-        catalogRows = (await ContainerTemplateApi.list({ page: 1, page_size: 200 })).items ?? [];
-      } catch {
-        catalogRows = [];
+        tpl = await api.ContainerTemplateApi.get(id);
+      } catch (error) {
+        if (!(error instanceof api.ApiError) || error.status !== 404) throw error;
       }
     }
-    const byId = new Map(catalogRows.map((tpl) => [tpl.container_id, tpl]));
-    for (const cid of boundIds) {
-      const tpl = byId.get(cid);
-      if (tpl) {
-        containers.push(containerTemplateToWire(tpl));
-      } else {
-        missingIds.push(cid);
-      }
-    }
-  }
-  // 存量兜底：内联数据里还有目录解析不到的绑定
-  if (missingIds.length) {
-    const inlineById = new Map(
-      stored.containers
-        ?.filter((c) => typeof c.container_id === 'string')
-        .map((c) => [String(c.container_id), c]) ?? [],
-    );
-    for (const cid of missingIds) {
-      const inline = inlineById.get(cid);
-      if (inline) containers.push(inline);
-    }
-  }
+    if (tpl) return containerTemplateToWire(tpl);
+    const inline = inlineById.get(id);
+    if (inline) return inline;
+    throw new FormI18nError('serviceConfigTemplate.exportContainerMissing', { id });
+  }));
 
   return {
     containers,
@@ -481,63 +469,108 @@ export function wireTemplateToCreateBody(
   return body;
 }
 
-export function parseConfigSyncImport(parsed: unknown): {
-  body: ServiceConfigTemplateCreateBody;
-  templateCount: number;
-} {
+function configSyncRoot(parsed: unknown): Record<string, unknown> {
   const root = asRecord(parsed);
   if (!root) {
     throw new FormI18nError('serviceConfigTemplate.importRootMustBeObject');
   }
+  if (root.rawdata == null) return root;
+  const rawdata = asRecord(root.rawdata);
+  if (!rawdata) throw new FormI18nError('serviceConfigTemplate.importRawdataMustBeObject');
+  return rawdata;
+}
 
-  let rawdata: Record<string, unknown> | null = null;
+function configRows(value: unknown): Record<string, unknown>[] {
+  return asArray(value).map((row) => {
+    const record = asRecord(row);
+    if (!record) throw new FormI18nError('serviceConfigTemplate.importInvalidRow');
+    return record;
+  });
+}
 
-  // 兼容旧联调文件带 Envelope：只取 rawdata，忽略 type/metadata
-  if (root.rawdata != null) {
-    rawdata = asRecord(root.rawdata);
-    if (!rawdata) throw new FormI18nError('serviceConfigTemplate.importRawdataMustBeObject');
-  } else if (
-    Array.isArray(root.templates) ||
-    Array.isArray(root.containers) ||
-    Array.isArray(root.scopes)
-  ) {
-    rawdata = root;
-  } else if (
-    optStr(root.template_name) ||
-    optStr(root.template_id) ||
-    root.main_container_id ||
-    looksLikeInlineWire(root)
-  ) {
-    return {
-      body: remapCreateBodyContainerIds(wireTemplateToCreateBody(root, [])),
-      templateCount: 1,
-    };
-  } else {
+export function parseConfigSyncImport(parsed: unknown): ServiceConfigTemplateCreateBody[] {
+  const rawdata = configSyncRoot(parsed);
+  const isRawdata = ['templates', 'containers', 'scopes'].some((key) => Array.isArray(rawdata[key]));
+  if (!isRawdata) {
+    if (optStr(rawdata.template_name) || optStr(rawdata.template_id) ||
+        rawdata.main_container_id || looksLikeInlineWire(rawdata)) {
+      return [remapCreateBodyContainerIds(wireTemplateToCreateBody(rawdata, []))];
+    }
     throw new FormI18nError('serviceConfigTemplate.importUnsupportedJson');
   }
-
-  const containers = asArray(rawdata.containers).filter(asRecord) as Record<
-    string,
-    unknown
-  >[];
-  const templates = asArray(rawdata.templates).filter(asRecord) as Record<
-    string,
-    unknown
-  >[];
-  const scopes = asArray(rawdata.scopes).filter(asRecord) as Record<
-    string,
-    unknown
-  >[];
-
+  const containers = configRows(rawdata.containers);
+  const templates = configRows(rawdata.templates);
+  const scopes = configRows(rawdata.scopes);
   if (!templates.length) {
     throw new FormI18nError('serviceConfigTemplate.importTemplatesEmpty');
   }
 
+  if (templates.length > 1 && scopes.length) {
+    const templateIds = templates.map((template) => optStr(template.template_id));
+    const distinctIds = new Set(templateIds);
+    if (distinctIds.size !== templates.length || distinctIds.has(undefined) ||
+        scopes.some((scope) => !distinctIds.has(optStr(scope.template_id)))) {
+      throw new FormI18nError('serviceConfigTemplate.importScopeTemplateMismatch');
+    }
+  }
+
+  const suffix = shortImportSuffix();
+  const idMap = new Map<string, string>();
+  return templates.map((template) => {
+    const templateScopes = templates.length === 1 ? scopes : scopes.filter(
+      (scope) => optStr(scope.template_id) === optStr(template.template_id),
+    );
+    const body = wireTemplateToCreateBody(template, containers, { scopes: templateScopes });
+    return remapCreateBodyContainerIds(body, idMap, suffix);
+  });
+}
+
+export function exportContainerRawdata(row: ContainerTemplate): ConfigSyncRawdata {
   return {
-    body: remapCreateBodyContainerIds(
-      wireTemplateToCreateBody(templates[0], containers, { scopes }),
-    ),
-    templateCount: templates.length,
+    containers: [{
+      ...containerTemplateToWire(row),
+      template_name: row.template_name,
+      description: row.description,
+      enabled: row.enabled,
+      data: row.data,
+    }],
+    templates: [],
+    scopes: [],
+  };
+}
+
+export function parseStandaloneContainerImport(parsed: unknown): ContainerTemplateCreateBody | null {
+  const rawdata = configSyncRoot(parsed);
+  if (!Array.isArray(rawdata.containers) || asArray(rawdata.templates).length) return null;
+  const containers = configRows(rawdata.containers);
+  if (containers.length !== 1) {
+    throw new FormI18nError('containerTemplate.importExactlyOne');
+  }
+  const wire = containers[0];
+  const id = optStr(wire.container_id);
+  const image = optStr(wire.image);
+  if (!id || !image) throw new FormI18nError('containerTemplate.importRequiredFields');
+  const data = asRecord(wire.data);
+  const bodyData = data ? { ...data } : undefined;
+  if (bodyData) delete bodyData.deployment_default;
+  return {
+    container_id: remapContainerId(id, shortImportSuffix()),
+    template_name: optStr(wire.template_name) || id,
+    description: optStr(wire.description),
+    name: optStr(wire.name),
+    image,
+    image_pull_policy: optStr(wire.imagePullPolicy ?? wire.image_pull_policy),
+    ports: asArray(wire.ports),
+    env: asArray(wire.env),
+    env_from: asArray(wire.envFrom ?? wire.env_from),
+    resources: asRecord(wire.resources),
+    volume_mounts: asArray(wire.volumeMounts ?? wire.volume_mounts),
+    security_context: asRecord(wire.securityContext ?? wire.security_context),
+    readiness_probe: asRecord(wire.readinessProbe ?? wire.readiness_probe),
+    command: wire.command as ContainerTemplateCreateBody['command'],
+    args: wire.args as ContainerTemplateCreateBody['args'],
+    enabled: wire.enabled !== false,
+    data: bodyData,
   };
 }
 
@@ -553,7 +586,7 @@ export function downloadJson(filename: string, data: unknown): void {
   URL.revokeObjectURL(url);
 }
 
-export function exportFilename(row: ServiceConfigTemplate): string {
+export function exportFilename(row: { template_name: string; template_id: string }): string {
   const stamp = new Date().toISOString().slice(0, 10).replace(/-/g, '');
   const safe = (row.template_name || row.template_id || 'template')
     .replace(/[^\w.-]+/g, '_')

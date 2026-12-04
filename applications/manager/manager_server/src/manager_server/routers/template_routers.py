@@ -128,6 +128,7 @@ from manager_server.schemas.template_schemas import (
     ServiceConfigContainerListQuery,
     ServiceConfigContainerUpdateBody,
     ServiceConfigTemplateCreateBody,
+    ServiceConfigTemplateImportBody,
     DeploymentDefaultsRestoreBody,
     ServiceConfigTemplateListQuery,
     ServiceConfigTemplateUpdateBody,
@@ -1441,6 +1442,18 @@ async def create_service_config_template(
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
     return ResponseModel(code=200, message="success", data=data.model_dump())
+
+
+@templates_router.post("/service-config-templates/import", response_model=ResponseModel)
+async def import_service_config_templates(
+    body: ServiceConfigTemplateImportBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    try:
+        saved = await _service_config_template_svc(handler).import_templates(body.templates)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    return ResponseModel(code=200, message="success", data=[item.model_dump() for item in saved])
 
 
 @templates_router.get("/service-config-templates", response_model=ResponseModel)

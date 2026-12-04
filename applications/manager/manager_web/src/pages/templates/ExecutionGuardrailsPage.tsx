@@ -15,6 +15,7 @@ import {
   type ColumnSortValue,
 } from '../../components/TableColumnSort';
 import { ListSearchInput } from '../../components/ListSearchInput';
+import { ResourceExportButton, ResourceImportButton } from '../../components/ResourceImportExport';
 import { ExecutionGuardrailsModal } from './ExecutionGuardrailsModal';
 import { toast } from '../../stores/uiStore';
 import { formatTime, truncate } from '../../utils/format';
@@ -152,6 +153,7 @@ export function ExecutionGuardrailsPage() {
             <button className="btn sm" onClick={() => void reload()}>
               {t('common.refresh')}
             </button>
+            <ResourceImportButton resourceType="execution-guard" onImported={() => void reload()} />
             <button
               className="btn primary sm"
               onClick={() => {
@@ -281,6 +283,7 @@ export function ExecutionGuardrailsPage() {
                             </td>
                             <td className="whitespace-nowrap min-w-[9.5rem]">
                               <div className="flex items-center gap-1">
+                                <ResourceExportButton resourceType="execution-guard" resourceIds={[row.template_id]} />
                                 <button
                                   className="btn sm ghost"
                                   onClick={() => {
