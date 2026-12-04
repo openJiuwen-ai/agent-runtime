@@ -183,6 +183,7 @@ declare -A DEPLOY_VARS=(
     ["MANAGER_DEPLOY_TOKEN_FILE"]=""     # 自动创建 Secret 的 token 来源文件；留空则尝试 oc whoami -t
 
     ["AGENT_SERVER_REACT_MAX_ITER"]=""   # 留空=不注入，主 Agent 不限制轮次；正整数=上限
+    ["IS_SENSITIVE"]="true"              # true=日志不打印大模型正文；false=打印。注入 agentserver-env
     ["AGENT_SERVER_REPLICAS"]="1"
     ["GATEWAY_REPLICAS"]="1"
     ["WEB_REPLICAS"]="1"

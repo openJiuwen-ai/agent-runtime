@@ -188,6 +188,12 @@ check_optional_vars() {
   val="${DEPLOY_VARS["AGENT_SERVER_REACT_MAX_ITER"]:-}"
   [ -z "$val" ] || [[ "$val" =~ ^[1-9][0-9]*$ ]] \
     || error "AGENT_SERVER_REACT_MAX_ITER 非法（留空表示不限制，或填写正整数）: $val"
+  val="${DEPLOY_VARS["IS_SENSITIVE"]:-}"
+  if [ -z "$val" ]; then
+    DEPLOY_VARS["IS_SENSITIVE"]="true"
+  elif [[ ! "$val" =~ ^(true|false)$ ]]; then
+    error "IS_SENSITIVE 非法（须为 true 或 false）: $val"
+  fi
 }
 
 check_identity_sso_vars() {

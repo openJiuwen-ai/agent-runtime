@@ -30,6 +30,8 @@ data:
   JIUWENSWARM_GC_RECLAIM_INTERVAL: "60"
   JIUWENSWARM_SESSION_ADAPTER_IDLE_TTL_SEC: "180"
   LLM_SSL_VERIFY: "False"
+  # true：日志不打印大模型正文；false：打印请求与响应正文。代码缺省 true
+  IS_SENSITIVE: "<<IS_SENSITIVE>>"
   LOG_MASK_ENABLED: "true"
   LOG_ROOT_PATH: /home/app
   LOG_TO_FILE_ENABLED: "true"
