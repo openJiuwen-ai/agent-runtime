@@ -178,6 +178,11 @@ declare -A DEPLOY_VARS=(
     # 默认开（开箱即用）：manager up 自动从部署机 kubeconfig 创建同名 Secret 并注入；
     # 显式置空（MANAGER_DEPLOY_KUBECONFIG_SECRET=）可禁用（回落 pod SA，零 RBAC）
     ["MANAGER_DEPLOY_KUBECONFIG_SECRET"]="manager-deploy-kubeconfig"
+    # 管理面默认运行时模板交付开关：false 时不渲染/不下发
+    # jiuwenswarm-manager-runtime-defaults ConfigMap（env/挂载一并省略，仅注入
+    # false 开关），manager-server 启动跳过默认模板自动种子——运行时模板改由
+    # 管理台认证接口手动导入；conf/agentserver.json（runtime 自建沙箱载荷）不受影响
+    ["MANAGER_RUNTIME_DEFAULTS_ENABLED"]="true"
     # manager-server 程序化部署凭证（openshift 形态）：token 所在 Secret 名，留空取默认名
     ["MANAGER_DEPLOY_TOKEN_SECRET"]=""   # 默认 manager-deploy-token；键名 token
     ["MANAGER_DEPLOY_TOKEN_FILE"]=""     # 自动创建 Secret 的 token 来源文件；留空则尝试 oc whoami -t

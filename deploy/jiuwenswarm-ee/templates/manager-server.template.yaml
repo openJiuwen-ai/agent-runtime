@@ -109,6 +109,8 @@ spec:
             - secretRef:
                 name: jiuwenswarm-secret-configmap
         env:
+        - name: MANAGER_RUNTIME_DEFAULTS_ENABLED
+          value: "<<MANAGER_RUNTIME_DEFAULTS_ENABLED>>"
         - name: REDIS_URL
           value: "<<REDIS_URL>>"  # 凭据经 REDIS_USER/REDIS_PASSWORD 注入
         - name: REDIS_USER
