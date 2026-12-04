@@ -392,6 +392,17 @@ SOURCE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
 )
 
 
+# ---------------------------------------------------------------------------
+# reserve 列语义认领（表结构演进冻结：存量表不新增具名列，扩展走预留列；
+# 启用语义须同步 docs/jiuwenswarm-ee/zh/开发文档/设计文档/企业版数据库表结构.md）：
+# - service_config_container.reserve1 -> restart_policy
+#   （k8s 容器级重启策略 Always/OnFailure/Never|null，仅 init 形态装配生效）
+# - service_config_template.reserve5 -> init_sidecar_container_ids
+#   （init 形态 sidecar 有序子集，JSON 数组，列表序 = initContainers 启动顺序）
+SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN = "reserve1"
+SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN = "reserve5"
+
+
 SERVICE_CONFIG_CONTAINER_TABLE_DEF = TableDefinition(
     table_name="service_config_container",
     columns=with_reserve_columns([
