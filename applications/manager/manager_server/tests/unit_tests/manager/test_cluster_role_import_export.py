@@ -302,7 +302,10 @@ async def test_cluster_snapshot_restores_missing_settings_policies_and_new_organ
             assert identity_id
             identity[f"{path}{identity_id}"] = {**body, "status": "active"}
         elif method == "PATCH":
-            identity[path].update(body)
+            record = identity.get(path)
+            assert record is not None, f"unexpected identity target {path}"
+            assert body is not None
+            record.update(body)
         elif path == f"{group_path}/members":
             identity[path] = {"users": [{"user_id": user} for user in body["user_ids"]]}
         else:
