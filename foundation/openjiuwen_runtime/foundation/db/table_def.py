@@ -64,7 +64,8 @@ def with_reserve_columns(
 ) -> list[ColumnDefinition]:
     """在列列表末尾追加 reserve1~5（若尚未声明）。
 
-    表定义变更后请同步 **agent-runtime** 仓
+    企业版表结构演进冻结：禁止改已有列；扩展优先启用本预留列，否则新增整表。
+    启用 ``reserve*`` 或新增表后请同步 **agent-runtime** 仓
     ``docs/jiuwenswarm-ee/zh/开发文档/设计文档/企业版数据库表结构.md``。
     """
     names = {col.name for col in columns}
