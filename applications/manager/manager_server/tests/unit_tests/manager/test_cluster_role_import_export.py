@@ -359,3 +359,41 @@ async def test_cluster_snapshot_restores_missing_settings_policies_and_new_organ
 
     report = await adapter.preflight(context, workbook)
     assert report["can_import"] and set(report["summary"]) == {"reuse"}, report["actions"]
+
+
+@pytest.mark.asyncio
+async def test_quota_replay_continues_across_pages_after_rejected_policy(
+    manager_api: ManagerApiHarness, monkeypatch: pytest.MonkeyPatch,
+):
+    from sqlalchemy import insert
+
+    from manager_server.core.quota.cluster_sync import sync_quota_policies_to_gateway
+
+    handler = manager_api.handler
+    table = handler.get_table("workspace_quota_policy")
+    now = utc_now()
+    audit = {"cluster_id": "quota-replay", "created_at": now, "updated_at": now}
+    rows = []
+    for i in range(501):
+        rows.append({
+            **audit, "policy_id": f"ws-{i}", "policy_name": f"Workspace {i}", "limit_bytes": 1024,
+        })
+    async with handler.session_factory() as session, session.begin():
+        await session.execute(insert(table), rows)
+    await handler.create("team_quota_policy", {**audit, "policy_id": "team-next"})
+
+    attempted = []
+
+    async def gateway_request(_cluster, _method, _path, body):
+        policy_id = body.get("policy_id")
+        attempted.append(policy_id)
+        if policy_id == "ws-500":
+            raise ValueError("Gateway rejected policy")
+        return {"success_flag": True}
+
+    monkeypatch.setattr("manager_server.core.quota.cluster_sync.gateway_request", gateway_request)
+    result = await sync_quota_policies_to_gateway(handler, "quota-replay")
+    assert attempted[:-1] == [f"ws-{i}" for i in range(500, -1, -1)]
+    assert attempted[-1] == "team-next"
+    assert result["workspace_quota_policy"] == {"synced": 500, "failed_policy_ids": ["ws-500"]}
+    assert result["team_quota_policy"] == {"synced": 1, "failed_policy_ids": []}

@@ -130,6 +130,51 @@ test('runtime export falls back to the inline spec and rejects missing bound con
   );
 });
 
+test('runtime export looks up bound container IDs and only falls back on HTTP 404', async (t) => {
+  for (const [name, value] of Object.entries({
+    document: { cookie: '', documentElement: { lang: '' } },
+    localStorage: { getItem: () => null },
+    window: { location: { origin: 'http://manager.test' } },
+  })) {
+    const previous = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, name, previous);
+      else delete globalThis[name];
+    });
+  }
+
+  const requestedIds = [];
+  let sidecarStatus = 404;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const path = new URL(url).pathname;
+    assert.match(path, /^\/api\/v1\/container-templates\//);
+    const id = path.split('/').pop();
+    requestedIds.push(id);
+    if (id === 'main-id') {
+      return Response.json({
+        code: 200,
+        data: { container_id: id, template_id: id, name: 'runner', image: 'runner:test' },
+      });
+    }
+    return Response.json({ detail: 'Gateway unavailable' }, { status: sidecarStatus });
+  });
+
+  const row = {
+    template_id: 'runtime-id',
+    template_name: 'Runtime',
+    main_container_id: 'main-id',
+    sidecar_container_ids: ['sidecar-id'],
+    data: { config_sync: { containers: [{ container_id: 'sidecar-id', image: 'sidecar:test' }] } },
+  };
+  const exported = await exportTemplateRawdata(row);
+  assert.deepEqual(requestedIds, ['main-id', 'sidecar-id']);
+  assert.deepEqual(exported.containers.map((container) => container.image), ['runner:test', 'sidecar:test']);
+
+  sidecarStatus = 503;
+  await assert.rejects(exportTemplateRawdata(row), { status: 503, detail: 'Gateway unavailable' });
+});
+
 test('remapCreateBodyContainerIds is a no-op when no inline containers', () => {
   const body = {
     template_name: 'x',

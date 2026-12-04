@@ -346,9 +346,16 @@ export async function exportTemplateRawdata(
   ];
   const byId = new Map(catalog?.map((tpl) => [tpl.container_id, tpl]));
   const inlineById = new Map(stored.containers?.map((container) => [container.container_id, container]));
-  const api = !catalog && boundIds.length ? (await import('../services/api')).ContainerTemplateApi : undefined;
+  const api = !catalog && boundIds.length ? await import('../services/api') : undefined;
   const containers = await Promise.all(boundIds.map(async (id) => {
-    const tpl = api ? await api.get(id).catch(() => undefined) : byId.get(id);
+    let tpl = byId.get(id);
+    if (api) {
+      try {
+        tpl = await api.ContainerTemplateApi.get(id);
+      } catch (error) {
+        if (!(error instanceof api.ApiError) || error.status !== 404) throw error;
+      }
+    }
     if (tpl) return containerTemplateToWire(tpl);
     const inline = inlineById.get(id);
     if (inline) return inline;

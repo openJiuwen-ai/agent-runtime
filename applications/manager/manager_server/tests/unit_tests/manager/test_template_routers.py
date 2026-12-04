@@ -116,6 +116,13 @@ async def test_runtime_json_batch_is_atomic_and_shares_containers(manager_api: M
     assert await manager_api.handler.count_records("service_config_container", {}) == 1
     assert await manager_api.handler.count_records("service_config_template", {}) == 2
 
+    second["template_name"] = "Must Roll Back"
+    collision = await api.post(url, json={"templates": [first, second]})
+    assert collision.status_code == 400, collision.text
+    assert "conflicts with an existing record" in collision.text
+    assert await manager_api.handler.count_records("service_config_container", {}) == 1
+    assert await manager_api.handler.count_records("service_config_template", {}) == 2
+
 
 # --- service_config_container（容器模板）---
 
