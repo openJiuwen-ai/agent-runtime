@@ -53,7 +53,7 @@ async def test_upsert_pushes_gateway_before_create():
     handler.get = AsyncMock(return_value=None)
     created = MagicMock(
         id=1,
-        jiuwenclaw_id="jid-1",
+        cluster_id="jid-1",
         schema_version="1.0.0",
         otel_enabled=True,
         otel_endpoint="http://collector:4317",

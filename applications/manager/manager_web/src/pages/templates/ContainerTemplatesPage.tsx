@@ -19,7 +19,13 @@ import { toast } from '../../stores/uiStore';
 import type { ContainerTemplate } from '../../types';
 import { formatTime, truncate } from '../../utils/format';
 import { formI18nMessage } from '../../utils/formI18n';
-import { parseConfigSyncImport } from '../../utils/serviceConfigExport';
+import {
+  downloadJson,
+  exportContainerRawdata,
+  exportFilename,
+  parseConfigSyncImport,
+  parseStandaloneContainerImport,
+} from '../../utils/serviceConfigExport';
 import { useRouter } from '../../router';
 import { runtimeCatalogPath, runtimeClusterReturnPath } from '../../utils/runtimeResourceNavigation';
 import { ContainerTemplateModal } from './ContainerTemplateModal';
@@ -84,7 +90,11 @@ export function ContainerTemplatesPage() {
   const [importing, setImporting] = useState(false);
   const importInputRef = useRef<HTMLInputElement>(null);
 
-  /** 与运行时模板列表的导入一致：实例池定义 JSON，含容器模板时一并落库 */
+  const handleExport = (row: ContainerTemplate) => {
+    downloadJson(exportFilename(row), exportContainerRawdata(row));
+    toast('success', t('serviceConfigTemplate.exportOk'));
+  };
+
   const handleImportFile = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -96,19 +106,22 @@ export function ContainerTemplatesPage() {
         try {
           const text = String(reader.result ?? '');
           const parsed = JSON.parse(text) as unknown;
-          const { body, templateCount } = parseConfigSyncImport(parsed);
-          const saved = await ServiceConfigTemplateApi.create(body);
-          if (clusterReturnPath && saved.enabled) {
-            const context = new URLSearchParams(params);
-            context.set('preparedRuntime', saved.template_id);
-            navigate(runtimeCatalogPath('container-templates', context), { replace: true });
+          const container = parseStandaloneContainerImport(parsed);
+          if (container) {
+            await ContainerTemplateApi.create(container);
+            toast('success', t('containerTemplate.importOk'));
+          } else {
+            const saved = await ServiceConfigTemplateApi.importTemplates(parseConfigSyncImport(parsed));
+            const prepared = saved.find((row) => row.enabled);
+            if (clusterReturnPath && prepared) {
+              const context = new URLSearchParams(params);
+              context.set('preparedRuntime', prepared.template_id);
+              navigate(runtimeCatalogPath('container-templates', context), { replace: true });
+            }
+            toast('success', saved.length > 1
+              ? t('serviceConfigTemplate.importOkMany', { count: saved.length })
+              : t('serviceConfigTemplate.importOk'));
           }
-          toast(
-            'success',
-            templateCount > 1
-              ? t('serviceConfigTemplate.importOkFirstOfMany', { count: templateCount })
-              : t('serviceConfigTemplate.importOk'),
-          );
           void reload();
           bumpGuideRevision();
         } catch (err) {
@@ -211,7 +224,7 @@ export function ContainerTemplatesPage() {
             <button
               className="btn sm"
               disabled={importing}
-              title={t('containerTemplate.importRuntimeAndContainerHint')}
+              title={t('containerTemplate.importJsonHint')}
               onClick={() => importInputRef.current?.click()}
             >
               {importing ? t('common.loading') : t('serviceConfigTemplate.import')}
@@ -317,6 +330,7 @@ export function ContainerTemplatesPage() {
                       <td className="mono text-[11px] text-muted whitespace-nowrap">{formatTime(row.updated_at)}</td>
                       <td className="whitespace-nowrap min-w-[9.5rem]">
                         <div className="flex items-center gap-1">
+                          <button className="btn sm" onClick={() => handleExport(row)}>{t('serviceConfigTemplate.export')}</button>
                           <button className="btn sm ghost" onClick={() => { setEditing(row); setModalOpen(true); }}>{t('common.edit')}</button>
                           <button className="btn sm danger" onClick={() => setDeleteTarget(row)}>{t('common.delete')}</button>
                         </div>

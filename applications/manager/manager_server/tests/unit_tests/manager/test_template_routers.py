@@ -93,6 +93,30 @@ async def test_extension_config_template_list_filter(manager_api: ManagerApiHarn
         assert item["hook_type"] == "pre_request"
 
 
+@pytest.mark.asyncio
+async def test_runtime_json_batch_is_atomic_and_shares_containers(manager_api: ManagerApiHarness):
+    api = manager_api.http
+    url = "/api/v1/service-config-templates/import"
+    shared = {"container_id": "batch-shared", "image": "test-agent:latest", "name": "agent"}
+    first = {
+        "template_name": "First",
+        "main_container_id": shared["container_id"],
+        "data": {"config_sync": {"containers": [shared]}},
+    }
+    second = {"template_name": "Second", "main_container_id": "missing"}
+    rejected = await api.post(url, json={"templates": [first, second]})
+    assert rejected.status_code == 400, rejected.text
+    assert not await manager_api.handler.count_records("service_config_container", {})
+    assert not await manager_api.handler.count_records("service_config_template", {})
+
+    second["main_container_id"] = shared["container_id"]
+    restored = await api.post(url, json={"templates": [first, second]})
+    assert restored.status_code == 200, restored.text
+    assert [row["template_name"] for row in restored.json()["data"]] == ["First", "Second"]
+    assert await manager_api.handler.count_records("service_config_container", {}) == 1
+    assert await manager_api.handler.count_records("service_config_template", {}) == 2
+
+
 # --- service_config_container（容器模板）---
 
 

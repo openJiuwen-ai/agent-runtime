@@ -161,6 +161,19 @@ def referenced_container_ids(row: Any) -> list[str]:
     return ids
 
 
+def build_wire_container_row(wire: dict[str, Any]) -> dict[str, Any]:
+    row = wire_to_row(wire)
+    meta = {
+        "template_name": _default_template_name(
+            wire, container_id=row["container_id"], name=row["name"],
+        ),
+        "description": wire.get("description"),
+        "enabled": True if wire.get("enabled") is None else bool(wire["enabled"]),
+    }
+    row["data"] = _merge_meta(row["data"], meta)
+    return row
+
+
 async def upsert_wire_containers(
     handler: DBHandler, wires: list[dict[str, Any]]
 ) -> None:
@@ -170,18 +183,7 @@ async def upsert_wire_containers(
         row = wire_to_row(wire)
         existing = await handler.get(_TABLE, {"container_id": row["container_id"]})
         if existing is None:
-            payload = dict(row)
-            # 导入/默认配置的 wire 无模板元数据：写入默认 _meta，避免编辑弹窗名称为空
-            seed_meta = {
-                "template_name": _default_template_name(
-                    wire,
-                    container_id=str(row["container_id"]),
-                    name=str(row.get("name") or ""),
-                ),
-                "description": wire.get("description"),
-                "enabled": True if wire.get("enabled") is None else bool(wire.get("enabled")),
-            }
-            payload["data"] = _merge_meta(payload.get("data"), seed_meta)
+            payload = build_wire_container_row(wire)
             payload["created_at"] = now
             payload["updated_at"] = now
             await handler.create(_TABLE, payload)

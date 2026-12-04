@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Empty } from '../../components/Empty';
 import { ListSearchInput } from '../../components/ListSearchInput';
+import { ResourceExportButton, ResourceImportButton } from '../../components/ResourceImportExport';
 import { Pagination } from '../../components/Pagination';
 import { Switch } from '../../components/Switch';
 import { TableColumnFilter } from '../../components/TableColumnFilter';
@@ -46,6 +47,7 @@ export function SourceConfigTemplatesPage({
     || (kindFromQuery === 'skill' || kindFromQuery === 'connector' || kindFromQuery === 'plugin'
       ? kindFromQuery
       : '');
+  const workbookType = activeKind ? `${activeKind}-source` : 'source-config';
 
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -184,6 +186,7 @@ export function SourceConfigTemplatesPage({
               className="basis-full sm:basis-auto"
             />
             <button className="btn sm" onClick={() => void reload()}>{t('common.refresh')}</button>
+            <ResourceImportButton key={workbookType} resourceType={workbookType} onImported={() => void reload()} />
             <button
               className="btn primary sm"
               onClick={() => {
@@ -303,6 +306,7 @@ export function SourceConfigTemplatesPage({
                         <td className="whitespace-nowrap text-xs text-muted">{formatTime(row.updated_at)}</td>
                         <td className="whitespace-nowrap">
                           <div className="flex gap-1">
+                            <ResourceExportButton resourceType={workbookType} resourceIds={[row.template_id]} />
                             <button
                               className="btn sm ghost"
                               onClick={() => {

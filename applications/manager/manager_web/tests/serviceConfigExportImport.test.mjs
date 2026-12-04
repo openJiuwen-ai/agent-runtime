@@ -10,7 +10,10 @@ const server = await createServer({
 after(() => server.close());
 
 const {
+  exportContainerRawdata,
+  exportTemplateRawdata,
   parseConfigSyncImport,
+  parseStandaloneContainerImport,
   remapContainerId,
   remapCreateBodyContainerIds,
 } = await server.ssrLoadModule('/src/utils/serviceConfigExport.ts');
@@ -25,7 +28,7 @@ test('remapContainerId appends suffix and respects max length', () => {
 });
 
 test('parseConfigSyncImport remaps fixed container ids so upsert will create new rows', () => {
-  const { body, templateCount } = parseConfigSyncImport({
+  const bodies = parseConfigSyncImport({
     type: 'config_sync',
     rawdata: {
       containers: [
@@ -54,7 +57,8 @@ test('parseConfigSyncImport remaps fixed container ids so upsert will create new
     },
   });
 
-  assert.equal(templateCount, 1);
+  assert.equal(bodies.length, 1);
+  const [body] = bodies;
   assert.notEqual(body.main_container_id, 'c-agentserver');
   assert.match(body.main_container_id, /^c-agentserver-[0-9a-f]{12}$/);
   assert.equal(body.sidecar_container_ids?.length, 1);
@@ -70,6 +74,60 @@ test('parseConfigSyncImport remaps fixed container ids so upsert will create new
     body.sidecar_container_ids[0].slice(-8),
   );
   assert.equal(body.volumes?.length, 1);
+});
+
+test('multi-template import keeps shared containers and each template’s scopes', () => {
+  const bodies = parseConfigSyncImport({
+    containers: [{ container_id: 'shared', name: 'agent', image: 'agent:test' }],
+    templates: ['one', 'two'].map((id) => ({
+      template_id: id, template_name: id, main_container_id: 'shared',
+    })),
+    scopes: [{ template_id: 'one', scope_id: 'first' }, { template_id: 'two', scope_id: 'second' }],
+  });
+  assert.equal(bodies.length, 2);
+  assert.equal(bodies[0].main_container_id, bodies[1].main_container_id);
+  assert.deepEqual(bodies.map((body) => body.data.config_sync.scopes[0].scope_id), ['first', 'second']);
+});
+
+test('batch import rejects scopes which cannot be assigned to a template', () => {
+  assert.throws(
+    () => parseConfigSyncImport({
+      containers: [],
+      templates: [{ template_id: 'one' }, { template_id: 'two' }],
+      scopes: [{ scope_id: 'unmatched', template_id: 'missing' }],
+    }),
+    (err) => err instanceof FormI18nError && err.key === 'serviceConfigTemplate.importScopeTemplateMismatch',
+  );
+});
+
+test('standalone container JSON round trip retains the spec and makes a fresh ID', () => {
+  const template = {
+    container_id: 'original', template_name: 'Original', name: 'agent', image: 'agent:test',
+    enabled: false, command: ['python'], args: ['-V'], readiness_probe: { exec: { command: ['true'] } },
+  };
+  const payload = exportContainerRawdata(template);
+  assert.deepEqual(payload.templates, []);
+  const restored = parseStandaloneContainerImport(payload);
+  assert.match(restored.container_id, /^original-[0-9a-f]{12}$/);
+  for (const key of ['template_name', 'name', 'image', 'enabled', 'command', 'args', 'readiness_probe']) {
+    assert.deepEqual(restored[key], template[key]);
+  }
+});
+
+test('runtime export falls back to the inline spec and rejects missing bound containers', async () => {
+  const row = {
+    template_id: 'runtime', template_name: 'Runtime',
+    main_container_id: 'main', sidecar_container_ids: ['sidecar'],
+    data: { config_sync: { containers: [{ container_id: 'sidecar', image: 'sidecar:test' }] } },
+  };
+  const catalog = [{ container_id: 'main', name: 'runner', image: 'runner:test' }];
+  const exported = await exportTemplateRawdata(row, catalog);
+  assert.deepEqual(exported.containers.map((container) => container.container_id), ['main', 'sidecar']);
+  await assert.rejects(
+    exportTemplateRawdata(row, []),
+    (err) => err instanceof FormI18nError && err.key === 'serviceConfigTemplate.exportContainerMissing'
+      && err.params.id === 'main',
+  );
 });
 
 test('remapCreateBodyContainerIds is a no-op when no inline containers', () => {

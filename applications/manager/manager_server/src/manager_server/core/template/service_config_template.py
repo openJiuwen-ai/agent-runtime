@@ -10,12 +10,17 @@ from __future__ import annotations
 from typing import Any
 
 from openjiuwen_runtime.foundation.db.handler import DBHandler
+from openjiuwen_runtime.foundation.db.sqlalchemy_handler import SQLAlchemyHandler
+from sqlalchemy import insert
+from sqlalchemy.exc import IntegrityError
 
 from manager_server.core.template.errors import TemplateInUseError
 from manager_server.core.template.service_config_container import (
     bound_container_briefs,
+    build_wire_container_row,
     extract_wire_containers,
     load_row_by_container_id,
+    load_wires_for_template,
     main_image_from_table,
     row_to_wire,
     strip_containers_from_data,
@@ -27,7 +32,10 @@ from manager_server.infrastructure.utils import iso_datetime, new_uuid4, utc_now
 from manager_server.models.instance_resource_models import (
     INSTANCE_SERVICE_RESOURCE_TABLE_DEF,
 )
-from manager_server.models.template_models import SERVICE_CONFIG_TEMPLATE_TABLE_DEF
+from manager_server.models.template_models import (
+    SERVICE_CONFIG_CONTAINER_TABLE_DEF,
+    SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
+)
 from manager_server.schemas.template_schemas import (
     ServiceConfigTemplateCreateBody,
     ServiceConfigTemplateListQuery,
@@ -265,6 +273,58 @@ class ServiceConfigTemplateService:
         payload.setdefault("updated_at", now)
         created = await self._handler.create(_TABLE, payload)
         return await row_to_out(self._handler, created)
+
+    async def import_templates(
+        self, bodies: list[ServiceConfigTemplateCreateBody]
+    ) -> list[ServiceConfigTemplateOut]:
+        from manager_server.core.instance_resource.runtime_config_sync import (
+            preflight_template_binding,
+        )
+
+        handler = self._handler
+        if not isinstance(handler, SQLAlchemyHandler) or handler.session_factory is None:
+            raise RuntimeError("Runtime template imports require a transactional database")
+
+        containers: dict[str, dict[str, Any]] = {}
+        templates = []
+        for body in bodies:
+            wires, data = _split_body_data(body.data)
+            for wire in wires:
+                container = build_wire_container_row(wire)
+                container_id = container["container_id"]
+                if containers.setdefault(container_id, container) != container:
+                    raise ValueError(f"conflicting container specifications: {container_id}")
+            templates.append(self.build_row_for_create(body, template_id=new_uuid4(), data=data))
+
+        pending_ids = set(containers)
+        overrides = {cid: row_to_wire(row) for cid, row in containers.items()}
+        for body, template in zip(bodies, templates, strict=True):
+            await _assert_bound_containers_exist(handler, body, pending_ids)
+            preflight_template_binding(
+                template, await load_wires_for_template(handler, template, container_overrides=overrides)
+            )
+
+        now = utc_now()
+        container_table = handler.get_table(SERVICE_CONFIG_CONTAINER_TABLE_DEF.table_name)
+        template_table = handler.get_table(_TABLE)
+        try:
+            async with handler.session_factory() as session, session.begin():
+                for container in containers.values():
+                    await session.execute(insert(container_table).values(
+                        **container, created_at=now, updated_at=now,
+                    ))
+                for template in templates:
+                    await session.execute(insert(template_table).values(
+                        **template, created_at=now, updated_at=now,
+                    ))
+        except IntegrityError as exc:
+            raise ValueError("Runtime template import conflicts with an existing record") from exc
+
+        result = []
+        for template in templates:
+            saved = await handler.get(_TABLE, {"template_id": template["template_id"]})
+            result.append(await row_to_out(handler, saved))
+        return result
 
     async def get(self, template_id: str) -> ServiceConfigTemplateOut | None:
         row = await self._handler.get(_TABLE, {"template_id": template_id})

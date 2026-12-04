@@ -21,8 +21,8 @@ from manager_server.schemas.instance_schemas import InstanceUpdateBody
 
 def test_body_comes_from_instance_info() -> None:
     row = SimpleNamespace(
-        jiuwenclaw_id="e0890df1-8409-4cda-a605-25082987f157",
-        jiuwenclaw_name="gateway",
+        cluster_id="e0890df1-8409-4cda-a605-25082987f157",
+        cluster_name="gateway",
         namespace="mz",
     )
     assert cluster_identity_body(row) == {
@@ -33,7 +33,7 @@ def test_body_comes_from_instance_info() -> None:
 
 
 def test_blank_namespace_defaults() -> None:
-    row = SimpleNamespace(jiuwenclaw_id="id-1", jiuwenclaw_name="n", namespace="  ")
+    row = SimpleNamespace(cluster_id="id-1", cluster_name="n", namespace="  ")
     assert cluster_identity_body(row)["namespace"] == "default"
 
 
@@ -60,8 +60,8 @@ async def test_push_puts_instance_row(monkeypatch: pytest.MonkeyPatch) -> None:
         _gateway_request,
     )
     row = SimpleNamespace(
-        jiuwenclaw_id="id-1",
-        jiuwenclaw_name="gateway",
+        cluster_id="id-1",
+        cluster_name="gateway",
         namespace="mz",
     )
     handler = _Handler(row)
@@ -70,7 +70,7 @@ async def test_push_puts_instance_row(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert result == {"success_flag": True}
     assert handler.queries == [
-        (INSTANCE_INFO_TABLE_DEF.table_name, {"jiuwenclaw_id": "id-1"})
+        (INSTANCE_INFO_TABLE_DEF.table_name, {"cluster_id": "id-1"})
     ]
     assert sent == [(
         "id-1",
@@ -272,8 +272,8 @@ async def test_runtime_probe_does_not_retry_cluster_identity() -> None:
 
 def _editable_row() -> SimpleNamespace:
     return SimpleNamespace(
-        jiuwenclaw_id="id-1",
-        jiuwenclaw_name="old",
+        cluster_id="id-1",
+        cluster_name="old",
         description="",
         namespace="default",
         space_id="default",

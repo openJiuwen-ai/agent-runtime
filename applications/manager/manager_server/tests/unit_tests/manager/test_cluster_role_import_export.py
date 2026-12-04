@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 from conftest import ManagerApiHarness
 
@@ -7,11 +9,79 @@ from manager_server.core.authz import AuthzService
 from manager_server.core.import_export.cluster import ClusterImportExportAdapter
 from manager_server.core.import_export.registry import ImportExportContext, WorkbookData
 from manager_server.core.import_export.workbook import dump_workbook, load_workbook_data
+from manager_server.core.user_console.agent_identity import build_agent_id
+from manager_server.infrastructure.utils import utc_now
 from manager_server.models.authz_models import AUTHZ_ROLE_USER_TABLE_DEF
 
 
 def _sheet_map(workbook: WorkbookData):
     return {sheet.name: sheet for sheet in workbook.sheets}
+
+
+@pytest.mark.asyncio
+async def test_cluster_snapshot_restores_agent_definition_and_checks_dependencies(manager_api):
+    handler = manager_api.handler
+    cluster_id = await manager_api.create_instance(name="agent-definition-snapshot")
+    now = utc_now()
+    audit = {"created_at": now, "updated_at": now}
+    agent_template_id, advanced_id = str(uuid4()), str(uuid4())
+    await handler.create("advanced_config_template", {
+        **audit, "template_id": advanced_id, "template_name": "Advanced",
+    })
+    await handler.create("agent_template", {
+        **audit, "template_id": agent_template_id, "template_name": "Agent",
+        "template_ref": {"advanced_config": [advanced_id]},
+    })
+    await manager_api.post_json("/container-templates", {
+        "template_name": "Snapshot Main", "container_id": "snapshot-main",
+        "name": "runner", "image": "example/runner:test",
+        "command": ["sh", "-c"], "args": ["printf 'a'\nprintf 'b'", " trailer "],
+    })
+    runtime = await manager_api.post_json("/service-config-templates", {
+        "template_name": "Runtime", "main_container_id": "snapshot-main",
+        "pod_labels": {"app.kubernetes.io/name": "runner"},
+    })
+    runtime_id = runtime["template_id"]
+    for table, template_id in (
+        ("instance_agent_resource", agent_template_id), ("instance_service_resource", runtime_id),
+    ):
+        await handler.create(table, {
+            **audit, "resource_id": table, "resource_name": table, "cluster_id": cluster_id,
+            "ref_template_id": template_id,
+        })
+    definition_id = build_agent_id(runtime_id, agent_template_id)
+    definition = {"agent_id": definition_id, "agent_name": "Test Agent",
+                  "agent_config_template_id": agent_template_id, "runtime_template_id": runtime_id}
+    await handler.create("agent_definition", {
+        **audit, **definition, "data": {"keycloak_client": {"secret": "never-export"}},
+    })
+
+    adapter = ClusterImportExportAdapter()
+    context = ImportExportContext(handler)
+    payload = dump_workbook(await adapter.export(context, cluster_id))
+    workbook = load_workbook_data(payload, expected_resource_type="cluster")
+    sheets = _sheet_map(workbook)
+    assert sheets["26_AgentDefinitions"].rows == [definition]
+    assert [row["template_id"] for row in sheets["24_AdvancedConfigs"].rows] == [advanced_id]
+    assert all(row["object_type"] != "agent_definition" for row in sheets["90_ExtraFields"].rows)
+
+    await handler.delete("agent_definition", {"agent_id": definition_id})
+    await handler.delete("advanced_config_template", {"template_id": advanced_id})
+    missing = load_workbook_data(payload, expected_resource_type="cluster")
+    missing_sheets = _sheet_map(missing)
+    missing_sheets["24_AdvancedConfigs"].rows.clear()
+    extras = missing_sheets["90_ExtraFields"]
+    extras.rows = [row for row in extras.rows if row["object_type"] != "advanced_config_template"]
+    report = await adapter.preflight(context, missing)
+    assert any(action["action"] == "missing_dependency" and action["object_id"] == advanced_id
+               for action in report["actions"]), report
+    report = await adapter.preflight(context, workbook)
+    assert report["can_import"], [a for a in report["actions"] if a["action"] not in {"create", "reuse"}]
+    outcome = await adapter.apply(context, workbook)
+    assert outcome["created_manager_objects"] == 2
+    restored = await handler.get("agent_definition", {"agent_id": definition_id})
+    assert restored.agent_name == "Test Agent"
+    assert restored.data is None
 
 
 def _without_role_sheets(workbook: WorkbookData) -> WorkbookData:
@@ -180,3 +250,104 @@ async def test_cluster_import_rejects_partial_role_sheet_set(
 
     with pytest.raises(ValueError, match="incomplete role sheet set"):
         await adapter.preflight(context, workbook)
+
+
+@pytest.mark.asyncio
+async def test_cluster_snapshot_restores_missing_settings_policies_and_new_organization(
+    manager_api: ManagerApiHarness, monkeypatch: pytest.MonkeyPatch,
+):
+    from manager_server.core.quota.cluster_sync import sync_quota_policies_to_gateway
+
+    handler = manager_api.handler
+    cluster_id = await manager_api.create_instance(name="snapshot-complete")
+    audit = {"cluster_id": cluster_id, "created_at": utc_now(), "updated_at": utc_now()}
+    limit = 9_007_199_254_740_991
+    payloads = {
+        "content_masking_config": {"enabled": True, "rules": [{"title": "Sample", "pattern": "sample"}]},
+        "workspace_quota_policy": {
+            "policy_id": "ws", "policy_name": "Workspace", "match_expr": [],
+            "limit_bytes": limit,
+        },
+        "team_quota_policy": {
+            "policy_id": "team", "policy_name": "Team", "match_expr": [],
+            "max_teams_per_org": 7,
+        },
+        "team_swarmflow_policy": {
+            "policy_id": "flow", "policy_name": "Swarmflow", "match_expr": [],
+        },
+    }
+    for table, values in payloads.items():
+        await handler.create(table, {**audit, **values})
+    await handler.create("instance_grant", {
+        **audit, "subject_type": "org", "subject_id": "snapshot-org", "login_policy": "allow",
+    })
+
+    group_path = "/v1/orgs/snapshot-org"
+    user_path = "/v1/users/snapshot-user"
+    source_group = {"group_id": "snapshot-org", "display_name": "Snapshot Org", "status": "disabled"}
+    source_user = {"user_id": "snapshot-user", "username": "snapshot-user",
+                   "identity_provider": "local", "status": "disabled"}
+    identity = {
+        group_path: source_group.copy(), user_path: source_user.copy(),
+        f"{group_path}/members": {"users": [{"user_id": "snapshot-user"}]},
+    }
+
+    async def request(method, path, _authorization, *, body=None):
+        if method == "GET":
+            return identity.get(path)
+        if path in {"/v1/users/", "/v1/orgs/"}:
+            key = "user_id" if path == "/v1/users/" else "group_id"
+            identity[f"{path}{body[key]}"] = {**body, "status": "active"}
+        elif method == "PATCH":
+            identity[path].update(body)
+        elif path == f"{group_path}/members":
+            identity[path] = {"users": [{"user_id": user} for user in body["user_ids"]]}
+        else:
+            pytest.fail(f"unexpected identity request {method} {path}")
+        return {}
+
+    monkeypatch.setattr("manager_server.core.import_export.cluster._identity_request", request)
+    adapter = ClusterImportExportAdapter()
+    context = ImportExportContext(handler)
+    exported = await adapter.export(context, cluster_id)
+    workbook = load_workbook_data(dump_workbook(exported), expected_resource_type="cluster")
+    sheets = _sheet_map(workbook)
+    assert sheets["22_OrganizationMembers"].rows == [{"group_id": "snapshot-org", "user_id": "snapshot-user"}]
+    assert int(sheets["35_WorkspaceQuotaPolicies"].rows[0]["limit_bytes"]) == limit
+    sheets["02_Users"].rows[0]["initial_password"] = "Snapshot-Pass-fixture!"
+    identity.clear()
+    for table in payloads:
+        await handler.delete(table, {"cluster_id": cluster_id})
+
+    quota = sheets["35_WorkspaceQuotaPolicies"].rows[0]
+    quota["cluster_id"] = "different-cluster"
+    report = await adapter.preflight(context, workbook)
+    assert not report["can_import"]
+    assert any(action["detail"] == "record must belong to the workbook cluster"
+               for action in report["actions"])
+    quota["cluster_id"] = cluster_id
+
+    outcome = await adapter.apply(context, workbook)
+    assert outcome["created_manager_objects"] == len(payloads)
+    assert outcome["pending_sync"] == [cluster_id]
+    for table, values in payloads.items():
+        row = await handler.get(table, {"cluster_id": cluster_id})
+        for key, value in values.items():
+            assert getattr(row, key) == value
+    assert identity[group_path]["status"] == "disabled"
+    assert identity[user_path]["status"] == "disabled"
+    assert identity[f"{group_path}/members"]["users"] == [{"user_id": "snapshot-user"}]
+
+    requests = []
+
+    async def gateway_request(cluster, method, path, body):
+        requests.append((cluster, method, path, body))
+        return {"success_flag": True}
+
+    monkeypatch.setattr("manager_server.core.quota.cluster_sync.gateway_request", gateway_request)
+    await sync_quota_policies_to_gateway(handler, cluster_id)
+    assert {body["policy_id"] for _, method, _, body in requests if method == "PUT"} == {"ws", "team", "flow"}
+    assert next(body for _, _, _, body in requests if body["policy_id"] == "ws")["limit_bytes"] == limit
+
+    report = await adapter.preflight(context, workbook)
+    assert report["can_import"] and set(report["summary"]) == {"reuse"}, report["actions"]

@@ -173,7 +173,7 @@ export function ServiceConfigTemplatesPage({
         toast(
           'danger',
           t('serviceConfigTemplate.exportFailed', {
-            detail: e instanceof Error ? e.message : String(e),
+            detail: formI18nMessage(e, t) ?? (e instanceof Error ? e.message : String(e)),
           }),
         );
       }
@@ -181,13 +181,13 @@ export function ServiceConfigTemplatesPage({
   };
 
   const importParsedConfig = async (parsed: unknown) => {
-    const { body, templateCount } = parseConfigSyncImport(parsed);
-    const saved = await ServiceConfigTemplateApi.create(body);
-    recordPreparedRuntime(saved);
+    const saved = await ServiceConfigTemplateApi.importTemplates(parseConfigSyncImport(parsed));
+    const prepared = saved.find((row) => row.enabled);
+    if (prepared) recordPreparedRuntime(prepared);
     toast(
       'success',
-      templateCount > 1
-        ? t('serviceConfigTemplate.importOkFirstOfMany', { count: templateCount })
+      saved.length > 1
+        ? t('serviceConfigTemplate.importOkMany', { count: saved.length })
         : t('serviceConfigTemplate.importOk'),
     );
     void reload();

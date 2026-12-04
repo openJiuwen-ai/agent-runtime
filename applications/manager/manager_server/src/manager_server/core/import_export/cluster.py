@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -9,24 +10,42 @@ from urllib.parse import quote
 import httpx
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 from openjiuwen_runtime.foundation.db.sqlalchemy_handler import SQLAlchemyHandler
-from sqlalchemy import insert
+from sqlalchemy import insert, update
 
-from manager_server.core.instance.instance_service import _find_config_host_conflict
+from manager_server.core.application_config.content_masking_config import _normalize_rules
+from manager_server.core.instance.instance_service import _find_config_host_conflict, _public_instance_data
+from manager_server.core.quota.workspace_quota_policy import (
+    APPROVAL_POLICY_PRIORITY,
+    SOURCE_APPROVAL,
+    _require_percents,
+)
+from manager_server.core.template.extension_config_template import _validate_hook_config
 from manager_server.core.template.model_template import MODEL_TEMPLATE_STORED_RETRY_COUNT
 from manager_server.core.template.push_template_to_gateway import (
     rebuild_jid_template_ref_for_gateway,
     slot_template_pairs_from_template_ref,
 )
+from manager_server.core.template.source_config_template import (
+    _assert_explicit_display_name,
+    _assert_plaza_display_name_unique,
+    _display_name_key,
+    effective_plaza_display_name,
+)
+from manager_server.core.user_console.agent_identity import try_build_agent_identity
 from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.match_expr import (
+    WORKSPACE_QUOTA_MATCH_NAMES,
     canonicalize_match_expr,
     iter_equality_binds,
+    validate_match_expr,
 )
 from manager_server.infrastructure.utils import utc_now
+from manager_server.models.agent_definition_models import AGENT_DEFINITION_TABLE_DEF
 from manager_server.models.application_config_models import (
     _MEMORY_CONFIG_TABLE_DEF,
     _TASK_MEMORY_CONFIG_TABLE_DEF,
     AUDIT_LOG_CONFIG_TABLE_DEF,
+    CONTENT_MASKING_CONFIG_TABLE_DEF,
     CRON_POLICY_TABLE_DEF,
     LOG_MASKING_RULE_TABLE_DEF,
     LOGGING_CONFIG_TABLE_DEF,
@@ -38,12 +57,19 @@ from manager_server.models.instance_resource_models import (
     INSTANCE_AGENT_RESOURCE_TABLE_DEF,
     INSTANCE_SERVICE_RESOURCE_TABLE_DEF,
 )
+from manager_server.models.quota_models import (
+    TEAM_QUOTA_POLICY_TABLE_DEF,
+    TEAM_SWARMFLOW_POLICY_TABLE_DEF,
+    WORKSPACE_QUOTA_POLICY_TABLE_DEF,
+)
 from manager_server.models.template_models import (
     A2A_ACCESS_POLICY_TEMPLATE_TABLE_DEF,
     A2A_DISCOVERY_SETTINGS_TABLE_DEF,
     A2A_OUTBOUND_TEMPLATE_TABLE_DEF,
+    ADVANCED_CONFIG_TEMPLATE_TABLE_DEF,
     AGENT_TEMPLATE_TABLE_DEF,
     EMBEDDING_TEMPLATE_TABLE_DEF,
+    EXECUTION_GUARD_TEMPLATE_TABLE_DEF,
     EXPERT_PACKAGE_TEMPLATE_TABLE_DEF,
     EXTENSION_CONFIG_TEMPLATE_TABLE_DEF,
     MCP_TEMPLATE_TABLE_DEF,
@@ -52,18 +78,31 @@ from manager_server.models.template_models import (
     SERVICE_CONFIG_CONTAINER_TABLE_DEF,
     SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
     SKILL_PREBUILT_TEMPLATE_TABLE_DEF,
+    SOURCE_CONFIG_TEMPLATE_TABLE_DEF,
+)
+from manager_server.schemas.advanced_config_fields import validate_advanced_config_data
+from manager_server.schemas.agent_definition_schemas import AgentDefinitionCreateBody
+from manager_server.schemas.execution_guard_body import validate_execution_guard_body
+from manager_server.schemas.quota_schemas import (
+    TeamQuotaPolicyUpsertBody,
+    TeamSwarmflowPolicyUpsertBody,
+    WorkspaceQuotaPolicyCreateBody,
 )
 from manager_server.schemas.template_schemas import (
     A2AAccessPolicyTemplateCreateBody,
+    AdvancedConfigTemplateCreateBody,
     AgentTemplateCreateBody,
     EmbeddingTemplateCreateBody,
+    ExecutionGuardTemplateCreateBody,
     ExpertPackageTemplateCreateBody,
     ExtensionConfigTemplateCreateBody,
+    HookConfig,
     McpTemplateCreateBody,
     ModelTemplateCreateBody,
     PermissionsTemplateCreateBody,
     ServiceConfigTemplateCreateBody,
     SkillPrebuiltTemplateCreateBody,
+    SourceConfigTemplateCreateBody,
 )
 
 from .registry import (
@@ -87,6 +126,8 @@ _INSTANCE_RUNTIME_FIELDS = {
     "gateway_last_alive",
     "runtime_status",
     "runtime_last_alive",
+    "user_web_status",
+    "user_web_last_alive",
 }
 _A2A_RUNTIME_FIELDS = {
     "pending_revision",
@@ -99,7 +140,7 @@ _SENSITIVE_KEY = re.compile(
     r"(?:api[_-]?key|token|secret|password|credential|authorization|cookie|private[_-]?key|kubeconfig)$",
     re.IGNORECASE,
 )
-_PATH_TOKEN = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
+_PATH_TOKEN = re.compile(r'(?:^|\.)([^.\[\]]+)|\[(\d+)\]|\[("(?:[^"\\]|\\.)*")\]')
 
 
 @dataclass(frozen=True, slots=True)
@@ -139,6 +180,9 @@ TABLE_SPECS: tuple[TableSpec, ...] = (
         frozenset({"match_expr"}),
     ),
     TableSpec("08_LogRedactionRules", LOG_MASKING_RULE_TABLE_DEF, ("cluster_id", "rule_id")),
+    TableSpec("35_WorkspaceQuotaPolicies", WORKSPACE_QUOTA_POLICY_TABLE_DEF, ("policy_id",)),
+    TableSpec("36_TeamQuotaPolicies", TEAM_QUOTA_POLICY_TABLE_DEF, ("policy_id",)),
+    TableSpec("37_TeamSwarmflowPolicies", TEAM_SWARMFLOW_POLICY_TABLE_DEF, ("policy_id",)),
     TableSpec(
         "10_AgentTemplates",
         AGENT_TEMPLATE_TABLE_DEF,
@@ -174,6 +218,19 @@ TABLE_SPECS: tuple[TableSpec, ...] = (
         ("policy_id",),
         frozenset({"member_template_ids"}),
     ),
+    TableSpec("23_ExecutionGuards", EXECUTION_GUARD_TEMPLATE_TABLE_DEF, ("template_id",)),
+    TableSpec("24_AdvancedConfigs", ADVANCED_CONFIG_TEMPLATE_TABLE_DEF, ("template_id",)),
+    TableSpec("25_SourceConfigs", SOURCE_CONFIG_TEMPLATE_TABLE_DEF, ("template_id",)),
+    TableSpec(
+        "26_AgentDefinitions",
+        AGENT_DEFINITION_TABLE_DEF,
+        ("agent_id",),
+        frozenset(
+            column.name
+            for column in AGENT_DEFINITION_TABLE_DEF.columns
+            if column.name not in {"agent_id", *AgentDefinitionCreateBody.model_fields}
+        ),
+    ),
     TableSpec(
         "30_RuntimeTemplates",
         SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
@@ -195,10 +252,16 @@ SETTINGS_DEFS = (
     _TASK_MEMORY_CONFIG_TABLE_DEF,
     _MEMORY_CONFIG_TABLE_DEF,
     AUDIT_LOG_CONFIG_TABLE_DEF,
+    CONTENT_MASKING_CONFIG_TABLE_DEF,
 )
 
 SPEC_BY_TABLE = {spec.table: spec for spec in TABLE_SPECS}
 SPEC_BY_SHEET = {spec.sheet: spec for spec in TABLE_SPECS}
+_OPTIONAL_CLUSTER_TABLES = {
+    "execution_guard_template", "advanced_config_template", "source_config_template", "agent_definition",
+    "workspace_quota_policy", "team_quota_policy", "team_swarmflow_policy",
+}
+_QUOTA_POLICY_TABLES = {"workspace_quota_policy", "team_quota_policy", "team_swarmflow_policy"}
 DEF_BY_TABLE = {spec.table: spec.table_def for spec in TABLE_SPECS}
 DEF_BY_TABLE.update({item.table_name: item for item in SETTINGS_DEFS})
 
@@ -214,6 +277,9 @@ _SLOT_TABLE = {
     "extension_config": "extension_config_template",
     "mcp": "mcp_template",
     "permissions": "permissions_template",
+    "execution_guard": "execution_guard_template",
+    "advanced_config": "advanced_config_template",
+    "source_config": "source_config_template",
     "a2a_access_policy": "a2a_access_policy_template",
 }
 
@@ -226,11 +292,15 @@ _IMPORT_ORDER = (
     "extension_config_template",
     "mcp_template",
     "permissions_template",
+    "execution_guard_template",
+    "advanced_config_template",
+    "source_config_template",
     "a2a_outbound_template",
     "a2a_access_policy_template",
     "service_config_container",
     "agent_template",
     "service_config_template",
+    "agent_definition",
     "instance_info",
     "instance_grant",
     "logging_config",
@@ -239,6 +309,10 @@ _IMPORT_ORDER = (
     "task_memory_config",
     "memory_config",
     "audit_log_config",
+    "content_masking_config",
+    "workspace_quota_policy",
+    "team_quota_policy",
+    "team_swarmflow_policy",
     "log_masking_rule",
     "instance_agent_resource",
     "instance_service_resource",
@@ -247,7 +321,10 @@ _IMPORT_ORDER = (
 _SHEET_NOTES = {
     "01_Cluster": "Cluster configuration only; live health status is intentionally omitted.",
     "02_Users": "Directly referenced users only. Fill initial_password only when the target user is missing.",
-    "03_Organizations": "Directly referenced organizations only. Membership is intentionally omitted.",
+    "03_Organizations": "Directly referenced organizations only.",
+    "22_OrganizationMembers": "Membership is restored for newly created organizations.",
+    "26_AgentDefinitions": "Agent and runtime template pairs. Authentication client settings are not included.",
+    "33_ContainerTemplates": "Command and args are JSON arrays so whitespace and line breaks are preserved.",
     "90_ExtraFields": "Nested configuration leaves; field_path is stable and machine-readable.",
 }
 
@@ -272,12 +349,20 @@ _SHEET_ORDER = (
     "19_A2AAgents",
     "20_A2APolicies",
     "21_A2APolicyMembers",
+    "22_OrganizationMembers",
+    "23_ExecutionGuards",
+    "24_AdvancedConfigs",
+    "25_SourceConfigs",
+    "26_AgentDefinitions",
     "29_ExpertPackageTemplates",
     "30_RuntimeTemplates",
     "31_RuntimeContainerBindings",
     "32_RuntimeVolumes",
     "33_ContainerTemplates",
     "34_ContainerDetails",
+    "35_WorkspaceQuotaPolicies",
+    "36_TeamQuotaPolicies",
+    "37_TeamSwarmflowPolicies",
     "40_Roles",
     "41_RolePermissions",
     "42_RoleAssignments",
@@ -299,14 +384,23 @@ _CREATE_SCHEMAS: dict[str, Any] = {
     "extension_config_template": ExtensionConfigTemplateCreateBody,
     "mcp_template": McpTemplateCreateBody,
     "permissions_template": PermissionsTemplateCreateBody,
+    "execution_guard_template": ExecutionGuardTemplateCreateBody,
+    "advanced_config_template": AdvancedConfigTemplateCreateBody,
+    "source_config_template": SourceConfigTemplateCreateBody,
     "a2a_access_policy_template": A2AAccessPolicyTemplateCreateBody,
     "agent_template": AgentTemplateCreateBody,
     "service_config_template": ServiceConfigTemplateCreateBody,
+    "agent_definition": AgentDefinitionCreateBody,
+    "workspace_quota_policy": WorkspaceQuotaPolicyCreateBody,
+    "team_quota_policy": TeamQuotaPolicyUpsertBody,
+    "team_swarmflow_policy": TeamSwarmflowPolicyUpsertBody,
 }
 
 
 def _row_dict(row: Any, table_def: Any) -> dict[str, Any]:
     value = {column.name: getattr(row, column.name, None) for column in table_def.columns}
+    if table_def.table_name == "instance_info":
+        value["data"] = _public_instance_data(value["data"])
     if table_def.table_name == "agent_template":
         from manager_server.core.template.agent_template import public_agent_template_data
 
@@ -364,7 +458,12 @@ def _flatten(value: Any, path: str, out: list[tuple[str, str, Any]]) -> None:
             out.append((path, "object", ""))
             return
         for key, item in value.items():
-            _flatten(item, f"{path}.{key}" if path else str(key), out)
+            key = str(key)
+            if not key or any(char in key for char in ".[]"):
+                child = f"{path}[{json.dumps(key, ensure_ascii=False)}]"
+            else:
+                child = f"{path}.{key}" if path else key
+            _flatten(item, child, out)
         return
     if isinstance(value, list):
         if not value:
@@ -396,8 +495,20 @@ def _parse_leaf(value_type: str, value: Any) -> Any:
 
 def _path_tokens(path: str) -> list[str | int]:
     tokens: list[str | int] = []
+    cursor = 0
     for match in _PATH_TOKEN.finditer(path):
-        tokens.append(int(match.group(2)) if match.group(2) is not None else match.group(1))
+        if match.start() != cursor:
+            raise ValueError(f"invalid workbook field path: {path}")
+        cursor = match.end()
+        key, index, quoted_key = match.groups()
+        if index is not None:
+            tokens.append(int(index))
+        elif quoted_key is not None:
+            tokens.append(json.loads(quoted_key))
+        else:
+            tokens.append(key)
+    if cursor != len(path):
+        raise ValueError(f"invalid workbook field path: {path}")
     return tokens
 
 
@@ -435,7 +546,7 @@ def _coerce_scalar(value: Any, column: Any) -> Any:
         return (
             value if isinstance(value, bool) else str(value).strip().lower() in {"1", "true", "yes"}
         )
-    if kind in {"integer", "int"}:
+    if kind in {"integer", "int", "bigint"}:
         return int(value)
     if kind in {"float", "double", "decimal", "number", "real"}:
         return float(value)
@@ -485,13 +596,13 @@ def _referenced_subject_ids(
     for row in rows_by_table.get("instance_grant", []):
         target = users if row.get("subject_type") == "user" else groups
         target.add(str(row.get("subject_id") or ""))
-    for table in ("instance_agent_resource", "instance_service_resource"):
+    for table in ("instance_agent_resource", "instance_service_resource", *sorted(_QUOTA_POLICY_TABLES)):
         for row in rows_by_table.get(table, []):
             for name, value in iter_equality_binds(row.get("match_expr")):
                 target = users if name == "user_id" else groups
                 target.add(value)
     users.discard("")
-    groups.discard("")
+    groups.difference_update({"", "__none__"})
     return users, groups
 
 
@@ -507,6 +618,9 @@ async def _collect_rows(handler: DBHandler, jiuwenclaw_id: str) -> dict[str, lis
         INSTANCE_AGENT_RESOURCE_TABLE_DEF,
         INSTANCE_SERVICE_RESOURCE_TABLE_DEF,
         LOG_MASKING_RULE_TABLE_DEF,
+        WORKSPACE_QUOTA_POLICY_TABLE_DEF,
+        TEAM_QUOTA_POLICY_TABLE_DEF,
+        TEAM_SWARMFLOW_POLICY_TABLE_DEF,
         *SETTINGS_DEFS,
     ):
         table_rows = await _list(handler, table_def.table_name, {"cluster_id": jiuwenclaw_id})
@@ -573,6 +687,14 @@ async def _collect_rows(handler: DBHandler, jiuwenclaw_id: str) -> dict[str, lis
             container_ids.add(str(value["main_container_id"]))
         container_ids.update(str(item) for item in (value.get("sidecar_container_ids") or []))
     rows["service_config_template"] = runtime_rows
+    rows["agent_definition"] = [
+        _row_dict(definition, AGENT_DEFINITION_TABLE_DEF)
+        for agent_template in agent_rows
+        for definition in await _list(
+            handler, "agent_definition", {"agent_config_template_id": agent_template["template_id"]}
+        )
+        if definition.runtime_template_id in runtime_ids
+    ]
     container_rows = []
     for container_id in sorted(container_ids):
         row = await handler.get("service_config_container", {"container_id": container_id})
@@ -617,7 +739,10 @@ def _table_sheet(
         for field in _INLINE_LIST_FIELDS.get(spec.table, ()):
             value = redacted.get(field)
             if isinstance(value, list):
-                record[field] = "\n".join(str(item) for item in value)
+                record[field] = (
+                    json.dumps(value, ensure_ascii=False) if field in {"command", "args"}
+                    else "\n".join(str(item) for item in value)
+                )
             elif value not in (None, ""):
                 record[field] = str(value)
             else:
@@ -801,7 +926,7 @@ def _settings_sheet(rows: dict[str, list[dict[str, Any]]]) -> SheetData:
         "07_InstanceSettings",
         ["cluster_id", "config_domain", "field_path", "value_type", "value"],
         output,
-        "Instance-level logging, cron policy, task memory, memory, and audit configuration.",
+        "Instance-level logging, redaction, preferences, cron policy, memory, and audit configuration.",
         sensitive,
     )
 
@@ -922,6 +1047,16 @@ def _legacy_cluster_keys(raw: dict[str, Any]) -> dict[str, Any]:
     return out
 
 
+def _container_arguments(text: str) -> list[str] | None:
+    if not text.startswith("["):
+        return None
+    try:
+        value = json.loads(text)
+    except json.JSONDecodeError:
+        return None
+    return value if isinstance(value, list) and all(isinstance(item, str) for item in value) else None
+
+
 def _decode_workbook(
     workbook: WorkbookData,
 ) -> tuple[dict[str, list[dict[str, Any]]], list[dict[str, Any]], list[dict[str, Any]]]:
@@ -930,6 +1065,8 @@ def _decode_workbook(
     for sheet_name, spec in SPEC_BY_SHEET.items():
         sheet = sheets.get(sheet_name)
         if sheet is None:
+            if spec.table in _OPTIONAL_CLUSTER_TABLES:
+                continue
             raise ValueError(f"missing required sheet: {sheet_name}")
         columns = {
             column.name: column for column in _columns(spec.table_def, excluded=spec.excluded)
@@ -944,6 +1081,11 @@ def _decode_workbook(
             }
             for field in _INLINE_LIST_FIELDS.get(spec.table, ()):
                 text = str(raw.get(field) or "")
+                if field in {"command", "args"}:
+                    arguments = _container_arguments(text)
+                    if arguments is not None:
+                        value[field] = arguments
+                        continue
                 items = [line.strip() for line in text.splitlines() if line.strip()]
                 if items:
                     value[field] = (
@@ -961,6 +1103,8 @@ def _decode_workbook(
             index[(spec.table, _object_id(spec, row))] = row
     for extra in extras.rows:
         key = (str(extra.get("object_type") or ""), str(extra.get("object_id") or ""))
+        if key[0] == "agent_definition":
+            raise ValueError("90_ExtraFields cannot modify Agent ID definitions")
         target = index.get(key)
         if target is None:
             raise ValueError(f"90_ExtraFields references missing object: {key[0]} / {key[1]}")
@@ -1049,6 +1193,7 @@ async def _manager_actions(
     handler: DBHandler, rows_by_table: dict[str, list[dict[str, Any]]]
 ) -> list[dict[str, Any]]:
     actions: list[dict[str, Any]] = []
+    source_names: set[tuple[str, str]] = set()
     for table in _IMPORT_ORDER:
         table_def = DEF_BY_TABLE.get(table)
         if table_def is None:
@@ -1067,6 +1212,22 @@ async def _manager_actions(
                 }:
                     status = "missing_sensitive_value"
                     detail = "api_key must be filled for a new template"
+                if table == "source_config_template" and row.get("kind") and row.get("source_entry"):
+                    kind, entry = row["kind"], row["source_entry"]
+                    enabled = bool(row.get("enabled", True))
+                    key = (kind, _display_name_key(effective_plaza_display_name(entry, kind=kind)))
+                    try:
+                        _assert_explicit_display_name(entry)
+                        if enabled and key in source_names:
+                            raise ValueError("duplicate enabled source display name in the workbook")
+                        await _assert_plaza_display_name_unique(
+                            handler, kind=kind, source_entry=entry, enabled=enabled
+                        )
+                    except ValueError as exc:
+                        status, detail = "conflict", str(exc)
+                    else:
+                        if enabled:
+                            source_names.add(key)
                 actions.append(
                     {
                         "scope": "manager",
@@ -1078,7 +1239,19 @@ async def _manager_actions(
                 )
                 continue
             existing_value = _row_dict(existing, table_def)
-            if _matches(existing_value, row):
+            desired = row
+            if table == "extension_config_template" and isinstance(row.get("hook_config"), dict):
+                try:
+                    existing_value["hook_config"] = HookConfig.model_validate(
+                        existing_value["hook_config"]
+                    ).model_dump()
+                    desired = {
+                        **row,
+                        "hook_config": HookConfig.model_validate(row["hook_config"]).model_dump(),
+                    }
+                except ValueError:
+                    pass
+            if _matches(existing_value, desired):
                 status, detail = "reuse", ""
             else:
                 status, detail = "conflict", "same business ID exists with different configuration"
@@ -1094,6 +1267,29 @@ async def _manager_actions(
     return actions
 
 
+def _validate_quota_policy(table: str, body: dict[str, Any], row: dict[str, Any]) -> dict:
+    if table == "workspace_quota_policy":
+        source = row.get("source", "manual")
+        if source == SOURCE_APPROVAL:
+            if body.get("priority") != APPROVAL_POLICY_PRIORITY or not body.get("source_order_num"):
+                raise ValueError("approval policy requires reserved priority and source order number")
+            body = {**body, "priority": 0}
+        elif source != "manual":
+            raise ValueError("unknown workspace quota policy source")
+        normalized = WorkspaceQuotaPolicyCreateBody.model_validate(body).model_dump()
+        if source == SOURCE_APPROVAL:
+            normalized["priority"] = APPROVAL_POLICY_PRIORITY
+        _require_percents(normalized["soft_percent"], normalized["hard_percent"])
+        normalized["match_expr"] = validate_match_expr(
+            normalized["match_expr"], allowed_names=WORKSPACE_QUOTA_MATCH_NAMES
+        )
+        return normalized
+
+    normalized = _CREATE_SCHEMAS[table].model_validate(body).model_dump()
+    normalized["match_expr"] = validate_match_expr(normalized["match_expr"])
+    return normalized
+
+
 def _validate_import_rows(rows: dict[str, list[dict[str, Any]]]) -> list[dict[str, Any]]:
     """Normalize decoded rows in place; use the same defaults for validation and inserts."""
     actions: list[dict[str, Any]] = []
@@ -1104,10 +1300,31 @@ def _validate_import_rows(rows: dict[str, list[dict[str, Any]]]) -> list[dict[st
         schema = _CREATE_SCHEMAS.get(table)
         for row in values:
             object_id = "|".join(str(v or "") for v in _unique_filters(table, row).values())
-            if schema is not None:
-                body = {key: value for key, value in row.items() if key in schema.model_fields}
+            if schema is not None or table == "content_masking_config":
                 try:
-                    normalized = schema.model_validate(body).model_dump()
+                    if table == "content_masking_config":
+                        normalized = {"rules": _normalize_rules(row["rules"])} if "rules" in row else {}
+                    else:
+                        body = {key: value for key, value in row.items() if key in schema.model_fields}
+                        normalized = (
+                            _validate_quota_policy(table, body, row) if table in _QUOTA_POLICY_TABLES
+                            else schema.model_validate(body).model_dump()
+                        )
+                    if table == "extension_config_template":
+                        normalized["hook_config"] = _validate_hook_config(
+                            normalized["hook_config"], hook_type=normalized["hook_type"]
+                        )
+                        normalized["custom_config"] = normalized["custom_config"] or {}
+                    elif table == "execution_guard_template":
+                        normalized["body"] = validate_execution_guard_body(normalized["body"])
+                    elif table == "advanced_config_template":
+                        normalized["data"] = validate_advanced_config_data(normalized["data"])
+                    elif table == "agent_definition":
+                        identity = try_build_agent_identity(
+                            normalized["runtime_template_id"], normalized["agent_config_template_id"]
+                        )
+                        if identity is None or identity[0] != row.get("agent_id"):
+                            raise ValueError("agent_id does not match the template pair")
                 except ValueError as exc:
                     actions.append(
                         {
@@ -1160,9 +1377,8 @@ async def _identity_actions(
                 "object_type": "organization",
                 "object_id": group_id,
                 "action": "reuse" if existing else "create",
-                "detail": "existing organization is reused without comparing fields or members"
-                if existing
-                else "created_without_members",
+                "detail": "existing organization is reused without overwriting fields or members"
+                if existing else "",
             }
         )
     for user in users:
@@ -1282,8 +1498,17 @@ def _structural_actions(
         if table not in DEF_BY_TABLE:
             continue
         seen: set[tuple[tuple[str, str], ...]] = set()
+        cluster_scoped = any(column.name == "cluster_id" for column in DEF_BY_TABLE[table].columns)
         for index, row in enumerate(table_rows, start=2):
             unique = _unique_filters(table, row)
+            if cluster_scoped and row.get("cluster_id") != workbook.resource_id:
+                actions.append({
+                    "scope": "workbook",
+                    "object_type": table,
+                    "object_id": f"row:{index}",
+                    "action": "conflict",
+                    "detail": "record must belong to the workbook cluster",
+                })
             missing = [key for key, value in unique.items() if value in (None, "")]
             if missing:
                 actions.append(
@@ -1460,6 +1685,29 @@ async def _dependency_actions(
             if table:
                 key = "policy_id" if table == "a2a_access_policy_template" else "template_id"
                 await require(table, key, template_id, "agent_template")
+    definitions = rows.get("agent_definition", [])
+    if definitions:
+        names = {
+            str(row.agent_name).casefold(): row.agent_id
+            for row in await _list(handler, "agent_definition", {})
+        }
+        for item in definitions:
+            await require(
+                "agent_template", "template_id", item.get("agent_config_template_id", ""), "agent_definition"
+            )
+            await require(
+                "service_config_template", "template_id", item.get("runtime_template_id", ""), "agent_definition"
+            )
+            name, agent_id = str(item.get("agent_name", "")).casefold(), item.get("agent_id")
+            if name and name in names and names[name] != agent_id:
+                actions.append({
+                    "scope": "manager",
+                    "object_type": "agent_definition",
+                    "object_id": agent_id,
+                    "action": "conflict",
+                    "detail": "Agent name is already used by a different template pair",
+                })
+            names[name] = agent_id
     for item in rows.get("service_config_template", []):
         await require(
             "service_config_container",
@@ -1560,6 +1808,29 @@ def _prepare_insert(table_def: Any, row: dict[str, Any]) -> dict[str, Any]:
     return {key: item for key, item in value.items() if key in names and key != "id"}
 
 
+def _organization_members(
+    workbook: WorkbookData, users: list[dict[str, Any]], organizations: list[dict[str, Any]]
+) -> dict[str, list[str]]:
+    sheet = _sheet_map(workbook).get("22_OrganizationMembers")
+    if sheet is None:
+        return {}
+    user_ids = {str(row.get("user_id") or "").strip() for row in users}
+    group_ids = {str(row.get("group_id") or "").strip() for row in organizations}
+    members: dict[str, list[str]] = {}
+    seen: set[tuple[str, str]] = set()
+    for row in sheet.rows:
+        group_id = str(row.get("group_id") or "").strip()
+        user_id = str(row.get("user_id") or "").strip()
+        key = (group_id, user_id)
+        if not group_id or group_id not in group_ids or not user_id or user_id not in user_ids:
+            raise ValueError("22_OrganizationMembers references an unknown organization or user")
+        if key in seen:
+            raise ValueError("duplicate membership in 22_OrganizationMembers")
+        seen.add(key)
+        members.setdefault(group_id, []).append(user_id)
+    return members
+
+
 class ClusterImportExportAdapter:
     resource_type = "cluster"
 
@@ -1567,35 +1838,46 @@ class ClusterImportExportAdapter:
         rows = await _collect_rows(context.handler, resource_id)
         users, groups = _referenced_subject_ids(rows)
         role_rows = await collect_roles_for_users(context.handler, users)
+        org_rows = []
+        member_rows = []
+        for group_id in sorted(groups):
+            org_path = f"/v1/orgs/{quote(group_id, safe='')}"
+            org = await _identity_request("GET", org_path, context.authorization)
+            if org is None:
+                continue
+            org_rows.append({
+                "group_id": group_id,
+                "display_name": org.get("display_name") or group_id,
+                "status": org.get("status") or "active",
+            })
+            response = await _identity_request("GET", f"{org_path}/members", context.authorization)
+            member_ids = {
+                str(member["user_id"])
+                for member in (response or {}).get("users", [])
+                if member.get("user_id")
+            }
+            users.update(member_ids)
+            member_rows.extend(
+                {"group_id": group_id, "user_id": user_id} for user_id in sorted(member_ids)
+            )
+
         user_rows = []
         for user_id in sorted(users):
             user = await _identity_request(
                 "GET", f"/v1/users/{quote(user_id, safe='')}", context.authorization
             )
             if user:
-                user_rows.append(
-                    {
-                        "user_id": user_id,
-                        "username": user.get("username") or user_id,
-                        "identity_provider": user.get("identity_provider") or "federated",
-                        "display_name": user.get("display_name") or user_id,
-                        "status": user.get("status") or "active",
-                        "initial_password": "",
-                    }
-                )
-        org_rows = []
-        for group_id in sorted(groups):
-            org = await _identity_request(
-                "GET", f"/v1/orgs/{quote(group_id, safe='')}", context.authorization
-            )
-            if org:
-                org_rows.append(
-                    {
-                        "group_id": group_id,
-                        "display_name": org.get("display_name") or group_id,
-                        "status": org.get("status") or "active",
-                    }
-                )
+                user_rows.append({
+                    "user_id": user_id,
+                    "username": user.get("username") or user_id,
+                    "identity_provider": user.get("identity_provider") or "federated",
+                    "display_name": user.get("display_name") or user_id,
+                    "status": user.get("status") or "active",
+                    "initial_password": "",
+                })
+        found_user_ids = {row["user_id"] for row in user_rows}
+        if any(row["user_id"] not in found_user_ids for row in member_rows):
+            raise ValueError("organization member disappeared during export; retry the export")
 
         extras: list[dict[str, Any]] = []
         sheets: list[SheetData] = []
@@ -1627,6 +1909,10 @@ class ClusterImportExportAdapter:
                 _SHEET_NOTES["03_Organizations"],
             )
         )
+        sheets.append(SheetData(
+            "22_OrganizationMembers", ["group_id", "user_id"],
+            member_rows, _SHEET_NOTES["22_OrganizationMembers"],
+        ))
         sheets.extend(role_rows.sheets())
         sheets.append(
             SheetData(
@@ -1657,6 +1943,7 @@ class ClusterImportExportAdapter:
     ) -> dict[str, Any]:
         rows, users, organizations = _decode_workbook(workbook)
         role_rows = decode_role_sheets(workbook, required=False)
+        _organization_members(workbook, users, organizations)
         actions = _structural_actions(workbook, rows, users, organizations)
         actions.extend(_validate_import_rows(rows))
         actions.extend(await _identity_actions(context.authorization, users, organizations))
@@ -1686,7 +1973,9 @@ class ClusterImportExportAdapter:
         if not report["can_import"]:
             raise ValueError("workbook has blocking preflight issues")
         _validate_import_rows(rows)
+        members = _organization_members(workbook, users, organizations)
         created_identity: list[dict[str, str]] = []
+        new_orgs = []
         for org in organizations:
             group_id = str(org.get("group_id") or "").strip()
             existing = await _identity_request(
@@ -1702,6 +1991,7 @@ class ClusterImportExportAdapter:
                         "display_name": str(org.get("display_name") or group_id),
                     },
                 )
+                new_orgs.append(org)
                 created_identity.append({"object_type": "organization", "object_id": group_id})
         for user in users:
             user_id = str(user.get("user_id") or "").strip()
@@ -1721,7 +2011,24 @@ class ClusterImportExportAdapter:
                         "password": str(user.get("initial_password") or ""),
                     },
                 )
+                status = str(user.get("status") or "active")
+                if status != "active":
+                    await _identity_request(
+                        "PATCH", f"/v1/users/{quote(user_id, safe='')}",
+                        context.authorization, body={"status": status},
+                    )
                 created_identity.append({"object_type": "user", "object_id": user_id})
+        for org in new_orgs:
+            group_id = str(org["group_id"]).strip()
+            org_path = f"/v1/orgs/{quote(group_id, safe='')}"
+            if group_id in members:
+                await _identity_request(
+                    "POST", f"{org_path}/members", context.authorization,
+                    body={"user_ids": members[group_id]},
+                )
+            status = str(org.get("status") or "active")
+            if status != "active":
+                await _identity_request("PATCH", org_path, context.authorization, body={"status": status})
 
         created_roles, created_assignments = await apply_role_rows(
             context.handler,
@@ -1738,24 +2045,28 @@ class ClusterImportExportAdapter:
                 if await context.handler.get(table, _unique_filters(table, row)) is None:
                     create_rows.append((table, _prepare_insert(table_def, row)))
 
+        has_changes = bool(create_rows)
+        # The normal health probe syncs complete configuration when an instance comes online.
+        # Mark existing instances pending as well if the import added configuration.
+        pending_status = {"gateway_status": "pending", "runtime_status": "pending"}
         if isinstance(context.handler, SQLAlchemyHandler) and context.handler.session_factory:
             async with context.handler.session_factory() as session, session.begin():
                 for table, row in create_rows:
                     await session.execute(insert(context.handler.get_table(table)).values(**row))
+                if has_changes:
+                    instance_table = context.handler.get_table("instance_info")
+                    await session.execute(
+                        update(instance_table).where(instance_table.c.cluster_id == workbook.resource_id)
+                        .values(**pending_status)
+                    )
         else:
             for table, row in create_rows:
                 await context.handler.create(table, row)
+            if has_changes:
+                await context.handler.update("instance_info", {"cluster_id": workbook.resource_id}, pending_status)
 
         cluster_ids = {str(row.get("cluster_id") or "") for row in rows.get("instance_info", [])}
-        created_cluster_ids = {
-            str(row.get("cluster_id") or "")
-            for table, row in create_rows
-            if table == "instance_info"
-        }
-        # New clusters start with pending health state. The existing heartbeat
-        # lifecycle performs one full Gateway/Runtime sync on the first online
-        # transition; expose that state explicitly to the caller.
-        pending_sync: set[str] = set(created_cluster_ids)
+        pending_sync = set(cluster_ids) if has_changes else set()
         for cluster_id in cluster_ids:
             try:
                 await rebuild_jid_template_ref_for_gateway(context.handler, cluster_id)
