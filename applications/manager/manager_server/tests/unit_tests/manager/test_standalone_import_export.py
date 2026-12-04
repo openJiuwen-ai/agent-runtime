@@ -154,6 +154,7 @@ async def test_extension_export_reuses_normally_created_config(manager_api: Mana
         "/api/v1/import-export/extension/export", json={"resource_ids": [created["template_id"]]},
     )
     assert export.status_code == 200, export.text
+
     async def preflight():
         result = await manager_api.http.post(
             "/api/v1/import-export/extension/preflight", content=export.content,

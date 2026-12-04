@@ -687,14 +687,13 @@ async def _collect_rows(handler: DBHandler, cluster_id: str) -> dict[str, list[d
             container_ids.add(str(value["main_container_id"]))
         container_ids.update(str(item) for item in (value.get("sidecar_container_ids") or []))
     rows["service_config_template"] = runtime_rows
-    rows["agent_definition"] = [
-        _row_dict(definition, AGENT_DEFINITION_TABLE_DEF)
-        for agent_template in agent_rows
-        for definition in await _list(
-            handler, "agent_definition", {"agent_config_template_id": agent_template["template_id"]}
-        )
-        if definition.runtime_template_id in runtime_ids
-    ]
+    agent_definitions = []
+    for agent_template in agent_rows:
+        filters = {"agent_config_template_id": agent_template["template_id"]}
+        for definition in await _list(handler, "agent_definition", filters):
+            if definition.runtime_template_id in runtime_ids:
+                agent_definitions.append(_row_dict(definition, AGENT_DEFINITION_TABLE_DEF))
+    rows["agent_definition"] = agent_definitions
     container_rows = []
     for container_id in sorted(container_ids):
         row = await handler.get("service_config_container", {"container_id": container_id})
@@ -1798,13 +1797,15 @@ def _organization_members(
         return {}
     user_ids = {str(row.get("user_id") or "").strip() for row in users}
     group_ids = {str(row.get("group_id") or "").strip() for row in organizations}
+    user_ids.discard("")
+    group_ids.discard("")
     members: dict[str, list[str]] = {}
     seen: set[tuple[str, str]] = set()
     for row in sheet.rows:
         group_id = str(row.get("group_id") or "").strip()
         user_id = str(row.get("user_id") or "").strip()
         key = (group_id, user_id)
-        if not group_id or group_id not in group_ids or not user_id or user_id not in user_ids:
+        if group_id not in group_ids or user_id not in user_ids:
             raise ValueError("22_OrganizationMembers references an unknown organization or user")
         if key in seen:
             raise ValueError("duplicate membership in 22_OrganizationMembers")

@@ -95,13 +95,17 @@ _SIMPLE_KINDS = (
         "advanced-config", "advanced_config_template", "AdvancedConfig", ("advanced_config_template",)
     ),
     CatalogKind("source-config", "source_config_template", "SourceConfig", ("source_config_template",)),
-    *(
-        CatalogKind(
-            f"{kind}-source", "source_config_template", label, ("source_config_template",), kind
-        )
-        for kind, label in (
-            ("skill", "SkillSource"), ("connector", "ConnectorSource"), ("plugin", "PluginSource")
-        )
+    CatalogKind(
+        "skill-source", "source_config_template", "SkillSource",
+        ("source_config_template",), source_kind="skill",
+    ),
+    CatalogKind(
+        "connector-source", "source_config_template", "ConnectorSource",
+        ("source_config_template",), source_kind="connector",
+    ),
+    CatalogKind(
+        "plugin-source", "source_config_template", "PluginSource",
+        ("source_config_template",), source_kind="plugin",
     ),
     CatalogKind(
         "extension", "extension_config_template", "ExtensionConfig", ("extension_config_template",)

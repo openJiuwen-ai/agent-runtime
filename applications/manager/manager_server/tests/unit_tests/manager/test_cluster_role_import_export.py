@@ -297,7 +297,10 @@ async def test_cluster_snapshot_restores_missing_settings_policies_and_new_organ
             return identity.get(path)
         if path in {"/v1/users/", "/v1/orgs/"}:
             key = "user_id" if path == "/v1/users/" else "group_id"
-            identity[f"{path}{body[key]}"] = {**body, "status": "active"}
+            assert body is not None
+            identity_id = body.get(key)
+            assert identity_id
+            identity[f"{path}{identity_id}"] = {**body, "status": "active"}
         elif method == "PATCH":
             identity[path].update(body)
         elif path == f"{group_path}/members":
@@ -346,7 +349,12 @@ async def test_cluster_snapshot_restores_missing_settings_policies_and_new_organ
 
     monkeypatch.setattr("manager_server.core.quota.cluster_sync.gateway_request", gateway_request)
     await sync_quota_policies_to_gateway(handler, cluster_id)
-    assert {body["policy_id"] for _, method, _, body in requests if method == "PUT"} == {"ws", "team", "flow"}
+    gateway_policies = {(method, path, body.get("policy_id")) for _, method, path, body in requests}
+    assert gateway_policies == {
+        ("PUT", "/api/v1/workspace-quota/policies", "ws"),
+        ("PUT", "/api/v1/team-quota/policies", "team"),
+        ("PUT", "/api/v1/team-swarmflow/policies", "flow"),
+    }
     assert next(body for _, _, _, body in requests if body["policy_id"] == "ws")["limit_bytes"] == limit
 
     report = await adapter.preflight(context, workbook)

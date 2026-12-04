@@ -157,6 +157,11 @@ def _gateway_body(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def gateway_upsert_request(row: Any) -> tuple[str, dict[str, Any]]:
+    """Return the Gateway path and upsert payload for a stored policy."""
+    return _GATEWAY_COLLECTION, _gateway_body(_policy_dict(row))
+
+
 def _require_percents(soft_percent: int, hard_percent: int) -> None:
     if not (0 <= soft_percent <= 100 and 0 <= hard_percent <= 100):
         raise ValueError("soft_percent and hard_percent must be between 0 and 100")

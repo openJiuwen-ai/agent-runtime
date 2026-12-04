@@ -261,9 +261,6 @@ class ServiceConfigTemplateService:
         from manager_server.core.instance_resource.runtime_config_sync import (
             preflight_template_binding,
         )
-        from manager_server.core.template.service_config_container import (
-            load_wires_for_template,
-        )
 
         preflight_template_binding(
             row, await load_wires_for_template(self._handler, row))
@@ -466,9 +463,6 @@ class ServiceConfigTemplateService:
         if any(key in updates for key in runtime_keys):
             from manager_server.core.instance_resource.runtime_config_sync import (
                 preflight_template_binding,
-            )
-            from manager_server.core.template.service_config_container import (
-                load_wires_for_template,
             )
 
             preflight_template_binding(
