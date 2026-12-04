@@ -506,7 +506,10 @@ sync_manager_server_sa_pull_secrets() {
 # manager Deployment apply 前：应用运行时默认 ConfigMap（渲染阶段已生成
 # conf/manager-runtime-defaults.yaml，内容 = agentserver.json 最终载荷）。
 # 幂等：kctl_apply_resource 内容不变则无更新；先于 manager Deployment 存在。
+# MANAGER_RUNTIME_DEFAULTS_ENABLED=false 时渲染阶段即不产出该清单（缺文件告警
+# 也不会出现），此处按开关直接跳过
 apply_manager_runtime_defaults() {
+  [ "${DEPLOY_VARS["MANAGER_RUNTIME_DEFAULTS_ENABLED"]}" = true ] || return 0
   local cm="$CONF_DIR/manager-runtime-defaults.yaml"
   [ -f "$cm" ] || { warning "缺少 $cm（先渲染 manager-server），跳过运行时默认 ConfigMap"; return 0; }
   kctl_apply_resource "$cm"

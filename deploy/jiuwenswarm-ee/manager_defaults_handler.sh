@@ -10,6 +10,16 @@ render_manager_runtime_defaults() (
   local manifest="$1" source_json="$2" namespace="$3"
   local tmp_manifest tmp_output checksum bytes out_file
   [ -f "$manifest" ] || return 0
+  # 交付开关（模板 env MANAGER_RUNTIME_DEFAULTS_ENABLED 经占位符烘焙，true/false
+  # 随 DEPLOY_VARS 自动落值）：false → 模板本就不含 AGENTSERVER_JSON_PATH 与
+  # runtime-defaults 卷，无结构注入，仅清理上次 enabled 渲染的残留 ConfigMap
+  # 清单——运行时模板改由管理台认证接口手动导入。conf/agentserver.json
+  # （runtime 自建沙箱载荷）不受影响
+  if [ "${DEPLOY_VARS["MANAGER_RUNTIME_DEFAULTS_ENABLED"]}" = false ]; then
+    rm -f "${manifest%/*}/manager-runtime-defaults.yaml"
+    info "MANAGER_RUNTIME_DEFAULTS_ENABLED=false：不下发默认运行时模板交付（运行时模板靠管理台手动导入）"
+    return 0
+  fi
   if [ ! -f "$source_json" ]; then
     warning "Manager 默认运行时模板尚未准备：缺少 ${source_json}。先在同一命名空间运行 ./deploy.sh up runtime（或加 --render-only 仅生成配置），再执行 ./deploy.sh up manager。"
     return 0
@@ -63,9 +73,8 @@ render_manager_runtime_defaults() (
         "name": "manager-runtime-defaults", "configMap": {"name": "jiuwenswarm-manager-runtime-defaults", "defaultMode": 292}
       }]) |
     (. | select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "manager") | .env) |=
-      ((. // [] | map(select(.name != "AGENTSERVER_JSON_PATH" and .name != "MANAGER_RUNTIME_DEFAULTS_ENABLED"))) + [
-        {"name": "AGENTSERVER_JSON_PATH", "value": "/etc/manager/runtime-defaults/agentserver.json"},
-        {"name": "MANAGER_RUNTIME_DEFAULTS_ENABLED", "value": "true"}
+      ((. // [] | map(select(.name != "AGENTSERVER_JSON_PATH"))) + [
+        {"name": "AGENTSERVER_JSON_PATH", "value": "/etc/manager/runtime-defaults/agentserver.json"}
       ]) |
     (. | select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "manager") | .volumeMounts) |=
       ((. // [] | map(select(.name != "manager-runtime-defaults"))) + [{

@@ -568,6 +568,16 @@ resolve_obs_vars() {
 # ns 覆写一致）。
 # nfs-sc（双形态通用）：openshift 形态无内置 NFS server，须指定外挂地址。
 # 前置：parse_args 已完成（TARGETS 可用）、resolve_nfs_vars 已派生 ENABLE_EXTERNAL_NFS
+
+# 管理面默认运行时模板交付开关校验：渲染（manager_defaults_handler `= false`）与
+# 下发（apply_manager_runtime_defaults `= true`）两侧均按字面量判定，值不规范会出现
+# "注入 runtime-defaults 挂载但不建 ConfigMap"的组合——Pod 卡 ContainerCreating，
+# 故在 check_vars 统一归一为 true/false，非法值 fail-fast
+check_manager_runtime_defaults_switch() {
+  [[ "${DEPLOY_VARS["MANAGER_RUNTIME_DEFAULTS_ENABLED"]}" =~ ^(true|false)$ ]] \
+    || error "MANAGER_RUNTIME_DEFAULTS_ENABLED 非法（仅支持 true | false）: ${DEPLOY_VARS["MANAGER_RUNTIME_DEFAULTS_ENABLED"]}"
+}
+
 check_nfs_component_vars() {
   # down 只消费 conf/ 现有清单卸载，不做渲染前置校验与解析，静默跳过
   [ "${CMD:-}" = down ] && return 0
@@ -656,6 +666,7 @@ check_vars() {
   check_web_server_vars
   resolve_deploy_mode_vars         # 三模式派生：gateway 条件 env + off 单副本校验
   resolve_sandbox_type_vars        # 沙箱类型：未设置按 CLUSTER_TYPE 派生（k8s→jiuwenbox、openshift→off）；显式设置走枚举校验
+  check_manager_runtime_defaults_switch
   check_storage_class_vars
   check_optional_vars
   check_identity_sso_vars          # 企业 SSO 三元组"全空或全配"校验（up + identity 时生效，门禁在函数内）
