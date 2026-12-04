@@ -56,8 +56,8 @@ _DB_INSTANCE_SORT_FIELDS = frozenset({
 })
 _DEFAULT_INSTANCE_ORDER_BY: list[tuple[str, bool]] = [("updated_at", True)]
 
-_MAX_JIUWENCLAW_ID_ATTEMPTS = 10
-_JIUWENCLAW_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,62}[A-Za-z0-9])?$")
+_MAX_CLUSTER_ID_ATTEMPTS = 10
+_CLUSTER_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,62}[A-Za-z0-9])?$")
 _HOST_MAX_LEN = 512
 _NAMESPACE_MAX_LEN = 64
 
@@ -83,13 +83,13 @@ async def _find_config_host_conflict(
     host: str,
     *,
     column: str,
-    exclude_jiuwenclaw_id: str | None = None,
+    exclude_cluster_id: str | None = None,
 ) -> Any | None:
     """若 host 已被其它实例同列 config_host 占用则返回冲突行。"""
     normalized = _norm_host(host)
     if not normalized:
         return None
-    exclude = str(exclude_jiuwenclaw_id or "").strip() or None
+    exclude = str(exclude_cluster_id or "").strip() or None
     rows = await handler.list_records(
         _INSTANCE_TABLE,
         {column: normalized},
@@ -109,13 +109,13 @@ async def _assert_config_host_available(
     host: str,
     *,
     column: str,
-    exclude_jiuwenclaw_id: str | None = None,
+    exclude_cluster_id: str | None = None,
 ) -> None:
     conflict = await _find_config_host_conflict(
         handler,
         host,
         column=column,
-        exclude_jiuwenclaw_id=exclude_jiuwenclaw_id,
+        exclude_cluster_id=exclude_cluster_id,
     )
     if conflict is not None:
         raise ValueError(
@@ -220,9 +220,9 @@ def _strip_retired_data_keys(data: dict[str, Any]) -> dict[str, Any]:
     return cleaned
 
 
-async def is_log_masking_seeded(handler: DBHandler, jiuwenclaw_id: str) -> bool:
+async def is_log_masking_seeded(handler: DBHandler, cluster_id: str) -> bool:
     """``instance_info.data.log_masking_seeded`` 为真时表示 builtin 种子已执行过。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return False
     row = await get_instance_row(handler, jid)
@@ -248,50 +248,50 @@ async def create_instance_row(handler: DBHandler, row_data: dict[str, Any]) -> A
         return await handler.create(_INSTANCE_TABLE, payload)
     except IntegrityError as exc:
         # 查重与插入之间没有互斥。主键冲突是占用失败的最终判定。
-        jiuwenclaw_id = str(payload.get("jiuwenclaw_id") or "")
-        raise ValueError(f"jiuwenclaw_id already exists: {jiuwenclaw_id}") from exc
+        cluster_id = str(payload.get("cluster_id") or "")
+        raise ValueError(f"cluster_id already exists: {cluster_id}") from exc
 
 
-async def get_instance_row(handler: DBHandler, jiuwenclaw_id: str) -> Any | None:
-    return await handler.get(_INSTANCE_TABLE, {"cluster_id": jiuwenclaw_id})
+async def get_instance_row(handler: DBHandler, cluster_id: str) -> Any | None:
+    return await handler.get(_INSTANCE_TABLE, {"cluster_id": cluster_id})
 
 
-async def generate_unique_jiuwenclaw_id(handler: DBHandler) -> str:
+async def generate_unique_cluster_id(handler: DBHandler) -> str:
     """生成 ``instance_info`` 中尚未占用的 ``cluster_id``。"""
-    for _ in range(_MAX_JIUWENCLAW_ID_ATTEMPTS):
-        jiuwenclaw_id = new_uuid4()
-        if await get_instance_row(handler, jiuwenclaw_id) is None:
-            return jiuwenclaw_id
+    for _ in range(_MAX_CLUSTER_ID_ATTEMPTS):
+        cluster_id = new_uuid4()
+        if await get_instance_row(handler, cluster_id) is None:
+            return cluster_id
     raise RuntimeError("failed to generate unique cluster_id after retries")
 
 
-def normalize_requested_jiuwenclaw_id(raw: str) -> str:
+def normalize_requested_cluster_id(raw: str) -> str:
     """创建时指定的集群 ID：1–64 位字母、数字、下划线或连字符。"""
     text = str(raw or "").strip()
-    if not _JIUWENCLAW_ID_RE.fullmatch(text):
+    if not _CLUSTER_ID_RE.fullmatch(text):
         raise ValueError(
-            "jiuwenclaw_id must be 1-64 characters of letters, digits, '_' or '-'"
+            "cluster_id must be 1-64 characters of letters, digits, '_' or '-'"
         )
     return text
 
 
-async def resolve_jiuwenclaw_id(handler: DBHandler, requested: str | None) -> str:
+async def resolve_cluster_id(handler: DBHandler, requested: str | None) -> str:
     """创建实例用的 ID。传入则占用该值，不传则生成 UUID。"""
     text = str(requested or "").strip()
     if not text:
-        return await generate_unique_jiuwenclaw_id(handler)
-    jiuwenclaw_id = normalize_requested_jiuwenclaw_id(text)
-    if await get_instance_row(handler, jiuwenclaw_id) is not None:
-        raise ValueError(f"jiuwenclaw_id already exists: {jiuwenclaw_id}")
-    return jiuwenclaw_id
+        return await generate_unique_cluster_id(handler)
+    cluster_id = normalize_requested_cluster_id(text)
+    if await get_instance_row(handler, cluster_id) is not None:
+        raise ValueError(f"cluster_id already exists: {cluster_id}")
+    return cluster_id
 
 
 async def bootstrap_gateway_log_masking(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> None:
     """Gateway 首次上线：MDB builtin 种子 + bulk push 到 GDB（``op=sync``）。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return
     try:
@@ -316,7 +316,7 @@ async def bootstrap_gateway_log_masking(
                 )
         sync_ack = await push_log_masking_rules_sync_to_gateway(handler, jid)
         logger.info(
-            "[Instance] log_masking_rule sync on gateway online jiuwenclaw_id=%s "
+            "[Instance] log_masking_rule sync on gateway online cluster_id=%s "
             "success=%s",
             jid,
             sync_ack.get("success_flag"),
@@ -340,7 +340,7 @@ def _resolve_service_side(service_type: str | None) -> ServiceSide:
 
 async def maybe_full_sync_gateway_on_online(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     previous_gateway_status: str | None,
 ) -> None:
@@ -351,7 +351,7 @@ async def maybe_full_sync_gateway_on_online(
     prev = str(previous_gateway_status or "").strip().lower()
     if prev not in _GATEWAY_STATUS_NEEDS_FULL_SYNC:
         return
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return
 
@@ -365,7 +365,7 @@ async def maybe_full_sync_gateway_on_online(
     except ValueError:
         logger.info(
             "[Instance] skip full sync on online: no gateway_host "
-            "jiuwenclaw_id=%s prev_status=%s",
+            "cluster_id=%s prev_status=%s",
             jid,
             prev,
         )
@@ -373,14 +373,14 @@ async def maybe_full_sync_gateway_on_online(
     try:
         await sync_data_to_gateway_on_register(handler, jid)
         logger.info(
-            "[Instance] full sync after gateway online jiuwenclaw_id=%s "
+            "[Instance] full sync after gateway online cluster_id=%s "
             "prev_status=%s",
             jid,
             prev,
         )
     except Exception:
         logger.warning(
-            "[Instance] full sync failed after gateway online jiuwenclaw_id=%s "
+            "[Instance] full sync failed after gateway online cluster_id=%s "
             "prev_status=%s",
             jid,
             prev,
@@ -390,7 +390,7 @@ async def maybe_full_sync_gateway_on_online(
 
 async def maybe_full_sync_runtime_on_online(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     previous_runtime_status: str | None,
 ) -> None:
@@ -404,7 +404,7 @@ async def maybe_full_sync_runtime_on_online(
     prev = str(previous_runtime_status or "").strip().lower()
     if prev not in _RUNTIME_STATUS_NEEDS_FULL_SYNC:
         return
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return
 
@@ -417,20 +417,20 @@ async def maybe_full_sync_runtime_on_online(
         if isinstance(result, dict) and result.get("skipped"):
             logger.info(
                 "[Instance] skip runtime full sync on online: "
-                "no runtime endpoint jiuwenclaw_id=%s prev_status=%s",
+                "no runtime endpoint cluster_id=%s prev_status=%s",
                 jid,
                 prev,
             )
             return
         logger.info(
-            "[Instance] full sync after runtime online jiuwenclaw_id=%s "
+            "[Instance] full sync after runtime online cluster_id=%s "
             "prev_status=%s",
             jid,
             prev,
         )
     except Exception:
         logger.warning(
-            "[Instance] full sync failed after runtime online jiuwenclaw_id=%s "
+            "[Instance] full sync failed after runtime online cluster_id=%s "
             "prev_status=%s",
             jid,
             prev,
@@ -441,7 +441,7 @@ async def maybe_full_sync_runtime_on_online(
 async def apply_health_probe_result(
     handler: DBHandler,
     *,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     service_type: str = "gateway",
     alive: bool,
 ) -> bool:
@@ -451,7 +451,7 @@ async def apply_health_probe_result(
       时各自全量下发（Gateway → WS bootstrap；Runtime → config_sync）
     - 失败：仅当当前为 online 时置 offline；pending 保持不变
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return False
     row = await get_instance_row(handler, jid)
@@ -504,13 +504,13 @@ async def apply_health_probe_result(
 
 async def _write_cluster_identity_push_pending(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     pending: bool,
 ) -> None:
     """记下或清掉待推送标记。只改 data，不改 updated_at。失败只记日志。"""
     try:
-        jid = str(jiuwenclaw_id or "").strip()
+        jid = str(cluster_id or "").strip()
         if not jid:
             return
         row = await get_instance_row(handler, jid)
@@ -525,18 +525,18 @@ async def _write_cluster_identity_push_pending(
             data.pop(_CLUSTER_IDENTITY_PUSH_PENDING_KEY, None)
         await handler.update(
             _INSTANCE_TABLE,
-            {"jiuwenclaw_id": jid},
+            {"cluster_id": jid},
             {"data": data or None},
         )
     except Exception:
         logger.warning(
-            "[Instance] cluster identity push marker update failed jiuwenclaw_id=%s",
-            jiuwenclaw_id,
+            "[Instance] cluster identity push marker update failed cluster_id=%s",
+            cluster_id,
             exc_info=True,
         )
 
 
-async def _push_cluster_identity(handler: DBHandler, jiuwenclaw_id: str) -> None:
+async def _push_cluster_identity(handler: DBHandler, cluster_id: str) -> None:
     """名称或命名空间变更后补下发。失败只记日志，不回滚实例更新。
 
     超时或 5xx 留下待推送标记，下次 Gateway 探活成功再试。4xx 清掉标记，
@@ -547,34 +547,34 @@ async def _push_cluster_identity(handler: DBHandler, jiuwenclaw_id: str) -> None
             push_cluster_identity_to_gateway,
         )
 
-        await push_cluster_identity_to_gateway(handler, jiuwenclaw_id)
+        await push_cluster_identity_to_gateway(handler, cluster_id)
     except Exception as exc:
         logger.warning(
-            "[Instance] cluster identity push failed jiuwenclaw_id=%s",
-            jiuwenclaw_id,
+            "[Instance] cluster identity push failed cluster_id=%s",
+            cluster_id,
             exc_info=True,
         )
         await _write_cluster_identity_push_pending(
             handler,
-            jiuwenclaw_id,
+            cluster_id,
             pending=_cluster_identity_failure_is_transient(exc),
         )
         return
     await _write_cluster_identity_push_pending(
-        handler, jiuwenclaw_id, pending=False
+        handler, cluster_id, pending=False
     )
 
 
 async def mark_instance_offline(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     side: ServiceSide = "gateway",
 ) -> None:
     """将对应侧标记为 offline（探活失败时也可直接调用）。"""
     await apply_health_probe_result(
         handler,
-        jiuwenclaw_id=jiuwenclaw_id,
+        cluster_id=cluster_id,
         service_type=side,
         alive=False,
     )
@@ -613,22 +613,22 @@ async def list_instance_rows(
     return rows, int(total)
 
 
-async def delete_instance_row(handler: DBHandler, jiuwenclaw_id: str) -> None:
+async def delete_instance_row(handler: DBHandler, cluster_id: str) -> None:
     await handler.delete(
         INSTANCE_LINK_BINDING_TABLE_DEF.table_name,
-        {"cluster_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
     )
-    await handler.delete(_INSTANCE_TABLE, {"cluster_id": jiuwenclaw_id})
+    await handler.delete(_INSTANCE_TABLE, {"cluster_id": cluster_id})
     from manager_server.security.keys import delete_instance_enc_pubkey
 
-    await delete_instance_enc_pubkey(handler, jiuwenclaw_id)
+    await delete_instance_enc_pubkey(handler, cluster_id)
 
 
 async def merge_instance_data(
-    handler: DBHandler, jiuwenclaw_id: str, patch: dict
+    handler: DBHandler, cluster_id: str, patch: dict
 ) -> Any | None:
     """仅合并写入 ``instance_info.data`` JSON 列。"""
-    row = await get_instance_row(handler, jiuwenclaw_id)
+    row = await get_instance_row(handler, cluster_id)
     if row is None:
         return None
     merged = _strip_retired_data_keys(dict(getattr(row, "data", None) or {}))
@@ -637,7 +637,7 @@ async def merge_instance_data(
     now = utc_now()
     return await handler.update(
         _INSTANCE_TABLE,
-        {"cluster_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         {"data": merged, "updated_at": now, "updated_by": "system"},
     )
 
@@ -648,7 +648,7 @@ class InstanceService:
 
     async def create(self, body: CreateInstanceBody) -> dict:
         offline = offline_dev_enabled()
-        jiuwenclaw_id = await resolve_jiuwenclaw_id(
+        cluster_id = await resolve_cluster_id(
             self._handler, body.cluster_id
         )
         gateway_host = _norm_host(body.gateway_host)
@@ -674,7 +674,7 @@ class InstanceService:
         )
         namespace = _norm_namespace(body.namespace)
         row_data = {
-            "cluster_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "cluster_name": body.cluster_name.strip(),
             "description": body.description,
             "namespace": namespace,
@@ -693,11 +693,11 @@ class InstanceService:
             # 创建时已探活成功：立即置 online（不等待周期扫描）
             await apply_health_probe_result(
                 self._handler,
-                jiuwenclaw_id=jiuwenclaw_id,
+                cluster_id=cluster_id,
                 service_type="gateway",
                 alive=True,
             )
-            row = await get_instance_row(self._handler, jiuwenclaw_id) or row
+            row = await get_instance_row(self._handler, cluster_id) or row
 
         if runtime_probe_enabled() and runtime_host and not offline:
             from manager_server.core.instance.runtime_identity import (
@@ -708,18 +708,18 @@ class InstanceService:
                 # 仅校验 Runtime 可达
                 await fetch_runtime_identity_from_health(runtime_host)
             except ValueError:
-                await delete_instance_row(self._handler, jiuwenclaw_id)
+                await delete_instance_row(self._handler, cluster_id)
                 raise
             await apply_health_probe_result(
                 self._handler,
-                jiuwenclaw_id=jiuwenclaw_id,
+                cluster_id=cluster_id,
                 service_type="runtime",
                 alive=True,
             )
-            row = await get_instance_row(self._handler, jiuwenclaw_id) or row
+            row = await get_instance_row(self._handler, cluster_id) or row
 
         return {
-            "cluster_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "namespace": getattr(row, "namespace", namespace),
             "gateway_host": getattr(row, "gateway_host", gateway_host),
             "gateway_status": getattr(row, "gateway_status", "pending"),
@@ -732,9 +732,6 @@ class InstanceService:
         page_size = min(max(query.page_size, 1), 200)
         search_query = (query.search or "").strip()
         sort_by = str(query.sort_by or "").strip() or None
-        # 兼容旧排序字段名
-        if sort_by == "jiuwenclaw_name":
-            sort_by = "cluster_name"
         needs_memory = bool(search_query)
 
         filters: dict[str, Any] = {}
@@ -788,41 +785,38 @@ class InstanceService:
             "page_size": page_size,
         }
 
-    async def get(self, jiuwenclaw_id: str) -> InstanceDetail | None:
-        row = await get_instance_row(self._handler, jiuwenclaw_id)
+    async def get(self, cluster_id: str) -> InstanceDetail | None:
+        row = await get_instance_row(self._handler, cluster_id)
         if row is None:
             return None
         return _instance_row_to_detail(row)
 
-    async def delete(self, jiuwenclaw_id: str) -> bool:
+    async def delete(self, cluster_id: str) -> bool:
         from manager_server.core.instance.instance_data_lifecycle import (
             purge_instance_all_data,
         )
 
-        row = await get_instance_row(self._handler, jiuwenclaw_id)
+        row = await get_instance_row(self._handler, cluster_id)
         if row is None:
             return False
         try:
-            await purge_instance_all_data(self._handler, jiuwenclaw_id)
+            await purge_instance_all_data(self._handler, cluster_id)
         except Exception:
             logger.warning(
                 "[Instance] purge instance data failed for %s",
-                jiuwenclaw_id,
+                cluster_id,
                 exc_info=True,
             )
-        await delete_instance_row(self._handler, jiuwenclaw_id)
+        await delete_instance_row(self._handler, cluster_id)
         return True
 
     async def update(
-        self, jiuwenclaw_id: str, body: InstanceUpdateBody
+        self, cluster_id: str, body: InstanceUpdateBody
     ) -> InstanceDetail | None:
-        jid = str(jiuwenclaw_id or "").strip()
+        jid = str(cluster_id or "").strip()
         if not jid:
             raise ValueError("cluster_id is required")
         updates = body.model_dump(exclude_unset=True)
-        # 兼容旧请求体键名
-        if "jiuwenclaw_name" in updates:
-            updates["cluster_name"] = updates.pop("jiuwenclaw_name")
         if not updates:
             return await self.get(jid)
         row = await get_instance_row(self._handler, jid)
@@ -860,7 +854,7 @@ class InstanceService:
                     self._handler,
                     gateway_host,
                     column="gateway_host",
-                    exclude_jiuwenclaw_id=jid,
+                    exclude_cluster_id=jid,
                 )
         if "runtime_host" in updates:
             runtime_host = updates["runtime_host"]
@@ -871,7 +865,7 @@ class InstanceService:
                     self._handler,
                     runtime_host,
                     column="runtime_host",
-                    exclude_jiuwenclaw_id=jid,
+                    exclude_cluster_id=jid,
                 )
 
         await require_config_hosts_reachable(
@@ -894,6 +888,6 @@ class InstanceService:
             _INSTANCE_TABLE, {"cluster_id": jid}, updates
         ) is None:
             return None
-        if "jiuwenclaw_name" in updates or "namespace" in updates:
+        if "cluster_name" in updates or "namespace" in updates:
             await _push_cluster_identity(self._handler, jid)
         return await self.get(jid)

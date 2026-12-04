@@ -5,9 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from pydantic import (
-    AliasChoices,
     BaseModel,
-    ConfigDict,
     Field,
     field_validator,
     model_validator,
@@ -66,11 +64,7 @@ class LinkBindingCreateBody(BaseModel):
 
 
 class LinkBindingView(BaseModel):
-    model_config = ConfigDict(populate_by_name=True)
-
-    cluster_id: str = Field(
-        validation_alias=AliasChoices("cluster_id", "jiuwenclaw_id"),
-    )
+    cluster_id: str
     mtls_binding_id: str
     mtls_binding_epoch: int
     protocol_version: str

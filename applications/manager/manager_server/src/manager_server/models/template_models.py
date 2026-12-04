@@ -44,7 +44,8 @@ MODEL_TEMPLATE_TABLE_DEF = TableDefinition(
     indexes=[
         IndexDefinition(["template_id"], unique=True),
         # MariaDB/MySQL 列多为 *_ci collation，本唯一索引即大小写不敏感。
-        # PG/SQLite 默认大小写敏感，另由 table_init 补 LOWER(template_name) 函数唯一索引。
+        # PG/SQLite 默认大小写敏感：table_init._ensure_model_template_name_ci_unique
+        # 另补 LOWER(template_name) 函数唯一索引（跨库方言对齐，非版本升级迁移）。
         IndexDefinition(
             ["template_name"],
             unique=True,
@@ -334,7 +335,7 @@ ADVANCED_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
     ],
 )
 
-# 容器规格目录（与 Runtime service_config_container 对齐；平台全局，不带 jiuwenclaw_id）。
+# 容器规格目录（与 Runtime service_config_container 对齐；平台全局，不带 cluster_id）。
 # 模板经 main_container_id / sidecar_container_ids 引用；create/update 时 UPSERT 本表。
 # command/args 与 Runtime 对齐（存量库须手工 ALTER 补列）。
 # 段落 JSON 列为内部规范形（snake 键）；模板经 main_container_id / sidecar_container_ids 引用。
@@ -456,7 +457,7 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("main_container_id", "string", length=100, nullable=True),
         ColumnDefinition("sidecar_container_ids", "json", nullable=True),
         ColumnDefinition("volumes", "json", nullable=True),
-        # 自定义 Pod labels（A 类；存量库由 table_init ensure 补列）
+        # 自定义 Pod labels（A 类）
         ColumnDefinition("pod_labels", "json", nullable=True),
         # 策略四列与 Runtime/wire 术语同名（曾用 EE 名 min_idle_services/
         # service_concurrency/service_ttl/session_concurrency；存量库须手工 RENAME）。
@@ -466,7 +467,7 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("scope_concurrency", "integer", nullable=False, default=3),
         ColumnDefinition("session_ttl", "integer", nullable=False, default=60),
         ColumnDefinition("message_timeout", "integer", nullable=False, default=600),
-        # 定期重建 AgentServer（B 类；存量库由 table_init ensure 补列）
+        # 定期重建 AgentServer（B 类）
         ColumnDefinition(
             "periodic_refresh_enabled", "boolean", nullable=False, default=False),
         ColumnDefinition("periodic_refresh_times", "json", nullable=True),
@@ -483,7 +484,7 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
     ],
 )
 
-# 原表名 bot。平台全局 Agent 模板目录（不带 jiuwenclaw_id）；对外业务键 template_id。
+# 原表名 bot。平台全局 Agent 模板目录（不带 cluster_id）；对外业务键 template_id。
 AGENT_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="agent_template",
     columns=with_reserve_columns([

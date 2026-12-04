@@ -571,13 +571,13 @@ class ServiceConfigContainerService:
         # 实例绑定时按实例去重，每实例只 config_sync 一次。
         if target_wire is not None:
             from manager_server.core.template.push_template_to_runtime import (
-                collect_jiuwenclaw_ids_for_service_template,
+                collect_cluster_ids_for_service_template,
                 update_service_template_on_referencing_jids,
             )
 
             jids: set[str] = set()
             for tid in referencing_tids:
-                jids |= await collect_jiuwenclaw_ids_for_service_template(self._handler, tid)
+                jids |= await collect_cluster_ids_for_service_template(self._handler, tid)
             await update_service_template_on_referencing_jids(
                 self._handler, jids, container_overrides={old_cid: target_wire}
             )

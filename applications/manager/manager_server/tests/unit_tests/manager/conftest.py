@@ -35,15 +35,15 @@ class _GatewayAckSimulator:
 
     async def gateway_request(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         method: str,
         path: str,
         business: dict[str, Any] | None = None,
         **_kwargs: Any,
     ) -> dict[str, Any]:
         # 参数名与 manager_config_push.client.gateway_request 对齐
-        _ = jiuwenclaw_id
-        self.calls.append((jiuwenclaw_id, method, path, dict(business or {})))
+        _ = cluster_id
+        self.calls.append((cluster_id, method, path, dict(business or {})))
         return {
             "success_flag": True,
             "result": None,

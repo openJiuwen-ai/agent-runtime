@@ -21,8 +21,8 @@ from manager_server.schemas.instance_schemas import InstanceUpdateBody
 
 def test_body_comes_from_instance_info() -> None:
     row = SimpleNamespace(
-        jiuwenclaw_id="e0890df1-8409-4cda-a605-25082987f157",
-        jiuwenclaw_name="gateway",
+        cluster_id="e0890df1-8409-4cda-a605-25082987f157",
+        cluster_name="gateway",
         namespace="mz",
     )
     assert cluster_identity_body(row) == {
@@ -33,7 +33,7 @@ def test_body_comes_from_instance_info() -> None:
 
 
 def test_blank_namespace_defaults() -> None:
-    row = SimpleNamespace(jiuwenclaw_id="id-1", jiuwenclaw_name="n", namespace="  ")
+    row = SimpleNamespace(cluster_id="id-1", cluster_name="n", namespace="  ")
     assert cluster_identity_body(row)["namespace"] == "default"
 
 
@@ -60,8 +60,8 @@ async def test_push_puts_instance_row(monkeypatch: pytest.MonkeyPatch) -> None:
         _gateway_request,
     )
     row = SimpleNamespace(
-        jiuwenclaw_id="id-1",
-        jiuwenclaw_name="gateway",
+        cluster_id="id-1",
+        cluster_name="gateway",
         namespace="mz",
     )
     handler = _Handler(row)
@@ -70,7 +70,7 @@ async def test_push_puts_instance_row(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert result == {"success_flag": True}
     assert handler.queries == [
-        (INSTANCE_INFO_TABLE_DEF.table_name, {"jiuwenclaw_id": "id-1"})
+        (INSTANCE_INFO_TABLE_DEF.table_name, {"cluster_id": "id-1"})
     ]
     assert sent == [(
         "id-1",
@@ -99,7 +99,7 @@ async def test_missing_instance_skips_push(monkeypatch: pytest.MonkeyPatch) -> N
 
 class _Store:
     def __init__(self, data):
-        self.row = SimpleNamespace(jiuwenclaw_id="id-1", data=data)
+        self.row = SimpleNamespace(cluster_id="id-1", data=data)
         self.updates: list[dict] = []
 
     async def get(self, _table, _filters):
@@ -123,7 +123,7 @@ def _patch_push(monkeypatch: pytest.MonkeyPatch, impl) -> None:
 async def test_transient_push_failure_marks_retry(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _fail(*_args, **_kwargs):
         raise ValueError(
-            "gateway HTTP push failed jiuwenclaw_id='id-1' url=http://gw: timed out"
+            "gateway HTTP push failed cluster_id='id-1' url=http://gw: timed out"
         )
 
     _patch_push(monkeypatch, _fail)
@@ -216,7 +216,7 @@ async def test_gateway_probe_retries_only_when_marker_is_set() -> None:
         ) as push_mock,
     ):
         assert await apply_health_probe_result(
-            handler, jiuwenclaw_id="id-1", service_type="gateway", alive=True
+            handler, cluster_id="id-1", service_type="gateway", alive=True
         )
     push_mock.assert_awaited_once_with(handler, "id-1")
     sync_mock.assert_awaited_once()
@@ -238,7 +238,7 @@ async def test_gateway_probe_retries_only_when_marker_is_set() -> None:
         ) as push_mock,
     ):
         assert await apply_health_probe_result(
-            handler, jiuwenclaw_id="id-1", service_type="gateway", alive=True
+            handler, cluster_id="id-1", service_type="gateway", alive=True
         )
     push_mock.assert_not_awaited()
 
@@ -265,15 +265,15 @@ async def test_runtime_probe_does_not_retry_cluster_identity() -> None:
         ) as push_mock,
     ):
         assert await apply_health_probe_result(
-            AsyncMock(), jiuwenclaw_id="id-1", service_type="runtime", alive=True
+            AsyncMock(), cluster_id="id-1", service_type="runtime", alive=True
         )
     push_mock.assert_not_awaited()
 
 
 def _editable_row() -> SimpleNamespace:
     return SimpleNamespace(
-        jiuwenclaw_id="id-1",
-        jiuwenclaw_name="old",
+        cluster_id="id-1",
+        cluster_name="old",
         description="",
         namespace="default",
         space_id="default",

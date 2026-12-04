@@ -100,7 +100,7 @@ async def _create_instance_row(
     await handler.create(
         INSTANCE_INFO_TABLE_DEF.table_name,
         {
-            "cluster_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "cluster_name": "integration-test",
             "description": None,
             "namespace": "default",

@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""从 Runtime ``/healthz`` 采集 namespace（不下发 jiuwenclaw_id）。"""
+"""从 Runtime ``/healthz`` 采集 namespace（不下发 cluster_id）。"""
 
 from __future__ import annotations
 

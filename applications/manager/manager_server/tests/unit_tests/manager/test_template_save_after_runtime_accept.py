@@ -35,12 +35,12 @@ class _RuntimeSim:
         return {"ok": True}
 
 
-async def _bind_template(manager_api, jiuwenclaw_id: str, template_id: str) -> None:
+async def _bind_template(manager_api, cluster_id: str, template_id: str) -> None:
     await manager_api.handler.create(
         "instance_service_resource",
         {
             "resource_id": f"binding-{cluster_id}",
-            "cluster_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "ref_template_id": template_id,
             "resource_name": "runtime",
             "priority": 0,
@@ -85,12 +85,12 @@ async def _add_online_instance(manager_api, template_id: str, *, name: str, port
         ),
     )
     assert resp.status_code == 200, resp.text
-    jiuwenclaw_id = resp.json()["data"]["cluster_id"]
+    cluster_id = resp.json()["data"]["cluster_id"]
     await manager_api.handler.update(
-        "instance_info", {"cluster_id": jiuwenclaw_id}, {"runtime_status": "online"}
+        "instance_info", {"cluster_id": cluster_id}, {"runtime_status": "online"}
     )
-    await _bind_template(manager_api, jiuwenclaw_id, template_id)
-    return jiuwenclaw_id
+    await _bind_template(manager_api, cluster_id, template_id)
+    return cluster_id
 
 
 def _rawdata(sim: _RuntimeSim) -> dict[str, Any]:
@@ -244,7 +244,7 @@ async def test_partial_apply_names_already_switched_instances(manager_api, monke
     second = await _add_online_instance(
         manager_api, template_id, name="ut-second-instance", port=28080
     )
-    # 推送按 jiuwenclaw_id 字典序进行：排前面的接受，排后面的被拒
+    # 推送按 cluster_id 字典序进行：排前面的接受，排后面的被拒
     accepted, rejected = sorted([manager_api.cluster_id, second])
 
     class _RejectLast(_RuntimeSim):

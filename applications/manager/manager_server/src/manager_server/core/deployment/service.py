@@ -34,7 +34,7 @@ from manager_server.core.deployment.toolkit import (
 )
 from manager_server.core.instance.instance_service import (
     InstanceService,
-    normalize_requested_jiuwenclaw_id,
+    normalize_requested_cluster_id,
 )
 from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.logger import get_logger
@@ -159,11 +159,10 @@ class DeploymentService:
         params["action"] = action_value
         # 集群 ID 只用于成功后的自动注册，不进入 deploy.sh。留空则注册时生成 UUID。
         params.pop("cluster_id", None)
-        params.pop("jiuwenclaw_id", None)
         requested_id = str(getattr(body, "cluster_id", None) or "").strip()
         if requested_id and action_value != "down":
             try:
-                requested_id = normalize_requested_jiuwenclaw_id(requested_id)
+                requested_id = normalize_requested_cluster_id(requested_id)
             except ValueError as exc:
                 raise DeploymentError(str(exc), status_code=400) from exc
             params["cluster_id"] = requested_id
@@ -441,9 +440,7 @@ async def register_instance_for_namespace(handler: DBHandler, task: dict) -> tup
     namespace = task["namespace"]
     hosts = derive_instance_hosts(namespace)
     params = task.get("params") or {}
-    requested_id = str(
-        params.get("cluster_id") or params.get("jiuwenclaw_id") or ""
-    ).strip()
+    requested_id = str(params.get("cluster_id") or "").strip()
     existing = await handler.list_records(
         "instance_info", {"gateway_host": hosts["gateway_host"]}, limit=1, offset=0
     )

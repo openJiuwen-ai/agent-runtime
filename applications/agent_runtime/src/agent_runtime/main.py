@@ -23,10 +23,6 @@ from typing import Any
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from openjiuwen_runtime.foundation.config_contract.container_spec import (
-    CONTAINER_TABLE,
-)
-from openjiuwen_runtime.foundation.db.schema_migration import rename_columns
 from openjiuwen_runtime.service import App, SystemContext
 from openjiuwen_runtime.service.config import ServiceConfig
 from openjiuwen_runtime.service.context import redis_compat
@@ -67,13 +63,10 @@ from .resource_manager.sweeper import (
     ResourceSweeper,
 )
 from .session_manager.config_store import (
-    ROUTING_SCOPE_TABLE,
     ROUTING_SCOPE_TABLE_DEF,
     SERVICE_CONFIG_CONTAINER_TABLE_DEF,
     SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
-    TEMPLATE_TABLE,
     ConfigStore,
-    ensure_service_config_template_pod_labels_and_periodic_refresh,
 )
 from .session_manager.facade import SessionManagerFacade
 from .session_manager.handlers import register_handlers
@@ -350,17 +343,6 @@ class OrchestratorSystemContext(SystemContext):
 
     # -------------------------------------------------------------- 生命周期
 
-    async def pre_table_init(self) -> None:
-        """存量库 ``jiuwenclaw_id`` → ``cluster_id``（须在 init_table 补列前）。"""
-        await rename_columns(
-            self.db,
-            (
-                (TEMPLATE_TABLE, "jiuwenclaw_id", "cluster_id"),
-                (CONTAINER_TABLE, "jiuwenclaw_id", "cluster_id"),
-                (ROUTING_SCOPE_TABLE, "jiuwenclaw_id", "cluster_id"),
-            ),
-        )
-
     async def start(self) -> None:
         # routing 供给模式组合校验（fail-fast，2026-10）：link mTLS enforce 需要
         # 向 Pod 注入证书物料（_inject_link_mtls），外部预建 Pod 做不到——该
@@ -386,10 +368,6 @@ class OrchestratorSystemContext(SystemContext):
                 "SM/RM state + framework locks run on WATCH/MULTI/EXEC"
             )
         await super().start()
-        # init_table 不加列：存量库补 pod_labels / periodic_refresh_*。
-        await ensure_service_config_template_pod_labels_and_periodic_refresh(
-            self.db
-        )
         await sync_local_link_binding_state(self.db, self.link_mtls)
         await self.rm_sysctx.start()
         # 启动即重建路由快照（消除首次 route 的冷启动窗口；失败降级到首次 route 重建）

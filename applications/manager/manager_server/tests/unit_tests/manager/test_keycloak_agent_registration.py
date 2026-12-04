@@ -240,7 +240,7 @@ def _reference_gateway(monkeypatch):
         return {"gateway-1"}
 
     monkeypatch.setattr(push, "_referencing_reachable_jids", references)
-    monkeypatch.setattr(push, "collect_referenced_jiuwenclaw_ids_for_template", references)
+    monkeypatch.setattr(push, "collect_referenced_cluster_ids_for_template", references)
 
 
 async def _create_template(http, **fields):
@@ -493,13 +493,15 @@ def test_configuration_and_ca_changes_invalidate_cached_service(monkeypatch, tmp
 @pytest.mark.asyncio
 async def test_existing_database_adds_definition_data_without_reset(manager_api):
     from sqlalchemy import text
-    from manager_server.models.table_init import _ensure_agent_definition_data_column
+
+    from manager_server.models.agent_definition_models import AGENT_DEFINITION_TABLE_DEF
+
     path, agent, _ = await _create_agent(manager_api)
     engine = manager_api.handler.get_engine()
     async with engine.begin() as connection:
         await connection.execute(text("ALTER TABLE agent_definition DROP COLUMN data"))
-    await _ensure_agent_definition_data_column(manager_api.handler)
-    await _ensure_agent_definition_data_column(manager_api.handler)
+    await manager_api.handler.init_table(AGENT_DEFINITION_TABLE_DEF)
+    await manager_api.handler.init_table(AGENT_DEFINITION_TABLE_DEF)
     row = await manager_api.handler.get("agent_definition", {"agent_id": agent["agent_id"]})
     assert row.agent_name == agent["agent_name"] and row.data is None
 
@@ -668,7 +670,7 @@ async def test_credential_dispatch_is_scoped_to_each_gateway(manager_api, monkey
     async def reachable(*_args):
         return set(expected)
 
-    monkeypatch.setattr(push, "_reachable_gateway_jiuwenclaw_ids", reachable)
+    monkeypatch.setattr(push, "_reachable_gateway_cluster_ids", reachable)
     manager_api.gateway_sim.calls.clear()
     if mode == "patch":
         await push.update_template_on_referencing_gateways(

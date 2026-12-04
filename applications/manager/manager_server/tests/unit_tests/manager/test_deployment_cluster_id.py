@@ -23,7 +23,7 @@ class _Handler:
 def _task(**params) -> dict:
     return {
         "namespace": "mz",
-        "jiuwenclaw_name": "gateway",
+        "cluster_name": "gateway",
         "created_by": "tester",
         "deployment_id": "dp-1",
         "params": params,
@@ -38,13 +38,13 @@ async def test_register_passes_requested_cluster_id(monkeypatch):
             pass
 
         async def create(self, body):
-            captured["id"] = body.jiuwenclaw_id
-            captured["name"] = body.jiuwenclaw_name
-            return {"jiuwenclaw_id": body.jiuwenclaw_id}
+            captured["id"] = body.cluster_id
+            captured["name"] = body.cluster_name
+            return {"cluster_id": body.cluster_id}
 
     monkeypatch.setattr(service_mod, "InstanceService", _Service)
     jid, note = await service_mod.register_instance_for_namespace(
-        _Handler(), _task(jiuwenclaw_id="cluster-mz")
+        _Handler(), _task(cluster_id="cluster-mz")
     )
     assert jid == "cluster-mz"
     assert note is None
@@ -53,8 +53,8 @@ async def test_register_passes_requested_cluster_id(monkeypatch):
 
 async def test_register_reuses_existing_host_with_the_same_id():
     jid, note = await service_mod.register_instance_for_namespace(
-        _Handler([SimpleNamespace(jiuwenclaw_id="cluster-mz")]),
-        _task(jiuwenclaw_id="cluster-mz"),
+        _Handler([SimpleNamespace(cluster_id="cluster-mz")]),
+        _task(cluster_id="cluster-mz"),
     )
     assert jid == "cluster-mz"
     assert note is not None
@@ -63,8 +63,8 @@ async def test_register_reuses_existing_host_with_the_same_id():
 
 async def test_register_rejects_existing_host_with_a_different_id():
     jid, note = await service_mod.register_instance_for_namespace(
-        _Handler([SimpleNamespace(jiuwenclaw_id="other-id")]),
-        _task(jiuwenclaw_id="cluster-mz"),
+        _Handler([SimpleNamespace(cluster_id="other-id")]),
+        _task(cluster_id="cluster-mz"),
     )
     assert jid is None
     assert note is not None

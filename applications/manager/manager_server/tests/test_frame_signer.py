@@ -16,13 +16,12 @@ from manager_server.security.frame_signer import (
 )
 
 
-def _frame(*, legacy_key: bool = False) -> dict:
-    key = "jiuwenclaw_id" if legacy_key else "cluster_id"
+def _frame() -> dict:
     return {
         "type": "config.push",
         "payload": {
             "revision": "2026-06-01T10:00:00Z",
-            key: "gw-1",
+            "cluster_id": "gw-1",
             "config": {"model_templates": {"op": "create", "template": {"api_key": "sk"}}},
         },
     }
@@ -56,15 +55,6 @@ def test_attach_signature_fields_and_alg():
     assert sig["key_id"] == "v1"
     assert sig["ts"] and sig["nonce"] and sig["value"]
     assert frame["payload"]["cluster_id"] == "gw-1"
-    assert "jiuwenclaw_id" not in frame["payload"]
-
-
-def test_attach_signature_normalizes_legacy_key():
-    priv, pub = cp.ed25519_generate()
-    frame = attach_signature(_frame(legacy_key=True), Ed25519Signer(priv, "v1"), "v1")
-    assert frame["payload"]["cluster_id"] == "gw-1"
-    assert "jiuwenclaw_id" not in frame["payload"]
-    assert _verify(frame, pub) is True
 
 
 def test_signature_roundtrip_valid():

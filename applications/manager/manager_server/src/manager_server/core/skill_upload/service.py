@@ -50,7 +50,7 @@ class SkillUploadService:
         self,
         *,
         applicant_id: str,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         group_id: str,
         bot_id: str,
         reason: str,
@@ -67,7 +67,7 @@ class SkillUploadService:
                 applicant_id=applicant_id,
                 group_id=group_id,
                 bot_id=bot_id,
-                cluster_id=jiuwenclaw_id,
+                cluster_id=cluster_id,
                 reason=reason,
                 approver_id=approver_id,
                 apply_data=apply_data,
@@ -178,7 +178,7 @@ class SkillUploadService:
         order_num: str,
         viewer_id: str,
         view: str,
-        jiuwenclaw_id: str | None,
+        cluster_id: str | None,
     ) -> dict[str, Any]:
         order = await self._approvals.get_order(order_num)
         if order is None or str(order.get("business_type") or "") != SKILL_UPLOAD:
@@ -193,7 +193,7 @@ class SkillUploadService:
         if not isinstance(apply_data, dict):
             raise SkillUploadValidationError("approval request has no package data")
 
-        cluster = str(jiuwenclaw_id or "").strip()
+        cluster = str(cluster_id or "").strip()
         if view == "authorization":
             if not cluster:
                 raise SkillUploadValidationError("cluster_id is required")
@@ -297,7 +297,7 @@ class SkillUploadService:
         *,
         order_num: str,
         viewer_id: str,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         upload_id: str,
         digest: str,
         status: str,
@@ -310,7 +310,7 @@ class SkillUploadService:
             raise SkillUploadNotFoundError("approval request not found")
         if str(order.get("applicant_id") or "") != viewer_id:
             raise SkillUploadForbiddenError("approval request belongs to another user")
-        if str(order.get("cluster_id") or "") != jiuwenclaw_id.strip():
+        if str(order.get("cluster_id") or "") != cluster_id.strip():
             raise SkillUploadForbiddenError("approval request belongs to another instance")
         if str(order.get("status") or "") != "approved":
             raise SkillUploadConflictError("approval request is not approved")

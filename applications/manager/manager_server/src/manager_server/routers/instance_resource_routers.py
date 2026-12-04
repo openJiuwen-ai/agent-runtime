@@ -10,7 +10,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 from manager_server.core.instance_resource import InstanceAgentResourceService, InstanceServiceResourceService
 from manager_server.infrastructure.db import get_db_handler
 from manager_server.infrastructure.errors import AppError, ErrorCodes
-from manager_server.infrastructure.jiuwenclaw_id import validate_cluster_id
+from manager_server.infrastructure.cluster_id import validate_cluster_id
 from manager_server.schemas.common_schemas import ResponseModel
 from manager_server.schemas.instance_resource_schemas import (
     CreateInstanceAgentResourceBody,
