@@ -93,6 +93,13 @@ export function ContainerTemplateFields({ form, update }: Props) {
     <Disclosure title={tr('启动与环境', 'Startup and environment')} hint={optional}>
       {json('command_json', tr('启动命令 command', 'Startup command'), '["python", "-m", "app"]', tr('JSON 字符串数组，留空使用镜像默认命令。', 'A JSON string array. Leave empty to use the image default.'), false)}
       {json('args_json', tr('启动参数 args', 'Startup arguments'), '["--port", "8080"]', tr('JSON 字符串数组，按数组顺序传入。', 'A JSON string array, passed in the specified order.'), false)}
+      <Field label={label('restartPolicy')} hint={label('restartPolicyHint')}>
+        <select className="select" aria-label={label('restartPolicy')} value={form.restart_policy} onChange={event => update('restart_policy', event.target.value as ContainerTemplateForm['restart_policy'])}>
+          <option value="Always">Always</option>
+          <option value="OnFailure">OnFailure</option>
+          <option value="Never">Never</option>
+        </select>
+      </Field>
       {json('ports_json', label('ports'), '[{"name":"sse","containerPort":8766}]', label('portsHint'))}
       {json('env_text', tr('环境变量', 'Environment variables'), 'KEY=value', tr('支持每行 KEY=value；引用 Secret、ConfigMap 或 Pod 字段时使用 JSON 数组，保留 valueFrom。', 'Use KEY=value per line, or a JSON array to retain valueFrom references to Secrets, ConfigMaps or Pod fields.'))}
       {json('env_from_json', label('envFrom'), '[{"secretRef":{"name":"deployment-secret"}}]')}

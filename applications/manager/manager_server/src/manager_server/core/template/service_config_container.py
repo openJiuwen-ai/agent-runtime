@@ -18,6 +18,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.utils import iso_datetime, utc_now
 from manager_server.models.template_models import (
+    SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN,
     SERVICE_CONFIG_CONTAINER_TABLE_DEF,
     SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
 )
@@ -50,6 +51,7 @@ _JSON_WIRE_KEYS: tuple[tuple[str, str], ...] = (
     ("command", "command"),
     ("args", "args"),
     ("readiness_probe", "readinessProbe"),
+    (SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN, "restartPolicy"),
 )
 
 
@@ -355,6 +357,12 @@ def _container_row_to_out(row: Any, *, reference_count: int = 0) -> ServiceConfi
         readiness_probe=(
             _g(row, "readiness_probe") if isinstance(_g(row, "readiness_probe"), dict) else None
         ),
+        # 仅 init 形态装配时渲染生效（普通容器跟随 pod 级 restartPolicy）
+        restart_policy=(
+            _g(row, SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN)
+            if isinstance(_g(row, SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN), str)
+            else None
+        ),
         reference_count=reference_count,
         enabled=bool(meta.get("enabled", True)),
         data=_g(row, "data") if isinstance(_g(row, "data"), dict) else None,
@@ -413,6 +421,7 @@ class ServiceConfigContainerService:
             "command": body.command,
             "args": body.args,
             "readiness_probe": body.readiness_probe,
+            SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN: body.restart_policy,
             "data": _merge_meta(body.data, meta),
             "created_at": now,
             "updated_at": now,
@@ -502,6 +511,11 @@ class ServiceConfigContainerService:
             if key in updates
         }
         payload: dict[str, Any] = dict(updates)
+        if "restart_policy" in payload:
+            # schema 字段名 -> 预留列名（reserve1 认领语义见 template_models.py）
+            payload[SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN] = payload.pop(
+                "restart_policy"
+            )
         if meta_updates:
             meta = _meta_of(existing)
             meta.update(meta_updates)
@@ -530,6 +544,9 @@ class ServiceConfigContainerService:
                 "args": payload.get("args", _g(existing, "args")),
                 "readiness_probe": payload.get(
                     "readiness_probe", _g(existing, "readiness_probe")),
+                SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN: payload.get(
+                    SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN,
+                    _g(existing, SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN)),
                 "data": payload.get("data", _g(existing, "data")),
             }
             target_wire = row_to_wire(merged)
@@ -546,7 +563,7 @@ class ServiceConfigContainerService:
         spec_keys = {
             "image", "image_pull_policy", "ports", "env", "env_from",
             "resources", "volume_mounts", "security_context",
-            "command", "args", "readiness_probe",
+            "command", "args", "readiness_probe", "restart_policy",
         }
         if target_wire is not None and any(key in updates for key in spec_keys):
             from manager_server.core.instance_resource.runtime_config_sync import (

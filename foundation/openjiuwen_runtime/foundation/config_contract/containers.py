@@ -14,16 +14,20 @@ canonical 容器字段::
 
     name image image_pull_policy command args ports env env_from resources
     host_path_mounts configmap_mounts secret_mounts pvc_mounts nfs_mounts
-    empty_dir_mounts security_context readiness_probe
+    empty_dir_mounts security_context readiness_probe restart_policy
 
 - ``ports``:``[{name: str|None, container_port: int}] | None``。main 恰一个
   ``name="sse"``(gateway 直连契约)+ 至多一个 ``name="http"``,固定序
   ``[sse, http?]``;sidecar 至多一个**无名**端口(纯声明性)。
 - ``nfs_mounts``:主容器与 sidecar 均支持的 NFS 挂载列表。
 - ``security_context``:7 键恒满,主/sidecar 全量一致(2026-09-11 决策 B:
-  主容器特权面放开,安全策略归管理面)。``readiness_probe``:5 键恒满;main 恒 http 且 ``timeout=None``
-  (= 不支持,非未设置),sidecar 可 tcp/http 缺省带 timeout(period 默认
-  main 5 / sidecar 10,历史默认不得拉平)。
+  主容器特权面放开,安全策略归管理面)。``readiness_probe``:6 键恒满;main 恒 http 且 ``timeout=None``
+  (= 不支持,非未设置),sidecar 可 tcp/http/exec 缺省带 timeout(period 默认
+  main 5 / sidecar 10,历史默认不得拉平);``command`` 仅 exec 探针携带,
+  其余恒 None(指纹经 deploy_fingerprint 投影省略 None,存量 hash 不变)。
+- ``restart_policy``:k8s 三值(Always/OnFailure/Never)| None = 未配置。
+  仅当容器被装配为 init 容器时渲染进 spec.initContainers[],普通容器恒忽略;
+  None 经指纹投影省略,存量 hash 不变。
 
 指纹不变式(★):canonical 幂等(无等价异形)、全键填满(无条件键)、
 容器间按 name 升序、None/[] 统一 None(容器列表层)、容器内列表恒列表。
@@ -65,7 +69,10 @@ SIDECAR_ROLE = "sidecar"
 # K8s 容器名:DNS-1123 label(小写字母数字与 '-',首尾须字母数字,≤63)
 CONTAINER_NAME_RE = re.compile(r"^[a-z0-9]([-a-z0-9]{0,61}[a-z0-9])?$")
 SIDECAR_MAX = 8  # 单 Pod sidecar 条数上限(防御性,当前用户只需 1)
-_PROBE_TYPES = frozenset({"tcp", "http"})
+_PROBE_TYPES = frozenset({"tcp", "http", "exec"})
+# k8s per-container restartPolicy 只有 init 容器支持(普通容器跟随 pod 级);
+# 仅当容器以 init 形态装配时由 RM 渲染,普通容器渲染恒忽略
+_RESTART_POLICIES = frozenset({"Always", "OnFailure", "Never"})
 _MAX_IMAGE_LEN = 512
 _MAX_PATH_LEN = 256
 _PROBE_PATH_MAX = 128
@@ -80,10 +87,10 @@ MAIN_PORTS_DEFAULT: list[dict[str, Any]] = [
     {"name": "sse", "container_port": DEFAULT_SSE_PORT}]
 MAIN_PROBE_DEFAULT: dict[str, Any] = {
     "probe_type": "http", "path": "/health",
-    "initial_delay": 5, "period": 5, "timeout": None}
+    "initial_delay": 5, "period": 5, "timeout": None, "command": None}
 SIDECAR_PROBE_DEFAULT: dict[str, Any] = {
     "probe_type": None, "path": "/health",
-    "initial_delay": 5, "period": 10, "timeout": 3}
+    "initial_delay": 5, "period": 10, "timeout": 3, "command": None}
 SECCTX_DEFAULT: dict[str, Any] = {
     "run_as_user": None, "run_as_group": None, "privileged": False,
     "capabilities_add": [], "capabilities_drop": [],
@@ -100,13 +107,13 @@ _CONTAINER_KEYS = frozenset({
     "env_from", "resources", "host_path_mounts", "configmap_mounts",
     "secret_mounts",
     "pvc_mounts", "nfs_mounts", "empty_dir_mounts", "security_context",
-    "readiness_probe",
+    "readiness_probe", "restart_policy",
 })
 
 _ENV_FROM_ITEM_KEYS = frozenset({"prefix", "secret_ref", "config_map_ref"})
 _ENV_FROM_REF_KEYS = frozenset({"secret_ref", "config_map_ref"})
 _PROBE_KEYS = frozenset(
-    {"probe_type", "path", "initial_delay", "period", "timeout"})
+    {"probe_type", "path", "initial_delay", "period", "timeout", "command"})
 _SECCTX_KEYS = frozenset(SECCTX_DEFAULT)
 _PORT_KEYS = frozenset({"name", "container_port"})
 
@@ -363,12 +370,15 @@ def _canonical_secctx(value: Any, where: str) -> dict[str, Any]:
 
 
 def _canonical_probe(value: Any, where: str, role: str) -> dict[str, Any]:
-    """readinessProbe → 5 键规范形;role 决定缺省与值域。
+    """readinessProbe → 6 键规范形;role 决定缺省与值域。
 
     main:恒 http(RM 渲染不变式)、timeout 恒 None(= 不支持,非未设置;
     wire 侧 main timeoutSeconds → 400 在 container_spec 维持)。sidecar:
-    tcp/http 二选一可缺省,timeout 默认 3。period 默认 main 5 / sidecar 10
+    tcp/http/exec 三选一可缺省,timeout 默认 3。period 默认 main 5 / sidecar 10
     ——历史默认,不得拉平(拉平 = 全量模板指纹变化)。
+    exec 只在 sidecar 合法(spire-helper 类常驻 init 容器的文件/socket 就绪
+    探测):command 必填且非空,path 无意义(填了 → 400);tcp/http 探针打
+    自身端口需 ports,exec 不打端口(无需 ports)。
     """
     default = (MAIN_PROBE_DEFAULT if role == MAIN_ROLE
                else SIDECAR_PROBE_DEFAULT)
@@ -386,17 +396,35 @@ def _canonical_probe(value: Any, where: str, role: str) -> dict[str, Any]:
     probe_type = value.get("probe_type", default["probe_type"])
     if probe_type is not None and probe_type not in _PROBE_TYPES:
         raise fail(
-            f"{where}.readiness_probe.probe_type must be 'tcp' or 'http', "
-            f"got {probe_type!r}")
+            f"{where}.readiness_probe.probe_type must be 'tcp', 'http' or "
+            f"'exec', got {probe_type!r}")
     if role == MAIN_ROLE and probe_type != "http":
         raise fail(
             f"{where}.readiness_probe.probe_type must be 'http' on the main "
             "container (the gateway SSE contract renders an httpGet probe)")
     out["probe_type"] = probe_type
-    if value.get("path") is not None:
-        out["path"] = _leading_slash(_str(
-            value["path"], f"{where}.readiness_probe", "path",
-            max_len=_PROBE_PATH_MAX))
+    if probe_type == "exec":
+        out["path"] = None
+        if value.get("path") is not None:
+            raise fail(
+                f"{where}.readiness_probe.path is not supported on an exec "
+                "probe (exec runs a command instead of requesting a URL)")
+        command = value.get("command")
+        if not isinstance(command, list) or not command or any(
+                not isinstance(item, str) or not item for item in command):
+            raise fail(
+                f"{where}.readiness_probe.command must be a non-empty list of "
+                f"non-empty strings for an exec probe, got {command!r}")
+        out["command"] = list(command)
+    else:
+        if value.get("command") is not None:
+            raise fail(
+                f"{where}.readiness_probe.command is only supported on an "
+                "exec probe")
+        if value.get("path") is not None:
+            out["path"] = _leading_slash(_str(
+                value["path"], f"{where}.readiness_probe", "path",
+                max_len=_PROBE_PATH_MAX))
     if value.get("initial_delay") is not None:
         out["initial_delay"] = _int(
             value["initial_delay"], f"{where}.readiness_probe",
@@ -413,6 +441,22 @@ def _canonical_probe(value: Any, where: str, role: str) -> dict[str, Any]:
             value["timeout"], f"{where}.readiness_probe", "timeout",
             minimum=1, maximum=300)
     return out
+
+
+def _canonical_restart_policy(value: Any, where: str) -> Optional[str]:
+    """restartPolicy → k8s 三值 | None(未配置)。
+
+    容器自身的部署属性(随容器模板定义),仅当容器被运行时模板装配为 init
+    容器时由 RM 渲染进 spec.initContainers[];普通容器无此字段(跟随 pod 级
+    restartPolicy),渲染层恒忽略。
+    """
+    if value is None:
+        return None
+    if not isinstance(value, str) or value not in _RESTART_POLICIES:
+        raise fail(
+            f"{where}.restart_policy must be one of "
+            f"{sorted(_RESTART_POLICIES)} or null, got {value!r}")
+    return value
 
 
 # -------------------------------------------------------------- 单容器 canonical
@@ -442,11 +486,13 @@ def canonical_container(item: Any, where: str, *, role: str) -> dict[str, Any]:
             "alphanumeric or '-'), max 63 chars")
     ports = _canonical_ports(item.get("ports"), where, role)
     probe = _canonical_probe(item.get("readiness_probe"), where, role)
-    if (role == SIDECAR_ROLE and probe["probe_type"] is not None
+    if (role == SIDECAR_ROLE
+            and probe["probe_type"] in ("tcp", "http")
             and ports is None):
         raise fail(
             f"{where}.readiness_probe.probe_type requires ports on a sidecar "
-            "container (tcp/http probes target the container's own port)")
+            "container (tcp/http probes target the container's own port; "
+            "exec probes do not need ports)")
     return {
         "name": name,
         "image": _str(item.get("image"), where, "image",
@@ -476,6 +522,8 @@ def canonical_container(item: Any, where: str, *, role: str) -> dict[str, Any]:
         "security_context": _canonical_secctx(
             item.get("security_context"), where),
         "readiness_probe": probe,
+        "restart_policy": _canonical_restart_policy(
+            item.get("restart_policy"), where),
     }
 
 
@@ -501,6 +549,7 @@ def default_main_container() -> dict[str, Any]:
         "empty_dir_mounts": [],
         "security_context": dict(SECCTX_DEFAULT),
         "readiness_probe": dict(MAIN_PROBE_DEFAULT),
+        "restart_policy": None,
     }
 
 
@@ -541,6 +590,19 @@ def normalize_containers(value: Any) -> Optional[list[dict[str, Any]]]:
              if (norm := normalize_container(item, role=SIDECAR_ROLE))
              is not None]
     return sorted(items, key=lambda sc: sc["name"]) or None
+
+
+def normalize_init_containers(value: Any) -> Optional[list[dict[str, Any]]]:
+    """init sidecar 列表宽容归一(读路径防御):与 normalize_containers 同规则,
+    **唯一差异 = 保序不排序**——init 容器按 initContainers 列表顺序依次启动,
+    下发顺序 = 启动顺序(链式依赖语义),重排 = 渲染行为变化,指纹必须可见。
+    """
+    if not isinstance(value, list):
+        return None
+    items = [norm for item in value
+             if (norm := normalize_container(item, role=SIDECAR_ROLE))
+             is not None]
+    return items or None
 
 
 # -------------------------------------------------------------- 跨容器校验
@@ -618,12 +680,13 @@ def validate_pod_containers(
             f"got {len(sidecars)}")
     items = [canonical_container(sc, f"{where}.sidecars[{i}]", role=SIDECAR_ROLE)
              for i, sc in enumerate(sidecars)]
-    # sidecar 探针需端口(tcp/http 都打自身端口)
+    # sidecar 探针需端口(tcp/http 都打自身端口;exec 不打端口,无需 ports)
     for i, sc in enumerate(items):
-        if sc["readiness_probe"]["probe_type"] is not None and not sc["ports"]:
+        if (sc["readiness_probe"]["probe_type"] in ("tcp", "http")
+                and not sc["ports"]):
             raise fail(
                 f"{where}.sidecars[{i}] requires ports when readiness_probe."
-                "probe_type is set")
+                "probe_type is tcp/http (exec probes do not need ports)")
     names = [sc["name"] for sc in items]
     if len(set(names)) != len(names):
         dupes = sorted({n for n in names if names.count(n) > 1})
@@ -667,7 +730,7 @@ def main_health_path(cont: Optional[dict[str, Any]]) -> str:
 
 # -------------------------------------------------------------- pod_spec 正规化
 
-_POD_SPEC_CONTAINER_KEYS = ("main_container", "sidecars")
+_POD_SPEC_CONTAINER_KEYS = ("main_container", "sidecars", "init_sidecars")
 
 
 def normalize_pod_spec(spec: dict[str, Any]) -> dict[str, Any]:
@@ -682,6 +745,10 @@ def normalize_pod_spec(spec: dict[str, Any]) -> dict[str, Any]:
     指纹仍应变化并触发日落；未来新增字段须单独评估其指纹兼容策略。
     与 canonical_container 的分工:那边 fail-fast 拒坏值(写路径),这边
     best-effort 补缺(读路径,老缓存友好)。
+
+    ``init_sidecars``(2026-12 initContainer 模式):**保序补缺**——下发顺序
+    即 k8s 启动顺序(链式依赖),不做 name 排序;缺键/非 list → None(老缓存
+    补 None,经 deploy_fingerprint 顶层 None 过滤与存量 hash 对齐)。
     """
     out = dict(spec)
     main = spec.get("main_container")
@@ -694,6 +761,13 @@ def normalize_pod_spec(spec: dict[str, Any]) -> dict[str, Any]:
                   and (f := _fill_defaults(sc, SIDECAR_ROLE)) is not None]
         # 列表序非语义(canonical 序 = name 升序),指纹边界对齐排序
         out["sidecars"] = sorted(filled, key=lambda sc: sc["name"])
+    init_sidecars = spec.get("init_sidecars")
+    if isinstance(init_sidecars, list):
+        # 保序(启动顺序语义),与 sidecars 的排序补缺刻意不同
+        out["init_sidecars"] = [
+            f for sc in init_sidecars
+            if isinstance(sc, dict)
+            and (f := _fill_defaults(sc, SIDECAR_ROLE)) is not None]
     return out
 
 
@@ -745,4 +819,6 @@ def _fill_defaults(item: dict[str, Any], role: str) -> Optional[dict[str, Any]]:
     out["readiness_probe"] = {
         key: probe.get(key, default)
         for key, default in probe_default.items()}
+    if "restart_policy" not in out:
+        out["restart_policy"] = None
     return out

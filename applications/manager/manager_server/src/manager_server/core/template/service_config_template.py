@@ -34,6 +34,7 @@ from manager_server.models.instance_resource_models import (
 )
 from manager_server.models.template_models import (
     SERVICE_CONFIG_CONTAINER_TABLE_DEF,
+    SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN,
     SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
 )
 from manager_server.schemas.template_schemas import (
@@ -119,6 +120,9 @@ async def row_to_out(handler: DBHandler, row: Any) -> ServiceConfigTemplateOut:
     sidecar_ids = _g(row, "sidecar_container_ids")
     if sidecar_ids is not None and not isinstance(sidecar_ids, list):
         sidecar_ids = None
+    init_sidecar_ids = _g(row, SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN)
+    if init_sidecar_ids is not None and not isinstance(init_sidecar_ids, list):
+        init_sidecar_ids = None
     briefs = await bound_container_briefs(handler, row)
     return ServiceConfigTemplateOut(
         id=row.id,
@@ -135,6 +139,7 @@ async def row_to_out(handler: DBHandler, row: Any) -> ServiceConfigTemplateOut:
         ready_poll_interval=_as_int(_g(row, "ready_poll_interval"), 2),
         main_container_id=_g(row, "main_container_id"),
         sidecar_container_ids=sidecar_ids,
+        init_sidecar_container_ids=init_sidecar_ids,
         volumes=_g(row, "volumes") if isinstance(_g(row, "volumes"), list) else None,
         pod_labels=(
             dict(_g(row, "pod_labels") or {})
@@ -183,10 +188,17 @@ def _split_body_data(data: Any) -> tuple[list[dict[str, Any]], dict[str, Any] | 
 
 
 async def _assert_bound_containers_exist(
-    handler: DBHandler, body: Any, pending: set[str] | None = None
+    handler: DBHandler,
+    *,
+    main_container_id: Any,
+    sidecar_container_ids: Any,
+    init_sidecar_container_ids: Any,
+    pending: set[str] | None = None,
 ) -> None:
     """创建/更新前校验：绑定的容器模板（主 + sidecar）须已存在于容器模板目录。
 
+    入参为目标态的**合并值**（更新场景 = 现有行 + 本次更新），否则仅更新
+    init 标记时会拿不到已绑定的 sidecar 列表而误拒。
     ``pending``：同请求内联提交、推送成功后才落库的 container_id，视同存在。
     """
     pending = pending or set()
@@ -194,11 +206,11 @@ async def _assert_bound_containers_exist(
     async def _exists(cid: str) -> bool:
         return cid in pending or await load_row_by_container_id(handler, cid) is not None
 
-    main = getattr(body, "main_container_id", None)
+    main = main_container_id
     if isinstance(main, str) and main.strip():
         if not await _exists(main.strip()):
             raise ValueError(f"bound main container template not found: {main.strip()}")
-    sidecars = getattr(body, "sidecar_container_ids", None)
+    sidecars = sidecar_container_ids
     if isinstance(sidecars, list):
         for sid in sidecars:
             if isinstance(sid, str) and sid.strip():
@@ -206,6 +218,29 @@ async def _assert_bound_containers_exist(
                     raise ValueError(
                         f"bound sidecar container template not found: {sid.strip()}"
                     )
+    # initContainer 标记是绑定 sidecar 的装配位（有序子集），越界/重复引用一律拒绝
+    init_sidecars = init_sidecar_container_ids
+    if isinstance(init_sidecars, list):
+        bound = {
+            sid.strip()
+            for sid in (sidecars or [])
+            if isinstance(sid, str) and sid.strip()
+        }
+        normalized = []
+        for sid in init_sidecars:
+            if not isinstance(sid, str) or not sid.strip():
+                raise ValueError("init_sidecar_container_ids entries must be non-empty strings")
+            normalized.append(sid.strip())
+        if len(set(normalized)) != len(normalized):
+            raise ValueError(
+                f"init_sidecar_container_ids has duplicates: {init_sidecars!r}"
+            )
+        for sid in normalized:
+            if sid not in bound:
+                raise ValueError(
+                    f"init_sidecar_container_ids entry {sid!r} must also "
+                    "be listed in sidecar_container_ids"
+                )
 
 
 class ServiceConfigTemplateService:
@@ -230,6 +265,7 @@ class ServiceConfigTemplateService:
             "ready_poll_interval": body.ready_poll_interval,
             "main_container_id": body.main_container_id,
             "sidecar_container_ids": body.sidecar_container_ids,
+            SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN: body.init_sidecar_container_ids,
             "volumes": body.volumes,
             "pod_labels": dict(body.pod_labels or {}),
             "min_idle_pods": body.min_idle_pods,
@@ -253,7 +289,12 @@ class ServiceConfigTemplateService:
         wires, data = _split_body_data(body.data)
         if wires:
             await upsert_wire_containers(self._handler, wires)
-        await _assert_bound_containers_exist(self._handler, body)
+        await _assert_bound_containers_exist(
+            self._handler,
+            main_container_id=body.main_container_id,
+            sidecar_container_ids=body.sidecar_container_ids,
+            init_sidecar_container_ids=body.init_sidecar_container_ids,
+        )
         template_uuid = new_uuid4()
         row = self.build_row_for_create(body, template_id=template_uuid, data=data)
         # 保存前预检（issue #203）：创建同样要过 foundation 校验，避免落库后
@@ -296,7 +337,13 @@ class ServiceConfigTemplateService:
         pending_ids = set(containers)
         overrides = {cid: row_to_wire(row) for cid, row in containers.items()}
         for body, template in zip(bodies, templates, strict=True):
-            await _assert_bound_containers_exist(handler, body, pending_ids)
+            await _assert_bound_containers_exist(
+                handler,
+                main_container_id=body.main_container_id,
+                sidecar_container_ids=body.sidecar_container_ids,
+                init_sidecar_container_ids=body.init_sidecar_container_ids,
+                pending=pending_ids,
+            )
             preflight_template_binding(
                 template, await load_wires_for_template(handler, template, container_overrides=overrides)
             )
@@ -417,9 +464,21 @@ class ServiceConfigTemplateService:
             }
 
         # 绑定变更时校验存在性（仅当本次显式更新了绑定字段）
-        if "main_container_id" in updates or "sidecar_container_ids" in updates:
+        if (
+            "main_container_id" in updates
+            or "sidecar_container_ids" in updates
+            or "init_sidecar_container_ids" in updates
+        ):
             await _assert_bound_containers_exist(
-                self._handler, body, set(container_overrides)
+                self._handler,
+                main_container_id=updates.get(
+                    "main_container_id", _g(existing, "main_container_id")),
+                sidecar_container_ids=updates.get(
+                    "sidecar_container_ids", _g(existing, "sidecar_container_ids")),
+                init_sidecar_container_ids=updates.get(
+                    "init_sidecar_container_ids",
+                    _g(existing, SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN)),
+                pending=set(container_overrides),
             )
 
         if updates.get("enabled") is False and bool(_g(existing, "enabled", True)):
@@ -428,6 +487,11 @@ class ServiceConfigTemplateService:
             )
 
         payload = dict(updates)
+        if "init_sidecar_container_ids" in payload:
+            # schema 字段名 -> 预留列名（reserve5 认领语义见 template_models.py）
+            payload[SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN] = payload.pop(
+                "init_sidecar_container_ids"
+            )
         payload["updated_at"] = utc_now()
 
         # 目标模板行（现有行 + 本次更新）：保存前预检与「先推 Runtime 再落库」共用
@@ -438,7 +502,8 @@ class ServiceConfigTemplateService:
                 "data", "namespace", "node_name", "fs_group", "pod_name",
                 "sse_path", "kubeconfig", "ready_timeout",
                 "ready_poll_interval", "main_container_id",
-                "sidecar_container_ids", "volumes", "pod_labels",
+                "sidecar_container_ids", SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN,
+                "volumes", "pod_labels",
                 "min_idle_pods",
                 "pod_concurrency", "pod_ttl", "scope_concurrency",
                 "session_ttl", "message_timeout",
@@ -447,11 +512,17 @@ class ServiceConfigTemplateService:
             )
         }
         target_row.update(updates)
+        if "init_sidecar_container_ids" in target_row:
+            # 归一到 DB 列键（reserve5），Runtime 预检/下发按列名读取
+            target_row[SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN] = target_row.pop(
+                "init_sidecar_container_ids"
+            )
 
         # 保存前预检（issue #203）：模板级/绑定/volumes 变更先用与 Runtime
         # config_sync 共用的 foundation 校验跑一遍，不通过则不落库。
         runtime_keys = {
-            "main_container_id", "sidecar_container_ids", "volumes",
+            "main_container_id", "sidecar_container_ids",
+            "init_sidecar_container_ids", "volumes",
             "pod_labels",
             "namespace", "node_name", "fs_group", "pod_name", "sse_path",
             "ready_timeout", "ready_poll_interval", "scope_concurrency",

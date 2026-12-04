@@ -76,6 +76,8 @@ from manager_server.models.template_models import (
     MODEL_TEMPLATE_TABLE_DEF,
     PERMISSIONS_TEMPLATE_TABLE_DEF,
     SERVICE_CONFIG_CONTAINER_TABLE_DEF,
+    SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN,
+    SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN,
     SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
     SKILL_PREBUILT_TEMPLATE_TABLE_DEF,
     SOURCE_CONFIG_TEMPLATE_TABLE_DEF,
@@ -235,7 +237,10 @@ TABLE_SPECS: tuple[TableSpec, ...] = (
         "30_RuntimeTemplates",
         SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
         ("template_id",),
-        frozenset({"main_container_id", "sidecar_container_ids", "volumes"}),
+        frozenset({
+            "main_container_id", "sidecar_container_ids",
+            SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN, "volumes",
+        }),
     ),
     TableSpec(
         "33_ContainerTemplates",
@@ -819,6 +824,18 @@ def _special_sheets(rows: dict[str, list[dict[str, Any]]]) -> list[SheetData]:
                     "container_id": container_id,
                 }
             )
+        # init 形态装配位（有序子集）：role=init_sidecar，item_index 即启动顺序
+        for index, container_id in enumerate(
+                runtime.get(SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN) or []
+        ):
+            bindings.append(
+                {
+                    "runtime_template_id": runtime_id,
+                    "role": "init_sidecar",
+                    "item_index": index,
+                    "container_id": container_id,
+                }
+            )
         redacted_volumes = _redact(runtime.get("volumes") or [], "volumes")
         for index, volume in enumerate(redacted_volumes):
             leaves: list[tuple[str, str, Any]] = []
@@ -971,19 +988,31 @@ def _merge_special_rows(
         # the canonical form used by the Manager editor.
         runtime.setdefault("sidecar_container_ids", [])
     sidecars: dict[str, list[tuple[int, str]]] = {}
+    init_sidecars: dict[str, list[tuple[int, str]]] = {}
     for row in sheets.get("31_RuntimeContainerBindings", SheetData("", [])).rows:
         runtime_id = str(row.get("runtime_template_id") or "")
         target = by_runtime.get(runtime_id)
         if target is None:
             continue
-        if str(row.get("role") or "") == "main":
+        role = str(row.get("role") or "")
+        if role == "main":
             target["main_container_id"] = str(row.get("container_id") or "")
+        elif role == "init_sidecar":
+            init_sidecars.setdefault(runtime_id, []).append(
+                (int(row.get("item_index") or 0), str(row.get("container_id") or ""))
+            )
         else:
             sidecars.setdefault(runtime_id, []).append(
                 (int(row.get("item_index") or 0), str(row.get("container_id") or ""))
             )
     for runtime_id, values in sidecars.items():
         by_runtime[runtime_id]["sidecar_container_ids"] = [item for _, item in sorted(values)]
+    # init 标记仅在确有行时落键（无行 = 未标记，保持 None 而非空列表）
+    for runtime_id, values in init_sidecars.items():
+        if runtime_id in by_runtime:
+            by_runtime[runtime_id]["init_sidecar_container_ids"] = [
+                item for _, item in sorted(values)
+            ]
 
     volume_roots: dict[tuple[str, int], dict[str, Any]] = {}
     for row in sheets.get("32_RuntimeVolumes", SheetData("", [])).rows:
@@ -1282,6 +1311,12 @@ def _validate_import_rows(rows: dict[str, list[dict[str, Any]]]) -> list[dict[st
         for row in values:
             object_id = "|".join(str(v or "") for v in _unique_filters(table, row).values())
             if schema is not None or table == "content_masking_config":
+                # reserve 列语义认领：校验前把 DB 列键归一为 schema 字段名
+                if table == "service_config_container" and (
+                    SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN in row
+                ):
+                    row["restart_policy"] = row.pop(
+                        SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN)
                 try:
                     if table == "content_masking_config":
                         normalized = {"rules": _normalize_rules(row["rules"])} if "rules" in row else {}
@@ -1319,6 +1354,19 @@ def _validate_import_rows(rows: dict[str, list[dict[str, Any]]]) -> list[dict[st
                     continue
                 # Business IDs and snapshot-only columns are not CreateBody fields.
                 row.update(normalized)
+                # 校验后写回 reserve 列键，插入 payload 按 DB 列名取值
+                if table == "service_config_container" and "restart_policy" in normalized:
+                    row[SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN] = normalized[
+                        "restart_policy"
+                    ]
+                    row.pop("restart_policy", None)
+                if table == "service_config_template" and (
+                    "init_sidecar_container_ids" in normalized
+                ):
+                    row[SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN] = normalized[
+                        "init_sidecar_container_ids"
+                    ]
+                    row.pop("init_sidecar_container_ids", None)
                 if table == "model_template":
                     # 工作簿里的旧重试次数不再采用，写入列保留值。
                     row["retry_count"] = MODEL_TEMPLATE_STORED_RETRY_COUNT
