@@ -430,6 +430,9 @@ apply_k8s_extras() { # $@=本次渲染的清单文件名
 # （dev 挂载仅 CLI 部署使用）、CLUSTER_TYPE/RENDER_ONLY 等为工具自管；
 # 仅取单行完整键值（`KEY="value"` 或 `KEY=value`），多行跨行值不注入。
 apply_manager_deploy_env_snapshot() { # $@=本次渲染的清单文件名
+  # 部署实例功能总开关（MANAGER_DEPLOY_ENABLED=false）：defaults 快照的唯一消费方
+  # （程序化部署的部署默认参数）随功能一并关闭，不注入
+  [ "${DEPLOY_VARS["MANAGER_DEPLOY_ENABLED"]}" = true ] || return 0
   local f key val json=""
   for f in "$@"; do
     case "${f%.yaml}" in manager-server) ;; *) continue;; esac
@@ -480,6 +483,10 @@ _manager_deploy_token_unavailable() { # $1=secret名 $2=原因
 
 ensure_manager_deploy_credentials() {
   in_array manager-server "${TARGETS[@]}" || return 0
+  # 部署实例功能总开关（MANAGER_DEPLOY_ENABLED=false）：跳过凭证创建与注入——
+  # 部署凭证名配置被忽略，manager-server 零集群 RBAC，部署 API validate 阶段 403；
+  # 存量凭证 Secret 不受影响（down 时按名回收）
+  [ "${DEPLOY_VARS["MANAGER_DEPLOY_ENABLED"]}" = true ] || { info "MANAGER_DEPLOY_ENABLED=false：跳过部署凭证创建与注入（部署实例功能关闭）"; return 0; }
   local secret key value
   if is_k8s_cluster; then
     secret="${DEPLOY_VARS["MANAGER_DEPLOY_KUBECONFIG_SECRET"]}"
@@ -562,6 +569,9 @@ _ensure_deploy_secret_via_kctl() { # $1=ns $2=secret名 $3=键名 $4=base64值
 # 两形态都注入 env MANAGER_DEPLOY_CLUSTER_TYPE（manager-server 据此选定部署子进程的
 # 形态与凭证通道）。manager-server SA 自身保持零集群 RBAC。
 apply_manager_deploy_credentials() { # $@=本次渲染的清单文件名
+  # 部署实例功能总开关（MANAGER_DEPLOY_ENABLED=false）：不注入任何部署凭证配置
+  # （凭证名配置被忽略，零集群 RBAC）；openshift 形态同享该显式禁用通道
+  [ "${DEPLOY_VARS["MANAGER_DEPLOY_ENABLED"]}" = true ] || return 0
   local f secret mounts envs
   if is_k8s_cluster; then
     secret="${DEPLOY_VARS["MANAGER_DEPLOY_KUBECONFIG_SECRET"]}"
