@@ -53,6 +53,63 @@ replace_placeholder() { # $1=占位符 $2=目标文件
     || error "占位符替换失败: ${placeholder} → ${destfile}"
 }
 
+# ---------- Pod 运行身份后处理（CLUSTER_TYPE × MODE） ----------
+# 注入面：gateway/runtime/identity/manager-server/agentserver/web-server
+# （镜像均内置 app(1000) 用户、应用目录 chown 1000:0 g+rwX）；web/manager-web
+# 为 ubi9 nginx 镜像族（无 app 用户），维持镜像默认不注入。
+# - openshift：整段跳过——restricted-v2 SCC 强制随机 uid，渲染产物不携带
+#   runAsUser/runAsGroup（模板本就不带；fsGroup 由 SCC 注入）
+# - k8s + product：主容器以 app 运行（uid/gid 1000）；Pod 级 fsGroup=1000 令
+#   kubelet 对 PVC 挂载卷按组授权（兼容历史 root 属主数据），link mTLS Secret
+#   （defaultMode 0440）亦靠 fsGroup 可读
+# - k8s + dev：root（apply_dev_code_mounts hostPath 挂载宿主机源码）
+# 结构：Pod 级 fsGroup + 主容器级 runAsUser/runAsGroup（jiuwenbox sidecar 自带
+# container 级 runAsUser 0 覆盖，不受影响）；agentserver.json 载荷 = c-agentserver
+# 容器级 runAs + 模板级 fsGroup（full 模式 runtime 按需建 Pod 用；schema 见
+# applications/agent_runtime 的 resource_manager 规格：run_as_user/run_as_group →
+# 主容器 securityContext，模板级 fs_group → V1PodSecurityContext.fsGroup）
+apply_run_as_extras() { # $@=本次渲染的清单文件名
+  is_k8s_cluster || return 0
+  local uid gid fsg
+  if [ "${DEPLOY_VARS["MODE"]}" = dev ]; then
+    uid=0 gid=0 fsg=0
+  else
+    uid=1000 gid=1000 fsg=1000
+  fi
+  local run_as_json fs_group_json f
+  run_as_json="{\"runAsUser\":$uid,\"runAsGroup\":$gid}"
+  fs_group_json="{\"fsGroup\":$fsg}"
+  for f in "$@"; do
+    case "${f%.yaml}" in
+      gateway|runtime|identity|manager-server|agentserver|web-server) ;;
+      *) continue;;
+    esac
+    [ -f "$CONF_DIR/$f" ] || continue
+    RUN_AS_JSON="$run_as_json" FS_GROUP_JSON="$fs_group_json" yq -i '
+      (. | select(.kind == "Deployment" or .kind == "StatefulSet") | .spec.template.spec.securityContext) =
+        ((.spec.template.spec.securityContext // {}) + (strenv(FS_GROUP_JSON) | from_json)) |
+      (. | select(.kind == "Deployment" or .kind == "StatefulSet") | .spec.template.spec.containers[0].securityContext) =
+        ((.spec.template.spec.containers[0].securityContext // {}) + (strenv(RUN_AS_JSON) | from_json))
+    ' "$CONF_DIR/$f" || error "runAs 注入失败: $f"
+    # 注入校验：fsGroup/主容器 runAsUser 须为数值（from_json 保型，杜绝字符串值入清单）
+    [ "$(yq 'select(.kind == "Deployment" or .kind == "StatefulSet").spec.template.spec.securityContext.fsGroup' "$CONF_DIR/$f")" = "$fsg" ] \
+      || error "runAs Pod fsGroup 注入校验失败: $f"
+    [ "$(yq 'select(.kind == "Deployment" or .kind == "StatefulSet").spec.template.spec.containers[0].securityContext.runAsUser' "$CONF_DIR/$f")" = "$uid" ] \
+      || error "runAs 主容器注入校验失败: $f"
+  done
+  if [ -f "$CONF_DIR/agentserver.json" ]; then
+    RUN_AS_JSON="$run_as_json" FS_GROUP_JSON="$fs_group_json" yq -i -o=json '
+      (.rawdata.containers[] | select(.container_id == "c-agentserver") | .securityContext) = (strenv(RUN_AS_JSON) | from_json) |
+      .rawdata.templates[].fsGroup = (strenv(FS_GROUP_JSON) | from_json).fsGroup
+    ' "$CONF_DIR/agentserver.json" || error "runAs 注入失败: agentserver.json"
+    [ "$(yq -r '.rawdata.containers[] | select(.container_id == "c-agentserver") | .securityContext.runAsUser' "$CONF_DIR/agentserver.json")" = "$uid" ] \
+      || error "runAs 载荷主容器注入校验失败: agentserver.json"
+    [ "$(yq -r '.rawdata.templates[0].fsGroup' "$CONF_DIR/agentserver.json")" = "$fsg" ] \
+      || error "runAs 载荷 fsGroup 注入校验失败: agentserver.json"
+  fi
+  info "runAs 注入：k8s + MODE=${DEPLOY_VARS["MODE"]} → 主容器 uid/gid $uid/$gid，Pod fsGroup $fsg"
+}
+
 # 渲染 TARGETS 所需清单 → conf/：只处理本次目标组件关联的模板
 # 渲染单个组件的全部清单 → conf/（供 render_templates 与 down 孤儿回收复用）
 render_component_files() { # $1=组件 → stdout: 渲染的清单文件名（空格分隔）
@@ -110,6 +167,7 @@ render_templates() {
   apply_runtime_mode_extras "${wanted[@]}"
   apply_sandbox_type_extras "${wanted[@]}"
   apply_jiuwenbox_extras "${wanted[@]}"
+  apply_run_as_extras "${wanted[@]}"
   apply_dev_code_mounts "${wanted[@]}"
   render_link_mtls "${wanted[@]}"
   apply_manager_deploy_credentials "${wanted[@]}"
