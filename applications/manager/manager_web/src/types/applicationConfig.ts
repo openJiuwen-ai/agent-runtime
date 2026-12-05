@@ -259,6 +259,7 @@ export interface LoggingConfig {
   channel?: LogLevel | null;
   agent_server?: LogLevel | null;
   full?: LogLevel | null;
+  harness?: LogLevel | null;
   created_at?: string | null;
   updated_at?: string | null;
 }
@@ -270,6 +271,7 @@ export interface LoggingConfigUpsertBody {
   channel?: LogLevel | null;
   agent_server?: LogLevel | null;
   full?: LogLevel | null;
+  harness?: LogLevel | null;
 }
 
 /** 网页出站内容脱敏规则：与 Gateway content_masking_config.rules 同构 */

@@ -14,6 +14,7 @@ interface FormState {
   channel: LogLevel;
   agent_server: LogLevel;
   full: LogLevel;
+  harness: LogLevel;
 }
 
 type FormField = keyof FormState;
@@ -27,6 +28,7 @@ const DEFAULT_FORM: FormState = {
   channel: 'INFO',
   agent_server: 'INFO',
   full: 'INFO',
+  harness: 'INFO',
 };
 
 function toFormState(data: Partial<FormState>): FormState {
@@ -37,6 +39,7 @@ function toFormState(data: Partial<FormState>): FormState {
     channel: data.channel ?? DEFAULT_FORM.channel,
     agent_server: data.agent_server ?? DEFAULT_FORM.agent_server,
     full: data.full ?? DEFAULT_FORM.full,
+    harness: data.harness ?? DEFAULT_FORM.harness,
   };
 }
 
@@ -67,6 +70,7 @@ export function LoggingTab({ instanceId }: Props) {
           channel: data.channel ?? undefined,
           agent_server: data.agent_server ?? undefined,
           full: data.full ?? undefined,
+          harness: data.harness ?? undefined,
         })
       );
       setHasRemoteConfig(true);
@@ -130,6 +134,7 @@ export function LoggingTab({ instanceId }: Props) {
     { key: 'gateway', labelKey: 'gateway' },
     { key: 'channel', labelKey: 'channel' },
     { key: 'agent_server', labelKey: 'agentServer' },
+    { key: 'harness', labelKey: 'harness' },
     { key: 'full', labelKey: 'full', hintKey: 'fullHint' },
   ];
 
