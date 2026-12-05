@@ -287,6 +287,21 @@ async def list_agents(
         ) from e
 
 
+def _is_deployment_accessible(
+    deployment,
+    user_id: str | None,
+    space_id: str | None,
+) -> bool:
+    """Verify the deployment belongs to the requesting tenant context."""
+    dep_user_id = getattr(deployment, "user_id", None)
+    dep_space_id = getattr(deployment, "space_id", None)
+    if dep_user_id is not None and user_id != dep_user_id:
+        return False
+    if dep_space_id is not None and space_id != dep_space_id:
+        return False
+    return True
+
+
 @app.get("/api/v1/agents/{deployment_id}")
 async def get_agent(request: Request, deployment_id: str):
     """获取 Agent 详情（仅能访问当前租户的部署）"""
@@ -297,7 +312,7 @@ async def get_agent(request: Request, deployment_id: str):
         deployment = await manager.get_deployment(
             deployment_id
         )
-        if not deployment:
+        if not deployment or not _is_deployment_accessible(deployment, user_id, space_id):
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail=f"Deployment {deployment_id} not found"
@@ -330,6 +345,12 @@ async def delete_agent(request: Request, deployment_id: str):
     user_id, space_id = get_tenant_context(request)
 
     try:
+        deployment = await manager.get_deployment(deployment_id)
+        if not deployment or not _is_deployment_accessible(deployment, user_id, space_id):
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Deployment {deployment_id} not found"
+            )
         success = await manager.delete_deployment(
             deployment_id
         )
