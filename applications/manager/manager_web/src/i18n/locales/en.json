@@ -870,6 +870,7 @@
       "gateway": "Gateway log (gateway)",
       "channel": "Channel log (channel)",
       "agentServer": "AgentServer log (agent_server)",
+      "harness": "Harness log (harness)",
       "full": "Full log (full)",
       "fullHint": "Level for full.log aggregate output"
     },

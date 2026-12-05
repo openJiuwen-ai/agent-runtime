@@ -170,6 +170,7 @@ class LoggingConfigUpsertRequest(BaseModel):
     channel: str | None = Field(default=None, max_length=16)
     agent_server: str | None = Field(default=None, max_length=16)
     full: str | None = Field(default=None, max_length=16)
+    harness: str | None = Field(default=None, max_length=16)
 
 
 @application_config_router.put(
@@ -190,6 +191,7 @@ async def upsert_logging_config(
             channel=body.channel,
             agent_server=body.agent_server,
             full=body.full,
+            harness=body.harness,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

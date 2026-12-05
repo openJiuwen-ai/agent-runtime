@@ -198,6 +198,7 @@ async def test_push_logging_config_sync_puts_manager_row():
         channel=None,
         agent_server="DEBUG",
         full=None,
+        harness=None,
     )
     handler = AsyncMock()
     handler.get = AsyncMock(return_value=row)
@@ -221,6 +222,7 @@ async def test_push_logging_config_sync_puts_manager_row():
             "channel": None,
             "agent_server": "DEBUG",
             "full": None,
+            "harness": None,
         },
     )
 

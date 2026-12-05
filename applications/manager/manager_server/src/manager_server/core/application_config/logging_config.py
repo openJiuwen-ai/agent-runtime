@@ -42,6 +42,7 @@ def _row_to_dict(obj: Any) -> dict[str, Any]:
         "channel": getattr(obj, "channel", None),
         "agent_server": getattr(obj, "agent_server", None),
         "full": getattr(obj, "full", None),
+        "harness": getattr(obj, "harness", None),
         "created_at": _format_ts(getattr(obj, "created_at", None)),
         "updated_at": _format_ts(getattr(obj, "updated_at", None)),
     }
@@ -55,6 +56,7 @@ def _row_to_gateway_body(obj: Any) -> dict[str, Any]:
         "channel": getattr(obj, "channel", None),
         "agent_server": getattr(obj, "agent_server", None),
         "full": getattr(obj, "full", None),
+        "harness": getattr(obj, "harness", None),
     }
 
 
@@ -107,6 +109,7 @@ class LoggingConfigService:
         channel: str | None = None,
         agent_server: str | None = None,
         full: str | None = None,
+        harness: str | None = None,
     ) -> dict[str, Any]:
         from manager_server.infrastructure.utils import utc_now
 
@@ -116,6 +119,7 @@ class LoggingConfigService:
         channel = _validate_level(channel, "channel")
         agent_server = _validate_level(agent_server, "agent_server")
         full = _validate_level(full, "full")
+        harness = _validate_level(harness, "harness")
 
         now = utc_now()
         existing = await self._handler.get(
@@ -139,6 +143,7 @@ class LoggingConfigService:
                     else getattr(existing, "agent_server", None)
                 ),
                 "full": full if full is not None else getattr(existing, "full", None),
+                "harness": harness if harness is not None else getattr(existing, "harness", None),
             }
         else:
             gateway_body = {
@@ -148,6 +153,7 @@ class LoggingConfigService:
                 "channel": channel,
                 "agent_server": agent_server,
                 "full": full,
+                "harness": harness,
             }
 
         try:
@@ -175,6 +181,8 @@ class LoggingConfigService:
                 update_data["agent_server"] = agent_server
             if full is not None:
                 update_data["full"] = full
+            if harness is not None:
+                update_data["harness"] = harness
 
             updated = await self._handler.update(
                 _LOGGING_CONFIG_TABLE,
@@ -193,6 +201,7 @@ class LoggingConfigService:
             "channel": channel,
             "agent_server": agent_server,
             "full": full,
+            "harness": harness,
             "created_at": now,
             "updated_at": now,
         }
