@@ -161,6 +161,13 @@ export function Sidebar() {
       icon: icon('M4 6h16M4 12h10M4 18h16'),
     },
     {
+      key: 'react-templates',
+      pathPrefix: '/react-templates',
+      href: '/react-templates',
+      label: t('nav.reactTemplates'),
+      icon: icon('M4 4v5h5M20 20v-5h-5M4.5 9a8 8 0 0113.4-3.4M19.5 15a8 8 0 01-13.4 3.4'),
+    },
+    {
       key: 'embedding-templates',
       pathPrefix: '/embedding-templates',
       href: '/embedding-templates',

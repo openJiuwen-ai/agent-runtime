@@ -292,6 +292,30 @@ EXECUTION_GUARD_TEMPLATE_TABLE_DEF = TableDefinition(
     ],
 )
 
+# React 运行策略模板：react 配置整段存 data JSON（不再拆列）。
+REACT_TEMPLATE_TABLE_DEF = TableDefinition(
+    table_name="react_template",
+    columns=with_reserve_columns([
+        ColumnDefinition(
+            "id",
+            "integer",
+            primary_key=True,
+            autoincrement=True,
+            nullable=False,
+        ),
+        ColumnDefinition("template_id", "string", length=100, nullable=False),
+        ColumnDefinition("template_name", "string", length=128, nullable=False),
+        ColumnDefinition("description", "string", length=512, nullable=True),
+        ColumnDefinition("enabled", "boolean", nullable=False, default=True),
+        ColumnDefinition("data", "json", nullable=True),
+        ColumnDefinition("created_at", "datetime", nullable=False),
+        ColumnDefinition("updated_at", "datetime", nullable=False),
+    ]),
+    indexes=[
+        IndexDefinition(["template_id"], unique=True),
+    ],
+)
+
 # 高级配置模板：四布尔列 + data 预留；经 agent_template.template_ref.advanced_config 引用。
 ADVANCED_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="advanced_config_template",
