@@ -137,7 +137,8 @@ class A2uiTemplateService:
     ) -> tuple[list[Any], int]:
         """把 template_id/name/description 模糊匹配下推到 SQL LIKE，再分页。"""
         handler = self._handler
-        assert isinstance(handler, SQLAlchemyHandler)
+        if not isinstance(handler, SQLAlchemyHandler):
+            raise TypeError("A2UI SQL search requires a SQLAlchemy database handler")
         table = handler.get_table(_TABLE)
         pattern = f"%{_escape_like(search_query.lower())}%"
         search_clause = or_(
