@@ -249,6 +249,33 @@ def test_build_pod_body_renders_full_sidecar(client):
     assert pod_spec["restart_policy"] == "Always"
 
 
+def test_build_pod_body_init_sidecar_defaults_restart_policy(client):
+    """init 形态 sidecar 缺省 restart_policy → 渲染 Always(存量行键缺省场景)。
+
+    k8s 要求 init 容器带 readinessProbe 必须带 restartPolicy=Always,
+    渲染层不兜底会被 apiserver 422 拒绝(实测故障:存量模板行 reserve1
+    为 NULL,勾 init 后 Pod 创建全部失败)。
+    """
+    sc = dict(JIUWENBOX, restart_policy=None)
+    pod = client.build("pod-1", _base_spec(init_sidecars=[sc]))
+    pod_spec = pod.kwargs["spec"].kwargs
+    # init 容器在 initContainers,普通 containers 不重复渲染
+    assert [c.kwargs["name"] for c in pod_spec["init_containers"]] == ["jiuwenbox"]
+    assert [c.kwargs["name"] for c in pod_spec["containers"]] == ["agent"]
+    init = pod_spec["init_containers"][0].kwargs
+    assert init["restart_policy"] == "Always"
+    # 探针照常渲染(本次 422 的触发条件就是「探针 + 无 restartPolicy」)
+    assert init["readiness_probe"].kwargs["tcp_socket"].kwargs == {"port": 8321}
+
+
+def test_build_pod_body_init_sidecar_explicit_restart_policy_passthrough(client):
+    """init 形态显式 Always → 透传(显式值不被缺省覆盖)。"""
+    sc = dict(JIUWENBOX, restart_policy="Always")
+    pod = client.build("pod-1", _base_spec(init_sidecars=[sc]))
+    init = pod.kwargs["spec"].kwargs["init_containers"][0].kwargs
+    assert init["restart_policy"] == "Always"
+
+
 def test_build_pod_body_sidecar_readiness_http(client):
     sc = dict(
         JIUWENBOX,

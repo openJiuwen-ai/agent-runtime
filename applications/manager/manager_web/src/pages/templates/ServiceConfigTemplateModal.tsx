@@ -310,6 +310,58 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
 
+  /** initContainer 有序子集（去空、去重，保持列表序 = 启动顺序） */
+  const initOrder = [...new Set(form.init_sidecar_ids.map((id) => id.trim()).filter(Boolean))];
+  const containerLabel = (containerId: string) =>
+    containerOptions.find((tpl) => tpl.container_id === containerId)?.template_name ?? containerId;
+
+  /** sidecar 行容器变更：联动改名/移除 init 标记（有序子集始终是 sidecars 的子集） */
+  const setSidecarId = (index: number, containerId: string) => {
+    setForm((current) => {
+      const previous = (current.sidecar_ids[index] ?? '').trim();
+      const nextKey = containerId.trim();
+      let init_sidecar_ids = current.init_sidecar_ids;
+      if (previous && init_sidecar_ids.includes(previous)) {
+        init_sidecar_ids = nextKey
+          ? init_sidecar_ids.map((value) => (value === previous ? nextKey : value))
+          : init_sidecar_ids.filter((value) => value !== previous);
+      }
+      return { ...current, sidecar_ids: current.sidecar_ids.map((v, i) => (i === index ? containerId : v)), init_sidecar_ids };
+    });
+  };
+
+  /** initContainer 勾选：选中追加到子集尾部（最低优先创建），取消即移除 */
+  const toggleInit = (containerId: string, checked: boolean) => {
+    const key = containerId.trim();
+    if (!key) return;
+    setForm((current) => {
+      const rest = current.init_sidecar_ids.filter((value) => value.trim() !== key);
+      return { ...current, init_sidecar_ids: checked ? [...rest, key] : rest };
+    });
+  };
+
+  /** 优先创建顺序：把该容器移到目标位（其余 init 相对顺序不变） */
+  const reorderInit = (containerId: string, position: number) => {
+    setForm((current) => {
+      const list = current.init_sidecar_ids.filter((value) => value.trim() !== containerId);
+      const target = Math.max(0, Math.min(position, list.length));
+      list.splice(target, 0, containerId);
+      return { ...current, init_sidecar_ids: list };
+    });
+  };
+
+  /** sidecar 行移除：同步移除其 init 标记 */
+  const removeSidecar = (index: number) => {
+    setForm((current) => {
+      const key = (current.sidecar_ids[index] ?? '').trim();
+      return {
+        ...current,
+        sidecar_ids: current.sidecar_ids.filter((_, i) => i !== index),
+        init_sidecar_ids: key ? current.init_sidecar_ids.filter((value) => value.trim() !== key) : current.init_sidecar_ids,
+      };
+    });
+  };
+
   const requiredText = (field: string) => t('serviceConfigTemplate.fieldRequired', { field });
   const outOfRangeText = (field: string, min: number) => t('serviceConfigTemplate.numberOutOfRange', { field, min, max: INT32_MAX });
   const intProblemText = (label: string, min: number, problem: IntFieldProblem) => {
@@ -347,6 +399,9 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
       toast('warn', t('serviceConfigTemplate.containerIdConflict'));
       return;
     }
+    // initContainer 装配标记：提交前收敛为「已绑定 sidecar 的有序子集」
+    // （行变更处理函数已同步，此处兜底过滤失效引用）
+    const initSidecarIds = [...new Set(initOrder)].filter((id) => sidecarIds.includes(id));
     for (const [key, label, min] of INT_FIELDS) {
       const problem = intFieldProblem(form[key], min);
       if (problem) {
@@ -420,6 +475,7 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
       ready_poll_interval: Number(form.ready_poll_interval),
       main_container_id: mainId,
       sidecar_container_ids: sidecarIds,
+      init_sidecar_container_ids: initSidecarIds.length ? initSidecarIds : null,
       volumes: volumes.value ?? [],
       pod_labels: foldedLabels.labels,
       min_idle_pods: Number(form.min_idle_pods),
@@ -547,26 +603,60 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
                 </summary>
                 <div className="runtime-template-disclosure__body">
                   {form.sidecar_ids.length === 0 && <p className="runtime-template-field__hint">{t('serviceConfigTemplate.sidecarListEmpty')}</p>}
-                  {form.sidecar_ids.map((id, index) => (
+                  {form.sidecar_ids.map((id, index) => {
+                    const key = id.trim();
+                    const rowInit = Boolean(key && initOrder.includes(key));
+                    return (
                     <div key={index} className="runtime-template-sidecar">
                       <div className="runtime-template-sidecar__selection">
                         <ContainerBindingSelect
                           label={`${t('serviceConfigTemplate.sidecarContainerBinding')} ${index + 1}`}
                           templates={containerOptions}
                           value={id}
-                          onChange={(containerId) => update('sidecar_ids', form.sidecar_ids.map((v, i) => i === index ? containerId : v))}
+                          onChange={(containerId) => setSidecarId(index, containerId)}
                           onView={inline && catalogContainers.some(item => item.container_id === id) ? () => void viewContainer(id, index) : undefined}
                           onCreate={inline ? () => createContainer(index) : undefined}
                         />
                         {id && !containerOptions.some((tpl) => tpl.container_id === id) && (
                           <p className="runtime-template-field__hint text-warning">{t('serviceConfigTemplate.bindingNotFoundWarn', { id })}</p>
                         )}
+                        <div className="runtime-template-init-mark">
+                          <label className="container-template-check" htmlFor={`${fieldId}-init-${index}`}>
+                            <input
+                              id={`${fieldId}-init-${index}`}
+                              type="checkbox"
+                              checked={rowInit}
+                              disabled={!key}
+                              onChange={(event) => toggleInit(key, event.target.checked)}
+                            />
+                            {t('serviceConfigTemplate.initContainerMark')}
+                          </label>
+                          <p className="runtime-template-field__hint">{t('serviceConfigTemplate.initContainerHint')}</p>
+                        </div>
+                        {rowInit && initOrder.length > 1 && (
+                          <div className="runtime-template-init-order" data-field={`init_order_${index}`}>
+                            <label className="label" htmlFor={`${fieldId}-init-order-${index}`}>{t('serviceConfigTemplate.initOrderLabel')}</label>
+                            <select
+                              id={`${fieldId}-init-order-${index}`}
+                              className="select"
+                              aria-label={t('serviceConfigTemplate.initOrderLabel')}
+                              value={String(initOrder.indexOf(key))}
+                              onChange={(event) => reorderInit(key, Number(event.target.value))}
+                            >
+                              {initOrder.map((initId, position) => (
+                                <option key={initId} value={position}>{position + 1} · {containerLabel(initId)}</option>
+                              ))}
+                            </select>
+                            <p className="runtime-template-field__hint">{t('serviceConfigTemplate.initOrderHint')}</p>
+                          </div>
+                        )}
                       </div>
-                      <button type="button" className="btn sm danger" onClick={() => update('sidecar_ids', form.sidecar_ids.filter((_, i) => i !== index))}>
+                      <button type="button" className="btn sm danger" onClick={() => removeSidecar(index)}>
                         {t('serviceConfigTemplate.sidecarListRemove')}
                       </button>
                     </div>
-                  ))}
+                    );
+                  })}
                   <button type="button" className="btn sm runtime-template-add-sidecar" onClick={() => update('sidecar_ids', [...form.sidecar_ids, ''])}>
                     + {t('serviceConfigTemplate.sidecarListAdd')}
                   </button>
@@ -802,7 +892,7 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
         onSaved={(saved) => {
           setCatalogContainers((current) => [...current.filter((item) => item.template_id !== saved.template_id), saved]);
           if (containerTarget === null) update('main_container_id', saved.container_id);
-          else update('sidecar_ids', form.sidecar_ids.map((value, index) => index === containerTarget ? saved.container_id : value));
+          else setSidecarId(containerTarget, saved.container_id);
           setContainerModalOpen(false);
           bumpGuideRevision();
         }}

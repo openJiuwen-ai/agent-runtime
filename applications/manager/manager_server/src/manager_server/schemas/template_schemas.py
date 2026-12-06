@@ -32,6 +32,9 @@ from manager_server.infrastructure.template_ref import (
 ModelTypeLiteral = Literal["default", "video", "audio", "vision", "image_gen"]
 ExtensionComponentLiteral = Literal["gateway", "agent_server"]
 ExtensionHookTypeLiteral = Literal["pre_request", "post_request", "error", "schedule"]
+# k8s per-container restartPolicy：仅 init 容器支持（普通容器跟随 pod 级）；
+# 容器模板下拉三选，默认 Always（spire-helper 类常驻 init sidecar 唯一合理值）
+ContainerRestartPolicyLiteral = Literal["Always", "OnFailure", "Never"]
 TemplateIdPath = Annotated[str, Field(min_length=1, max_length=100)]
 TemplateRefField = Annotated[dict[str, list[str]], BeforeValidator(normalize_template_ref)]
 OptionalTemplateRefField = Annotated[
@@ -1205,6 +1208,7 @@ class ServiceConfigContainerCreateBody(SafeTextMixin):
     command: list[str] | None = None
     args: list[str] | None = None
     readiness_probe: dict[str, Any] | None = None
+    restart_policy: ContainerRestartPolicyLiteral | None = "Always"
     enabled: bool = True
     data: dict[str, Any] | None = None
 
@@ -1227,6 +1231,7 @@ class ServiceConfigContainerUpdateBody(SafeTextMixin):
     command: list[str] | None = None
     args: list[str] | None = None
     readiness_probe: dict[str, Any] | None = None
+    restart_policy: ContainerRestartPolicyLiteral | None = None
     enabled: bool | None = None
     data: dict[str, Any] | None = None
 
@@ -1270,6 +1275,8 @@ class ServiceConfigContainerOut(BaseModel):
     command: list[str] | None
     args: list[str] | None
     readiness_probe: dict[str, Any] | None
+    # 仅 init 形态装配时生效（k8s 普通容器无 per-container restartPolicy）
+    restart_policy: ContainerRestartPolicyLiteral | None = None
     # 引用统计：被多少个运行时模板绑定（main + sidecar，去重）
     reference_count: int = 0
     enabled: bool
@@ -1293,6 +1300,9 @@ class ServiceConfigTemplateCreateBody(SafeTextMixin):
     ready_poll_interval: int = Field(default=2, ge=1, le=_SERVICE_INT_MAX)
     main_container_id: str | None = Field(default=None, max_length=100)
     sidecar_container_ids: list[str] | None = None
+    # init 形态 sidecar 标记（sidecar_container_ids 的有序子集；列表序 =
+    # k8s initContainers 启动顺序，多个 init sidecar 时即"优先创建"顺序）
+    init_sidecar_container_ids: list[str] | None = None
     volumes: list[dict[str, Any]] | None = None
     pod_labels: dict[str, str] | None = None
     min_idle_pods: int = Field(default=0, ge=0, le=_SERVICE_INT_MAX)
@@ -1364,6 +1374,7 @@ class ServiceConfigTemplateUpdateBody(SafeTextMixin):
     ready_poll_interval: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
     main_container_id: str | None = Field(default=None, max_length=100)
     sidecar_container_ids: list[str] | None = None
+    init_sidecar_container_ids: list[str] | None = None
     volumes: list[dict[str, Any]] | None = None
     pod_labels: dict[str, str] | None = None
     min_idle_pods: int | None = Field(default=None, ge=0, le=_SERVICE_INT_MAX)
@@ -1463,6 +1474,7 @@ class ServiceConfigTemplateOut(BaseModel):
     ready_poll_interval: int
     main_container_id: str | None
     sidecar_container_ids: list[str] | None
+    init_sidecar_container_ids: list[str] | None = None
     volumes: list[dict[str, Any]] | None
     pod_labels: dict[str, str] | None = None
     main_image: str | None = None

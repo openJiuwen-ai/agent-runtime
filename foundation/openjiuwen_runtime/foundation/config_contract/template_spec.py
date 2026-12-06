@@ -24,8 +24,8 @@ from .errors import fail
 
 # 模板级字段(留在模板表;容器级由容器表水合为统一 canonical,见
 # container_spec.build_canonical)。三段式契约的 template dict 只认这些键 +
-# main_container_id/sidecar_container_ids/volumes;与 legacy 内联容器键
-# 并存 = mixed 形态 → 400。
+# main_container_id/sidecar_container_ids/init_sidecar_container_ids/volumes;
+# 与 legacy 内联容器键并存 = mixed 形态 → 400。
 TEMPLATE_LEVEL_FIELDS: tuple[str, ...] = (
     "template_id", "template_name", "description", "data",
     "namespace", "node_name", "fs_group", "pod_name", "sse_path",
@@ -97,17 +97,79 @@ def hydrate_containers(
         sidecar_specs: list[dict[str, Any]],
         volumes: dict[str, dict[str, Any]],
         where: str,
+        *,
+        init_sidecar_specs: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """容器内部规范形 + 模板 volumes → ``{main_container, sidecars}``(canonical)。
+    """容器内部规范形 + 模板 volumes → ``{main_container, sidecars,
+    init_sidecars}``(canonical)。
 
     读路径(行水合)与写路径(载荷解析)共用的唯一水合出口:build_canonical
-    ×2 → validate_pod_containers(≤8/重名/撞端口/挂载冲突)。
+    ×N → validate_pod_containers(≤8/重名/撞端口/挂载冲突)。
+
+    ``init_sidecar_specs``:init 形态 sidecar(先于业务容器启动),必须是
+    ``sidecar_specs`` 的子集(init 是装配标记,不是新引用;子集关系由
+    template_split_kwargs/_parse_payload 保证)——同一容器以 init 形态装配时
+    **从普通 sidecars 拆出**(渲染进 initContainers 而非 containers),否则
+    同名容器会渲染两次。拆分后的 两组合并成一个列表统一校验(init 与普通
+    sidecar 同 Pod 共网络命名空间),再按归属拆回:canonical init 列表
+    **保序**(下发顺序 = k8s initContainers 启动顺序,链式依赖语义),
+    普通 sidecars 仍按 name 升序(指纹对列表序稳定)。init_sidecar_specs
+    缺省 None 时返回 init_sidecars=None(与旧调用方零兼容负担)。
+
+    拆分以容器 name 为键,故 sidecar 段内 name 必须唯一(重名 → 400,避免
+    同名未标记项被静默剔除);init 成员的 ``restart_policy`` 仅允许 None/
+    ``Always``(k8s 对 initContainers 的唯一合法值)。
     """
+    init_specs = list(init_sidecar_specs or [])
     main = build_canonical(main_spec, volumes, where, role=MAIN_ROLE)
+    init_names = {
+        spec["name"] for spec in init_specs
+        if isinstance(spec, dict) and isinstance(spec.get("name"), str)
+    }
+    # init 按 name 从普通 sidecars 拆出(同一容器只渲染一次)。name 是拆分
+    # 依据而非容器唯一键(容器表只约束 container_id):先校验 sidecar name
+    # 全局唯一,否则同名但未标记 init 的 sidecar 会被一并剔除(静默丢失且
+    # 绕过 validate_pod_containers 的重名 400)。
+    sidecar_names = [
+        spec["name"] for spec in sidecar_specs
+        if isinstance(spec, dict) and isinstance(spec.get("name"), str)
+    ]
+    dup = sorted({name for name in sidecar_names if sidecar_names.count(name) > 1})
+    if dup:
+        raise fail(f"{where}.sidecars duplicate container names: {dup}")
+    unbound = sorted(init_names - set(sidecar_names))
+    if unbound:
+        raise fail(
+            f"{where}.init_sidecars names not present in sidecars: {unbound}")
+    # k8s 契约:per-container restartPolicy 仅 initContainers 可设,且唯一
+    # 合法值是 Always(OnFailure/Never 会被 apiserver 拒,必须在这一层拦)。
+    for spec in init_specs:
+        if not isinstance(spec, dict):
+            continue
+        policy = spec.get("restart_policy")
+        if policy is not None and policy != "Always":
+            raise fail(
+                f"{where}.init_sidecars restart_policy must be null or "
+                f"'Always' for init containers, got {policy!r}")
+    normal_specs = [spec for spec in sidecar_specs
+                    if not isinstance(spec, dict) or spec.get("name") not in init_names]
     sidecars = [build_canonical(spec, volumes, where, role=SIDECAR_ROLE)
-                for spec in sidecar_specs]
-    main, sidecars = validate_pod_containers(main, sidecars, where)
-    return {"main_container": main, "sidecars": sidecars}
+                for spec in normal_specs]
+    init_sidecars = [build_canonical(spec, volumes, where, role=SIDECAR_ROLE)
+                     for spec in init_specs]
+    main, merged = validate_pod_containers(
+        main, [*sidecars, *init_sidecars], where)
+    by_name = {sc["name"]: sc for sc in (merged or [])}
+    init_names_ordered = [sc["name"] for sc in init_sidecars]
+    sidecars = [sc for sc in (merged or [])
+                if sc["name"] not in set(init_names_ordered)]
+    init_sidecars = [by_name[name]
+                     for name in init_names_ordered if name in by_name]
+    return {
+        "main_container": main,
+        "sidecars": sidecars or None,
+        "init_sidecars": init_sidecars or None,
+    }
 
 
 def _validate_policy_fields(template_id: str, kwargs: dict[str, Any]) -> None:
@@ -429,9 +491,43 @@ def template_split_kwargs(
             )
         sidecar_specs.append(spec)
 
+    # init 形态 sidecar(先于业务容器启动):init_sidecar_container_ids 是
+    # sidecar_container_ids 的**有序子集**——元素资格由绑定关系约束(init 是
+    # 装配标记,不是新引用),列表序 = k8s initContainers 启动顺序(链式依赖)
+    init_sidecar_ids = payload.get("init_sidecar_container_ids")
+    if init_sidecar_ids is None:
+        init_sidecar_ids = []
+    if not isinstance(init_sidecar_ids, list) or any(
+            not isinstance(cid, str) for cid in init_sidecar_ids):
+        fail(
+            f"template {template_id!r} init_sidecar_container_ids must be a "
+            f"list of container ids, got {init_sidecar_ids!r}"
+        )
+    if len(set(init_sidecar_ids)) != len(init_sidecar_ids):
+        fail(
+            f"template {template_id!r} init_sidecar_container_ids has "
+            f"duplicates: {init_sidecar_ids!r}"
+        )
+    unbound = [cid for cid in init_sidecar_ids if cid not in sidecar_ids]
+    if unbound:
+        fail(
+            f"template {template_id!r} init_sidecar_container_ids entries "
+            f"{unbound!r} must also be listed in sidecar_container_ids "
+            "(initContainer marks a deployment position of a bound sidecar)"
+        )
+    init_sidecar_specs = []
+    for cid in init_sidecar_ids:
+        spec = containers_by_id.get(cid)
+        if spec is None:
+            fail(
+                f"template {template_id!r} init_sidecar_container_id {cid!r} "
+                "not present in the containers section"
+            )
+        init_sidecar_specs.append(spec)
+
     # 未挂载卷(fail-fast,与未被引用容器对称:全量语义下 = 配置错误)
     mounted = mounted_volume_names(main_spec)
-    for spec in sidecar_specs:
+    for spec in [*sidecar_specs, *init_sidecar_specs]:
         mounted |= mounted_volume_names(spec)
     unused = sorted(set(volumes) - mounted)
     if unused:
@@ -441,5 +537,7 @@ def template_split_kwargs(
         )
 
     where = f"template {template_id!r}"
-    kwargs.update(hydrate_containers(main_spec, sidecar_specs, volumes, where))
+    kwargs.update(hydrate_containers(
+        main_spec, sidecar_specs, volumes, where,
+        init_sidecar_specs=init_sidecar_specs))
     return kwargs, volumes

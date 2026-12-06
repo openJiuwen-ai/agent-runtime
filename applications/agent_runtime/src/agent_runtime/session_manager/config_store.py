@@ -90,6 +90,10 @@ TENANT_ID = ""  # v1 单租户；列保留为 EE 兼容
 TEMPLATE_TABLE = "service_config_template"
 ROUTING_SCOPE_TABLE = "routing_scope"
 
+# reserve 列语义认领（表结构演进冻结：存量表不新增具名列，扩展走预留列）：
+# service_config_template.reserve5 -> init_sidecar_container_ids
+# （init 形态 sidecar 有序子集，JSON 数组，列表序 = initContainers 启动顺序）
+INIT_SIDECAR_CONTAINER_IDS_COLUMN = "reserve5"
 SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name=TEMPLATE_TABLE,
     columns=with_reserve_columns([
@@ -240,6 +244,21 @@ def template_from_row(row: Any,
             )
             return None
         sidecar_specs.append(spec)
+    # init 形态标记(有序子集;存量行缺列 → None = 无 init sidecar)
+    init_sidecar_ids = getattr(row, INIT_SIDECAR_CONTAINER_IDS_COLUMN, None) or []
+    if not isinstance(init_sidecar_ids, list):
+        init_sidecar_ids = []
+    init_sidecar_specs = []
+    for cid in init_sidecar_ids:
+        spec = (containers or {}).get(cid) if isinstance(cid, str) else None
+        if spec is None or cid not in sidecar_ids:
+            logger.warning(
+                "template %r has invalid init sidecar container %r "
+                "(missing or not in sidecar_container_ids), skipped",
+                tid, cid,
+            )
+            return None
+        init_sidecar_specs.append(spec)
     volumes = volumes_from_column(getattr(row, "volumes", None))
     kwargs: dict[str, Any] = {}
     for field_name in TEMPLATE_LEVEL_FIELDS:
@@ -252,7 +271,8 @@ def template_from_row(row: Any,
         kwargs["data"] = {}
     try:
         kwargs.update(hydrate_containers(
-            main_spec, sidecar_specs, volumes, f"template {tid!r}"))
+            main_spec, sidecar_specs, volumes, f"template {tid!r}",
+            init_sidecar_specs=init_sidecar_specs))
     except InvalidParams:
         logger.warning(
             "template %r container hydration failed, skipped", tid,
@@ -267,6 +287,7 @@ def row_from_template_split(
         main_container_id: str,
         sidecar_container_ids: tuple[str, ...] | list[str] | None,
         volumes_column: list[dict[str, Any]] | None,
+        init_sidecar_container_ids: tuple[str, ...] | list[str] | None = None,
 ) -> dict[str, Any]:
     """三段式模板行:模板级列 + 引用列 + volumes 列。"""
     row: dict[str, Any] = {"cluster_id": TENANT_ID}
@@ -275,6 +296,8 @@ def row_from_template_split(
     row["main_container_id"] = main_container_id
     row["sidecar_container_ids"] = (
         list(sidecar_container_ids) if sidecar_container_ids else None)
+    row[INIT_SIDECAR_CONTAINER_IDS_COLUMN] = (
+        list(init_sidecar_container_ids) if init_sidecar_container_ids else None)
     row["volumes"] = volumes_column
     return row
 
@@ -360,6 +383,7 @@ class TemplateSync:
     main_container_id: str | None
     sidecar_container_ids: tuple[str, ...] | None
     volumes_column: list[dict[str, Any]] | None
+    init_sidecar_container_ids: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -665,6 +689,7 @@ class ConfigStore:
         dropped_templates: set[str] = set()
         main_refs: dict[str, str] = {}        # tid → main_container_id
         sidecar_refs: dict[str, list[str]] = {}
+        init_refs: dict[str, list[str]] = {}  # tid → 有序 init sidecar 子集
         for item in templates_raw:
             if not isinstance(item, dict):
                 raise InvalidParams("template item must be an object")
@@ -681,6 +706,27 @@ class ConfigStore:
                 )
             main_refs[tid] = main_cid
             sidecar_refs[tid] = list(item.get("sidecar_container_ids") or [])
+            init_side = item.get("init_sidecar_container_ids") or []
+            if not isinstance(init_side, list) or any(
+                    not isinstance(cid, str) for cid in init_side):
+                raise InvalidParams(
+                    f"template {tid!r} init_sidecar_container_ids must be a "
+                    f"list of container ids, got {init_side!r}"
+                )
+            if len(set(init_side)) != len(init_side):
+                raise InvalidParams(
+                    f"template {tid!r} init_sidecar_container_ids has "
+                    f"duplicates: {init_side!r}"
+                )
+            unbound = [cid for cid in init_side if cid not in sidecar_refs[tid]]
+            if unbound:
+                raise InvalidParams(
+                    f"template {tid!r} init_sidecar_container_ids entries "
+                    f"{unbound!r} must also be listed in sidecar_container_ids "
+                    "(initContainer marks a deployment position of a bound "
+                    "sidecar)"
+                )
+            init_refs[tid] = init_side
         if dropped_templates:
             logger.warning(
                 "config_sync: templates with enabled=false treated as absent "
@@ -739,6 +785,7 @@ class ConfigStore:
                 main_container_id=main_refs[tid],
                 sidecar_container_ids=tuple(sidecar_refs[tid]) or None,
                 volumes_column=volumes_to_column(volumes),
+                init_sidecar_container_ids=tuple(init_refs[tid]) or None,
             )
 
         scopes_in: dict[str, RoutingScopeDef] = {}
@@ -851,7 +898,8 @@ class ConfigStore:
                         session, TEMPLATE_TABLE, "template_id", tid,
                         row_from_template_split(
                             ts.template, ts.main_container_id,
-                            ts.sidecar_container_ids, ts.volumes_column))
+                            ts.sidecar_container_ids, ts.volumes_column,
+                            ts.init_sidecar_container_ids))
                 for tid in set(old_templates) - set(templates_in):
                     await self._delete_tx(
                         session, TEMPLATE_TABLE, "template_id", tid)

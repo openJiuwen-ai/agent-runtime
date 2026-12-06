@@ -294,7 +294,7 @@ def test_sidecar_probe_defaults_match_canonical():
         "c", role=SIDECAR_ROLE), {}, "c", role=SIDECAR_ROLE)
     assert cont["readiness_probe"] == {"probe_type": None, "path": "/health",
                                        "initial_delay": 5, "period": 10,
-                                       "timeout": 3}
+                                       "timeout": 3, "command": None}
 
 
 # -------------------------------------------------------------- 卷 join
@@ -492,10 +492,12 @@ def test_canonical_volumes_none_is_empty():
 def test_container_row_roundtrip():
     spec = parse_container_spec(MAIN_FULL, "c", role=MAIN_ROLE)
     row = container_row_from_spec(spec)
+    from agent_runtime.session_manager.container_spec import RESTART_POLICY_COLUMN
+
     assert set(row) == {
         "container_id", "name", "image", "image_pull_policy", "command",
         "args", "ports", "env", "env_from", "resources", "volume_mounts",
-        "security_context", "readiness_probe", "data"}
+        "security_context", "readiness_probe", RESTART_POLICY_COLUMN, "data"}
     from types import SimpleNamespace
     restored = container_spec_from_row(SimpleNamespace(**row))
     assert restored == spec
@@ -554,7 +556,9 @@ def test_build_canonical_main_golden():
                              "seccomp_unconfined": False,
                              "apparmor_unconfined": False},
         "readiness_probe": {"probe_type": "http", "path": "/api/v1/health",
-                            "initial_delay": 6, "period": 7, "timeout": None},
+                            "initial_delay": 6, "period": 7, "timeout": None,
+                            "command": None},
+        "restart_policy": None,
     }
 
 

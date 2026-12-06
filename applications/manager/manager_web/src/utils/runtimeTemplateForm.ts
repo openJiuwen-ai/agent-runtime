@@ -25,6 +25,8 @@ export type RuntimeTemplateForm = {
   pod_labels_rows: { key: string; value: string }[];
   main_container_id: string;
   sidecar_ids: string[];
+  /** initContainer 装配标记（sidecar_ids 的有序子集；列表序 = 启动顺序） */
+  init_sidecar_ids: string[];
   periodic_refresh_enabled: boolean;
   /** One HH:MM per row; empty rows dropped on save. */
   periodic_refresh_times: string[];
@@ -65,6 +67,7 @@ export function runtimeTemplateForm(template?: ServiceConfigTemplateCreateBody |
     pod_labels_rows: podLabelsToRows(template?.pod_labels),
     main_container_id: template?.main_container_id ?? '',
     sidecar_ids: [...(template?.sidecar_container_ids ?? [])],
+    init_sidecar_ids: [...(template?.init_sidecar_container_ids ?? [])],
     periodic_refresh_enabled: template?.periodic_refresh_enabled ?? false,
     periodic_refresh_times: [...(template?.periodic_refresh_times?.length
       ? template.periodic_refresh_times
