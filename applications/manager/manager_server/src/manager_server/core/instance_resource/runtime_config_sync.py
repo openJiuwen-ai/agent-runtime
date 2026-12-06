@@ -28,7 +28,10 @@ from manager_server.infrastructure.match_expr import evaluate_match_expr
 from manager_server.infrastructure.utils import iso_datetime
 from manager_server.manager_config_push.client import runtime_request
 from manager_server.models.instance_resource_models import INSTANCE_SERVICE_RESOURCE_TABLE_DEF
-from manager_server.models.template_models import SERVICE_CONFIG_TEMPLATE_TABLE_DEF
+from manager_server.models.template_models import (
+    SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN,
+    SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
+)
 
 _log = get_logger(__name__)
 _CAP = 100_000
@@ -56,6 +59,8 @@ _TEMPLATE_WIRE_KEYS = (
     "periodic_refresh_enabled",
     "periodic_refresh_times",
     "periodic_refresh_timezone",
+    # init 形态 sidecar 有序子集（initContainer 装配标记；列表序 = 启动顺序）
+    "init_sidecar_container_ids",
 )
 
 
@@ -302,6 +307,13 @@ def service_template_wire_from_containers(
     if not isinstance(sidecar_ids, list):
         sidecar_ids = []
     sidecar_ids = [str(x) for x in sidecar_ids if isinstance(x, str) and x.strip()]
+    # init 形态标记（有序子集）：非法（越界/重复）视为模板不可用，跳过该模板
+    init_sidecar_ids = _g(row, SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN)
+    if not isinstance(init_sidecar_ids, list):
+        init_sidecar_ids = []
+    init_sidecar_ids = [
+        str(x) for x in init_sidecar_ids if isinstance(x, str) and x.strip()
+    ]
 
     if not (isinstance(main_cid, str) and main_cid.strip()):
         _log.warning(
@@ -327,6 +339,19 @@ def service_template_wire_from_containers(
             "(save full containers via Manager edit page / import)",
             tid,
             missing_sidecars,
+        )
+        return None
+
+    invalid_init = [
+        cid for cid in init_sidecar_ids
+        if cid not in sidecar_ids or init_sidecar_ids.count(cid) > 1
+    ]
+    if invalid_init:
+        _log.warning(
+            "runtime sync skip template %s: init_sidecar_container_ids must be "
+            "a duplicate-free subset of sidecar_container_ids, invalid entries %s",
+            tid,
+            invalid_init,
         )
         return None
 
@@ -389,6 +414,8 @@ def service_template_wire_from_containers(
         wire["kubeconfig"] = kubeconfig
     if sidecar_ids:
         wire["sidecar_container_ids"] = sidecar_ids
+    if init_sidecar_ids:
+        wire["init_sidecar_container_ids"] = init_sidecar_ids
     volumes = _g(row, "volumes")
     if isinstance(volumes, list) and volumes:
         wire["volumes"] = volumes
@@ -404,6 +431,7 @@ def service_template_wire_from_containers(
     allowed = set(_TEMPLATE_WIRE_KEYS) | {
         "main_container_id",
         "sidecar_container_ids",
+        "init_sidecar_container_ids",
         "volumes",
         "nodeName",
         "fsGroup",

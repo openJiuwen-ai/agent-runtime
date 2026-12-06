@@ -24,6 +24,21 @@ try {
     assert.equal(form.probe_port, 'health'); assert.equal(form.run_as_user, '0'); assert.equal(form.env_text.startsWith('['), true);
     assert.deepEqual(containerTemplateBody(form, row), row); assert.deepEqual(row, before);
   });
+  test('restartPolicy defaults to Always, round-trips explicit values and preserves legacy absence', () => {
+    assert.equal(containerTemplateForm().restart_policy, 'Always');
+    const row = source(); // 存量行未配置 restartPolicy
+    const form = containerTemplateForm(row);
+    assert.equal(form.restart_policy, 'Always');
+    // 未改动时省略（后端 Create 默认 Always；存量 null 不被无关编辑翻转）
+    assert.equal(containerTemplateBody(form, row).restart_policy, undefined);
+    // 用户显式选择后随表单值下发
+    form.restart_policy = 'Never';
+    assert.equal(containerTemplateBody(form, row).restart_policy, 'Never');
+    // 存量已配置的值原样往返
+    const configured = { ...row, restart_policy: 'OnFailure' };
+    assert.equal(containerTemplateBody(containerTemplateForm(configured), configured).restart_policy, 'OnFailure');
+  });
+
   test('legacy imported containers without template metadata use the container name', () => {
     for (const template_name of ['', undefined]) {
       const row = { ...source(), template_name, name: 'legacy-agent' };

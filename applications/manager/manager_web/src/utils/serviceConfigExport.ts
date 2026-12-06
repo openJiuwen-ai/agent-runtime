@@ -115,6 +115,9 @@ export function remapCreateBodyContainerIds(
     sidecar_container_ids: body.sidecar_container_ids?.map(
       (id) => mapId(id) || id,
     ),
+    init_sidecar_container_ids: body.init_sidecar_container_ids?.map(
+      (id) => mapId(id) || id,
+    ),
     data: {
       ...(data ?? {}),
       config_sync: {
@@ -206,6 +209,10 @@ export function templateToWire(
   if (row.main_container_id) wire.main_container_id = row.main_container_id;
   if (row.sidecar_container_ids?.length) {
     wire.sidecar_container_ids = [...row.sidecar_container_ids];
+  }
+  // initContainer 装配标记（有序子集）：导出保序，导入按原序还原
+  if (row.init_sidecar_container_ids?.length) {
+    wire.init_sidecar_container_ids = [...row.init_sidecar_container_ids];
   }
   if (row.volumes?.length) wire.volumes = row.volumes;
   if (row.pod_labels && Object.keys(row.pod_labels).length) {
@@ -318,6 +325,7 @@ function containerTemplateToWire(tpl: ContainerTemplate): Record<string, unknown
     ['command', tpl.command],
     ['args', tpl.args],
     ['readinessProbe', tpl.readiness_probe],
+    ['restartPolicy', tpl.restart_policy],
   ] as const) {
     if (value != null) wire[wireKey] = value;
   }
@@ -395,6 +403,9 @@ export function wireTemplateToCreateBody(
     sidecar_container_ids: asArray(wire.sidecar_container_ids)
       .map((id) => String(id).trim())
       .filter(Boolean),
+    init_sidecar_container_ids: asArray(wire.init_sidecar_container_ids)
+      .map((id) => String(id).trim())
+      .filter(Boolean),
     volumes: asArray(wire.volumes).filter(asRecord) as Record<string, unknown>[],
     pod_labels: (() => {
       const raw = asRecord(wire.pod_labels);
@@ -455,6 +466,14 @@ export function wireTemplateToCreateBody(
   }
 
   if (!body.sidecar_container_ids?.length) delete body.sidecar_container_ids;
+  // init 标记是绑定 sidecar 的有序子集：越界引用丢弃（后端预检同口径）
+  if (body.init_sidecar_container_ids?.length) {
+    const bound = new Set(body.sidecar_container_ids ?? []);
+    body.init_sidecar_container_ids = body.init_sidecar_container_ids.filter(
+      (id) => bound.has(id),
+    );
+  }
+  if (!body.init_sidecar_container_ids?.length) delete body.init_sidecar_container_ids;
   if (!body.volumes?.length) delete body.volumes;
 
   const data: Record<string, unknown> = {};

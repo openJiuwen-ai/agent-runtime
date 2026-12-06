@@ -341,6 +341,8 @@ export interface ServiceConfigTemplate {
   ready_poll_interval: number;
   main_container_id?: string | null;
   sidecar_container_ids?: string[] | null;
+  /** initContainer 装配标记：sidecar_container_ids 的有序子集（列表序 = 启动顺序） */
+  init_sidecar_container_ids?: string[] | null;
   volumes?: Record<string, unknown>[] | null;
   pod_labels?: Record<string, string> | null;
   /** 只读：绑定的容器模板摘要（main 在前，仅含可解析的绑定） */
@@ -375,6 +377,8 @@ export interface ServiceConfigTemplateCreateBody {
   ready_poll_interval?: number;
   main_container_id?: string;
   sidecar_container_ids?: string[];
+  /** null = 清空全部 initContainer 标记（与模板行 null 对齐） */
+  init_sidecar_container_ids?: string[] | null;
   volumes?: Record<string, unknown>[];
   pod_labels?: Record<string, string>;
   min_idle_pods?: number;
@@ -391,6 +395,9 @@ export interface ServiceConfigTemplateCreateBody {
 }
 
 export type ServiceConfigTemplateUpdateBody = Partial<ServiceConfigTemplateCreateBody>;
+
+/** k8s per-container restartPolicy：仅 initContainer 形态装配时生效（普通容器跟随 pod 级） */
+export type ContainerRestartPolicy = 'Always' | 'OnFailure' | 'Never';
 
 export interface A2AOutboundTemplate {
   id: number;
@@ -515,6 +522,8 @@ export interface ContainerTemplate {
   readiness_probe?: Record<string, unknown> | null;
   command?: string[] | null;
   args?: string[] | null;
+  /** 仅 initContainer 形态装配时渲染生效（普通容器跟随 pod 级 restartPolicy） */
+  restart_policy?: ContainerRestartPolicy | null;
   /** 只读：引用该容器模板的运行时模板数量 */
   reference_count: number;
   enabled: boolean;
@@ -539,6 +548,7 @@ export interface ContainerTemplateCreateBody {
   readiness_probe?: Record<string, unknown> | null;
   command?: string[] | null;
   args?: string[] | null;
+  restart_policy?: ContainerRestartPolicy | null;
   enabled?: boolean;
   data?: Record<string, unknown> | null;
 }

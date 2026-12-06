@@ -27,6 +27,7 @@ from ..containers import (
     main_sse_port,
     normalize_container,
     normalize_containers,
+    normalize_init_containers,
 )
 from ..spec_fields import DEPLOY_VER_FIELDS, POLICY_FIELDS, deploy_fingerprint  # noqa: F401
 
@@ -64,6 +65,10 @@ class Template:
     # 同 Pod sidecar 容器列表(canonical;None 与 [] 统一归一为 None——
     # fingerprint 只滤 None,[] 会扰动指纹)
     sidecars: list[dict[str, Any]] | None = None
+    # init 形态 sidecar 列表(2026-12 initContainer 模式;canonical,**保序**)
+    # ——渲染进 spec.initContainers[],下发顺序即 k8s 启动顺序(链式依赖);
+    # 元素必属 sidecars 子集(装配标记,校验在 config_contract 水合层)
+    init_sidecars: list[dict[str, Any]] | None = None
     # deploy 凭证（B 类例外：只影响新 deploy，不日落）
     kubeconfig: str | None = None
     # 元信息(enabled 已删:模板生命周期 = 存在性,禁用 = 从载荷删除,
@@ -79,6 +84,9 @@ class Template:
                            normalize_container(self.main_container,
                                                role=MAIN_ROLE))
         object.__setattr__(self, "sidecars", normalize_containers(self.sidecars))
+        # init sidecar 保序归一(启动顺序语义,不排序;见 normalize_init_containers)
+        object.__setattr__(self, "init_sidecars",
+                           normalize_init_containers(self.init_sidecars))
         # 路径字段归一：缺前导 '/' 的值会拼出 "http://ip:8080api/..."（端口段
         # 粘连路径，httpx 直接抛非法端口 → 健康 Pod 被探死无限重部署）
         value = self.sse_path or ""

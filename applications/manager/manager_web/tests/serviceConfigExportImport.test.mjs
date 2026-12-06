@@ -16,6 +16,7 @@ const {
   parseStandaloneContainerImport,
   remapContainerId,
   remapCreateBodyContainerIds,
+  templateToWire,
 } = await server.ssrLoadModule('/src/utils/serviceConfigExport.ts');
 const { FormI18nError } = await server.ssrLoadModule('/src/utils/formI18n.ts');
 
@@ -182,6 +183,58 @@ test('remapCreateBodyContainerIds is a no-op when no inline containers', () => {
     data: { config_sync: { source_template_id: 'default' } },
   };
   assert.deepEqual(remapCreateBodyContainerIds(body), body);
+});
+
+test('initContainer marks round-trip: ordered subset remapped, out-of-bound dropped', () => {
+  const { body, templateCount } = parseConfigSyncImport({
+    type: 'config_sync',
+    rawdata: {
+      containers: [
+        { container_id: 'c-agentserver', name: 'agentserver', image: 'example/agentserver:dev' },
+        { container_id: 'c-helper', name: 'spire-helper', image: 'example/helper:dev',
+          restartPolicy: 'Always',
+          readinessProbe: { exec: { command: ['test', '-S', '/s.sock'] } } },
+        { container_id: 'c-box', name: 'jiuwenbox', image: 'example/box:dev' },
+      ],
+      templates: [
+        {
+          template_id: 'default',
+          template_name: 'default',
+          main_container_id: 'c-agentserver',
+          sidecar_container_ids: ['c-helper', 'c-box'],
+          // 有序 init 子集：helper 先启动；越界引用应被丢弃
+          init_sidecar_container_ids: ['c-helper', 'c-ghost'],
+        },
+      ],
+      scopes: [],
+    },
+  });
+
+  assert.equal(templateCount, 1);
+  assert.deepEqual(body.sidecar_container_ids?.length, 2);
+  // init 标记保序且同步重映射；越界的 c-ghost 被丢弃
+  assert.equal(body.init_sidecar_container_ids?.length, 1);
+  assert.match(body.init_sidecar_container_ids[0], /^c-helper-[0-9a-f]{12}$/);
+  // 同一批导入共用短后缀（与 sidecar 重映射一致）
+  assert.equal(body.init_sidecar_container_ids[0].slice(-8), body.sidecar_container_ids?.[0].slice(-8));
+  // 容器 wire 的 restartPolicy / exec 探针随容器保留（后端 wire_to_row 落列）
+  const helper = (body.data?.config_sync?.containers ?? []).find((c) => c.container_id === body.init_sidecar_container_ids[0]);
+  assert.equal(helper?.restartPolicy, 'Always');
+  assert.deepEqual(helper?.readinessProbe?.exec?.command, ['test', '-S', '/s.sock']);
+});
+
+test('templateToWire exports init marks only when configured (ordered)', () => {
+  const base = {
+    template_id: 't1', template_name: 't', pod_name: 'agentserver', namespace: '',
+    sse_path: '/sse', scope_concurrency: 3, pod_concurrency: 2, session_ttl: 60,
+    pod_ttl: 300, min_idle_pods: 0, ready_timeout: 300,
+    main_container_id: 'm',
+  };
+  const wire = templateToWire({ ...base });
+  assert.equal('init_sidecar_container_ids' in wire, false);
+  const withInit = templateToWire({ ...base, sidecar_container_ids: ['a', 'b'], init_sidecar_container_ids: ['b'] });
+  assert.deepEqual(withInit.init_sidecar_container_ids, ['b']);
+  assert.deepEqual(withInit.sidecar_container_ids, ['a', 'b']);
 });
 
 test('parseConfigSyncImport rejects invalid structure with FormI18nError keys', () => {

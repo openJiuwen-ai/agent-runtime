@@ -73,7 +73,9 @@ MAIN_FULL = {
                          "seccomp_unconfined": False,
                          "apparmor_unconfined": False},
     "readiness_probe": {"probe_type": "http", "path": "/api/v1/health",
-                        "initial_delay": 5, "period": 5, "timeout": None},
+                        "initial_delay": 5, "period": 5, "timeout": None,
+                        "command": None},
+    "restart_policy": None,
 }
 
 
@@ -120,7 +122,8 @@ def test_canonical_defaults_filled():
     assert sc["ports"] is None
     assert sc["readiness_probe"] == {"probe_type": None, "path": "/health",
                                      "initial_delay": 5, "period": 10,
-                                     "timeout": 3}
+                                     "timeout": 3, "command": None}
+    assert sc["restart_policy"] is None
 
 
 def test_canonical_is_idempotent():
@@ -162,6 +165,104 @@ def test_canonical_probe_path_gets_leading_slash():
         {"image": "x:1", "readiness_probe": {"path": "api/v1/health"}},
         "main", role="main")
     assert out["readiness_probe"]["path"] == "/api/v1/health"
+
+
+# -------------------------------------------------------------- restartPolicy / exec 探针(2026-12 initContainer 模式)
+
+@pytest.mark.parametrize("value", ["Always", "OnFailure", "Never"])
+def test_restart_policy_values_accepted(value):
+    out = canonical_container(
+        {"name": "b", "image": "x:1", "restart_policy": value},
+        "sc", role="sidecar")
+    assert out["restart_policy"] == value
+
+
+@pytest.mark.parametrize("value", ["always", "never", "", "Foo", 1])
+def test_restart_policy_rejects_bad_values(value):
+    with pytest.raises(InvalidParams, match="restart_policy"):
+        canonical_container(
+            {"name": "b", "image": "x:1", "restart_policy": value},
+            "sc", role="sidecar")
+
+
+def test_restart_policy_defaults_to_none():
+    out = canonical_container({"image": "x:1"}, "main", role="main")
+    assert out["restart_policy"] is None
+
+
+def test_exec_probe_sidecar_without_ports():
+    """exec 探针不打端口:sidecar 无 ports 时合法(tcp/http 仍需 ports)。"""
+    out = canonical_container(
+        {"name": "b", "image": "x:1",
+         "readiness_probe": {"probe_type": "exec",
+                             "command": ["test", "-S", "/s.sock"]}},
+        "sc", role="sidecar")
+    assert out["readiness_probe"]["probe_type"] == "exec"
+    assert out["readiness_probe"]["command"] == ["test", "-S", "/s.sock"]
+    assert out["readiness_probe"]["path"] is None
+
+
+def test_exec_probe_command_required():
+    """exec 探针 command 必填非空(空列表/缺省/非字符串项 → 400)。"""
+    for command in (None, [], ["ok", 42]):
+        with pytest.raises(InvalidParams, match="command"):
+            canonical_container(
+                {"name": "b", "image": "x:1",
+                 "readiness_probe": {"probe_type": "exec",
+                                     "command": command}},
+                "sc", role="sidecar")
+    with pytest.raises(InvalidParams, match="command"):
+        canonical_container(
+            {"name": "b", "image": "x:1",
+             "readiness_probe": {"probe_type": "exec"}},
+            "sc", role="sidecar")
+
+
+@pytest.mark.parametrize("probe", [
+    {"probe_type": "exec", "command": ["a"], "path": "/x"},
+    {"probe_type": "http", "command": ["a"]},
+    {"probe_type": "tcp", "command": ["a"]},
+])
+def test_exec_command_only_on_exec_and_path_rejected(probe):
+    """command 仅属 exec 探针;exec 探针填 path → 400。"""
+    with pytest.raises(InvalidParams):
+        canonical_container(
+            {"name": "b", "image": "x:1", "readiness_probe": probe},
+            "sc", role="sidecar")
+
+
+def test_main_rejects_exec_probe():
+    """主容器恒 httpGet(RM 渲染不变式),exec → 400。"""
+    with pytest.raises(InvalidParams, match="main"):
+        canonical_container(
+            {"image": "x:1", "readiness_probe": {
+                "probe_type": "exec", "command": ["a"]}},
+            "main", role="main")
+
+
+def test_validate_pod_containers_exec_sidecar_needs_no_ports():
+    main, sidecars = _validate(sidecars=[dict(
+        JIUWENBOX, readiness_probe={
+            "probe_type": "exec", "path": None,
+            "initial_delay": 10, "period": 5, "timeout": 3,
+            "command": ["test", "-f", "/x"]})])
+    assert [sc["name"] for sc in sidecars] == ["jiuwenbox"]
+
+
+def test_normalize_init_containers_preserves_order():
+    """init 列表保序不排序(启动顺序 = 指纹语义;与 normalize_containers 刻意不同)。"""
+    from agent_runtime.containers import normalize_init_containers
+    out = normalize_init_containers(
+        [{"name": "zz", "image": "x:1"}, {"name": "aa", "image": "y:1"}])
+    assert [sc["name"] for sc in out] == ["zz", "aa"]
+    assert normalize_init_containers(None) is None
+    assert normalize_init_containers([]) is None
+    assert normalize_init_containers("garbage") is None
+    # 坏项丢弃、合法项保留原相对顺序
+    out = normalize_init_containers(
+        [{"name": "zz", "image": "x:1"}, {"name": "bad"}, "junk",
+         {"name": "aa", "image": "y:1"}])
+    assert [sc["name"] for sc in out] == ["zz", "aa"]
 
 
 # -------------------------------------------------------------- role 值域(拒绝矩阵)
@@ -400,7 +501,7 @@ def test_normalize_containers_tolerates_corrupt_input(value, expected_names):
 
 
 def test_default_main_container_shape():
-    """缺省主容器 = 13 键全满 + 空镜像哨兵(旧 agent_image='' 同语义)。"""
+    """缺省主容器 = 14 键全满 + 空镜像哨兵(旧 agent_image='' 同语义)。"""
     default = default_main_container()
     assert set(default) == set(canonical_container(
         {"name": "x", "image": "y"}, "w", role="main"))
