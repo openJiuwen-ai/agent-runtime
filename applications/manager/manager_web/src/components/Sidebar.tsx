@@ -154,6 +154,13 @@ export function Sidebar() {
       icon: icon('M12 6V4m0 2a2 2 0 100 4m0-4a2 2 0 110 4m-6 8a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4m6 6v10m6-2a2 2 0 100-4m0 4a2 2 0 110-4m0 4v2m0-6V4'),
     },
     {
+      key: 'a2ui-templates',
+      pathPrefix: '/a2ui-templates',
+      href: '/a2ui-templates',
+      label: t('nav.a2uiTemplates'),
+      icon: icon('M4 6h16M4 12h10M4 18h16'),
+    },
+    {
       key: 'embedding-templates',
       pathPrefix: '/embedding-templates',
       href: '/embedding-templates',

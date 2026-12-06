@@ -84,6 +84,126 @@ async def test_cluster_snapshot_restores_agent_definition_and_checks_dependencie
     assert restored.data is None
 
 
+@pytest.mark.asyncio
+async def test_cluster_snapshot_exports_and_restores_a2ui_slot(manager_api):
+    """Agent 模板 a2ui 槽位引用的配方应随集群快照导出，并在删除后可重新导入。"""
+    handler = manager_api.handler
+    cluster_id = await manager_api.create_instance(name="a2ui-slot-snapshot")
+    now = utc_now()
+    audit = {"created_at": now, "updated_at": now}
+    agent_template_id, a2ui_id = str(uuid4()), str(uuid4())
+    await handler.create(
+        "a2ui_template",
+        {
+            **audit,
+            "template_id": a2ui_id,
+            "template_name": "A2UI recipe",
+            "enabled": True,
+            "a2ui_enabled": True,
+            "protocol_version": "0.8",
+            "stream_validation_enabled": True,
+            "dev_smoke_tools_enabled": False,
+            "data": {"theme": "dark"},
+        },
+    )
+    await handler.create(
+        "agent_template",
+        {
+            **audit,
+            "template_id": agent_template_id,
+            "template_name": "Agent with A2UI",
+            "template_ref": {"a2ui": [a2ui_id]},
+        },
+    )
+    await manager_api.post_json(
+        "/container-templates",
+        {
+            "template_name": "A2UI Main",
+            "container_id": "a2ui-main",
+            "name": "runner",
+            "image": "example/runner:test",
+        },
+    )
+    runtime = await manager_api.post_json(
+        "/service-config-templates",
+        {
+            "template_name": "A2UI Runtime",
+            "main_container_id": "a2ui-main",
+            "pod_labels": {"app.kubernetes.io/name": "runner"},
+        },
+    )
+    runtime_id = runtime["template_id"]
+    await handler.create(
+        "instance_agent_resource",
+        {
+            **audit,
+            "resource_id": "a2ui-agent-resource",
+            "resource_name": "a2ui-agent-resource",
+            "cluster_id": cluster_id,
+            "ref_template_id": agent_template_id,
+        },
+    )
+    await handler.create(
+        "instance_service_resource",
+        {
+            **audit,
+            "resource_id": "a2ui-runtime-resource",
+            "resource_name": "a2ui-runtime-resource",
+            "cluster_id": cluster_id,
+            "ref_template_id": runtime_id,
+        },
+    )
+
+    adapter = ClusterImportExportAdapter()
+    context = ImportExportContext(handler)
+    payload = dump_workbook(await adapter.export(context, cluster_id))
+    workbook = load_workbook_data(payload, expected_resource_type="cluster")
+    sheets = _sheet_map(workbook)
+    assert [row["template_id"] for row in sheets["27_A2uiConfigs"].rows] == [a2ui_id]
+    a2ui_row = sheets["27_A2uiConfigs"].rows[0]
+    assert a2ui_row["a2ui_enabled"] is True
+    assert a2ui_row["protocol_version"] == "0.8"
+    assert any(
+        row.get("object_type") == "a2ui_template"
+        and row.get("object_id") == a2ui_id
+        and row.get("field_path") == "data.theme"
+        and row.get("value") == "dark"
+        for row in sheets["90_ExtraFields"].rows
+    ), [
+        row
+        for row in sheets["90_ExtraFields"].rows
+        if row.get("object_type") == "a2ui_template"
+    ]
+    assert any(
+        row.get("slot") == "a2ui" and row.get("ref_expression") == a2ui_id
+        for row in sheets["11_AgentTemplateRefs"].rows
+    ), sheets["11_AgentTemplateRefs"].rows
+
+    await handler.delete("a2ui_template", {"template_id": a2ui_id})
+    missing = load_workbook_data(payload, expected_resource_type="cluster")
+    missing_sheets = _sheet_map(missing)
+    missing_sheets["27_A2uiConfigs"].rows.clear()
+    extras = missing_sheets["90_ExtraFields"]
+    extras.rows = [row for row in extras.rows if row["object_type"] != "a2ui_template"]
+    report = await adapter.preflight(context, missing)
+    assert any(
+        action["action"] == "missing_dependency" and action["object_id"] == a2ui_id
+        for action in report["actions"]
+    ), report
+
+    report = await adapter.preflight(context, workbook)
+    assert report["can_import"], [
+        action for action in report["actions"] if action["action"] not in {"create", "reuse"}
+    ]
+    outcome = await adapter.apply(context, workbook)
+    assert outcome["created_manager_objects"] >= 1
+    restored = await handler.get("a2ui_template", {"template_id": a2ui_id})
+    assert restored is not None
+    assert restored.template_name == "A2UI recipe"
+    assert restored.a2ui_enabled is True
+    assert restored.data == {"theme": "dark"}
+
+
 def _without_role_sheets(workbook: WorkbookData) -> WorkbookData:
     return WorkbookData(
         resource_type=workbook.resource_type,

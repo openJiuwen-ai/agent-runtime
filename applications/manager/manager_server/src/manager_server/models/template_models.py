@@ -335,6 +335,51 @@ ADVANCED_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
     ],
 )
 
+# A2UI 模板：经 agent_template.template_ref.a2ui 引用。
+# enabled 是配方是否启用；a2ui_enabled 对应运行时 config.a2ui.enabled。
+A2UI_TEMPLATE_TABLE_DEF = TableDefinition(
+    table_name="a2ui_template",
+    columns=with_reserve_columns([
+        ColumnDefinition(
+            "id",
+            "integer",
+            primary_key=True,
+            autoincrement=True,
+            nullable=False,
+        ),
+        ColumnDefinition("template_id", "string", length=100, nullable=False),
+        ColumnDefinition("template_name", "string", length=128, nullable=False),
+        ColumnDefinition("description", "string", length=512, nullable=True),
+        ColumnDefinition("enabled", "boolean", nullable=False, default=True),
+        ColumnDefinition("a2ui_enabled", "boolean", nullable=False, default=False),
+        ColumnDefinition(
+            "protocol_version",
+            "string",
+            length=16,
+            nullable=False,
+            default="0.8",
+        ),
+        ColumnDefinition(
+            "stream_validation_enabled",
+            "boolean",
+            nullable=False,
+            default=True,
+        ),
+        ColumnDefinition(
+            "dev_smoke_tools_enabled",
+            "boolean",
+            nullable=False,
+            default=False,
+        ),
+        ColumnDefinition("data", "json", nullable=True),
+        ColumnDefinition("created_at", "datetime", nullable=False),
+        ColumnDefinition("updated_at", "datetime", nullable=False),
+    ]),
+    indexes=[
+        IndexDefinition(["template_id"], unique=True),
+    ],
+)
+
 # 容器规格目录（与 Runtime service_config_container 对齐；平台全局，不带 cluster_id）。
 # 模板经 main_container_id / sidecar_container_ids 引用；create/update 时 UPSERT 本表。
 # command/args 与 Runtime 对齐（存量库须手工 ALTER 补列）。

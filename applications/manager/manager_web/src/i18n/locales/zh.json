@@ -139,6 +139,7 @@
     "safetyGuardrails": "工具安全策略",
     "executionGuardrails": "执行护栏",
     "advancedConfigTemplates": "高级配置",
+    "a2uiTemplates": "A2UI 配置",
     "a2aManagement": "A2A管理",
     "extensionTemplates": "扩展配置",
     "mcpTemplates": "连接器",
@@ -228,6 +229,37 @@
       "progressive_tool_optimize": "启用渐进式工具优化",
       "a4p_enabled": "启用 A4P",
       "enable_kv_cache_affinity": "启用 KV 缓存亲和"
+    }
+  },
+  "a2uiTemplates": {
+    "title": "A2UI 配置",
+    "subtitle": "管理可交互界面配方，供 Agent 配置模板引用",
+    "new": "新建 A2UI 配置",
+    "edit": "编辑 A2UI 配置",
+    "searchPlaceholder": "搜索模板 ID、名称、描述",
+    "referenceCount": "被引用",
+    "referenceHint": "点击查看引用了该模板的 Agent 配置模板",
+    "templateName": "模板名称",
+    "templateDescription": "模板描述",
+    "updatedAt": "更新时间",
+    "switchesSummary": "已开启能力",
+    "noSwitchesOn": "均未开启",
+    "deleteConfirm": "确认删除该 A2UI 配置？",
+    "fieldRequired": "请填写{{field}}",
+    "unsafeText": "{{field}}含有不安全内容",
+    "sections": {
+      "switches": "界面开关",
+      "switchesHint": "「配方启用」在列表上单独切换。这里的「启用 A2UI」决定引用本配方的 Agent 是否展示可交互界面。协议版本当前固定为 0.8。"
+    },
+    "switchShort": {
+      "a2ui_enabled": "A2UI",
+      "stream_validation_enabled": "流式校验",
+      "dev_smoke_tools_enabled": "调试工具"
+    },
+    "fields": {
+      "a2ui_enabled": "启用 A2UI",
+      "stream_validation_enabled": "启用流式校验",
+      "dev_smoke_tools_enabled": "启用调试工具"
     }
   },
   "executionGuardrails": {
@@ -1425,6 +1457,7 @@
         "permissions": "安全护栏",
         "execution_guard": "执行护栏",
         "advanced_config": "高级配置",
+        "a2ui": "A2UI 配置",
         "a2a_access_policy": "A2A 访问策略",
         "expert_package": "专家包",
         "source_config": "源配置"
