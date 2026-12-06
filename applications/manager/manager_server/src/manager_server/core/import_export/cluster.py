@@ -67,6 +67,7 @@ from manager_server.models.template_models import (
     A2A_DISCOVERY_SETTINGS_TABLE_DEF,
     A2A_OUTBOUND_TEMPLATE_TABLE_DEF,
     ADVANCED_CONFIG_TEMPLATE_TABLE_DEF,
+    A2UI_TEMPLATE_TABLE_DEF,
     AGENT_TEMPLATE_TABLE_DEF,
     EMBEDDING_TEMPLATE_TABLE_DEF,
     EXECUTION_GUARD_TEMPLATE_TABLE_DEF,
@@ -80,6 +81,10 @@ from manager_server.models.template_models import (
     SKILL_PREBUILT_TEMPLATE_TABLE_DEF,
     SOURCE_CONFIG_TEMPLATE_TABLE_DEF,
 )
+from manager_server.schemas.a2ui_fields import (
+    normalize_a2ui_protocol_version,
+    validate_a2ui_data,
+)
 from manager_server.schemas.advanced_config_fields import validate_advanced_config_data
 from manager_server.schemas.agent_definition_schemas import AgentDefinitionCreateBody
 from manager_server.schemas.execution_guard_body import validate_execution_guard_body
@@ -90,6 +95,7 @@ from manager_server.schemas.quota_schemas import (
 )
 from manager_server.schemas.template_schemas import (
     A2AAccessPolicyTemplateCreateBody,
+    A2uiTemplateCreateBody,
     AdvancedConfigTemplateCreateBody,
     AgentTemplateCreateBody,
     EmbeddingTemplateCreateBody,
@@ -221,6 +227,7 @@ TABLE_SPECS: tuple[TableSpec, ...] = (
     TableSpec("23_ExecutionGuards", EXECUTION_GUARD_TEMPLATE_TABLE_DEF, ("template_id",)),
     TableSpec("24_AdvancedConfigs", ADVANCED_CONFIG_TEMPLATE_TABLE_DEF, ("template_id",)),
     TableSpec("25_SourceConfigs", SOURCE_CONFIG_TEMPLATE_TABLE_DEF, ("template_id",)),
+    TableSpec("27_A2uiConfigs", A2UI_TEMPLATE_TABLE_DEF, ("template_id",)),
     TableSpec(
         "26_AgentDefinitions",
         AGENT_DEFINITION_TABLE_DEF,
@@ -258,8 +265,14 @@ SETTINGS_DEFS = (
 SPEC_BY_TABLE = {spec.table: spec for spec in TABLE_SPECS}
 SPEC_BY_SHEET = {spec.sheet: spec for spec in TABLE_SPECS}
 _OPTIONAL_CLUSTER_TABLES = {
-    "execution_guard_template", "advanced_config_template", "source_config_template", "agent_definition",
-    "workspace_quota_policy", "team_quota_policy", "team_swarmflow_policy",
+    "execution_guard_template",
+    "advanced_config_template",
+    "source_config_template",
+    "a2ui_template",
+    "agent_definition",
+    "workspace_quota_policy",
+    "team_quota_policy",
+    "team_swarmflow_policy",
 }
 _QUOTA_POLICY_TABLES = {"workspace_quota_policy", "team_quota_policy", "team_swarmflow_policy"}
 DEF_BY_TABLE = {spec.table: spec.table_def for spec in TABLE_SPECS}
@@ -280,6 +293,7 @@ _SLOT_TABLE = {
     "execution_guard": "execution_guard_template",
     "advanced_config": "advanced_config_template",
     "source_config": "source_config_template",
+    "a2ui": "a2ui_template",
     "a2a_access_policy": "a2a_access_policy_template",
 }
 
@@ -295,6 +309,7 @@ _IMPORT_ORDER = (
     "execution_guard_template",
     "advanced_config_template",
     "source_config_template",
+    "a2ui_template",
     "a2a_outbound_template",
     "a2a_access_policy_template",
     "service_config_container",
@@ -354,6 +369,7 @@ _SHEET_ORDER = (
     "24_AdvancedConfigs",
     "25_SourceConfigs",
     "26_AgentDefinitions",
+    "27_A2uiConfigs",
     "29_ExpertPackageTemplates",
     "30_RuntimeTemplates",
     "31_RuntimeContainerBindings",
@@ -387,6 +403,7 @@ _CREATE_SCHEMAS: dict[str, Any] = {
     "execution_guard_template": ExecutionGuardTemplateCreateBody,
     "advanced_config_template": AdvancedConfigTemplateCreateBody,
     "source_config_template": SourceConfigTemplateCreateBody,
+    "a2ui_template": A2uiTemplateCreateBody,
     "a2a_access_policy_template": A2AAccessPolicyTemplateCreateBody,
     "agent_template": AgentTemplateCreateBody,
     "service_config_template": ServiceConfigTemplateCreateBody,
@@ -1300,6 +1317,11 @@ def _validate_import_rows(rows: dict[str, list[dict[str, Any]]]) -> list[dict[st
                         normalized["body"] = validate_execution_guard_body(normalized["body"])
                     elif table == "advanced_config_template":
                         normalized["data"] = validate_advanced_config_data(normalized["data"])
+                    elif table == "a2ui_template":
+                        normalized["data"] = validate_a2ui_data(normalized["data"])
+                        normalized["protocol_version"] = normalize_a2ui_protocol_version(
+                            normalized["protocol_version"]
+                        )
                     elif table == "agent_definition":
                         identity = try_build_agent_identity(
                             normalized["runtime_template_id"], normalized["agent_config_template_id"]
