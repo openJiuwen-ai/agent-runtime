@@ -653,8 +653,9 @@ def validate_pod_containers(
     """config_sync 下发校验(fail-fast 400):main/sidecars → canonical 对。
 
     跨容器:≤SIDECAR_MAX、sidecar 重名、容器名/端口冲突(委托
-    find_container_conflict);容器内:三类挂载 mount_path 冲突(main 另含
-    nfs.mount_path)。合法返回 (canonical main, canonical sidecars|None)。
+    find_container_conflict);容器内:各类挂载(含 empty_dir)mount_path
+    冲突(main 另含 nfs.mount_path)。合法返回 (canonical main,
+    canonical sidecars|None)。
     """
     canonical_main = canonical_container(main, f"{where}.main_container",
                                          role=MAIN_ROLE)
@@ -670,6 +671,8 @@ def validate_pod_containers(
          canonical_main["pvc_mounts"]),
         (f"{where}.main_container.nfs_mounts",
          canonical_main["nfs_mounts"]),
+        (f"{where}.main_container.empty_dir_mounts",
+         canonical_main["empty_dir_mounts"]),
         (f"{where}.main_container.csi_mounts",
          canonical_main["csi_mounts"]),
     ])
@@ -713,6 +716,8 @@ def validate_pod_containers(
              sc["secret_mounts"]),
             (f"{where}.sidecars[{i}].pvc_mounts", sc["pvc_mounts"]),
             (f"{where}.sidecars[{i}].nfs_mounts", sc["nfs_mounts"]),
+            (f"{where}.sidecars[{i}].empty_dir_mounts",
+             sc["empty_dir_mounts"]),
             (f"{where}.sidecars[{i}].csi_mounts", sc["csi_mounts"]),
         ])
         if mount_conflict:
