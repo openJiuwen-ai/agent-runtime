@@ -163,7 +163,8 @@ render_link_mtls() {
           with(select(strenv(LINK_ROLE) == "runtime"); .env += [
             {"name":"AGENT_RUNTIME_LINK_MTLS_AGENTSERVER_SECRET","value":"jiuwenswarm-link-agentserver"},
             {"name":"AGENT_RUNTIME_LINK_MTLS_HEADLESS_SERVICE","value":"jiuwenswarm-agentserver-headless"},
-            {"name":"AGENT_RUNTIME_LINK_MTLS_SYNC_SIDECAR","value":strenv(LINK_SYNC)}
+            {"name":"AGENT_RUNTIME_LINK_MTLS_SYNC_SIDECAR",
+             "value":(strenv(LINK_SYNC) | . style="double")}
           ]) |
           with(select(strenv(LINK_PROBE) != ""); (.readinessProbe, .livenessProbe) |=
             (del(.httpGet,.tcpSocket,.grpc) |
