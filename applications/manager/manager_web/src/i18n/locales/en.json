@@ -140,6 +140,7 @@
     "executionGuardrails": "Execution Guard",
     "advancedConfigTemplates": "Advanced Config",
     "a2uiTemplates": "A2UI Config",
+    "recommendationTemplates": "Recommendation Config",
     "reactTemplates": "React Templates",
     "a2aManagement": "A2A Management",
     "extensionTemplates": "Extension Config",
@@ -230,6 +231,37 @@
       "progressive_tool_optimize": "Enable progressive tool optimization",
       "a4p_enabled": "Enable A4P",
       "enable_kv_cache_affinity": "Enable KV cache affinity"
+    }
+  },
+  "recommendationTemplates": {
+    "title": "Recommendation config",
+    "subtitle": "Manage recipes for topic recommendations, prompts, and related behavior for Agent templates to reference",
+    "new": "New recommendation config",
+    "edit": "Edit recommendation config",
+    "searchPlaceholder": "Search template ID, name, or description",
+    "referenceCount": "References",
+    "referenceHint": "Click to view Agent config templates referencing this template",
+    "templateName": "Template name",
+    "templateDescription": "Description",
+    "model": "Recommendation model",
+    "modelPlaceholder": "Optional: model_template template_id",
+    "modelHint": "Stores only a model template ID, never API keys or other secrets.",
+    "updatedAt": "Updated at",
+    "noSwitchesOn": "None enabled",
+    "deleteConfirm": "Delete this recommendation config?",
+    "fieldRequired": "Please fill in {{field}}",
+    "unsafeText": "{{field}} contains unsafe content",
+    "sections": {
+      "switches": "Behavior switches",
+      "switchesHint": "Recipe enablement is toggled on the list. These switches control topic recommendations, prompts, and related behavior."
+    },
+    "switchShort": {
+      "topic_enabled": "Topics",
+      "prompt_enabled": "Prompts"
+    },
+    "fields": {
+      "topic_enabled": "Enable topic recommendations",
+      "prompt_enabled": "Enable prompts"
     }
   },
   "a2uiTemplates": {
@@ -1554,6 +1586,7 @@
         "execution_guard": "Execution guard",
         "advanced_config": "Advanced config",
         "a2ui": "A2UI config",
+        "recommendation": "Recommendation config",
         "react": "React",
         "a2a_access_policy": "A2A access policy"
       },

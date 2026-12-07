@@ -7,6 +7,7 @@ export const resourceCatalog = [
   { path: '/execution-guard-templates', key: 'executionGuardrails', guide: '执行护栏', guideEn: 'Execution guard', required: false },
   { path: '/advanced-config-templates', key: 'advancedConfigTemplates', guide: '高级配置', guideEn: 'Advanced config', required: false },
   { path: '/a2ui-templates', key: 'a2uiTemplates', guide: 'A2UI 配置', guideEn: 'A2UI config', required: false },
+  { path: '/recommendation-templates', key: 'recommendationTemplates', guide: '推荐配置', guideEn: 'Recommendation config', required: false },
   { path: '/react-templates', key: 'reactTemplates', guide: 'React模板', guideEn: 'React templates', required: false },
   { path: '/embedding-templates', key: 'embeddingTemplate', guide: '向量模型', guideEn: 'Embedding models', required: false },
   // A2A 管理页签暂时隐藏

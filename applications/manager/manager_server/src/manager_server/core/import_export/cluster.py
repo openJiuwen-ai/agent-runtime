@@ -72,6 +72,7 @@ from manager_server.models.template_models import (
     A2A_OUTBOUND_TEMPLATE_TABLE_DEF,
     ADVANCED_CONFIG_TEMPLATE_TABLE_DEF,
     A2UI_TEMPLATE_TABLE_DEF,
+    RECOMMENDATION_TEMPLATE_TABLE_DEF,
     AGENT_TEMPLATE_TABLE_DEF,
     EMBEDDING_TEMPLATE_TABLE_DEF,
     EXECUTION_GUARD_TEMPLATE_TABLE_DEF,
@@ -92,6 +93,10 @@ from manager_server.schemas.a2ui_fields import (
     normalize_a2ui_protocol_version,
     validate_a2ui_data,
 )
+from manager_server.schemas.recommendation_fields import (
+    normalize_recommendation_model,
+    validate_recommendation_data,
+)
 from manager_server.schemas.advanced_config_fields import validate_advanced_config_data
 from manager_server.schemas.agent_definition_schemas import AgentDefinitionCreateBody
 from manager_server.schemas.execution_guard_body import validate_execution_guard_body
@@ -103,6 +108,7 @@ from manager_server.schemas.quota_schemas import (
 from manager_server.schemas.template_schemas import (
     A2AAccessPolicyTemplateCreateBody,
     A2uiTemplateCreateBody,
+    RecommendationTemplateCreateBody,
     AdvancedConfigTemplateCreateBody,
     AgentTemplateCreateBody,
     EmbeddingTemplateCreateBody,
@@ -239,6 +245,7 @@ TABLE_SPECS: tuple[TableSpec, ...] = (
     TableSpec("24_AdvancedConfigs", ADVANCED_CONFIG_TEMPLATE_TABLE_DEF, ("template_id",)),
     TableSpec("25_SourceConfigs", SOURCE_CONFIG_TEMPLATE_TABLE_DEF, ("template_id",)),
     TableSpec("27_A2uiConfigs", A2UI_TEMPLATE_TABLE_DEF, ("template_id",)),
+    TableSpec("28_RecommendationConfigs", RECOMMENDATION_TEMPLATE_TABLE_DEF, ("template_id",)),
     TableSpec(
         "26_AgentDefinitions",
         AGENT_DEFINITION_TABLE_DEF,
@@ -283,6 +290,7 @@ _OPTIONAL_CLUSTER_TABLES = {
     "advanced_config_template",
     "source_config_template",
     "a2ui_template",
+    "recommendation_template",
     "agent_definition",
     "workspace_quota_policy",
     "team_quota_policy",
@@ -308,6 +316,7 @@ _SLOT_TABLE = {
     "advanced_config": "advanced_config_template",
     "source_config": "source_config_template",
     "a2ui": "a2ui_template",
+    "recommendation": "recommendation_template",
     "react": "react_template",
     "a2a_access_policy": "a2a_access_policy_template",
 }
@@ -325,6 +334,7 @@ _IMPORT_ORDER = (
     "advanced_config_template",
     "source_config_template",
     "a2ui_template",
+    "recommendation_template",
     "react_template",
     "a2a_outbound_template",
     "a2a_access_policy_template",
@@ -386,6 +396,7 @@ _SHEET_ORDER = (
     "25_SourceConfigs",
     "26_AgentDefinitions",
     "27_A2uiConfigs",
+    "28_RecommendationConfigs",
     "29_ExpertPackageTemplates",
     "30_RuntimeTemplates",
     "31_RuntimeContainerBindings",
@@ -421,6 +432,7 @@ _CREATE_SCHEMAS: dict[str, Any] = {
     "advanced_config_template": AdvancedConfigTemplateCreateBody,
     "source_config_template": SourceConfigTemplateCreateBody,
     "a2ui_template": A2uiTemplateCreateBody,
+    "recommendation_template": RecommendationTemplateCreateBody,
     "react_template": ReactTemplateCreateBody,
     "a2a_access_policy_template": A2AAccessPolicyTemplateCreateBody,
     "agent_template": AgentTemplateCreateBody,
@@ -1423,6 +1435,11 @@ def _validate_import_rows(rows: dict[str, list[dict[str, Any]]]) -> list[dict[st
                         normalized["data"] = validate_a2ui_data(normalized["data"])
                         normalized["protocol_version"] = normalize_a2ui_protocol_version(
                             normalized["protocol_version"]
+                        )
+                    elif table == "recommendation_template":
+                        normalized["data"] = validate_recommendation_data(normalized["data"])
+                        normalized["model"] = normalize_recommendation_model(
+                            normalized.get("model")
                         )
                     elif table == "agent_definition":
                         identity = try_build_agent_identity(

@@ -42,6 +42,9 @@ import type {
   A2uiTemplate,
   A2uiTemplateCreateBody,
   A2uiTemplateUpdateBody,
+  RecommendationTemplate,
+  RecommendationTemplateCreateBody,
+  RecommendationTemplateUpdateBody,
   ReactTemplate,
   ReactTemplateCreateBody,
   ReactTemplateUpdateBody,
@@ -1931,6 +1934,31 @@ export const A2uiTemplateApi = {
   remove: (id: string) =>
     http<{ deleted: boolean; template_id: string }>(
       `/v1/a2ui-templates/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+};
+
+export const RecommendationTemplateApi = {
+  list: (params?: {
+    page?: number;
+    page_size?: number;
+    enabled?: boolean;
+    search?: string;
+    sort_by?: 'template_name' | 'description' | 'updated_at';
+    sort_order?: 'asc' | 'desc';
+  }) => http<PageResult<RecommendationTemplate>>('/v1/recommendation-templates', { query: params }),
+  get: (id: string) =>
+    http<RecommendationTemplate>(`/v1/recommendation-templates/${encodeURIComponent(id)}`),
+  create: (body: RecommendationTemplateCreateBody) =>
+    http<RecommendationTemplate>('/v1/recommendation-templates', { method: 'POST', body }),
+  update: (id: string, body: RecommendationTemplateUpdateBody) =>
+    http<RecommendationTemplate>(`/v1/recommendation-templates/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  remove: (id: string) =>
+    http<{ deleted: boolean; template_id: string }>(
+      `/v1/recommendation-templates/${encodeURIComponent(id)}`,
       { method: 'DELETE' }
     ),
 };

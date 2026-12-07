@@ -404,6 +404,39 @@ A2UI_TEMPLATE_TABLE_DEF = TableDefinition(
     ],
 )
 
+# Recommendation 模板：经 agent_template.template_ref.recommendation 引用。
+RECOMMENDATION_TEMPLATE_TABLE_DEF = TableDefinition(
+    table_name="recommendation_template",
+    columns=with_reserve_columns([
+        ColumnDefinition(
+            "id",
+            "integer",
+            primary_key=True,
+            autoincrement=True,
+            nullable=False,
+        ),
+        ColumnDefinition("template_id", "string", length=100, nullable=False),
+        ColumnDefinition("template_name", "string", length=128, nullable=False),
+        ColumnDefinition("description", "string", length=512, nullable=True),
+        ColumnDefinition("enabled", "boolean", nullable=False, default=True),
+        ColumnDefinition("topic_enabled", "boolean", nullable=False, default=False),
+        ColumnDefinition("prompt_enabled", "boolean", nullable=False, default=True),
+        ColumnDefinition(
+            "model",
+            "string",
+            length=128,
+            nullable=False,
+            default="",
+        ),
+        ColumnDefinition("data", "json", nullable=True),
+        ColumnDefinition("created_at", "datetime", nullable=False),
+        ColumnDefinition("updated_at", "datetime", nullable=False),
+    ]),
+    indexes=[
+        IndexDefinition(["template_id"], unique=True),
+    ],
+)
+
 # 容器规格目录（与 Runtime service_config_container 对齐；平台全局，不带 cluster_id）。
 # 模板经 main_container_id / sidecar_container_ids 引用；create/update 时 UPSERT 本表。
 # command/args 与 Runtime 对齐（存量库须手工 ALTER 补列）。

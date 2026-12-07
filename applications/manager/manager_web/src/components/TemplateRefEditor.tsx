@@ -36,6 +36,7 @@ const SLOT_CONFIG_PATH: Record<string, string> = {
   execution_guard: '/execution-guard-templates',
   advanced_config: '/advanced-config-templates',
   a2ui: '/a2ui-templates',
+  recommendation: '/recommendation-templates',
   react: '/react-templates',
   // A2A 管理页暂隐藏：不展示「前往 A2A 管理」死链
 };
@@ -57,6 +58,7 @@ const SLOT_HINT_PAGE_KEY: Record<string, string> = {
   execution_guard: 'executionGuardrails.title',
   advanced_config: 'advancedConfigTemplates.title',
   a2ui: 'a2uiTemplates.title',
+  recommendation: 'recommendationTemplates.title',
   react: 'reactTemplates.title',
 };
 
@@ -378,10 +380,11 @@ export function TemplateRefEditor({
     embedding_model: tr('选择文本向量化使用的模型。', 'Choose a model for text embeddings.'),
     expert_package: tr('选择随 Agent 一起发布的专家与专家团组合。', 'Choose the experts and groups published with this Agent.'),
     extension_config: tr('组合可复用的扩展配置，可选择多个。', 'Combine one or more reusable extension configurations.'),
-    // 执行护栏 / 高级配置 / A2UI / React / A2A 暂时隐藏
+    // 执行护栏 / 高级配置 / A2UI / 推荐配置 / React / A2A 暂时隐藏
     // execution_guard: tr('设置模型输出打转、瞬时失败重试和工具循环断路。', 'Set repeat detection, transient retries, and the tool-loop circuit breaker.'),
     // advanced_config: tr('启用渐进式工具、A4P、KV 亲和等运行时高级能力。', 'Enable progressive tools, A4P, KV affinity, and other advanced runtime options.'),
     // a2ui: tr('选择一份 A2UI 配方，决定这个 Agent 是否向用户展示可交互界面。', 'Choose an A2UI recipe that decides whether this Agent shows an interactive UI.'),
+    // recommendation: tr('选择一份推荐配方，控制话题推荐与提示词等行为。', 'Choose a recommendation recipe for topic suggestions, prompts, and related behavior.'),
     // react: tr('选择 Agent 使用的 React 运行策略模板（主 Agent、子 Agent、上下文引擎等）。', 'Choose the React runtime policy template (main agent, sub-agents, context engine, etc.) for this Agent.'),
     // a2a_access_policy: tr('限制此 Agent 可访问的外部 Agent 范围。', 'Limit the external Agents this Agent can access.'),
   };

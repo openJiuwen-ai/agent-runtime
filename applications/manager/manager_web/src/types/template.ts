@@ -357,6 +357,35 @@ export interface A2uiTemplateCreateBody {
 
 export type A2uiTemplateUpdateBody = Partial<A2uiTemplateCreateBody>;
 
+export interface RecommendationTemplate {
+  id: number;
+  template_id: string;
+  template_name: string;
+  description?: string | null;
+  enabled: boolean;
+  topic_enabled: boolean;
+  prompt_enabled: boolean;
+  /** 对话模型模板 ID（model_template.template_id），不含密钥 */
+  model: string;
+  /** 只读：在 Agent 配置模板 recommendation 槽位引用本模板的 Agent 配置模板数 */
+  reference_count: number;
+  data?: Record<string, unknown> | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface RecommendationTemplateCreateBody {
+  template_name: string;
+  description?: string | null;
+  enabled?: boolean;
+  topic_enabled?: boolean;
+  prompt_enabled?: boolean;
+  model?: string;
+  data?: Record<string, unknown> | null;
+}
+
+export type RecommendationTemplateUpdateBody = Partial<RecommendationTemplateCreateBody>;
+
 /** React 运行策略模板（企业版 config.yaml::react 段上移管理面）。 */
 export interface ReactTemplate {
   id: number;

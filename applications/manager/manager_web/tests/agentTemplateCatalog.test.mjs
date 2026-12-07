@@ -66,7 +66,7 @@ try {
   });
   await test('template editor loads all resource pages and surfaces failed loads', async () => {
     const { loadTemplateOptions } = await server.ssrLoadModule('/src/services/templateOptions.ts');
-    for (const key of ['EmbeddingTemplateApi', 'ExtensionTemplateApi', 'McpTemplateApi', 'SourceConfigTemplateApi', 'PermissionsTemplateApi', 'ExecutionGuardTemplateApi', 'AdvancedConfigTemplateApi', 'ReactTemplateApi', 'SkillPrebuiltTemplateApi', 'A2AAccessPolicyTemplateApi', 'ExpertPackageTemplateApi']) {
+    for (const key of ['EmbeddingTemplateApi', 'ExtensionTemplateApi', 'McpTemplateApi', 'SourceConfigTemplateApi', 'PermissionsTemplateApi', 'ExecutionGuardTemplateApi', 'AdvancedConfigTemplateApi', 'A2uiTemplateApi', 'RecommendationTemplateApi', 'ReactTemplateApi', 'SkillPrebuiltTemplateApi', 'A2AAccessPolicyTemplateApi', 'ExpertPackageTemplateApi']) {
       api[key].list = async () => ({ items: [], total: 0, page_size: 100 });
     }
     api.ModelTemplateApi.list = async ({ page, enabled }) => {

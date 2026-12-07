@@ -139,7 +139,7 @@ export function Sidebar() {
       label: t('nav.safetyGuardrails'),
       icon: icon('M12 3l8 4v5c0 5-3.5 8.5-8 10-4.5-1.5-8-5-8-10V7l8-4z'),
     },
-    // 执行护栏 / 高级配置 / A2UI / React 模板暂时隐藏
+    // 执行护栏 / 高级配置 / A2UI / 推荐配置 / React 模板暂时隐藏
     // {
     //   key: 'execution-guard-templates',
     //   pathPrefix: '/execution-guard-templates',
@@ -160,6 +160,13 @@ export function Sidebar() {
     //   href: '/a2ui-templates',
     //   label: t('nav.a2uiTemplates'),
     //   icon: icon('M4 6h16M4 12h10M4 18h16'),
+    // },
+    // {
+    //   key: 'recommendation-templates',
+    //   pathPrefix: '/recommendation-templates',
+    //   href: '/recommendation-templates',
+    //   label: t('nav.recommendationTemplates'),
+    //   icon: icon('M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2'),
     // },
     // {
     //   key: 'react-templates',

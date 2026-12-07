@@ -972,6 +972,58 @@ class A2uiTemplateOut(BaseModel):
     updated_at: str | None
 
 
+class RecommendationTemplateCreateBody(SafeTextMixin):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    template_name: str = Field(..., min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    enabled: bool = True
+    topic_enabled: bool = False
+    prompt_enabled: bool = True
+    model: str = Field(default="", max_length=128)
+    data: dict[str, Any] | None = None
+
+
+class RecommendationTemplateUpdateBody(SafeTextMixin):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    template_name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    enabled: bool | None = None
+    topic_enabled: bool | None = None
+    prompt_enabled: bool | None = None
+    model: str | None = Field(default=None, max_length=128)
+    data: dict[str, Any] | None = None
+
+
+class RecommendationTemplateListQuery(BaseModel):
+    page: int = Field(1, ge=1)
+    page_size: int = Field(20, ge=1, le=200)
+    enabled: bool | None = None
+    search: str | None = Field(
+        default=None,
+        description="按 template_id、template_name、description 模糊搜索",
+    )
+    sort_by: str | None = Field(
+        default=None,
+        description="排序字段：template_name、description、updated_at",
+    )
+    sort_order: str | None = Field(default=None, description="排序方向：asc、desc")
+
+
+class RecommendationTemplateOut(BaseModel):
+    id: int
+    template_id: str
+    template_name: str
+    description: str | None
+    enabled: bool
+    reference_count: int = 0
+    topic_enabled: bool
+    prompt_enabled: bool
+    model: str
+    data: dict[str, Any] | None
+    created_at: str | None
+    updated_at: str | None
 
 
 class ReactTemplateCreateBody(SafeTextMixin):

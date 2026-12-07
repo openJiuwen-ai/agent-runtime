@@ -58,6 +58,7 @@ from manager_server.core.template.advanced_config_template import (
     AdvancedConfigTemplateService,
 )
 from manager_server.core.template.a2ui_template import A2uiTemplateService
+from manager_server.core.template.recommendation_template import RecommendationTemplateService
 from manager_server.core.template.react_template import ReactTemplateService
 from manager_server.core.template.service_config_container import (
     ServiceConfigContainerService,
@@ -128,6 +129,9 @@ from manager_server.schemas.template_schemas import (
     A2uiTemplateCreateBody,
     A2uiTemplateListQuery,
     A2uiTemplateUpdateBody,
+    RecommendationTemplateCreateBody,
+    RecommendationTemplateListQuery,
+    RecommendationTemplateUpdateBody,
     ReactTemplateCreateBody,
     ReactTemplateListQuery,
     ReactTemplateUpdateBody,
@@ -192,6 +196,10 @@ def _advanced_config_template_svc(handler: DBHandler) -> AdvancedConfigTemplateS
 
 def _a2ui_template_svc(handler: DBHandler) -> A2uiTemplateService:
     return A2uiTemplateService(handler)
+
+
+def _recommendation_template_svc(handler: DBHandler) -> RecommendationTemplateService:
+    return RecommendationTemplateService(handler)
 
 
 def _react_template_svc(handler: DBHandler) -> ReactTemplateService:
@@ -1217,6 +1225,83 @@ async def delete_a2ui_template(
         raise _http_from_value_error(exc) from None
     if not ok:
         raise HTTPException(status_code=404, detail="a2ui template not found")
+    return ResponseModel(
+        code=200, message="success", data={"deleted": True, "template_id": template_id}
+    )
+
+
+# --- recommendation_template ---
+
+
+@templates_router.post("/recommendation-templates", response_model=ResponseModel)
+async def create_recommendation_template(
+    body: RecommendationTemplateCreateBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _recommendation_template_svc(handler)
+    try:
+        data = await svc.create(body)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    return ResponseModel(code=200, message="success", data=data.model_dump())
+
+
+@templates_router.get("/recommendation-templates", response_model=ResponseModel)
+async def list_recommendation_templates(
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+    query: Annotated[RecommendationTemplateListQuery, Query()],
+):
+    svc = _recommendation_template_svc(handler)
+    try:
+        data = await svc.list_templates(query)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    return ResponseModel(code=200, message="success", data=data)
+
+
+@templates_router.get("/recommendation-templates/{template_id}", response_model=ResponseModel)
+async def get_recommendation_template(
+    template_id: TemplateIdPath,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _recommendation_template_svc(handler)
+    try:
+        row = await svc.get(template_id)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if row is None:
+        raise HTTPException(status_code=404, detail="recommendation template not found")
+    return ResponseModel(code=200, message="success", data=row.model_dump())
+
+
+@templates_router.patch("/recommendation-templates/{template_id}", response_model=ResponseModel)
+async def update_recommendation_template(
+    template_id: TemplateIdPath,
+    body: RecommendationTemplateUpdateBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _recommendation_template_svc(handler)
+    try:
+        row = await svc.update(template_id, body)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if row is None:
+        raise HTTPException(status_code=404, detail="recommendation template not found")
+    return ResponseModel(code=200, message="success", data=row.model_dump())
+
+
+@templates_router.delete("/recommendation-templates/{template_id}", response_model=ResponseModel)
+async def delete_recommendation_template(
+    template_id: TemplateIdPath,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _recommendation_template_svc(handler)
+    try:
+        ok = await svc.delete(template_id)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if not ok:
+        raise HTTPException(status_code=404, detail="recommendation template not found")
     return ResponseModel(
         code=200, message="success", data={"deleted": True, "template_id": template_id}
     )
