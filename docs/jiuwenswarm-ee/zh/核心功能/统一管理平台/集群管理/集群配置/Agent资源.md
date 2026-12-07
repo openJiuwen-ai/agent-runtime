@@ -18,7 +18,7 @@
 
 进入「控制台 → 集群管理」，点击目标集群卡片上的「配置」，或打开集群详情后切换到「集群配置」页签，再选择 **Agent** 子页。
 
-![集群 Agent 列表](../../../../assets/核心功能/统一管理平台/集群管理/集群配置/Agent资源/cluster-agent-01-list.png)
+![集群 Agent 列表](../../../../assets/核心功能/统一管理平台/集群管理/Agent资源/cluster-agent-01-list.png)
 
 列表展示本集群已添加的 Agent，包括资源名称、资源描述、引用的 Agent 模板、授权范围、授权人、过期时间、启用状态和更新时间。
 
@@ -26,7 +26,7 @@
 
 点击「添加Agent」，填写以下信息后点击「确认」：
 
-![添加 Agent](../../../../assets/核心功能/统一管理平台/集群管理/集群配置/Agent资源/cluster-agent-02-add.png)
+![添加 Agent](../../../../assets/核心功能/统一管理平台/集群管理/Agent资源/cluster-agent-02-add.png)
 
 | 字段 | 说明 |
 | ---- | ---- |
@@ -59,7 +59,7 @@
 
 用户登录用户面后，系统会按该用户被授权的 Agent 列出可选项。用户选择某个 Agent 后，对话按该 Agent 所引用的 Agent 模板运行（模型、Skill、MCP 等均来自模板）。
 
-![选择Agent](../../../../assets/核心功能/统一管理平台/集群管理/集群配置/Agent资源/cluster-agent-03-select-agent.png)
+![选择Agent](../../../../assets/核心功能/统一管理平台/集群管理/Agent资源/cluster-agent-03-select-agent.png)
 
 ## 注意事项
 

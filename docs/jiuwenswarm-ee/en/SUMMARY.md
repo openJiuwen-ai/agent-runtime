@@ -9,30 +9,35 @@
 - Core Features
   - Unified Management Platform
     - Agent Resources
+      - [Agent Templates](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Agent%20Templates.md)
       - [Models](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Models.md)
-      - [Embedding Models](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Embedding%20Models.md)
-      - [Preset Skills](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Preset%20Skills.md)
-      - [Guardrails](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Guardrails.md)
-      - [A2A Management](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/A2A%20Management.md)
-      - [Extension Configuration](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Extension%20Configuration.md)
-      - [MCP Configuration](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/MCP%20Configuration.md)
+      - [Skills](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Skills.md)
+      - [Connectors](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Connectors.md)
+      - [Tool Security Policy](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Tool%20Security%20Policy.md)
+      - [Execution Guardrails](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Execution%20Guardrails.md)
+      - [Advanced Configuration](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Advanced%20Configuration.md)
+      - [Vector Models](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Vector%20Models.md)
       - [Expert Packs](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Expert%20Packs.md)
-    - [Agent Templates](Core%20Features/Unified%20Management%20Platform/Agent%20Templates.md)
+      - [Extension Configuration](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Extension%20Configuration.md)
     - Runtime Resources
+      - [Runtime Templates](Core%20Features/Unified%20Management%20Platform/Runtime%20Resources/Runtime%20Templates.md)
       - [Container Templates](Core%20Features/Unified%20Management%20Platform/Runtime%20Resources/Container%20Templates.md)
-    - [Runtime Templates](Core%20Features/Unified%20Management%20Platform/Runtime%20Templates.md)
     - Cluster Management
       - [Cluster Admission](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Admission.md)
-      - Cluster Configuration
-        - [Agent Resources](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Agent%20Resources.md)
-        - [Runtime Resources](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Runtime%20Resources.md)
+      - [Runtime Resources](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Runtime%20Resources.md)
+      - [Agent Resources](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Agent%20Resources.md)
+      - Log Configuration
         - [Log Masking](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Log%20Masking.md)
+        - [Content Masking](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Content%20Masking.md)
         - [Log Levels](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Log%20Levels.md)
-        - [Audit Log](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Audit%20Log.md)
-        - [Scheduled Tasks](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Scheduled%20Tasks.md)
+        - [Advanced Audit Log](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Advanced%20Audit%20Log.md)
       - Quota Management
         - [User Space Quota](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Quota%20Management/User%20Space%20Quota.md)
         - [Team Quota](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Quota%20Management/Team%20Quota.md)
+        - [Swarmflow Configuration](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Quota%20Management/Swarmflow%20Configuration.md)
+      - Other Settings
+        - [Default Language](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Other%20Settings/Default%20Language.md)
+    - [Deployment Management](Core%20Features/Unified%20Management%20Platform/Deployment%20Management.md)
     - Identity Center
       - [Users](Core%20Features/Unified%20Management%20Platform/Identity%20Center/Users.md)
       - [Organizations](Core%20Features/Unified%20Management%20Platform/Identity%20Center/Organizations.md)
@@ -51,7 +56,7 @@
   - API Reference
     - [Enterprise Authentication Service Integration](Developer%20Guide/API%20Reference/Enterprise%20Authentication%20Service%20Integration.md)
     - [Enterprise Self-Hosted SkillHub Integration](Developer%20Guide/API%20Reference/Enterprise%20Self-Hosted%20SkillHub%20Integration.md)
-    - [Enterprise Self-Hosted MCP Service Integration](Developer%20Guide/API%20Reference/Enterprise%20Self-Hosted%20MCP%20Service%20Integration.md)
+    - [Enterprise Self-Hosted Connector Marketplace Integration](Developer%20Guide/API%20Reference/Enterprise%20Self-Hosted%20Connector%20Marketplace%20Integration.md)
     - [Enterprise Self-Hosted AgenticHub Service Integration](Developer%20Guide/API%20Reference/Enterprise%20Self-Hosted%20AgenticHub%20Service%20Integration.md)
 - Advanced Deployment
   - [High Availability and Disaster Recovery Deployment](Advanced%20Deployment/High%20Availability%20and%20Disaster%20Recovery%20Deployment.md)

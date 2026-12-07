@@ -1,4 +1,4 @@
-# MCP Configuration
+﻿# Connectors
 
 
 ## Overview
@@ -46,7 +46,7 @@ Go to **Workbench → Agent Resources → MCP Configuration**, click **Create MC
 | **Headers** | Optional. Extra HTTP headers when calling the MCP service, as a JSON object—often used for auth, for example `{"Authorization": "Bearer xxx"}`. |
 | **Custom config** | Optional. Service-level extensions as a JSON object; leave empty or use `{}` for none. Do not use keys already reserved by base fields: `name`, `transport`, `url`, `headers`, `auth_headers`, `timeout_s`, `enabled`. |
 
-![Create MCP Configuration](../../../../zh/assets/核心功能/统一管理平台/Agent资源/MCP配置/mcp-01-create.png)
+![Create MCP Configuration](../../../../zh/assets/核心功能/统一管理平台/Agent资源/连接器/mcp-01-create.png)
 
 ### Edit, disable, and delete
 
@@ -61,17 +61,17 @@ MCP must be bound to the **MCP Configuration** slot of an **Agent template**, th
 
 1. **Bind MCP**: Go to **Workbench → Agent Templates**, create or edit the target template, add the **MCP Configuration** slot under **Template references**, select one or more enabled MCP entries, and save.
 
-   ![Bind MCP to an Agent template](../../../../zh/assets/核心功能/统一管理平台/Agent资源/MCP配置/mcp-02-agent-template-slots.png)
+   ![Bind MCP to an Agent template](../../../../zh/assets/核心功能/统一管理平台/Agent资源/连接器/mcp-02-agent-template-slots.png)
 
 2. **Assign to a cluster**: Follow the **Configure cluster settings** section in [Quick Start](../../../Getting%20Started/Quick%20Start.md) to add the Agent template to a cluster and grant access.
 
-   ![Assign the Agent template to a cluster](../../../../zh/assets/核心功能/统一管理平台/Agent资源/MCP配置/mcp-03-cluster.png)
+   ![Assign the Agent template to a cluster](../../../../zh/assets/核心功能/统一管理平台/Agent资源/连接器/mcp-03-cluster.png)
 
 ## User plane usage
 
 After users sign in to the user plane, the system loads MCP tools from the Agent templates they are authorized to use—no user-side setup. During a conversation, when a task needs an external tool, the Agent calls the attached MCP servers.
 
-![Using MCP tools in user-plane chat](../../../../zh/assets/核心功能/统一管理平台/Agent资源/MCP配置/mcp-04-user-chat.png)
+![Using MCP tools in user-plane chat](../../../../zh/assets/核心功能/统一管理平台/Agent资源/连接器/mcp-04-user-chat.png)
 
 Notes:
 
