@@ -28,7 +28,7 @@ try {
     assert.equal(agentPreparationCatalogPath('../other'), '/agent-templates');
   });
   test('chosen Agent keeps the existing binding scope and rejects stale templates', () => {
-    const draft = { addAgentId: 'old', addResourceName: '客服', addResourceDesc: 'desc', addMatchExpr: 'user_id == "u"', addExpiresAt: '2027-01-01T10:00' };
+    const draft = { addAgentId: 'old', addResourceId: '', addResourceName: '客服', addResourceDesc: 'desc', addMatchExpr: 'user_id == "u"', addExpiresAt: '2027-01-01T10:00' };
     const catalog = [{ template_id: 'new', template_name: '新模板', enabled: true }, { template_id: 'disabled', template_name: '禁用', enabled: false }];
     assert.deepEqual(applyAgentTemplateChoice(draft, 'new', catalog), { draft: { ...draft, addAgentId: 'new' }, error: null });
     assert.equal(applyAgentTemplateChoice({ ...draft, addResourceName: '' }, 'new', catalog).draft.addResourceName, '新模板');
@@ -64,9 +64,12 @@ try {
   test('cluster-to-template round trip retains all binding fields without mixing accounts or clusters', () => {
     assert.notEqual(clusterBindingDraftKey('u1', 'c1'), clusterBindingDraftKey('u2', 'c1'));
     assert.notEqual(clusterBindingDraftKey('u1', 'c1'), clusterBindingDraftKey('u1', 'c2'));
-    const draft = { addAgentId: 'a', addResourceName: '客服', addResourceDesc: 'desc', addMatchExpr: 'user_id == "u"', addExpiresAt: '2027-01-01T10:00' };
+    const draft = { addAgentId: 'a', addResourceId: 'custom-agent', addResourceName: '客服', addResourceDesc: 'desc', addMatchExpr: 'user_id == "u"', addExpiresAt: '2027-01-01T10:00' };
     assert.deepEqual(readClusterBindingDraft({ getItem: () => JSON.stringify(draft) }, 'key'), draft);
     assert.deepEqual(readClusterBindingHandoff({ getItem: () => JSON.stringify(draft) }, 'key'), draft);
+    // 旧草稿无 addResourceId 时按空串兼容
+    const legacy = { addAgentId: 'a', addResourceName: '客服', addResourceDesc: 'desc', addMatchExpr: 'user_id == "u"', addExpiresAt: '2027-01-01T10:00' };
+    assert.deepEqual(readClusterBindingDraft({ getItem: () => JSON.stringify(legacy) }, 'key'), { ...legacy, addResourceId: '' });
     assert.equal(readClusterBindingHandoff({ getItem: () => null }, 'key'), null);
     assert.equal(readClusterBindingHandoff({ getItem: () => '{bad' }, 'key'), null);
     for (const raw of ['null', '{bad', '{"addAgentId":1}']) assert.deepEqual(readClusterBindingDraft({ getItem: () => raw }, 'key'), emptyClusterBindingDraft);
@@ -82,7 +85,7 @@ try {
     const storage = { getItem: key => values.get(key) ?? null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key) };
     const key = clusterBindingDraftKey('admin', 'cluster-a');
     const otherKey = clusterBindingDraftKey('user', 'cluster-a');
-    const draft = { addAgentId: 'old', addResourceName: '客服', addResourceDesc: '', addMatchExpr: 'user_id == "u"', addExpiresAt: '' };
+    const draft = { addAgentId: 'old', addResourceId: '', addResourceName: '客服', addResourceDesc: '', addMatchExpr: 'user_id == "u"', addExpiresAt: '' };
     writeClusterBindingDraft(storage, otherKey, draft);
     writeClusterBindingDraft(storage, key, draft);
     const selected = applyAgentTemplateChoice(readClusterBindingDraft(storage, key), 'new', [{ template_id: 'new', template_name: '新模板', enabled: true }]).draft;

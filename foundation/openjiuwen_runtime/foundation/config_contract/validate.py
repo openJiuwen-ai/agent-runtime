@@ -86,6 +86,13 @@ def validate_service_config_payload(payload: Any) -> list[dict[str, str]]:
             continue
         main_refs[tid] = main_cid
         sidecar_refs[tid] = list(side)
+        # init 形态标记(有序子集,子集关系由 template_split_kwargs 校验)
+        init = item.get("init_sidecar_container_ids")
+        if init is not None and (
+                not isinstance(init, list)
+                or any(not isinstance(x, str) for x in init)):
+            _add(f"{where}.init_sidecar_container_ids", ConfigContractError(
+                "must be a list of container ids"))
 
     # ---- 阶段 2:容器逐项按角色校验
     main_ids = set(main_refs.values())

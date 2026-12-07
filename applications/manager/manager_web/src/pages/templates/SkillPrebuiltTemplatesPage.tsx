@@ -1,5 +1,5 @@
 import { agentResourceReferencesPath } from '../../utils/agentTemplateNavigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAsync } from '../../hooks/useAsync';
 import { useListSearch } from '../../hooks/useListSearch';
@@ -75,7 +75,15 @@ function InstallSourceCell({ row }: { row: SkillPrebuiltTemplate }) {
   return <span className="text-[11px] text-muted">—</span>;
 }
 
-export function SkillPrebuiltTemplatesPage() {
+export function SkillPrebuiltTemplatesPage({
+  embedded = false,
+  header,
+  tabs,
+}: {
+  embedded?: boolean;
+  header?: ReactNode;
+  tabs?: ReactNode;
+} = {}) {
   const { t, i18n } = useTranslation();
   const zh = i18n.language.startsWith('zh');
   const { navigate } = useRouter();
@@ -207,15 +215,17 @@ export function SkillPrebuiltTemplatesPage() {
   return (
     <>
       <div className="flex min-w-0 flex-col gap-4">
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
-          <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
-            <div className="page-title truncate" title={t('skillWhitelistTemplate.title')}>
-              {t('skillWhitelistTemplate.title')}
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
+          {header ?? (!embedded && (
+            <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
+              <div className="page-title truncate" title={t('skillWhitelistTemplate.title')}>
+                {t('skillWhitelistTemplate.title')}
+              </div>
+              <div className="page-subtitle truncate" title={t('skillWhitelistTemplate.subtitle')}>
+                {t('skillWhitelistTemplate.subtitle')}
+              </div>
             </div>
-            <div className="page-subtitle truncate" title={t('skillWhitelistTemplate.subtitle')}>
-              {t('skillWhitelistTemplate.subtitle')}
-            </div>
-          </div>
+          ))}
           <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
           <ListSearchInput
             value={searchInput}
@@ -238,28 +248,10 @@ export function SkillPrebuiltTemplatesPage() {
           </button>
         </div>
       </div>
+      {tabs}
 
       <div className="flex w-full min-w-0 shrink-0 flex-col gap-4">
-      <div className="card manager-page-table !p-0">
-        {loading ? (
-          <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
-        ) : error ? (
-          <div className="p-4">
-            <div className="text-sm text-danger">{t('errors.loadFailed', { detail: error })}</div>
-            {installModeFilter ? (
-              <button
-                type="button"
-                className="btn sm mt-2"
-                onClick={() => {
-                  setInstallModeFilter('');
-                  setPage(1);
-                }}
-              >
-                {t('skillWhitelistTemplate.clearInstallFilter')}
-              </button>
-            ) : null}
-          </div>
-        ) : (
+      <div className="card manager-page-table manager-page-table--hug !p-0">
           <div className="overflow-x-auto">
           <table className="table w-max min-w-full">
             <thead>
@@ -331,7 +323,29 @@ export function SkillPrebuiltTemplatesPage() {
               </tr>
             </thead>
             <tbody>
-              {pageItems.length === 0 ? (
+              {loading ? (
+                <tr>
+                  <td colSpan={8} className="p-4 text-sm text-muted">{t('common.loading')}</td>
+                </tr>
+              ) : error ? (
+                <tr>
+                  <td colSpan={8} className="p-4">
+                    <div className="text-sm text-danger">{t('errors.loadFailed', { detail: error })}</div>
+                    {installModeFilter ? (
+                      <button
+                        type="button"
+                        className="btn sm mt-2"
+                        onClick={() => {
+                          setInstallModeFilter('');
+                          setPage(1);
+                        }}
+                      >
+                        {t('skillWhitelistTemplate.clearInstallFilter')}
+                      </button>
+                    ) : null}
+                  </td>
+                </tr>
+              ) : pageItems.length === 0 ? (
                 <tr>
                   <td colSpan={8}>
                     <Empty text={t('common.empty')} />
@@ -397,7 +411,6 @@ export function SkillPrebuiltTemplatesPage() {
                   <td className="mono text-[11px] text-muted whitespace-nowrap">{formatTime(row.updated_at)}</td>
                   <td className="whitespace-nowrap min-w-[9.5rem]">
                       <div className="flex items-center gap-1">
-                        <ResourceExportButton resourceType="skill" resourceIds={[row.template_id]} />
                         <button
                         className="btn sm ghost"
                         onClick={() => {
@@ -407,6 +420,7 @@ export function SkillPrebuiltTemplatesPage() {
                       >
                         {t('common.edit')}
                       </button>
+                        <ResourceExportButton resourceType="skill" resourceIds={[row.template_id]} />
                       <button className="btn sm danger" onClick={() => requestDelete(row)}>
                         {t('common.delete')}
                       </button>
@@ -417,7 +431,6 @@ export function SkillPrebuiltTemplatesPage() {
             </tbody>
           </table>
           </div>
-        )}
       </div>
 
       {data && (
@@ -432,13 +445,15 @@ export function SkillPrebuiltTemplatesPage() {
         />
       )}
 
-      <WorkspaceNote title={t('skillWhitelistTemplate.title')}>
-        {t('skillWhitelistTemplate.subtitle')}
-        {zh ? '。' : '. '}
-        {zh
-          ? '保存后，在 Agent 或集群配置中引用；修改已被引用的资源前，请先查看关联模板和集群。'
-          : 'Reference saved resources from an Agent or cluster configuration. Review linked templates and clusters before changing a referenced resource.'}
-      </WorkspaceNote>
+      {!embedded && (
+        <WorkspaceNote title={t('skillWhitelistTemplate.title')}>
+          {t('skillWhitelistTemplate.subtitle')}
+          {zh ? '。' : '. '}
+          {zh
+            ? '保存后，在 Agent 或集群配置中引用；修改已被引用的资源前，请先查看关联模板和集群。'
+            : 'Reference saved resources from an Agent or cluster configuration. Review linked templates and clusters before changing a referenced resource.'}
+        </WorkspaceNote>
+      )}
       </div>
       </div>
 

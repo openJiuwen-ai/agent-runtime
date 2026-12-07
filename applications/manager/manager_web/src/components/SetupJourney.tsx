@@ -39,8 +39,8 @@ export function SetupJourney({ compact = false, onNavigate }: { compact?: boolea
   const routeCluster = setupGuideRouteCluster(path, params);
   const [clusterChoice, setClusterChoice] = useState<{ route: string; id: string } | null>(null);
   const requestedId = clusterChoice?.route === routeCluster ? clusterChoice.id : routeCluster || clusterId;
-  const selected = clusters.data?.find(row => row.jiuwenclaw_id === requestedId);
-  const targetId = !clusters.loading && !clusters.error && selected ? selected.jiuwenclaw_id : '';
+  const selected = clusters.data?.find(row => row.cluster_id === requestedId);
+  const targetId = !clusters.loading && !clusters.error && selected ? selected.cluster_id : '';
   const to = (section: Parameters<typeof setupGuideClusterPath>[1]) => setupGuideClusterPath(targetId, section, path, params);
   const preparationContext = routeCluster === targetId ? params : new URLSearchParams();
   const go = (href: string | null) => { if (href) { onNavigate?.(); navigate(href); } };
@@ -62,11 +62,12 @@ export function SetupJourney({ compact = false, onNavigate }: { compact?: boolea
     ],
   ];
   const optional: GuideTask[] = [
-    { title: tr('预置技能', 'Prebuilt skills'), description: tr('为 Agent 提供可复用技能。', 'Provide reusable skills for Agents.'), href: '/skill-prebuilt-templates' },
-    { title: tr('MCP服务', 'MCP services'), description: tr('连接外部工具服务。', 'Connect external tool services.'), href: '/mcp-templates' },
+    { title: tr('技能', 'Skills'), description: tr('配置预置技能与技能源。', 'Configure preset skills and skill sources.'), href: '/skill-prebuilt-templates' },
+    { title: tr('连接器', 'Connectors'), description: tr('配置预置连接器与连接器源。', 'Configure preset connectors and connector sources.'), href: '/mcp-templates' },
     { title: tr('工具安全策略', 'Tool safety policies'), description: tr('约束工具调用权限与行为。', 'Control tool permissions and behavior.'), href: '/safety-guardrails' },
     { title: tr('执行护栏', 'Execution guard'), description: tr('配置输出打转重试和工具循环断路。', 'Configure repeat retries and the tool-loop circuit breaker.'), href: '/execution-guard-templates' },
     { title: tr('高级配置', 'Advanced config'), description: tr('管理渐进式工具、记忆与 KV 亲和等能力开关。', 'Manage progressive tools, memory, and KV affinity switches.'), href: '/advanced-config-templates' },
+    { title: tr('A2UI 配置', 'A2UI config'), description: tr('管理可交互界面开关，供 Agent 配置模板引用。', 'Manage interactive UI switches for Agent templates to reference.'), href: '/a2ui-templates' },
     { title: tr('向量模型', 'Embedding models'), description: tr('为检索提供文本向量能力。', 'Provide embeddings for retrieval.'), href: '/embedding-templates' },
     // A2A 管理页签暂时隐藏
     // { title: tr('A2A管理', 'A2A management'), description: tr('管理外部 Agent 接入与访问策略。', 'Manage external Agents and access policies.'), href: '/a2a-management' },
@@ -83,13 +84,13 @@ export function SetupJourney({ compact = false, onNavigate }: { compact?: boolea
     <nav className="setup-guide-stages" aria-label={tr('配置阶段', 'Setup stages')}>{stages.map((item, index) => <button type="button" key={item.title} className={current === index ? 'is-current' : ''} aria-current={current === index ? 'step' : undefined} onClick={() => open(index)}><span className="setup-guide-number">{String(index + 1).padStart(2, '0')}</span><strong>{item.title}</strong><small>{item.summary}</small></button>)}</nav>
     {current >= 2 && <div className="setup-guide-context">
       <label htmlFor={selectId}>{tr('配置集群', 'Target cluster')}</label>
-      <select id={selectId} className="select" value={selected?.jiuwenclaw_id || ''} disabled={clusters.loading || !!clusters.error} onChange={event => {
+      <select id={selectId} className="select" value={selected?.cluster_id || ''} disabled={clusters.loading || !!clusters.error} onChange={event => {
         const id = event.target.value;
         setClusterChoice({ route: routeCluster, id });
         selectCluster(id);
       }}>
         <option value="">{clusters.loading ? tr('正在加载集群…', 'Loading clusters…') : clusters.error ? tr('集群加载失败', 'Could not load clusters') : tr('选择已有集群', 'Choose an existing cluster')}</option>
-        {(clusters.data || []).map(row => <option key={row.jiuwenclaw_id} value={row.jiuwenclaw_id}>{row.jiuwenclaw_name} · {row.jiuwenclaw_id.slice(0, 8)}</option>)}
+        {(clusters.data || []).map(row => <option key={row.cluster_id} value={row.cluster_id}>{row.cluster_name} · {row.cluster_id.slice(0, 8)}</option>)}
       </select>
       <button type="button" className="btn primary sm" disabled={!targetId} title={!targetId ? tr('请先选择集群', 'Select a cluster first') : undefined} onClick={() => go(to('cluster-config'))}>{tr('前往配置工作台', 'Open configuration workspace')} →</button>
       <button type="button" className="btn sm" onClick={() => { setClusterChoice(null); selectCluster(''); open(2); go('/configuration-wizard?from=cluster'); }}>{tr('注册集群', 'Register cluster')}</button>

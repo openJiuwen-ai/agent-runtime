@@ -11,6 +11,7 @@ from .approval_routers import approval_router
 from .auth_guards import get_current_user, require_admin, require_user_surface
 from .authz_routers import authz_router
 from .deployment_routers import deployment_router
+from .identity_proxy import identity_router
 from .import_export_routers import import_export_router
 from .instance_access_routers import gateway_lookup_router, instance_grant_router
 from .instance_resource_routers import instance_resource_router
@@ -93,7 +94,7 @@ def _build_api_router() -> APIRouter:
         return {
             "enabled": False,
             "running": False,
-            "registered_jiuwenclaw_ids": [],
+            "registered_cluster_ids": [],
             "pid": os.getpid(),
             "transport": "http",
         }
@@ -109,6 +110,7 @@ api_router = _build_api_router()
 
 def router_register(app: FastAPI) -> None:
     app.include_router(api_router, prefix="/api")
+    app.include_router(identity_router)
 
     @app.get("/", tags=["System"])
     async def root() -> dict[str, str]:

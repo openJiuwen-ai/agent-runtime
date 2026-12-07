@@ -60,7 +60,7 @@ OPTIONAL_VARS=(
 STORAGE_CLASS_VARS=(DATA_STORAGE_CLASS WORKSPACE_STORAGE_CLASS)
 
 # 运行依赖清单（check_dependency 按 CLUSTER_TYPE 选用；kubectl --raw 需 ≥1.20）
-DEPS_OPENSHIFT=(curl yq oc)
+DEPS_OPENSHIFT=(curl yq jq)  # 未提供 TOKEN 时，check_dependency 另行检查 oc
 DEPS_K8S=(yq kubectl)
 
 # ---------- 部署变量默认值 ----------
@@ -175,9 +175,19 @@ declare -A DEPLOY_VARS=(
     # MANAGER_DEPLOY_KUBECONFIG / MANAGER_DEPLOY_TOKEN / MANAGER_DEPLOY_API_SERVER），
     # 供 manager-server「管理面启动部署」功能以子进程代跑 deploy.sh（凭证仅传部署
     # 子进程，manager-server SA 自身保持零集群 RBAC）。已存在不覆盖；down 不回收。
+    # 管理面「直接启动部署」功能总开关：false 时关闭部署实例功能——不创建部署凭证
+    # Secret、不注入凭证卷/env（manager-server 零集群 RBAC，部署 API 任务 validate
+    # 阶段返回明确 403）；下方凭证名配置被忽略，存量凭证 Secret 不受影响（down 时
+    # 按名回收）
+    ["MANAGER_DEPLOY_ENABLED"]="true"
     # 默认开（开箱即用）：manager up 自动从部署机 kubeconfig 创建同名 Secret 并注入；
     # 显式置空（MANAGER_DEPLOY_KUBECONFIG_SECRET=）可禁用（回落 pod SA，零 RBAC）
     ["MANAGER_DEPLOY_KUBECONFIG_SECRET"]="manager-deploy-kubeconfig"
+    # 管理面默认运行时模板交付开关：false 时不渲染/不下发
+    # jiuwenswarm-manager-runtime-defaults ConfigMap（env/挂载一并省略，仅注入
+    # false 开关），manager-server 启动跳过默认模板自动种子——运行时模板改由
+    # 管理台认证接口手动导入；conf/agentserver.json（runtime 自建沙箱载荷）不受影响
+    ["MANAGER_RUNTIME_DEFAULTS_ENABLED"]="true"
     # manager-server 程序化部署凭证（openshift 形态）：token 所在 Secret 名，留空取默认名
     ["MANAGER_DEPLOY_TOKEN_SECRET"]=""   # 默认 manager-deploy-token；键名 token
     ["MANAGER_DEPLOY_TOKEN_FILE"]=""     # 自动创建 Secret 的 token 来源文件；留空则尝试 oc whoami -t
@@ -234,6 +244,7 @@ declare -A DEPLOY_VARS=(
     ["NFS_HOST_PATH"]="/data/nfs"        # 部署节点上的数据目录，默认 /data/nfs
     ["NFS_POD_PATH"]="/exports"          # 内置 NFS Pod 内的导出根（hostPath 挂载点）
     # manager-web NodePort Service：外部经 http://<节点IP>:<nodePort> 访问
+    ["WEB_TLS_VERIFY"]="true"
     ["WEB_TLS_HOSTS"]=""
     ["WEB_NODE_PORT"]=""
     ["MANAGER_WEB_NODE_PORT"]=""         # 留空=从下方范围自动分配；.env.custom 可固定端口

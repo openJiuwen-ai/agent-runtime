@@ -4,7 +4,12 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from manager_server.schemas.common_schemas import INT32_MAX
 
@@ -59,7 +64,7 @@ class LinkBindingCreateBody(BaseModel):
 
 
 class LinkBindingView(BaseModel):
-    jiuwenclaw_id: str
+    cluster_id: str
     mtls_binding_id: str
     mtls_binding_epoch: int
     protocol_version: str

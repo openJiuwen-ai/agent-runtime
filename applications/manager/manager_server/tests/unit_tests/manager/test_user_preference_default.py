@@ -20,7 +20,7 @@ async def test_upsert_pushes_gateway_then_creates_row():
     handler.get = AsyncMock(return_value=None)
     created = MagicMock(
         id=1,
-        jiuwenclaw_id="jid-1",
+        cluster_id="jid-1",
         preferred_language="en",
         extras=None,
         created_at=None,
@@ -44,7 +44,7 @@ async def test_upsert_pushes_gateway_then_creates_row():
     )
     handler.create.assert_awaited_once()
     assert data["preferred_language"] == "en"
-    assert data["jiuwenclaw_id"] == "jid-1"
+    assert data["cluster_id"] == "jid-1"
 
 
 @pytest.mark.asyncio

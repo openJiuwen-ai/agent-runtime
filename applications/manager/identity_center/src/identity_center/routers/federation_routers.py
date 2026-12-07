@@ -331,6 +331,7 @@ async def exchange_code(
         expires_in=result["expires_in"],
         refresh_token=result["refresh_token"],
         federation=result.get("federation"),
+        federation_expires_at=result.get("federation_expires_at"),
     )
 
 

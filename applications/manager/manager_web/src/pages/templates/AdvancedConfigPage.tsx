@@ -15,6 +15,7 @@ import {
   type ColumnSortValue,
 } from '../../components/TableColumnSort';
 import { ListSearchInput } from '../../components/ListSearchInput';
+import { ResourceExportButton, ResourceImportButton } from '../../components/ResourceImportExport';
 import { AdvancedConfigModal } from './AdvancedConfigModal';
 import { toast } from '../../stores/uiStore';
 import { formatTime, truncate } from '../../utils/format';
@@ -128,7 +129,7 @@ export function AdvancedConfigPage() {
   return (
     <>
       <div className="flex min-w-0 flex-col gap-4">
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
           <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
             <div className="page-title truncate" title={t('advancedConfigTemplates.title')}>
               {t('advancedConfigTemplates.title')}
@@ -147,6 +148,7 @@ export function AdvancedConfigPage() {
             <button className="btn sm" onClick={() => void reload()}>
               {t('common.refresh')}
             </button>
+            <ResourceImportButton resourceType="advanced-config" onImported={() => void reload()} />
             <button
               className="btn primary sm"
               onClick={() => {
@@ -160,7 +162,7 @@ export function AdvancedConfigPage() {
         </div>
 
         <div className="flex w-full min-w-0 shrink-0 flex-col gap-4">
-          <div className="card manager-page-table !p-0">
+          <div className="card manager-page-table manager-page-table--hug !p-0">
             {loading ? (
               <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
             ) : error ? (
@@ -276,6 +278,7 @@ export function AdvancedConfigPage() {
                             </td>
                             <td className="whitespace-nowrap min-w-[9.5rem]">
                               <div className="flex items-center gap-1">
+                                <ResourceExportButton resourceType="advanced-config" resourceIds={[row.template_id]} />
                                 <button
                                   className="btn sm ghost"
                                   onClick={() => {

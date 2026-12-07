@@ -103,14 +103,7 @@ async def _import(http, resource_type, workbook):
                 "hook_type": "pre_request",
                 "hook_config": {"handler": "test.handler"},
             },
-            {
-                "hook_config": {
-                    "handler": "test.handler",
-                    "params": None,
-                    "schedule": None,
-                    "data": None,
-                }
-            },
+            {"hook_config": {"handler": "test.handler"}},
         ),
         (
             "mcp",

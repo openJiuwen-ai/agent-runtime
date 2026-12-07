@@ -3,7 +3,7 @@
 #   - 镜像为 OpenShift 适配版，适配 restricted-v2 SCC（强制随机 uid，不指定 runAsUser/fsGroup）
 #   - 配置经 Secret jiuwenswarm-secret-configmap 与 ConfigMap jiuwenswarm-agentserver-env 注入
 #   - 数据卷挂载（profile 分层契约，见 jiuwenswarm/common/paths.py）：
-#     · 共享卷 PVC jiuwenswarm-pvc → /home/app/.jiuwenswarm/profile：统一用户数据目录
+#     · 共享卷 PVC jiuwenswarm-pvc → /home/app/.jiuwenswarm：统一用户数据目录
 #       （agent/、runtime_state/、profile_{tk}/（旧 workspace_{tk}）、application_plugins/、
 #       .personal_context/ 等），跨 agent server Pod 共享（租户会话可能落在任意 pod，必须全局可见）
 #     · 系统态（run/、config/、logs/、runtime/、auth/、.trace/ 等）保持数据根原位：
@@ -83,10 +83,18 @@ spec:
           volumeMounts:
             - name: agentserver-data
               mountPath: /home/app/.jiuwenswarm/profile
+            # Pod 本地卷盖住 .jiuwenswarm 父目录：kubelet 会把 PVC 挂载缺失的父目录
+            # 自动建成 root:root 0755，非 root 身份写 .jiuwenswarm/{config,logs}
+            # （update_conf.py/日志初始化）会 Permission denied；PVC 仅共享 profile
+            # 子目录，config/logs 归 Pod 本地（fsGroup 保证 emptyDir 组可写）
+            - name: jiuwenswarm-home
+              mountPath: /home/app/.jiuwenswarm
       volumes:
         - name: agentserver-data
           persistentVolumeClaim:
             claimName: jiuwenswarm-pvc
+        - name: jiuwenswarm-home
+          emptyDir: {}
 ---
 # headless Service：StatefulSet 治理服务（clusterIP: None），提供每 Pod 稳定 DNS
 apiVersion: v1

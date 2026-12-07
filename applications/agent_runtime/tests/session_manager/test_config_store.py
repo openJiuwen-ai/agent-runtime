@@ -5,6 +5,7 @@ eager 预热推送 / A-B 类扩散 / 409 / 红线（场景 M）。"""
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -220,6 +221,84 @@ async def test_config_sync_validation_errors(runtime):
         await store.config_sync(_payload(
             [_tpl("t")], [{"scope_id": "s", "index": 0, "template_id": "t",
                            "routing_rules": [{"expressions": []}]}]))
+
+
+def _sidecar(name: str, port: int) -> dict:
+    """最小 sidecar 构造(tcp 探针需端口)。"""
+    return {"name": name, "image": f"{name}:1", "port": port,
+            "readiness_probe_type": "tcp"}
+
+
+def _init_payload(tid: str, sidecars: list[dict]) -> dict:
+    payload = _payload([_tpl(tid, sidecars=sidecars)], [_scope(SCOPE, tid)])
+    payload["templates"][0]["init_sidecar_container_ids"] = [
+        f"c-{tid}-sc{i}" for i in range(len(sidecars))]
+    return payload
+
+
+@requires_lua
+async def test_config_sync_init_sidecars_roundtrip_and_order(runtime):
+    """init 标记下发后读回:保序进 Template.init_sidecars,其余仍在 sidecars。"""
+    sidecars = [_sidecar("alpha", 9100), _sidecar("beta", 9101),
+                _sidecar("gamma", 9102)]
+    payload = _payload(
+        [_tpl("tpl-init", sidecars=sidecars)], [_scope(SCOPE, "tpl-init")])
+    # 显式声明与 sidecar 顺序不同的 init 序列(sc2, sc0),验证保序而非 name 排序
+    payload["templates"][0]["init_sidecar_container_ids"] = [
+        "c-tpl-init-sc2", "c-tpl-init-sc0"]
+    for container in payload["containers"]:
+        if container["container_id"] in (
+                "c-tpl-init-sc2", "c-tpl-init-sc0"):
+            container["restartPolicy"] = "Always"
+
+    await runtime.config_store.config_sync(payload)
+    template = await runtime.config_store.get_template("tpl-init")
+    assert template is not None
+    assert [sc["name"] for sc in template.init_sidecars] == ["gamma", "alpha"]
+    assert [sc["restart_policy"] for sc in template.init_sidecars] == [
+        "Always", "Always"]
+    assert [sc["name"] for sc in template.sidecars] == ["beta"]
+
+
+@pytest.mark.parametrize("init_ids,error", [
+    ("c-tpl-init-sc0", "must be a list of container ids"),
+    (["c-tpl-init-sc0", "c-tpl-init-sc0"], "has duplicates"),
+    (["c-unbound"], "must also be listed in sidecar_container_ids"),
+])
+@requires_lua
+async def test_config_sync_init_sidecars_rejects_bad_payload(
+        runtime, init_ids, error):
+    payload = _payload(
+        [_tpl("tpl-init", sidecars=[_sidecar("alpha", 9100)])],
+        [_scope(SCOPE, "tpl-init")])
+    payload["templates"][0]["init_sidecar_container_ids"] = init_ids
+    with pytest.raises(InvalidParams, match=error):
+        await runtime.config_store.config_sync(payload)
+
+
+@requires_lua
+async def test_config_sync_rejects_duplicate_sidecar_names_with_init(runtime):
+    """同名不同 container_id 的 sidecar:标记其一 init 也不能静默吞掉另一个。"""
+    payload = _payload(
+        [_tpl("tpl-dup", sidecars=[_sidecar("agent", 9100),
+                                   _sidecar("agent", 9101)])],
+        [_scope(SCOPE, "tpl-dup")])
+    # 只标记 sc0:修复前 init_names={"agent"} 会把未标记的 sc1 一并剔除,
+    # 重名检测被绕过且 sc1 静默丢失。
+    payload["templates"][0]["init_sidecar_container_ids"] = ["c-tpl-dup-sc0"]
+    with pytest.raises(InvalidParams, match="duplicate container names"):
+        await runtime.config_store.config_sync(payload)
+
+
+@requires_lua
+async def test_config_sync_rejects_non_always_init_restart_policy(runtime):
+    """k8s 对 initContainers 只接受 restartPolicy=Always。"""
+    payload = _init_payload("tpl-rp", [_sidecar("helper", 9100)])
+    for container in payload["containers"]:
+        if container["container_id"] == "c-tpl-rp-sc0":
+            container["restartPolicy"] = "OnFailure"
+    with pytest.raises(InvalidParams, match="restart_policy"):
+        await runtime.config_store.config_sync(payload)
 
 
 @requires_lua
@@ -800,7 +879,9 @@ _SIDECAR_CANONICAL = {
     "configmap_mounts": [], "pvc_mounts": [], "nfs_mounts": [],
     "empty_dir_mounts": [], "secret_mounts": [],
     "readiness_probe": {"probe_type": "tcp", "path": "/health",
-                        "initial_delay": 5, "period": 10, "timeout": 3},
+                        "initial_delay": 5, "period": 10, "timeout": 3,
+                        "command": None},
+    "restart_policy": None,
 }
 
 
@@ -958,6 +1039,7 @@ def test_template_from_row_rejects_legacy_inline_rows():
 
     from agent_runtime.session_manager.config_store import (
         _COLUMN_OF,
+        INIT_SIDECAR_CONTAINER_IDS_COLUMN,
         template_from_row,
     )
 
@@ -965,6 +1047,39 @@ def test_template_from_row_rejects_legacy_inline_rows():
     base.update(template_id="tpl-legacy")
     # 无 main_container_id → fail-closed(不依赖已删的 legacy 内联列)
     assert template_from_row(SimpleNamespace(**base)) is None
+
+
+def test_template_from_row_rejects_out_of_bound_init_refs():
+    """手改 DB 的越界 init 列(容器存在但未登记为 sidecar)→ fail-closed。"""
+    from types import SimpleNamespace
+
+    from agent_runtime.session_manager.config_store import (
+        _COLUMN_OF,
+        INIT_SIDECAR_CONTAINER_IDS_COLUMN,
+        template_from_row,
+    )
+    from agent_runtime.session_manager.container_spec import parse_container_spec
+
+    base = {column: None for column in _COLUMN_OF.values()}
+    base.update(
+        template_id="tpl-init",
+        main_container_id="c-main-1",
+        sidecar_container_ids=["c-side-1"],
+    )
+    # init 标记存预留列 reserve5（列名认领见 config_store.py）
+    base[INIT_SIDECAR_CONTAINER_IDS_COLUMN] = ["c-side-2"]
+    containers = {
+        "c-main-1": parse_container_spec(
+            {"container_id": "c-main-1", "image": "i:1"}, "c", role="main"),
+        "c-side-1": parse_container_spec(
+            {"container_id": "c-side-1", "name": "box", "image": "i:1"},
+            "c", role="sidecar"),
+        "c-side-2": parse_container_spec(
+            {"container_id": "c-side-2", "name": "ghost", "image": "i:1"},
+            "c", role="sidecar"),
+    }
+    assert template_from_row(
+        SimpleNamespace(**base), containers) is None
 
 
 def test_template_from_row_skips_corrupt_container_sections():
@@ -1294,7 +1409,7 @@ async def test_new_form_row_with_missing_container_skipped(runtime):
     await runtime.seed_template("tpl-ok", scope_id="scope-ok")
     # 直插一条引用幽灵容器的新形态行(手删 DB/GC 误删形态)+ 指向它的 scope
     await runtime.db.create(TEMPLATE_TABLE, {
-        "template_id": "tpl-ghost", "jiuwenclaw_id": "",
+        "template_id": "tpl-ghost", "cluster_id": "",
         "template_name": "", "namespace": "default",
         "pod_name": "agentserver", "sse_path": "/sse",
         "ready_timeout": 300, "ready_poll_interval": 2,
@@ -1305,7 +1420,7 @@ async def test_new_form_row_with_missing_container_skipped(runtime):
         "created_at": datetime.utcnow(), "updated_at": datetime.utcnow(),
     })
     await runtime.db.create(ROUTING_SCOPE_TABLE, {
-        "jiuwenclaw_id": "", "scope_id": "scope-ghost", "match_index": -1,
+        "cluster_id": "", "scope_id": "scope-ghost", "match_index": -1,
         "template_id": "tpl-ghost", "routing_rules": "user_id in ('ghost-u')",
         "created_at": datetime.utcnow(), "updated_at": datetime.utcnow(),
     })

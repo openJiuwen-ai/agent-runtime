@@ -19,8 +19,13 @@ from sqlalchemy import insert
 from manager_server.core.template.push_template_to_gateway import (
     slot_template_pairs_from_template_ref,
 )
+from manager_server.core.template.compressor_model_resolver import (
+    extract_react_model_template_ids,
+)
+from manager_server.infrastructure.logger import get_logger
 
 from .cluster import (
+    _IMPORT_ORDER,
     _INLINE_LIST_FIELDS,
     _SHEET_ORDER,
     _SLOT_TABLE,
@@ -54,6 +59,8 @@ from .roles import (
 )
 from .workbook import SENSITIVE_REDACTED
 
+logger = get_logger(__name__)
+
 _EXTRA_HEADERS = ["object_type", "object_id", "field_path", "value_type", "value"]
 _USER_HEADERS = [
     "user_id",
@@ -73,6 +80,7 @@ class CatalogKind:
     primary_table: str
     label: str
     allowed_tables: tuple[str, ...]
+    source_kind: str | None = None
 
 
 _SIMPLE_KINDS = (
@@ -87,23 +95,32 @@ _SIMPLE_KINDS = (
     ),
     CatalogKind("guardrail", "permissions_template", "SafetyGuardrail", ("permissions_template",)),
     CatalogKind(
+        "execution-guard", "execution_guard_template", "ExecutionGuard", ("execution_guard_template",)
+    ),
+    CatalogKind(
+        "advanced-config", "advanced_config_template", "AdvancedConfig", ("advanced_config_template",)
+    ),
+    CatalogKind("source-config", "source_config_template", "SourceConfig", ("source_config_template",)),
+    CatalogKind(
+        "skill-source", "source_config_template", "SkillSource",
+        ("source_config_template",), source_kind="skill",
+    ),
+    CatalogKind(
+        "connector-source", "source_config_template", "ConnectorSource",
+        ("source_config_template",), source_kind="connector",
+    ),
+    CatalogKind(
+        "plugin-source", "source_config_template", "PluginSource",
+        ("source_config_template",), source_kind="plugin",
+    ),
+    CatalogKind(
         "extension", "extension_config_template", "ExtensionConfig", ("extension_config_template",)
     ),
     CatalogKind("mcp", "mcp_template", "MCPConfig", ("mcp_template",)),
     CatalogKind("a2a-agent", "a2a_outbound_template", "A2AAgent", ("a2a_outbound_template",)),
 )
 
-_AGENT_DEP_TABLES = (
-    "model_template",
-    "embedding_template",
-    "skill_prebuilt_template",
-    "expert_package_template",
-    "extension_config_template",
-    "mcp_template",
-    "permissions_template",
-    "a2a_outbound_template",
-    "a2a_access_policy_template",
-)
+_AGENT_DEP_TABLES = tuple(dict.fromkeys((*_SLOT_TABLE.values(), "a2a_outbound_template")))
 
 
 def _report(resource_type: str, resource_id: str, actions: list[dict[str, Any]]) -> dict[str, Any]:
@@ -329,20 +346,8 @@ class StandaloneCatalogImportService:
         self._handler = handler
 
     async def create_missing(self, rows: dict[str, list[dict[str, Any]]]) -> int:
-        order = (
-            "model_template",
-            "embedding_template",
-            "skill_prebuilt_template",
-            "expert_package_template",
-            "extension_config_template",
-            "mcp_template",
-            "permissions_template",
-            "a2a_outbound_template",
-            "a2a_access_policy_template",
-            "agent_template",
-        )
         create_rows: list[tuple[str, dict[str, Any]]] = []
-        for table in order:
+        for table in _IMPORT_ORDER:
             for row in rows.get(table, []):
                 if await self._handler.get(table, _unique_filters(table, row)) is None:
                     create_rows.append((table, _prepare_insert(DEF_BY_TABLE[table], row)))
@@ -364,10 +369,15 @@ class CatalogAdapter:
     async def export(self, context: ImportExportContext, resource_id: str) -> WorkbookData:
         return await self.export_many(context, [resource_id])
 
+    def _check_source_kind(self, rows: list[dict[str, Any]]) -> None:
+        if self.kind.source_kind and any(row.get("kind") != self.kind.source_kind for row in rows):
+            raise ValueError(f"workbook can only contain {self.kind.source_kind} source configurations")
+
     async def export_many(
         self, context: ImportExportContext, resource_ids: list[str]
     ) -> WorkbookData:
         rows = await _rows_by_ids(context.handler, self.kind.primary_table, resource_ids)
+        self._check_source_kind(rows)
         return _manager_workbook(
             resource_type=self.resource_type,
             resource_ids=resource_ids,
@@ -386,6 +396,7 @@ class CatalogAdapter:
         )
         actions = _catalog_structural_actions(rows, self.kind.primary_table)
         actions.extend(_validate_import_rows(rows))
+        self._check_source_kind(rows.get(self.kind.primary_table, []))
         actions.extend(await _manager_actions(context.handler, rows))
         actions.extend(await _dependency_actions(context.handler, rows))
         actions.extend(await _a2a_policy_dependency_actions(context.handler, rows))
@@ -455,6 +466,26 @@ class AgentTemplateAdapter(CatalogAdapter):
                     continue
                 values.append(_row_dict(row, DEF_BY_TABLE[table]))
             rows[table] = values
+
+        # react 模板的 data body 引用模型模板；补充收集这些被引用的 model_template 行。
+        react_model_ids: set[str] = set()
+        for react_row in rows.get("react_template", []):
+            data = react_row.get("data")
+            if not isinstance(data, dict):
+                # data 非 dict（异常数据）时无法提取模型引用，记日志避免静默漏收集模型行。
+                logger.warning(
+                    "[export] react template %s data is not a dict; skip model collection",
+                    react_row.get("template_id"),
+                )
+                continue
+            react_model_ids.update(extract_react_model_template_ids(data))
+        if react_model_ids:
+            model_rows = rows.setdefault("model_template", [])
+            existing = {str(r.get("template_id") or "") for r in model_rows}
+            for model_id in sorted(react_model_ids - existing):
+                row = await context.handler.get("model_template", {"template_id": model_id})
+                if row is not None:
+                    model_rows.append(_row_dict(row, DEF_BY_TABLE["model_template"]))
 
         policies = rows.get("a2a_access_policy_template", [])
         if policies:
@@ -893,10 +924,56 @@ class RoleAdapter:
         }
 
 
+class ReactTemplateAdapter(CatalogAdapter):
+    """React 目录适配器：导出携带 body 引用的 model_template 行，避免导入后悬空模型引用。"""
+
+    def __init__(self) -> None:
+        super().__init__(
+            CatalogKind(
+                "react",
+                "react_template",
+                "ReactTemplate",
+                ("model_template", "react_template"),
+            )
+        )
+
+    async def export_many(
+        self, context: ImportExportContext, resource_ids: list[str]
+    ) -> WorkbookData:
+        react_rows = await _rows_by_ids(context.handler, "react_template", resource_ids)
+        rows: dict[str, list[dict[str, Any]]] = {"react_template": react_rows}
+        model_ids: set[str] = set()
+        for react_row in react_rows:
+            data = react_row.get("data")
+            if not isinstance(data, dict):
+                # data 非 dict（异常数据）时无法提取模型引用，记日志避免静默漏收集模型行。
+                logger.warning(
+                    "[export] react template %s data is not a dict; skip model collection",
+                    react_row.get("template_id"),
+                )
+                continue
+            model_ids.update(extract_react_model_template_ids(data))
+        if model_ids:
+            values: list[dict[str, Any]] = []
+            for model_id in sorted(model_ids):
+                row = await context.handler.get("model_template", {"template_id": model_id})
+                if row is not None:
+                    values.append(_row_dict(row, DEF_BY_TABLE["model_template"]))
+            rows["model_template"] = values
+        return _manager_workbook(
+            resource_type=self.resource_type,
+            resource_ids=resource_ids,
+            label=self.kind.label,
+            rows_by_table=rows,
+            tables=self.kind.allowed_tables,
+        )
+
+
 for _kind in _SIMPLE_KINDS:
     adapter_registry.register(CatalogAdapter(_kind))
 adapter_registry.register(A2APolicyAdapter())
 adapter_registry.register(AgentTemplateAdapter())
+adapter_registry.register(ReactTemplateAdapter())
 adapter_registry.register(UserAdapter())
 adapter_registry.register(OrganizationAdapter())
 adapter_registry.register(RoleAdapter())

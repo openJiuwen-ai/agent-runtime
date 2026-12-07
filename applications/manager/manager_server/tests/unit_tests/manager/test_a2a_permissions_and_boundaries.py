@@ -131,7 +131,7 @@ async def test_manager_disable_is_pushed_without_removing_projection(
 
     monkeypatch.setattr("manager_server.core.template.a2a_discovery.fetch_agent_card", fetch)
     monkeypatch.setattr(
-        "manager_server.core.template.push_template_to_gateway.list_reachable_jiuwenclaw_ids",
+        "manager_server.core.template.push_template_to_gateway.list_reachable_cluster_ids",
         reachable,
     )
     discovery = await manager_api.post_json(
@@ -161,7 +161,7 @@ async def test_manager_disable_is_pushed_without_removing_projection(
     await manager_api.handler.create(
         "instance_agent_resource",
         {
-            "jiuwenclaw_id": "gateway-m5",
+            "cluster_id": "gateway-m5",
             "resource_id": "resource-m5",
             "resource_name": "M5 bound agent",
             "ref_template_id": agent["template_id"],

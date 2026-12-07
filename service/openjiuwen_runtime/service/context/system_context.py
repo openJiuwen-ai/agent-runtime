@@ -214,10 +214,18 @@ class SystemContext:
                     connect = getattr(self.db, "connect", None)
                     if callable(connect):
                         await self._call(connect)
+                # 可选：init_table 前迁移（如 RENAME COLUMN，须在补列之前）
+                pre_table_init = getattr(self, "pre_table_init", None)
+                if callable(pre_table_init):
+                    await self._call(pre_table_init)
                 init_table = getattr(self.db, "init_table", None)
                 if callable(init_table):
                     for table_definition in self.table_definitions:
                         await self._call(init_table, table_definition)
+                # 可选：init_table 后迁移（如 DROP 闲置列）
+                post_table_init = getattr(self, "post_table_init", None)
+                if callable(post_table_init):
+                    await self._call(post_table_init)
                 if not await self._startup_check(self._db_ready(), "database"):
                     raise DatabaseUnavailable("database readiness check failed")
 

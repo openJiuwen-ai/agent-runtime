@@ -51,7 +51,7 @@ export interface DeploymentTaskSummary {
   deployment_id: string;
   action?: string;
   namespace: string;
-  jiuwenclaw_name: string;
+  cluster_name: string;
   deploy_mode: string;
   status: DeploymentStatus | string;
   phase: DeploymentPhase | string;
@@ -88,7 +88,9 @@ export interface DeploymentLogChunk {
 export interface CreateDeploymentBody {
   action?: 'up' | 'down';
   namespace: string;
-  jiuwenclaw_name: string;
+  cluster_name: string;
+  /** 可选。部署成功后作为集群主键；留空则生成 UUID。 */
+  cluster_id?: string;
   deploy_mode?: DeploymentDeployMode;
   env?: Record<string, string>;
   wait_timeout_secs?: number;

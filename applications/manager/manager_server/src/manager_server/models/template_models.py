@@ -10,11 +10,12 @@ from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     IndexDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 MODEL_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="model_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id",
             "integer",
@@ -39,11 +40,12 @@ MODEL_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
         # MariaDB/MySQL 列多为 *_ci collation，本唯一索引即大小写不敏感。
-        # PG/SQLite 默认大小写敏感，另由 table_init 补 LOWER(template_name) 函数唯一索引。
+        # PG/SQLite 默认大小写敏感：table_init._ensure_model_template_name_ci_unique
+        # 另补 LOWER(template_name) 函数唯一索引（跨库方言对齐，非版本升级迁移）。
         IndexDefinition(
             ["template_name"],
             unique=True,
@@ -54,7 +56,7 @@ MODEL_TEMPLATE_TABLE_DEF = TableDefinition(
 
 EMBEDDING_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="embedding_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id",
             "integer",
@@ -76,7 +78,7 @@ EMBEDDING_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
     ],
@@ -84,7 +86,7 @@ EMBEDDING_TEMPLATE_TABLE_DEF = TableDefinition(
 
 EXTENSION_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="extension_config_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id",
             "integer",
@@ -103,7 +105,7 @@ EXTENSION_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
     ],
@@ -111,7 +113,7 @@ EXTENSION_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
 
 SKILL_PREBUILT_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="skill_prebuilt_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id",
             "integer",
@@ -130,7 +132,7 @@ SKILL_PREBUILT_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
     ],
@@ -138,7 +140,7 @@ SKILL_PREBUILT_TEMPLATE_TABLE_DEF = TableDefinition(
 
 EXPERT_PACKAGE_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="expert_package_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id",
             "integer",
@@ -158,7 +160,7 @@ EXPERT_PACKAGE_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("revision", "integer", nullable=False, default=0),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
     ],
@@ -166,7 +168,7 @@ EXPERT_PACKAGE_TEMPLATE_TABLE_DEF = TableDefinition(
 
 A2A_OUTBOUND_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="a2a_outbound_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
         ColumnDefinition("template_id", "string", length=100, nullable=False),
         ColumnDefinition("template_name", "string", length=128, nullable=False),
@@ -190,7 +192,7 @@ A2A_OUTBOUND_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
         IndexDefinition(["registration_key"], unique=True),
@@ -199,19 +201,20 @@ A2A_OUTBOUND_TEMPLATE_TABLE_DEF = TableDefinition(
 
 A2A_OUTBOUND_DISCOVERY_TABLE_DEF = TableDefinition(
     table_name="a2a_outbound_discovery",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
         ColumnDefinition("discovery_id", "string", length=128, nullable=False),
         ColumnDefinition("payload", "json", nullable=False),
         ColumnDefinition("expires_at", "datetime", nullable=False),
         ColumnDefinition("created_at", "datetime", nullable=False),
-    ],
+        ColumnDefinition("updated_at", "datetime", nullable=True),
+    ]),
     indexes=[IndexDefinition(["discovery_id"], unique=True)],
 )
 
 A2A_DISCOVERY_SETTINGS_TABLE_DEF = TableDefinition(
     table_name="a2a_discovery_settings",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
         ColumnDefinition("settings_id", "string", length=32, nullable=False),
         ColumnDefinition("allow_http", "boolean", nullable=False, default=False),
@@ -219,13 +222,13 @@ A2A_DISCOVERY_SETTINGS_TABLE_DEF = TableDefinition(
         ColumnDefinition("allow_public_http", "boolean", nullable=False, default=False),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[IndexDefinition(["settings_id"], unique=True)],
 )
 
 A2A_ACCESS_POLICY_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="a2a_access_policy_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
         ColumnDefinition("policy_id", "string", length=100, nullable=False),
         ColumnDefinition("policy_name", "string", length=128, nullable=False),
@@ -237,13 +240,13 @@ A2A_ACCESS_POLICY_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[IndexDefinition(["policy_id"], unique=True)],
 )
 
 PERMISSIONS_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="permissions_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id",
             "integer",
@@ -259,7 +262,7 @@ PERMISSIONS_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
     ],
@@ -267,7 +270,7 @@ PERMISSIONS_TEMPLATE_TABLE_DEF = TableDefinition(
 
 EXECUTION_GUARD_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="execution_guard_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id",
             "integer",
@@ -283,7 +286,31 @@ EXECUTION_GUARD_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
+    ]),
+    indexes=[
+        IndexDefinition(["template_id"], unique=True),
     ],
+)
+
+# React 运行策略模板：react 配置整段存 data JSON（不再拆列）。
+REACT_TEMPLATE_TABLE_DEF = TableDefinition(
+    table_name="react_template",
+    columns=with_reserve_columns([
+        ColumnDefinition(
+            "id",
+            "integer",
+            primary_key=True,
+            autoincrement=True,
+            nullable=False,
+        ),
+        ColumnDefinition("template_id", "string", length=100, nullable=False),
+        ColumnDefinition("template_name", "string", length=128, nullable=False),
+        ColumnDefinition("description", "string", length=512, nullable=True),
+        ColumnDefinition("enabled", "boolean", nullable=False, default=True),
+        ColumnDefinition("data", "json", nullable=True),
+        ColumnDefinition("created_at", "datetime", nullable=False),
+        ColumnDefinition("updated_at", "datetime", nullable=False),
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
     ],
@@ -292,7 +319,7 @@ EXECUTION_GUARD_TEMPLATE_TABLE_DEF = TableDefinition(
 # 高级配置模板：四布尔列 + data 预留；经 agent_template.template_ref.advanced_config 引用。
 ADVANCED_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="advanced_config_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id",
             "integer",
@@ -326,20 +353,65 @@ ADVANCED_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
     ],
 )
 
-# 容器规格目录（与 Runtime service_config_container 对齐；平台全局，不带 jiuwenclaw_id）。
+# A2UI 模板：经 agent_template.template_ref.a2ui 引用。
+# enabled 是配方是否启用；a2ui_enabled 对应运行时 config.a2ui.enabled。
+A2UI_TEMPLATE_TABLE_DEF = TableDefinition(
+    table_name="a2ui_template",
+    columns=with_reserve_columns([
+        ColumnDefinition(
+            "id",
+            "integer",
+            primary_key=True,
+            autoincrement=True,
+            nullable=False,
+        ),
+        ColumnDefinition("template_id", "string", length=100, nullable=False),
+        ColumnDefinition("template_name", "string", length=128, nullable=False),
+        ColumnDefinition("description", "string", length=512, nullable=True),
+        ColumnDefinition("enabled", "boolean", nullable=False, default=True),
+        ColumnDefinition("a2ui_enabled", "boolean", nullable=False, default=False),
+        ColumnDefinition(
+            "protocol_version",
+            "string",
+            length=16,
+            nullable=False,
+            default="0.8",
+        ),
+        ColumnDefinition(
+            "stream_validation_enabled",
+            "boolean",
+            nullable=False,
+            default=True,
+        ),
+        ColumnDefinition(
+            "dev_smoke_tools_enabled",
+            "boolean",
+            nullable=False,
+            default=False,
+        ),
+        ColumnDefinition("data", "json", nullable=True),
+        ColumnDefinition("created_at", "datetime", nullable=False),
+        ColumnDefinition("updated_at", "datetime", nullable=False),
+    ]),
+    indexes=[
+        IndexDefinition(["template_id"], unique=True),
+    ],
+)
+
+# 容器规格目录（与 Runtime service_config_container 对齐；平台全局，不带 cluster_id）。
 # 模板经 main_container_id / sidecar_container_ids 引用；create/update 时 UPSERT 本表。
 # command/args 与 Runtime 对齐（存量库须手工 ALTER 补列）。
 # 段落 JSON 列为内部规范形（snake 键）；模板经 main_container_id / sidecar_container_ids 引用。
 
 MCP_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="mcp_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id",
             "integer",
@@ -355,15 +427,54 @@ MCP_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
     ],
 )
 
+
+SOURCE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
+    table_name="source_config_template",
+    columns=with_reserve_columns([
+        ColumnDefinition(
+            "id",
+            "integer",
+            primary_key=True,
+            autoincrement=True,
+            nullable=False,
+        ),
+        ColumnDefinition("template_id", "string", length=100, nullable=False),
+        ColumnDefinition("template_name", "string", length=128, nullable=False),
+        ColumnDefinition("description", "string", length=512, nullable=True),
+        ColumnDefinition("kind", "string", length=32, nullable=False),
+        ColumnDefinition("source_entry", "json", nullable=False),
+        ColumnDefinition("enabled", "boolean", nullable=False, default=True),
+        ColumnDefinition("data", "json", nullable=True),
+        ColumnDefinition("created_at", "datetime", nullable=False),
+        ColumnDefinition("updated_at", "datetime", nullable=False),
+    ]),
+    indexes=[
+        IndexDefinition(["template_id"], unique=True),
+        IndexDefinition(["kind"]),
+    ],
+)
+
+
+# ---------------------------------------------------------------------------
+# reserve 列语义认领（表结构演进冻结：存量表不新增具名列，扩展走预留列；
+# 启用语义须同步 docs/jiuwenswarm-ee/zh/开发文档/设计文档/企业版数据库表结构.md）：
+# - service_config_container.reserve1 -> restart_policy
+#   （k8s 容器级重启策略 Always/OnFailure/Never|null，仅 init 形态装配生效）
+# - service_config_template.reserve5 -> init_sidecar_container_ids
+#   （init 形态 sidecar 有序子集，JSON 数组，列表序 = initContainers 启动顺序）
+SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN = "reserve1"
+SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN = "reserve5"
+
+
 SERVICE_CONFIG_CONTAINER_TABLE_DEF = TableDefinition(
     table_name="service_config_container",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id",
             "integer",
@@ -393,7 +504,7 @@ SERVICE_CONFIG_CONTAINER_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["container_id"], unique=True),
     ],
@@ -401,7 +512,7 @@ SERVICE_CONFIG_CONTAINER_TABLE_DEF = TableDefinition(
 
 SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="service_config_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id",
             "integer",
@@ -426,6 +537,8 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("main_container_id", "string", length=100, nullable=True),
         ColumnDefinition("sidecar_container_ids", "json", nullable=True),
         ColumnDefinition("volumes", "json", nullable=True),
+        # 自定义 Pod labels（A 类）
+        ColumnDefinition("pod_labels", "json", nullable=True),
         # 策略四列与 Runtime/wire 术语同名（曾用 EE 名 min_idle_services/
         # service_concurrency/service_ttl/session_concurrency；存量库须手工 RENAME）。
         ColumnDefinition("min_idle_pods", "integer", nullable=False, default=0),
@@ -434,20 +547,27 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("scope_concurrency", "integer", nullable=False, default=3),
         ColumnDefinition("session_ttl", "integer", nullable=False, default=60),
         ColumnDefinition("message_timeout", "integer", nullable=False, default=600),
+        # 定期重建 AgentServer（B 类）
+        ColumnDefinition(
+            "periodic_refresh_enabled", "boolean", nullable=False, default=False),
+        ColumnDefinition("periodic_refresh_times", "json", nullable=True),
+        ColumnDefinition(
+            "periodic_refresh_timezone", "string", length=64,
+            nullable=False, default="Asia/Shanghai"),
         ColumnDefinition("enabled", "boolean", nullable=False, default=True),
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
     ],
 )
 
-# 原表名 bot。平台全局 Agent 模板目录（不带 jiuwenclaw_id）；对外业务键 template_id。
+# 原表名 bot。平台全局 Agent 模板目录（不带 cluster_id）；对外业务键 template_id。
 AGENT_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name="agent_template",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
         ColumnDefinition("template_id", "string", length=100, nullable=False),
         ColumnDefinition("template_name", "string", length=128, nullable=False),
@@ -458,7 +578,7 @@ AGENT_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["template_id"], unique=True),
     ],

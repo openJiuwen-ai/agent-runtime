@@ -39,12 +39,12 @@ def _g(row: Any, key: str, default: Any = None) -> Any:
 
 async def _count_distinct_resources_for_template(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     template_id: str,
 ) -> int:
     rows = await handler.list_records(
         _GRANT,
-        {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": template_id},
+        {"cluster_id": cluster_id, "ref_template_id": template_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -53,7 +53,7 @@ async def _count_distinct_resources_for_template(
 
 async def _build_agent_resource_payload(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     resource_id: str,
 ) -> dict[str, Any]:
     rid = str(resource_id or "").strip()
@@ -61,7 +61,7 @@ async def _build_agent_resource_payload(
         raise ValueError("resource_id is required")
     rows = await handler.list_records(
         _GRANT,
-        {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": rid},
+        {"cluster_id": cluster_id, "resource_id": rid},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -108,7 +108,7 @@ def build_agent_resource_gateway_payload(
     expires_at: Any = None,
     data: Any = None,
 ) -> dict[str, Any]:
-    """构造下发 Gateway 的 agent resource payload（无 jiuwenclaw_id / 时间戳）。
+    """构造下发 Gateway 的 agent resource payload（无 cluster_id / 时间戳）。
 
     ``created_at`` / ``updated_at`` 由 Gateway 落库时自行刷新，不下发。
     """
@@ -126,11 +126,11 @@ def build_agent_resource_gateway_payload(
 
 
 async def _upsert_agent_resource_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     payload: dict[str, Any],
 ) -> None:
     await gateway_request(
-        jiuwenclaw_id,
+        cluster_id,
         "POST",
         _AGENT_RESOURCE_PATH,
         payload,
@@ -138,14 +138,14 @@ async def _upsert_agent_resource_on_gateway(
 
 
 async def _delete_agent_resource_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     resource_id: str,
 ) -> None:
     rid = str(resource_id or "").strip()
     if not rid:
         return
     await gateway_request(
-        jiuwenclaw_id,
+        cluster_id,
         "DELETE",
         f"{_AGENT_RESOURCE_PATH}/{rid}",
         {},
@@ -154,7 +154,7 @@ async def _delete_agent_resource_on_gateway(
 
 async def sync_agent_resource_to_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     resource_id: str,
     template_id: str,
     *,
@@ -166,11 +166,11 @@ async def sync_agent_resource_to_gateway(
     调用方应在 Manager 落库前调用；``resource_payload`` 可直接传入待写内容，
     避免依赖尚未写入的 Manager 行。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     tid = str(template_id or "").strip()
     rid = str(resource_id or "").strip()
     if not jid or not tid or not rid:
-        raise ValueError("jiuwenclaw_id, template_id and resource_id are required")
+        raise ValueError("cluster_id, template_id and resource_id are required")
 
     tpl_row = await handler.get(_AGENT_TPL, {"template_id": tid})
     if tpl_row is None:
@@ -198,7 +198,7 @@ async def sync_agent_resource_to_gateway(
     payload = resource_payload or await _build_agent_resource_payload(handler, jid, rid)
     await _upsert_agent_resource_on_gateway(jid, payload)
     logger.info(
-        "[push_agent_template] synced resource jiuwenclaw_id=%s resource_id=%s template_id=%s",
+        "[push_agent_template] synced resource cluster_id=%s resource_id=%s template_id=%s",
         jid,
         rid,
         tid,
@@ -207,7 +207,7 @@ async def sync_agent_resource_to_gateway(
 
 async def unload_agent_template_if_unreferenced(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     template_id: str,
     *,
     remaining_resources_after: int | None = None,
@@ -217,7 +217,7 @@ async def unload_agent_template_if_unreferenced(
     不删除 instance-agent-resource（改绑场景下 resource 仍在，只是换了模板）。
     ``remaining_resources_after`` 为调用方已知的剩余引用数；``None`` 时现场统计。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     tid = str(template_id or "").strip()
     if not jid or not tid:
         return
@@ -228,7 +228,7 @@ async def unload_agent_template_if_unreferenced(
         remaining = max(0, int(remaining_resources_after))
     if remaining > 0:
         logger.info(
-            "[push_agent_template] template still referenced jiuwenclaw_id=%s "
+            "[push_agent_template] template still referenced cluster_id=%s "
             "template_id=%s by %d resource(s)",
             jid,
             tid,
@@ -255,7 +255,7 @@ async def unload_agent_template_if_unreferenced(
         if "status=404" in detail or "not found" in detail.lower():
             logger.info(
                 "[push_agent_template] unload skipped (already absent) "
-                "jiuwenclaw_id=%s template_id=%s detail=%s",
+                "cluster_id=%s template_id=%s detail=%s",
                 jid,
                 tid,
                 detail,
@@ -263,7 +263,7 @@ async def unload_agent_template_if_unreferenced(
             return
         logger.warning(
             "[push_agent_template] unload failed (best-effort) "
-            "jiuwenclaw_id=%s template_id=%s: %s",
+            "cluster_id=%s template_id=%s: %s",
             jid,
             tid,
             exc,
@@ -271,7 +271,7 @@ async def unload_agent_template_if_unreferenced(
         return
     logger.info(
         "[push_agent_template] unloaded unused agent_template "
-        "jiuwenclaw_id=%s template_id=%s",
+        "cluster_id=%s template_id=%s",
         jid,
         tid,
     )
@@ -279,7 +279,7 @@ async def unload_agent_template_if_unreferenced(
 
 async def delete_agent_resource_from_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     resource_id: str,
     *,
     ref_template_id: str,
@@ -290,7 +290,7 @@ async def delete_agent_resource_from_gateway(
     调用方应在 Manager 删库前调用。若尚未删库，须传入删除后仍剩余的
     ``remaining_resources_after``（不含当前 resource）。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     rid = str(resource_id or "").strip()
     tid = str(ref_template_id or "").strip()
     if not jid or not rid:
@@ -298,7 +298,7 @@ async def delete_agent_resource_from_gateway(
 
     await _delete_agent_resource_on_gateway(jid, rid)
     logger.info(
-        "[push_agent_template] resource removed jiuwenclaw_id=%s resource_id=%s "
+        "[push_agent_template] resource removed cluster_id=%s resource_id=%s "
         "template_id=%s",
         jid,
         rid,
@@ -314,26 +314,27 @@ async def delete_agent_resource_from_gateway(
 
 async def push_agent_resources_sync_to_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any]:
     """Gateway 注册后：bulk 同步该实例全部 Agent 资源及相关模板。
 
     嵌套普通模板通常已由 ``sync_referenced_templates_to_gateway`` 推送；
     这里仍 ensure + upsert agent 模板，以便本函数可单独调用。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
     rows = await handler.list_records(
         _GRANT,
-        {"jiuwenclaw_id": jid},
+        {"cluster_id": jid},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
     resource_ids: list[str] = []
     seen_resources: set[str] = set()
     template_ids: set[str] = set()
+    resource_templates: dict[str, set[str]] = {}
     for row in rows:
         rid = str(_g(row, "resource_id") or "").strip()
         tid = str(_g(row, "ref_template_id") or "").strip()
@@ -342,27 +343,53 @@ async def push_agent_resources_sync_to_gateway(
         if rid and rid not in seen_resources:
             seen_resources.add(rid)
             resource_ids.append(rid)
+        if rid and tid:
+            # 一个资源可被授权多个 agent 模板：按集合记录，失败判断不能只看一条。
+            resource_templates.setdefault(rid, set()).add(tid)
 
     synced_templates = 0
+    failed_templates: dict[str, str] = {}
     for tid in sorted(template_ids):
         tpl_row = await handler.get(_AGENT_TPL, {"template_id": tid})
         if tpl_row is None:
+            # 模板行缺失：记入 failed，引用它的资源一并跳过，避免网关悬空引用。
+            failed_templates[tid] = "agent template row not found"
             continue
-        await ensure_referenced_templates_on_gateway(
-            handler,
-            jid,
-            read_template_ref_from_row(tpl_row),
-        )
-        await upsert_agent_template_on_gateway(handler, jid, tid)
+        try:
+            await ensure_referenced_templates_on_gateway(
+                handler,
+                jid,
+                read_template_ref_from_row(tpl_row),
+            )
+            await upsert_agent_template_on_gateway(handler, jid, tid)
+        except ValueError as exc:
+            # 单个模板依赖不可解析时告警并跳过，不阻断同批其余 agent 资源下发；
+            # 失败明细记入返回值，避免「网关缺模板却报成功」。
+            logger.warning(
+                "[push_agent_template] skip agent template %s on bulk sync: %s", tid, exc
+            )
+            failed_templates[tid] = str(exc)
+            continue
         synced_templates += 1
 
     synced_resources = 0
     for rid in resource_ids:
+        failed_ref = sorted(
+            t for t in resource_templates.get(rid, ()) if t in failed_templates
+        )
+        if failed_ref:
+            # 引用的任一 agent 模板下发失败：资源一并跳过，避免网关出现悬空引用。
+            logger.warning(
+                "[push_agent_template] skip agent resource %s: template(s) %s failed to sync",
+                rid,
+                ", ".join(failed_ref),
+            )
+            continue
         payload = await _build_agent_resource_payload(handler, jid, rid)
         await _upsert_agent_resource_on_gateway(jid, payload)
         synced_resources += 1
 
-    return {
+    result = {
         "success_flag": True,
         "result": {
             "agent_templates": synced_templates,
@@ -370,6 +397,10 @@ async def push_agent_resources_sync_to_gateway(
         },
         "transport": "http",
     }
+    if failed_templates:
+        result["success_flag"] = False
+        result["result"]["failed"] = failed_templates
+    return result
 
 
 __all__ = (

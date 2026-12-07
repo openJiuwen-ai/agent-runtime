@@ -18,6 +18,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.utils import iso_datetime, utc_now
 from manager_server.models.template_models import (
+    SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN,
     SERVICE_CONFIG_CONTAINER_TABLE_DEF,
     SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
 )
@@ -50,6 +51,7 @@ _JSON_WIRE_KEYS: tuple[tuple[str, str], ...] = (
     ("command", "command"),
     ("args", "args"),
     ("readiness_probe", "readinessProbe"),
+    (SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN, "restartPolicy"),
 )
 
 
@@ -161,6 +163,19 @@ def referenced_container_ids(row: Any) -> list[str]:
     return ids
 
 
+def build_wire_container_row(wire: dict[str, Any]) -> dict[str, Any]:
+    row = wire_to_row(wire)
+    meta = {
+        "template_name": _default_template_name(
+            wire, container_id=row["container_id"], name=row["name"],
+        ),
+        "description": wire.get("description"),
+        "enabled": True if wire.get("enabled") is None else bool(wire["enabled"]),
+    }
+    row["data"] = _merge_meta(row["data"], meta)
+    return row
+
+
 async def upsert_wire_containers(
     handler: DBHandler, wires: list[dict[str, Any]]
 ) -> None:
@@ -170,18 +185,7 @@ async def upsert_wire_containers(
         row = wire_to_row(wire)
         existing = await handler.get(_TABLE, {"container_id": row["container_id"]})
         if existing is None:
-            payload = dict(row)
-            # 导入/默认配置的 wire 无模板元数据：写入默认 _meta，避免编辑弹窗名称为空
-            seed_meta = {
-                "template_name": _default_template_name(
-                    wire,
-                    container_id=str(row["container_id"]),
-                    name=str(row.get("name") or ""),
-                ),
-                "description": wire.get("description"),
-                "enabled": True if wire.get("enabled") is None else bool(wire.get("enabled")),
-            }
-            payload["data"] = _merge_meta(payload.get("data"), seed_meta)
+            payload = build_wire_container_row(wire)
             payload["created_at"] = now
             payload["updated_at"] = now
             await handler.create(_TABLE, payload)
@@ -219,15 +223,28 @@ async def load_wires_by_ids(
 
 
 async def load_wires_for_template(
-    handler: DBHandler, template_row: Any
+    handler: DBHandler,
+    template_row: Any,
+    *,
+    container_overrides: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
-    """加载模板引用的容器 wire；表空时回退 data.config_sync.containers（存量过渡）。"""
+    """加载模板引用的容器 wire；表空时回退 data.config_sync.containers（存量过渡）。
+
+    ``container_overrides``：尚未落库的目标 wire（container_id → wire），按 id
+    顶替库里现值；库里还没有的（同一请求内联新建）直接补入。
+    """
     ids = referenced_container_ids(template_row)
     by_id = await load_wires_by_ids(handler, ids)
     if by_id:
-        return [by_id[cid] for cid in ids if cid in by_id]
-    # 存量：尚未迁表，仍可读 JSON
-    return extract_wire_containers(_g(template_row, "data"))
+        wires = [by_id[cid] for cid in ids if cid in by_id]
+    else:
+        # 存量：尚未迁表，仍可读 JSON
+        wires = extract_wire_containers(_g(template_row, "data"))
+    if not container_overrides:
+        return wires
+    merged = {str(c.get("container_id")): c for c in wires}
+    merged.update(container_overrides)
+    return [merged[cid] for cid in ids if cid in merged]
 
 
 async def main_image_from_table(
@@ -340,6 +357,12 @@ def _container_row_to_out(row: Any, *, reference_count: int = 0) -> ServiceConfi
         readiness_probe=(
             _g(row, "readiness_probe") if isinstance(_g(row, "readiness_probe"), dict) else None
         ),
+        # 仅 init 形态装配时渲染生效（普通容器跟随 pod 级 restartPolicy）
+        restart_policy=(
+            _g(row, SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN)
+            if isinstance(_g(row, SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN), str)
+            else None
+        ),
         reference_count=reference_count,
         enabled=bool(meta.get("enabled", True)),
         data=_g(row, "data") if isinstance(_g(row, "data"), dict) else None,
@@ -398,6 +421,7 @@ class ServiceConfigContainerService:
             "command": body.command,
             "args": body.args,
             "readiness_probe": body.readiness_probe,
+            SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN: body.restart_policy,
             "data": _merge_meta(body.data, meta),
             "created_at": now,
             "updated_at": now,
@@ -487,25 +511,20 @@ class ServiceConfigContainerService:
             if key in updates
         }
         payload: dict[str, Any] = dict(updates)
+        if "restart_policy" in payload:
+            # schema 字段名 -> 预留列名（reserve1 认领语义见 template_models.py）
+            payload[SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN] = payload.pop(
+                "restart_policy"
+            )
         if meta_updates:
             meta = _meta_of(existing)
             meta.update(meta_updates)
             payload["data"] = _merge_meta(_g(existing, "data"), meta)
         payload["updated_at"] = utc_now()
 
-        # 保存前预检（issue #203）：用与 Runtime config_sync 共用的 foundation
-        # 校验检查「更新后的容器 + 每个引用它的运行时模板」，不通过直接拒绝，
-        # 不写 Manager 库。
-        spec_keys = {
-            "image", "image_pull_policy", "ports", "env", "env_from",
-            "resources", "volume_mounts", "security_context",
-            "command", "args", "readiness_probe",
-        }
-        if not new_cid_is_rename and any(key in updates for key in spec_keys):
-            from manager_server.core.instance_resource.runtime_config_sync import (
-                preflight_template_binding,
-            )
-
+        # 目标态 wire（非改名）：保存前预检与「先推 Runtime 再落库」共用
+        target_wire: dict[str, Any] | None = None
+        if not new_cid_is_rename:
             merged = {
                 "container_id": old_cid,
                 "name": payload.get("name", _g(existing, "name")),
@@ -525,23 +544,62 @@ class ServiceConfigContainerService:
                 "args": payload.get("args", _g(existing, "args")),
                 "readiness_probe": payload.get(
                     "readiness_probe", _g(existing, "readiness_probe")),
+                SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN: payload.get(
+                    SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN,
+                    _g(existing, SERVICE_CONFIG_CONTAINER_RESTART_POLICY_COLUMN)),
                 "data": payload.get("data", _g(existing, "data")),
             }
-            updated_wire = row_to_wire(merged)
-            for tid in await list_referencing_template_ids(self._handler, old_cid):
+            target_wire = row_to_wire(merged)
+
+        # 引用该容器的运行时模板（整表扫描 + 逐行 JSON 解析，预检与下发共用一份）
+        referencing_tids: list[str] = []
+        if target_wire is not None:
+            referencing_tids = await list_referencing_template_ids(
+                self._handler, old_cid)
+
+        # 保存前预检（issue #203）：用与 Runtime config_sync 共用的 foundation
+        # 校验检查「更新后的容器 + 每个引用它的运行时模板」，不通过直接拒绝，
+        # 不写 Manager 库。
+        spec_keys = {
+            "image", "image_pull_policy", "ports", "env", "env_from",
+            "resources", "volume_mounts", "security_context",
+            "command", "args", "readiness_probe", "restart_policy",
+        }
+        if target_wire is not None and any(key in updates for key in spec_keys):
+            from manager_server.core.instance_resource.runtime_config_sync import (
+                preflight_template_binding,
+            )
+
+            for tid in referencing_tids:
                 template_row = await self._handler.get(
                     _SVC_TPL_TABLE, {"template_id": tid})
                 if template_row is None:
                     continue
-                containers = await load_wires_for_template(
-                    self._handler, template_row)
                 containers = [
-                    updated_wire
+                    target_wire
                     if str(c.get("container_id")) == old_cid
                     else c
-                    for c in containers
+                    for c in await load_wires_for_template(
+                        self._handler, template_row)
                 ]
                 preflight_template_binding(template_row, containers)
+
+        # 先把目标态推给 Runtime，引用它的在线实例全部接受后才落库（与实例服务
+        # 资源同序）：Runtime 拒绝（409 CONFIG_SYNC_BUSY 等）时 Manager 库零改动，
+        # 页面不会留下一份未生效的配置（issue #7170）。容器被多个运行时模板/多个
+        # 实例绑定时按实例去重，每实例只 config_sync 一次。
+        if target_wire is not None:
+            from manager_server.core.template.push_template_to_runtime import (
+                collect_cluster_ids_for_service_template,
+                update_service_template_on_referencing_jids,
+            )
+
+            jids: set[str] = set()
+            for tid in referencing_tids:
+                jids |= await collect_cluster_ids_for_service_template(self._handler, tid)
+            await update_service_template_on_referencing_jids(
+                self._handler, jids, container_overrides={old_cid: target_wire}
+            )
 
         row = await self._handler.update(
             _TABLE, {"container_id": old_cid}, payload
@@ -555,21 +613,6 @@ class ServiceConfigContainerService:
             )
             if row is None:
                 return None
-
-        # 容器规格变更后重推：对所有绑定了该容器的运行时模板（可能多个模板
-        # 共享同一实例），按实例去重后走与模板更新相同的 config_sync 重投影
-        # （落库之后再推）。
-        from manager_server.core.template.push_template_to_runtime import (
-            collect_jiuwenclaw_ids_for_service_template,
-            update_service_template_on_referencing_jids,
-        )
-
-        jids: set[str] = set()
-        for tid in await list_referencing_template_ids(
-            self._handler, str(_g(row, "container_id") or "")
-        ):
-            jids |= await collect_jiuwenclaw_ids_for_service_template(self._handler, tid)
-        await update_service_template_on_referencing_jids(self._handler, jids)
         return await self._out(row)
 
     async def delete(self, template_id: str) -> bool:

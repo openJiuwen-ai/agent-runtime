@@ -27,7 +27,7 @@ class OidcConnectionConfig(BaseModel):
     scope: str = "openid email profile"
     ca_bundle: str | None = None
     handoff_access_token: bool = True
-    automatic_silent_renew: bool = False
+    automatic_silent_renew: bool = True
     # Explicit compatibility option for issuers issuing non-expiring tokens.
     require_exp: bool = True
     claim_mapping: dict[str, str] = Field(default_factory=dict)

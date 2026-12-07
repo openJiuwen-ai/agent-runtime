@@ -4,6 +4,7 @@ export type ClusterCreationEndpointKey = typeof clusterCreationEndpointKeys[numb
 export type ClusterCreationHosts = Record<ClusterCreationEndpointKey, string>;
 export interface ClusterCreationDraft {
   name: string;
+  clusterId: string;
   description: string;
   namespace: string;
   hostMode: ClusterCreationHostMode;
@@ -11,7 +12,7 @@ export interface ClusterCreationDraft {
   runtime: string;
 }
 export const emptyClusterCreationDraft: ClusterCreationDraft = {
-  name: '', description: '', namespace: '', hostMode: 'auto',
+  name: '', clusterId: '', description: '', namespace: '', hostMode: 'auto',
   gateway: '', runtime: '',
 };
 export function clusterCreationDraftKey(userId: string, template = '', returnTo = ''): string {
@@ -28,7 +29,7 @@ export function readClusterCreationDraft(storage: Pick<Storage, 'getItem'>, key:
         if (value[key] === 'auto' || value[key] === 'manual') draft[key] = value[key];
       } else if (typeof value[key] === 'string') draft[key] = value[key];
     }
-    if (draft.hostMode === 'auto' && draft.namespace === 'default' && !draft.name && !draft.description && clusterCreationEndpointKeys.every(key => !draft[key])) return { ...emptyClusterCreationDraft };
+    if (draft.hostMode === 'auto' && draft.namespace === 'default' && !draft.name && !draft.description && !draft.clusterId && clusterCreationEndpointKeys.every(key => !draft[key])) return { ...emptyClusterCreationDraft };
     return draft;
   } catch { return { ...emptyClusterCreationDraft }; }
 }

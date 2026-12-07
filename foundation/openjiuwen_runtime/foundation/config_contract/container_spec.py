@@ -27,6 +27,7 @@ from typing import Any, Optional
 from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 from .containers import (
@@ -46,6 +47,11 @@ from .containers import (
 from .errors import fail
 
 
+# reserve 列语义认领（表结构演进冻结：存量表不新增具名列，扩展走预留列；
+# 语义登记见企业版数据库表结构.md 版本记录）：
+# service_config_container.reserve1 -> restart_policy
+# （k8s 容器级重启策略 Always/OnFailure/Never|null，仅 init 形态装配生效）
+RESTART_POLICY_COLUMN = "reserve1"
 CONTAINER_TABLE = "service_config_container"
 
 CONTAINER_ID_MAX = 100
@@ -54,9 +60,9 @@ CONTAINER_ID_MAX = 100
 # 新表由框架 init_table 自动建(create_all),无需手工 DDL。
 SERVICE_CONFIG_CONTAINER_TABLE_DEF = TableDefinition(
     table_name=CONTAINER_TABLE,
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False,
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False,
                          default=""),
         ColumnDefinition("container_id", "string", length=100, nullable=False,
                          unique=True),
@@ -76,7 +82,7 @@ SERVICE_CONFIG_CONTAINER_TABLE_DEF = TableDefinition(
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
 )
 
 # wire 合法键(K8s V1Container 子集 + 业务键 container_id;不在白名单的
@@ -84,7 +90,7 @@ SERVICE_CONFIG_CONTAINER_TABLE_DEF = TableDefinition(
 _CONTAINER_WIRE_KEYS = frozenset({
     "container_id", "name", "image", "imagePullPolicy", "ports", "env",
     "envFrom", "resources", "volumeMounts", "securityContext",
-    "readinessProbe", "command", "args",
+    "readinessProbe", "command", "args", "restartPolicy",
 })
 
 _PORT_ENTRY_KEYS = frozenset({"name", "containerPort"})
@@ -93,10 +99,13 @@ _MOUNT_ENTRY_KEYS = frozenset({"name", "mountPath", "subPath", "readOnly"})
 _RESOURCE_KEYS = frozenset({"requests", "limits"})
 _RESOURCE_ITEM_KEYS = frozenset({"cpu", "memory"})
 _PROBE_KEYS = frozenset(
-    {"httpGet", "tcpSocket", "initialDelaySeconds", "periodSeconds",
+    {"httpGet", "tcpSocket", "exec", "initialDelaySeconds", "periodSeconds",
      "timeoutSeconds"})
 _HTTP_GET_KEYS = frozenset({"path", "port"})
 _TCP_SOCKET_KEYS = frozenset({"port"})
+_EXEC_KEYS = frozenset({"command"})
+# k8s per-container restartPolicy 只有 init 容器支持(与 containers.py 单源)
+_RESTART_POLICIES = frozenset({"Always", "OnFailure", "Never"})
 _SECCTX_PROFILE_TYPES = {"Unconfined": True, "RuntimeDefault": False}
 _SECCTX_WIRE_KEYS = frozenset({
     "runAsUser", "runAsGroup", "privileged", "capabilities",
@@ -423,12 +432,15 @@ def _parse_security_context(value: Any, where: str) -> dict[str, Any]:
 
 def _parse_readiness_probe(value: Any, where: str, role: str,
                            ports: Optional[list[dict]]) -> dict[str, Any]:
-    """readinessProbe → 内部 {probe_type, path, initial_delay, period, timeout}。
+    """readinessProbe → 内部 {probe_type, path, initial_delay, period, timeout,
+    command}。
 
     主容器:恒 httpGet(RM 渲染不变式);timeoutSeconds 内部无此项 → 400;
-    缺省 {http, /health, 5, 5}(Template 默认)。sidecar:tcp/http 二选一可缺省,
-    缺省 {None, /health, 5, 10, 3}(与 _canonical_sidecar 默认逐项相等)。
-    探针 port 若给必须等于容器端口(主容器 = sse 端口)。
+    缺省 {http, /health, 5, 5}(Template 默认)。sidecar:tcp/http/exec 三选一
+    可缺省,缺省 {None, /health, 5, 10, 3}(与 _canonical_sidecar 默认逐项相等)。
+    exec 只在 sidecar 合法且 command 必填(spire-helper 类常驻 init 容器的
+    socket 就绪探测);tcp/http 探针 port 若给必须等于容器端口(主容器 =
+    sse 端口),exec 不打端口、无需该检查。
     """
     if role == MAIN_ROLE:
         out = dict(MAIN_PROBE_DEFAULT)
@@ -446,14 +458,15 @@ def _parse_readiness_probe(value: Any, where: str, role: str,
             f"allowed: {sorted(_PROBE_KEYS)}")
     has_http = "httpGet" in value
     has_tcp = "tcpSocket" in value
-    if has_http and has_tcp:
+    has_exec = "exec" in value
+    if has_http + has_tcp + has_exec > 1:
         raise fail(
-            f"{where}.readinessProbe: httpGet and tcpSocket are mutually "
-            "exclusive")
-    if role == MAIN_ROLE and has_tcp:
+            f"{where}.readinessProbe: httpGet, tcpSocket and exec are "
+            "mutually exclusive")
+    if role == MAIN_ROLE and (has_tcp or has_exec):
         raise fail(
             f"{where}.readinessProbe: the main container probe is always "
-            "httpGet (tcpSocket is not supported)")
+            f"httpGet ({'tcpSocket' if has_tcp else 'exec'} is not supported)")
     if has_http or has_tcp:
         handler = value["httpGet" if has_http else "tcpSocket"]
         allowed = _HTTP_GET_KEYS if has_http else _TCP_SOCKET_KEYS
@@ -483,6 +496,32 @@ def _parse_readiness_probe(value: Any, where: str, role: str,
                     f"{where}.readinessProbe port {probe_port} must equal the "
                     f"container port {own_port} (probe port is derived, not "
                     "stored)")
+    elif has_exec:
+        out["probe_type"] = "exec"
+        out["path"] = None  # exec 探针无路径语义(缺省 /health 仅属 tcp/http)
+        if value.get("path") is not None:
+            raise fail(
+                f"{where}.readinessProbe.path is not supported on an exec "
+                "probe (exec runs a command instead of requesting a URL)")
+        handler = value["exec"]
+        if not isinstance(handler, dict):
+            raise fail(
+                f"{where}.readinessProbe.exec must be an object, "
+                f"got {handler!r}")
+        handler_unknown = set(handler) - _EXEC_KEYS
+        if handler_unknown:
+            raise fail(
+                f"{where}.readinessProbe.exec unknown keys "
+                f"{sorted(handler_unknown)}; allowed: {sorted(_EXEC_KEYS)}")
+        command = handler.get("command")
+        if (not isinstance(command, list) or not command
+                or any(not isinstance(item, str) or not item
+                       for item in command)):
+            raise fail(
+                f"{where}.readinessProbe.exec.command must be a non-empty "
+                f"list of non-empty strings (exec probe requires a command), "
+                f"got {command!r}")
+        out["command"] = list(command)
     if value.get("initialDelaySeconds") is not None:
         out["initial_delay"] = _int(value["initialDelaySeconds"], where,
                                     "initialDelaySeconds", minimum=0)
@@ -548,6 +587,13 @@ def parse_container_spec(item: Any, where: str, *, role: str) -> dict[str, Any]:
     args = _parse_str_list(item.get("args"), where, "args")
     readiness_probe = _parse_readiness_probe(
         item.get("readinessProbe"), where, role, ports)
+    restart_policy = item.get("restartPolicy")
+    if restart_policy is not None and (
+            not isinstance(restart_policy, str)
+            or restart_policy not in _RESTART_POLICIES):
+        raise fail(
+            f"{where}.restartPolicy must be one of "
+            f"{sorted(_RESTART_POLICIES)} or null, got {restart_policy!r}")
     return {
         "container_id": container_id,
         "name": name,
@@ -562,6 +608,7 @@ def parse_container_spec(item: Any, where: str, *, role: str) -> dict[str, Any]:
         "command": command,
         "args": args,
         "readiness_probe": readiness_probe,
+        "restart_policy": restart_policy,
     }
 
 
@@ -782,6 +829,7 @@ def build_canonical(spec: dict[str, Any],
         "empty_dir_mounts": fused["empty_dir_mounts"],
         "security_context": spec["security_context"],
         "readiness_probe": spec["readiness_probe"],
+        "restart_policy": spec.get("restart_policy"),
     }, where, role=role)
 
 
@@ -815,7 +863,7 @@ _CONTAINER_SECTION_COLUMNS = (
 
 
 def container_row_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
-    """内部规范形 → DB 行列 dict(jiuwenclaw_id/时间戳由调用方补)。"""
+    """内部规范形 → DB 行列 dict（cluster_id/时间戳由调用方补）。"""
     row = {
         "container_id": spec["container_id"],
         "name": spec["name"],
@@ -824,6 +872,8 @@ def container_row_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
     }
     for column in _CONTAINER_SECTION_COLUMNS:
         row[column] = spec.get(column)
+    # restart_policy 存预留列 reserve1（schema/canonical 键仍为 restart_policy）
+    row[RESTART_POLICY_COLUMN] = spec.get("restart_policy")
     data = spec.get("data")
     row["data"] = data if isinstance(data, dict) else None
     return row
@@ -869,13 +919,16 @@ def container_spec_from_row(row: Any) -> Optional[dict[str, Any]]:
         probe = {}
     probe = {key: probe.get(key, default) for key, default in (
         ("probe_type", None), ("path", "/health"), ("initial_delay", 5),
-        ("period", 10), ("timeout", 3))}
+        ("period", 10), ("timeout", 3), ("command", None))}
     command = getattr(row, "command", None)
     if not isinstance(command, list):
         command = None
     args = getattr(row, "args", None)
     if not isinstance(args, list):
         args = None
+    restart_policy = getattr(row, RESTART_POLICY_COLUMN, None)
+    if not isinstance(restart_policy, str):
+        restart_policy = None
     return {
         "container_id": getattr(row, "container_id", None),
         "name": getattr(row, "name", None) or "",
@@ -891,4 +944,5 @@ def container_spec_from_row(row: Any) -> Optional[dict[str, Any]]:
         "command": command,
         "args": args,
         "readiness_probe": probe,
+        "restart_policy": restart_policy,
     }

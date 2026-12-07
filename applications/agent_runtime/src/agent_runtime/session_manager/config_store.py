@@ -1,6 +1,13 @@
 # coding: utf-8
 """Config 层（scope 重构版）：template / routing_scope 持久化 + 快照 + config_sync。
 
+Runtime 库无独立 ``table_init.py``；本模块与 ``link_binding_state``、
+foundation security、``runtime_capabilities`` 等处分表定义，由 ``main.py``
+``table_definitions`` 等路径 ``init_table``。表结构演进冻结：禁止改已有列/
+索引/约束，不提供版本升级兼容迁移；后续只允许启用 ``reserve*`` 或新增整表。
+文档见 **agent-runtime**
+``docs/jiuwenswarm-ee/zh/开发文档/设计文档/企业版数据库表结构.md``。
+
 - 存储在共享 DB（config system-of-record），表 ``service_config_template`` /
   ``service_config_container``（容器规格，三段式契约;模板持 main_container_id +
   sidecar_container_ids 引用与 Pod 级 volumes,见 ``container_spec.py``）/
@@ -45,6 +52,7 @@ from openjiuwen_runtime.foundation.config_contract.template_spec import (
 from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 from ..errors import ConfigNotFound, ConfigSyncBusy, InvalidParams
@@ -78,14 +86,19 @@ logger = logging.getLogger("agent_runtime.session_manager")
 
 TENANT_ID = ""  # v1 单租户；列保留为 EE 兼容
 
+# 表结构变更须同步 **agent-runtime** 仓 docs/jiuwenswarm-ee/zh/开发文档/设计文档/企业版数据库表结构.md
 TEMPLATE_TABLE = "service_config_template"
 ROUTING_SCOPE_TABLE = "routing_scope"
 
+# reserve 列语义认领（表结构演进冻结：存量表不新增具名列，扩展走预留列）：
+# service_config_template.reserve5 -> init_sidecar_container_ids
+# （init 形态 sidecar 有序子集，JSON 数组，列表序 = initContainers 启动顺序）
+INIT_SIDECAR_CONTAINER_IDS_COLUMN = "reserve5"
 SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
     table_name=TEMPLATE_TABLE,
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False, default=""),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False, default=""),
         ColumnDefinition("template_id", "string", length=100, nullable=False, unique=True),
         ColumnDefinition("template_name", "string", length=128, nullable=False, default=""),
         ColumnDefinition("description", "string", length=512, nullable=True),
@@ -103,6 +116,8 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("main_container_id", "string", length=100, nullable=True),
         ColumnDefinition("sidecar_container_ids", "json", nullable=True),
         ColumnDefinition("volumes", "json", nullable=True),
+        # 自定义 Pod labels（A 类；存量库由 ensure_* 启动补列）
+        ColumnDefinition("pod_labels", "json", nullable=True),
         # 四列 2026-09 起与 wire 术语同名(曾用 EE 兼容名 min_idle_services/
         # service_concurrency/service_ttl/session_concurrency;存量库须先手工
         # RENAME COLUMN,见 CLAUDE.md 环境节)。
@@ -111,19 +126,26 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
         ColumnDefinition("pod_ttl", "integer", nullable=False, default=300),
         ColumnDefinition("scope_concurrency", "integer", nullable=False, default=3),
         ColumnDefinition("session_ttl", "integer", nullable=False, default=60),
+        # 定期重建（B 类；存量库由 ensure_* 启动补列）
+        ColumnDefinition(
+            "periodic_refresh_enabled", "boolean", nullable=False, default=False),
+        ColumnDefinition("periodic_refresh_times", "json", nullable=True),
+        ColumnDefinition(
+            "periodic_refresh_timezone", "string", length=64,
+            nullable=False, default="Asia/Shanghai"),
         # enabled 列 2026-09 删除(生命周期=存在性;存量库先发版后 DROP,
-        # 见 docs/feature/2026-09-drop-enabled-fields.md)
+        # 见 .agents/agent-docs/features/2026-09-drop-enabled-fields.md)
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
 )
 
 ROUTING_SCOPE_TABLE_DEF = TableDefinition(
     table_name=ROUTING_SCOPE_TABLE,
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "integer", primary_key=True, autoincrement=True),
-        ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False, default=""),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False, default=""),
         ColumnDefinition("scope_id", "string", length=128, nullable=False, unique=True),
         # 列名不用 index（SQL 保留字）
         ColumnDefinition("match_index", "integer", nullable=False, default=0),
@@ -132,11 +154,11 @@ ROUTING_SCOPE_TABLE_DEF = TableDefinition(
         ColumnDefinition("routing_rules", "json", nullable=True),
         ColumnDefinition("expires_at", "datetime", nullable=True),
         # enabled 列 2026-09 删除(生命周期=存在性+expires_at;存量库先发版
-        # 后 DROP,见 docs/feature/2026-09-drop-enabled-fields.md)
+        # 后 DROP,见 .agents/agent-docs/features/2026-09-drop-enabled-fields.md)
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
-    ],
+    ]),
 )
 
 # Template 字段 ↔ DB 列名（模板级;容器级字段由容器表携带）
@@ -159,6 +181,10 @@ _COLUMN_OF: dict[str, str] = {
     "pod_ttl": "pod_ttl",
     "scope_concurrency": "scope_concurrency",
     "session_ttl": "session_ttl",
+    "pod_labels": "pod_labels",
+    "periodic_refresh_enabled": "periodic_refresh_enabled",
+    "periodic_refresh_times": "periodic_refresh_times",
+    "periodic_refresh_timezone": "periodic_refresh_timezone",
     "data": "data",
 }
 
@@ -168,7 +194,7 @@ def _scope_row(scope: RoutingScopeDef) -> dict[str, Any]:
     routing-scope 扩展字段随三段式载荷透传;enabled 已删,生命周期=存在性）。"""
     data = getattr(scope, "data", None)
     return {
-        "jiuwenclaw_id": TENANT_ID,
+        "cluster_id": TENANT_ID,
         "scope_id": scope.scope_id,
         "match_index": scope.index,
         "template_id": scope.template_id,
@@ -188,7 +214,7 @@ def template_from_row(row: Any,
     canonical。任一引用容器行缺失/水合校验失败 → WARNING + None(fail-closed,
     绝不静默丢单个 sidecar——那会隐形改 deploy_ver)。**无 ``main_container_id``
     的 legacy 内联行不再水合**(wire 已三段式独占,此类行 = 未收敛残骸,
-    升级前置检查见 docs/feature/2026-09-unified-container-canonical.md)。
+    升级前置检查见 .agents/agent-docs/features/2026-09-unified-container-canonical.md)。
     """
     main_cid = getattr(row, "main_container_id", None)
     tid = getattr(row, "template_id", "?")
@@ -218,6 +244,21 @@ def template_from_row(row: Any,
             )
             return None
         sidecar_specs.append(spec)
+    # init 形态标记(有序子集;存量行缺列 → None = 无 init sidecar)
+    init_sidecar_ids = getattr(row, INIT_SIDECAR_CONTAINER_IDS_COLUMN, None) or []
+    if not isinstance(init_sidecar_ids, list):
+        init_sidecar_ids = []
+    init_sidecar_specs = []
+    for cid in init_sidecar_ids:
+        spec = (containers or {}).get(cid) if isinstance(cid, str) else None
+        if spec is None or cid not in sidecar_ids:
+            logger.warning(
+                "template %r has invalid init sidecar container %r "
+                "(missing or not in sidecar_container_ids), skipped",
+                tid, cid,
+            )
+            return None
+        init_sidecar_specs.append(spec)
     volumes = volumes_from_column(getattr(row, "volumes", None))
     kwargs: dict[str, Any] = {}
     for field_name in TEMPLATE_LEVEL_FIELDS:
@@ -230,7 +271,8 @@ def template_from_row(row: Any,
         kwargs["data"] = {}
     try:
         kwargs.update(hydrate_containers(
-            main_spec, sidecar_specs, volumes, f"template {tid!r}"))
+            main_spec, sidecar_specs, volumes, f"template {tid!r}",
+            init_sidecar_specs=init_sidecar_specs))
     except InvalidParams:
         logger.warning(
             "template %r container hydration failed, skipped", tid,
@@ -245,14 +287,17 @@ def row_from_template_split(
         main_container_id: str,
         sidecar_container_ids: tuple[str, ...] | list[str] | None,
         volumes_column: list[dict[str, Any]] | None,
+        init_sidecar_container_ids: tuple[str, ...] | list[str] | None = None,
 ) -> dict[str, Any]:
     """三段式模板行:模板级列 + 引用列 + volumes 列。"""
-    row: dict[str, Any] = {"jiuwenclaw_id": TENANT_ID}
+    row: dict[str, Any] = {"cluster_id": TENANT_ID}
     for field_name in TEMPLATE_LEVEL_FIELDS:
         row[_COLUMN_OF[field_name]] = getattr(t, field_name)
     row["main_container_id"] = main_container_id
     row["sidecar_container_ids"] = (
         list(sidecar_container_ids) if sidecar_container_ids else None)
+    row[INIT_SIDECAR_CONTAINER_IDS_COLUMN] = (
+        list(init_sidecar_container_ids) if init_sidecar_container_ids else None)
     row["volumes"] = volumes_column
     return row
 
@@ -338,6 +383,7 @@ class TemplateSync:
     main_container_id: str | None
     sidecar_container_ids: tuple[str, ...] | None
     volumes_column: list[dict[str, Any]] | None
+    init_sidecar_container_ids: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -531,7 +577,22 @@ class ConfigStore:
         if self._bump_generation is None:
             raise RuntimeError("config_refresh requires the bump_generation callback")
         async with self._serialized("config_refresh"):
-            return await self._config_refresh_locked()
+            return await self._config_refresh_locked(template_id=None)
+
+    async def config_refresh_template(self, template_id: str) -> dict[str, Any]:
+        """按模板过滤的优雅日落重建（定期重建调度器用；不对外 HTTP）。
+
+        仅 bump / soft-remove ``template_id`` 匹配的 scopes；其它模板不受影响。
+        与 ``config_refresh`` / ``config_sync`` 共用 ``lock:config_sync``。
+        """
+        tid = (template_id or "").strip()
+        if not tid:
+            raise InvalidParams("config_refresh_template requires template_id")
+        if self._bump_generation is None:
+            raise RuntimeError(
+                "config_refresh_template requires the bump_generation callback")
+        async with self._serialized("config_refresh"):
+            return await self._config_refresh_locked(template_id=tid)
 
     @asynccontextmanager
     async def _serialized(self, label: str) -> AsyncIterator[None]:
@@ -628,6 +689,7 @@ class ConfigStore:
         dropped_templates: set[str] = set()
         main_refs: dict[str, str] = {}        # tid → main_container_id
         sidecar_refs: dict[str, list[str]] = {}
+        init_refs: dict[str, list[str]] = {}  # tid → 有序 init sidecar 子集
         for item in templates_raw:
             if not isinstance(item, dict):
                 raise InvalidParams("template item must be an object")
@@ -644,6 +706,27 @@ class ConfigStore:
                 )
             main_refs[tid] = main_cid
             sidecar_refs[tid] = list(item.get("sidecar_container_ids") or [])
+            init_side = item.get("init_sidecar_container_ids") or []
+            if not isinstance(init_side, list) or any(
+                    not isinstance(cid, str) for cid in init_side):
+                raise InvalidParams(
+                    f"template {tid!r} init_sidecar_container_ids must be a "
+                    f"list of container ids, got {init_side!r}"
+                )
+            if len(set(init_side)) != len(init_side):
+                raise InvalidParams(
+                    f"template {tid!r} init_sidecar_container_ids has "
+                    f"duplicates: {init_side!r}"
+                )
+            unbound = [cid for cid in init_side if cid not in sidecar_refs[tid]]
+            if unbound:
+                raise InvalidParams(
+                    f"template {tid!r} init_sidecar_container_ids entries "
+                    f"{unbound!r} must also be listed in sidecar_container_ids "
+                    "(initContainer marks a deployment position of a bound "
+                    "sidecar)"
+                )
+            init_refs[tid] = init_side
         if dropped_templates:
             logger.warning(
                 "config_sync: templates with enabled=false treated as absent "
@@ -702,6 +785,7 @@ class ConfigStore:
                 main_container_id=main_refs[tid],
                 sidecar_container_ids=tuple(sidecar_refs[tid]) or None,
                 volumes_column=volumes_to_column(volumes),
+                init_sidecar_container_ids=tuple(init_refs[tid]) or None,
             )
 
         scopes_in: dict[str, RoutingScopeDef] = {}
@@ -808,13 +892,14 @@ class ConfigStore:
                 for cid, row in parsed.container_rows.items():
                     await self._upsert_row_tx(
                         session, CONTAINER_TABLE, "container_id", cid,
-                        {**row, "jiuwenclaw_id": TENANT_ID})
+                        {**row, "cluster_id": TENANT_ID})
                 for tid, ts in parsed.templates.items():
                     await self._upsert_row_tx(
                         session, TEMPLATE_TABLE, "template_id", tid,
                         row_from_template_split(
                             ts.template, ts.main_container_id,
-                            ts.sidecar_container_ids, ts.volumes_column))
+                            ts.sidecar_container_ids, ts.volumes_column,
+                            ts.init_sidecar_container_ids))
                 for tid in set(old_templates) - set(templates_in):
                     await self._delete_tx(
                         session, TEMPLATE_TABLE, "template_id", tid)
@@ -983,9 +1068,12 @@ class ConfigStore:
                 "version exemption until next config_sync retry", scope_id,
             )
 
-    async def _config_refresh_locked(self) -> dict[str, Any]:
+    async def _config_refresh_locked(
+        self, template_id: str | None = None,
+    ) -> dict[str, Any]:
         """锁内的强制刷新编排：前置日落中间态检查 → 逐 scope bump → push → 全量软摘除。
 
+        ``template_id`` 非空时只处理该模板下的 scopes（定期重建）。
         只遍历 DB 存活 scope（幻影 scope 归 config_sync 扩散③的 drain 路径）。
         顺序红线 **bump 先于 ZREM**：唯一危险序是「ZREM 而未 bump」——老 Pod 被
         摘却仍是当前代次 warm Pod → min_idle 底数保护 → 永久蹲占 max_pods 且
@@ -995,6 +1083,8 @@ class ConfigStore:
         templates = {t.template_id: t for t in await self._all_templates()}
         scopes = []
         for scope in await self.list_scopes():
+            if template_id is not None and scope.template_id != template_id:
+                continue
             if templates.get(scope.template_id) is None:
                 # 悬挂引用（模板行损坏/被并发删）跳过不刷，与 match_scope 容错同款
                 logger.warning(
@@ -1020,7 +1110,7 @@ class ConfigStore:
         #      出集 → reconcile ≤30s release 入 idle → reclaim 在排空窗口
         #      （drain_until = 日落 + session_ttl，2026-09-17 优雅排空，此前为
         #      免老化即刻硬切）后回收，闸门等待窗相应从 ~分钟内拉长到
-        #      ≤ session_ttl + tick；见 docs/feature/2026-09-sunset-drain-window.md。
+        #      ≤ session_ttl + tick；见 .agents/agent-docs/features/2026-09-sunset-drain-window.md。
         if self._sunset_pending is not None:
             for scope in scopes:
                 pending = await self._sunset_pending(scope.scope_id)
@@ -1061,12 +1151,15 @@ class ConfigStore:
                     "config_refresh sunset: scope=%s generation=%d pods=%s",
                     scope.scope_id, generations[scope.scope_id], removed,
                 )
-        return {
+        result = {
             "ok": True,
             "scopes_refreshed": len(generations),
             "pods_sunset": pods_sunset,
             "generations": generations,
         }
+        if template_id is not None:
+            result["template_id"] = template_id
+        return result
 
     # ---- template / container DB 存取
 

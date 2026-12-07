@@ -95,6 +95,7 @@ ALLOWED_ENV_KEYS = frozenset(
         # NodePort
         "MANAGER_WEB_NODE_PORT",
         "WEB_NODE_PORT",
+        "WEB_TLS_VERIFY",
         "WEB_TLS_HOSTS",
         # openshift 形态集群接入（API 地址 / 自签开关；经快照-defaults-任务链路流动）
         "CLUSTER_API_SERVER",
@@ -233,6 +234,10 @@ def validate_env_value(key: str, value: str) -> str:
     if key in REPLICA_ENV_KEYS:
         if not text.isdigit() or int(text) < 1:
             raise ValueError(f"{key} 必须为正整数")
+    if key == "WEB_TLS_VERIFY":
+        text = text.lower()
+        if text not in ("true", "false"):
+            raise ValueError("WEB_TLS_VERIFY 仅支持 true/false")
     if key == "AGENT_RUNTIME_DEPLOY_MODE" and text not in VALID_DEPLOY_MODES:
         raise ValueError(f"AGENT_RUNTIME_DEPLOY_MODE 仅支持 {'/'.join(VALID_DEPLOY_MODES)}")
     if key == "DB_TYPE" and text not in VALID_DB_TYPES:

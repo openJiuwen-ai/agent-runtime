@@ -38,8 +38,19 @@ WORKSPACE_QUOTA_EXPAND = "workspace_quota_expand"
 SKILL_UPLOAD = "skill_upload"
 VALID_STATUSES = frozenset({"pending", "approved", "rejected", "cancelled", "expired"})
 VALID_ACTIONS = frozenset({"approve", "reject"})
+PENDING_WORKSPACE_EXPAND_EXISTS = "a pending workspace expansion request already exists"
+PENDING_WORKSPACE_EXPAND_EXISTS_CODE = "pending_workspace_expand_exists"
 _FALLBACK_LIMIT_BYTES = 10 * 1024**4
 _FALLBACK_POLICY_ID = "local_default"
+
+
+class PendingWorkspaceExpandExistsError(ValueError):
+    """同集群已有 pending 扩容单：拒绝重复建单，但带回已有单号供客户端确认。"""
+
+    def __init__(self, order_num: str, message: str = PENDING_WORKSPACE_EXPAND_EXISTS):
+        super().__init__(message)
+        self.order_num = str(order_num or "").strip()
+        self.code = PENDING_WORKSPACE_EXPAND_EXISTS_CODE
 
 
 class ApprovalOrderExpiredError(ValueError):
@@ -726,7 +737,9 @@ class ApprovalService:
         unfinished = (await connection.execute(query)).mappings().all()
         pending = next((row for row in unfinished if row["status"] == "pending"), None)
         if pending is not None:
-            return {"order_num": pending["order_num"], "status": "pending"}
+            # 同集群未结束的扩容单同时只允许一张；再次提交应明确失败，避免前端误以为新建成功。
+            # 带回已有单号，便于超时重试/双击后客户端定位原单，而不是只看到笼统 400。
+            raise PendingWorkspaceExpandExistsError(str(pending["order_num"]))
 
         now = utc_now()
         # 驳回或撤回后补正：复用同一张单回到 pending（优先 rejected，否则取最新 cancelled）
@@ -1325,7 +1338,6 @@ class ApprovalService:
                     "source": SOURCE_APPROVAL,
                     "source_order_num": order_num,
                     "enabled": True,
-                    "data": None,
                     "created_at": now,
                     "created_by": operator_id,
                     "updated_at": now,

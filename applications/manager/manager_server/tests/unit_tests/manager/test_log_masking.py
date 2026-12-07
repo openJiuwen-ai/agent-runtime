@@ -20,7 +20,7 @@ _BUILTIN_IDS = {row["rule_id"] for row in _builtin_seed_rows("placeholder")}
 
 async def _bootstrap_builtin_rules(h: ManagerApiHarness) -> None:
     await h.create_instance(name="log-masking-rest-ut")
-    await seed_builtin_log_masking_rules(h.handler, h.jiuwenclaw_id)
+    await seed_builtin_log_masking_rules(h.handler, h.cluster_id)
 
 
 def _log_masking_url(h: ManagerApiHarness, suffix: str = "") -> str:
@@ -30,22 +30,22 @@ def _log_masking_url(h: ManagerApiHarness, suffix: str = "") -> str:
 async def _mdb_rule_ids(h: ManagerApiHarness) -> set[str]:
     rows = await h.handler.list_records(
         LOG_MASKING_RULE_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": h.jiuwenclaw_id},
+        {"cluster_id": h.cluster_id},
     )
     return {str(getattr(row, "rule_id", "") or "") for row in rows}
 
 
 @pytest.mark.asyncio
 async def test_seed_builtin_log_masking_rules_writes_missing_rows():
-    jiuwenclaw_id = "sp-test-seed"
-    seeds = _builtin_seed_rows(jiuwenclaw_id)
+    cluster_id = "sp-test-seed"
+    seeds = _builtin_seed_rows(cluster_id)
     handler = MagicMock()
     handler.list_records = AsyncMock(return_value=[])
     handler.create = AsyncMock(
         side_effect=lambda _table, payload: SimpleNamespace(**payload, id=1)
     )
 
-    created = await seed_builtin_log_masking_rules(handler, jiuwenclaw_id)
+    created = await seed_builtin_log_masking_rules(handler, cluster_id)
 
     assert created == len(seeds)
     assert handler.create.await_count == len(seeds)
@@ -56,20 +56,20 @@ async def test_seed_builtin_log_masking_rules_writes_missing_rows():
     created_rule_ids = {call.args[1]["rule_id"] for call in handler.create.await_args_list}
     assert "builtin_kv_sensitive" in created_rule_ids
     assert all(call.args[1]["source"] == "builtin" for call in handler.create.await_args_list)
-    assert all(call.args[1]["jiuwenclaw_id"] == jiuwenclaw_id for call in handler.create.await_args_list)
+    assert all(call.args[1]["cluster_id"] == cluster_id for call in handler.create.await_args_list)
 
 
 @pytest.mark.asyncio
 async def test_seed_builtin_log_masking_rules_is_idempotent():
-    jiuwenclaw_id = "sp-test-seed"
+    cluster_id = "sp-test-seed"
     existing = SimpleNamespace(rule_id="builtin_kv_sensitive")
     handler = MagicMock()
     handler.list_records = AsyncMock(return_value=[existing])
     handler.create = AsyncMock()
 
-    created = await seed_builtin_log_masking_rules(handler, jiuwenclaw_id)
+    created = await seed_builtin_log_masking_rules(handler, cluster_id)
 
-    assert created == len(_builtin_seed_rows(jiuwenclaw_id)) - 1
+    assert created == len(_builtin_seed_rows(cluster_id)) - 1
     created_rule_ids = {
         call.args[1]["rule_id"] for call in handler.create.await_args_list
     }
@@ -84,7 +84,7 @@ async def test_push_log_masking_rules_sync_to_gateway():
 
     row = SimpleNamespace(
         id=1,
-        jiuwenclaw_id="sp-sync",
+        cluster_id="sp-sync",
         rule_id="builtin_email",
         rule_name="Email",
         description=None,
@@ -116,7 +116,7 @@ async def test_push_log_masking_rules_sync_to_gateway():
     rule = args[3] if len(args) > 3 else kwargs.get("business")
     assert rule["rule_id"] == "builtin_email"
     assert "id" not in rule
-    assert "jiuwenclaw_id" not in rule
+    assert "cluster_id" not in rule
 
 
 @pytest.mark.asyncio
@@ -133,7 +133,7 @@ async def test_rest_create_always_sets_source_custom():
     handler.create = AsyncMock(
         return_value=SimpleNamespace(
             id=1,
-            jiuwenclaw_id="sp-rest",
+            cluster_id="sp-rest",
             rule_id="custom-rule-1",
             rule_name="test",
             description=None,
@@ -215,7 +215,7 @@ async def test_create_allows_same_priority_when_other_disabled():
 
     created_row = SimpleNamespace(
         id=2,
-        jiuwenclaw_id="sp-rest",
+        cluster_id="sp-rest",
         rule_id="new-rule",
         rule_name="dup-ok",
         description=None,
@@ -265,7 +265,7 @@ async def test_create_allows_disabled_even_if_enabled_priority_exists():
 
     created_row = SimpleNamespace(
         id=3,
-        jiuwenclaw_id="sp-rest",
+        cluster_id="sp-rest",
         rule_id="disabled-rule",
         rule_name="dup-disabled",
         description=None,
@@ -320,7 +320,7 @@ async def test_update_rejects_enabled_priority_collision():
 
     existing = SimpleNamespace(
         id=2,
-        jiuwenclaw_id="sp-rest",
+        cluster_id="sp-rest",
         rule_id="custom-rule-2",
         rule_name="custom",
         description=None,
@@ -370,7 +370,7 @@ async def test_rest_create_and_patch_with_fingerprint():
 
     created_row = SimpleNamespace(
         id=1,
-        jiuwenclaw_id="sp-rest",
+        cluster_id="sp-rest",
         rule_id="custom-rule-fp",
         rule_name="fp-rule",
         description=None,
@@ -427,7 +427,7 @@ async def test_rest_update_ignores_source_field():
     )
     existing = SimpleNamespace(
         id=1,
-        jiuwenclaw_id="sp-rest",
+        cluster_id="sp-rest",
         rule_id="custom-rule-1",
         rule_name="test",
         description=None,

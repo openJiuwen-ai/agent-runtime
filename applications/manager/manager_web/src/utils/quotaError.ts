@@ -23,6 +23,8 @@ export function quotaErrorMessage(
       return t(mode === 'delete' ? 'errors.upstreamDeleteFailed' : 'errors.upstreamSyncFailed');
     }
     if (e.status === 422) {
+      // TODO(error-code): 后端错误码协议落地后优先按 code 映射；
+      // 当前 detail 已在 formatApiErrorDetail 中按 Pydantic type 本地化。
       const detail = e.detail?.trim();
       return detail || t('errors.validationFailed');
     }

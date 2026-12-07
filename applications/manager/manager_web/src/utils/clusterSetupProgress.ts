@@ -96,7 +96,7 @@ export function verifyClusterSetupProgress<T extends InstanceSummary>(input: Clu
 /** Completion reflects saved configuration and connectivity, not a successful conversation. */
 export function completedClusterSetupStages(progress: ClusterSetupProgress<InstanceSummary>): Record<1 | 2 | 3 | 4 | 5, boolean> {
   const instance = progress.instance;
-  const connectedServices = Boolean(instance.jiuwenclaw_id && instance.jiuwenclaw_name.trim()
+  const connectedServices = Boolean(instance.cluster_id && instance.cluster_name.trim()
     && /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(instance.namespace) && instance.namespace.length <= 63
     && isValidHttpUrl(instance.gateway_host) && isValidHttpUrl(instance.runtime_host));
   const agentConfigured = progress.agents.total > 0 && (progress.pairCount === undefined || progress.pairCount > 0);

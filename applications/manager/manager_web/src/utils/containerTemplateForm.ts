@@ -1,4 +1,4 @@
-import type { ContainerTemplate, ContainerTemplateCreateBody } from '../types';
+import type { ContainerRestartPolicy, ContainerTemplate, ContainerTemplateCreateBody } from '../types';
 import { FormI18nError } from './formI18n';
 import { isValidK8sCpu, isValidK8sMemory } from './k8sResource';
 import { runtimeTemplateData } from './runtimeTemplateForm';
@@ -34,6 +34,8 @@ export interface ContainerTemplateForm {
   name: string;
   image: string;
   image_pull_policy: string;
+  /** k8s per-container restartPolicy（仅 initContainer 形态装配时渲染生效） */
+  restart_policy: ContainerRestartPolicy;
   enabled: boolean;
   ports_json: string;
   env_text: string;
@@ -97,7 +99,9 @@ export function containerTemplateForm(row?: Source | null): ContainerTemplateFor
   return {
     template_name: row?.template_name || row?.name || '', description: row?.description ?? '',
     container_id: row?.container_id ?? '', name: row?.name ?? 'agent', image: row?.image ?? '',
-    image_pull_policy: row?.image_pull_policy ?? 'IfNotPresent', enabled: row?.enabled ?? true,
+    image_pull_policy: row?.image_pull_policy ?? 'IfNotPresent',
+    restart_policy: row?.restart_policy ?? 'Always',
+    enabled: row?.enabled ?? true,
     ports_json: json(row?.ports), env_text: envText(row?.env), env_from_json: json(row?.env_from),
     command_json: json(row?.command), args_json: json(row?.args), volume_mounts_json: json(row?.volume_mounts),
     cpu_request: text(requests.cpu), memory_request: text(requests.memory),
@@ -246,7 +250,13 @@ export function containerTemplateBody(form: ContainerTemplateForm, original?: So
   }
   const preserveNull = (value: JsonObject, source: unknown, keys: (keyof ContainerTemplateForm)[]) =>
     source == null && keys.every(key => !changed(key)) && !Object.keys(value).length ? null : value;
-  return {
+  // restartPolicy：存量行未配置(null)时保持省略——无关编辑不得引入 Always
+  // 造成无谓指纹日落；用户显式改动或存量已配置时随表单值下发（键须真实缺省，
+  // 显式 undefined 会被 deepStrictEqual/后端 exclude_unset 判为不同口径）
+  const restartPolicy = !changed('restart_policy') && original?.restart_policy == null
+    ? undefined
+    : form.restart_policy;
+  const body: ContainerTemplateCreateBody = {
     template_name: form.template_name.trim(), description: form.description.trim(), container_id: form.container_id.trim(),
     name: form.name.trim(), image: form.image.trim(), image_pull_policy: form.image_pull_policy,
     enabled: form.enabled,
@@ -261,6 +271,8 @@ export function containerTemplateBody(form: ContainerTemplateForm, original?: So
     readiness_probe: probe,
     data: runtimeTemplateData(original?.data),
   };
+  if (restartPolicy !== undefined) body.restart_policy = restartPolicy;
+  return body;
 }
 
 export const buildContainerTemplateBody = containerTemplateBody;

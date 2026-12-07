@@ -47,7 +47,7 @@ def _validate_algo(value: str | None, field_name: str) -> str | None:
 def _row_to_dict(obj: Any) -> dict[str, Any]:
     return {
         "id": getattr(obj, "id"),
-        "jiuwenclaw_id": getattr(obj, "jiuwenclaw_id"),
+        "cluster_id": getattr(obj, "cluster_id"),
         "enabled": getattr(obj, "enabled", False),
         "llm_model": getattr(obj, "llm_model", ""),
         "embedding_model": getattr(obj, "embedding_model", ""),
@@ -74,14 +74,14 @@ def _row_to_gateway_body(obj: Any) -> dict[str, Any]:
 
 async def push_task_memory_config_sync_to_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any]:
     """全量同步：将 Manager MDB 中该实例 task_memory 配置 PUT 到 Gateway。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
-    row = await handler.get(_TASK_MEMORY_CONFIG_TABLE, {"jiuwenclaw_id": jid})
+    row = await handler.get(_TASK_MEMORY_CONFIG_TABLE, {"cluster_id": jid})
     if row is None:
         return {
             "success_flag": True,
@@ -104,7 +104,7 @@ class TaskMemoryConfigService:
 
     async def upsert(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         params: TaskMemoryUpsertParams,
     ) -> dict[str, Any]:
         """创建或更新 TaskMemory 配置。"""
@@ -120,7 +120,7 @@ class TaskMemoryConfigService:
 
         existing = await self._handler.get(
             _TASK_MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
 
         now = utc_now()
@@ -161,7 +161,7 @@ class TaskMemoryConfigService:
 
         try:
             await gateway_request(
-                jiuwenclaw_id,
+                cluster_id,
                 "PUT",
                 "/api/v1/task-memory",
                 gateway_body,
@@ -188,7 +188,7 @@ class TaskMemoryConfigService:
                 update_data["summary_algo"] = summary_algo
             updated = await self._handler.update(
                 _TASK_MEMORY_CONFIG_TABLE,
-                {"jiuwenclaw_id": jiuwenclaw_id},
+                {"cluster_id": cluster_id},
                 update_data,
             )
             if updated is None:
@@ -196,7 +196,7 @@ class TaskMemoryConfigService:
             return _row_to_dict(updated)
 
         row_data = {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "enabled": enabled,
             "llm_model": llm_model,
             "embedding_model": embedding_model,
@@ -214,35 +214,35 @@ class TaskMemoryConfigService:
 
     async def get(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
     ) -> dict[str, Any]:
         """获取 TaskMemory 配置。"""
         existing = await self._handler.get(
             _TASK_MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is None:
             raise ValueError("task_memory config not found")
 
         return _row_to_dict(existing)
 
-    async def delete(self, jiuwenclaw_id: str) -> None:
+    async def delete(self, cluster_id: str) -> None:
         """删除 TaskMemory 配置。"""
         existing = await self._handler.get(
             _TASK_MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is None:
             raise ValueError("task_memory config not found")
 
         try:
-            await gateway_request(jiuwenclaw_id, "DELETE", "/api/v1/task-memory", {})
+            await gateway_request(cluster_id, "DELETE", "/api/v1/task-memory", {})
         except Exception as exc:
             raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         deleted = await self._handler.delete(
             _TASK_MEMORY_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if not deleted:
             raise ValueError("failed to delete task_memory config")

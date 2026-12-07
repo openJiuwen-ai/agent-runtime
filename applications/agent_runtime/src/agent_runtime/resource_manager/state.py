@@ -36,7 +36,7 @@ _SLOW_EVAL_MS = 200.0
 # scope 索引回填（存量迁移/人工修复）的全库 SCAN 页大小。**只在 reindex 路径
 # 使用**——常态枚举走索引集合 SMEMBERS，不扫库（2026-11 现网事故：公用 Redis
 # DBSIZE=113 万时一次 `SCAN MATCH` 全库遍历耗时 390s，见
-# docs/feature/2026-11-scope-index-no-scan.md）。页大小从 200 提到 2000：
+# .agents/agent-docs/features/2026-11-scope-index-no-scan.md）。页大小从 200 提到 2000：
 # 回填往返数降一个数量级，单页服务端耗时仍在亚毫秒级。
 _REINDEX_SCAN_COUNT = 2000
 
@@ -550,7 +550,7 @@ class ResourceState:
         sys_eval、config_sync 扩散③）常态并发扫库，互相拖慢到每拍必超时：
         reclaim/sys_sample 连续 1000+ 拍一次没跑完（超时即从游标 0 重来，
         自持风暴），并把普通命令延迟抬高 100 倍。详见
-        docs/feature/2026-11-scope-index-no-scan.md。
+        .agents/agent-docs/features/2026-11-scope-index-no-scan.md。
 
         索引缺失的存量库由 ``reindex_scopes``（启动期一次性、互斥租约）回填；
         漂移由 config_sync 每次下发重新 SADD 自愈。

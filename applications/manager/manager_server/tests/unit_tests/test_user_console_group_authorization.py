@@ -27,14 +27,14 @@ def _uuid(label: str) -> str:
 def _resource(
     *,
     resource_id: str,
-    jiuwenclaw_id: str = "gw-1",
+    cluster_id: str = "gw-1",
     resource_name: str = "",
     ref_template_id: str = "",
     match_expr: object = None,
     enabled: bool = True,
 ) -> SimpleNamespace:
     return SimpleNamespace(
-        jiuwenclaw_id=jiuwenclaw_id,
+        cluster_id=cluster_id,
         resource_id=resource_id,
         resource_name=resource_name or resource_id,
         ref_template_id=ref_template_id,
@@ -52,10 +52,10 @@ def _service_resource(
     match_expr: object = None,
     enabled: bool = True,
     expires_at: object = None,
-    jiuwenclaw_id: str = "gw-1",
+    cluster_id: str = "gw-1",
 ) -> SimpleNamespace:
     return SimpleNamespace(
-        jiuwenclaw_id=jiuwenclaw_id,
+        cluster_id=cluster_id,
         resource_id=resource_id,
         ref_template_id=ref_template_id,
         priority=priority,
@@ -69,10 +69,10 @@ def _service_template(template_id: str, *, enabled: bool = True) -> SimpleNamesp
     return SimpleNamespace(template_id=template_id, enabled=enabled)
 
 
-def _instance(jiuwenclaw_id: str = "gw-1", jiuwenclaw_name: str = "") -> SimpleNamespace:
+def _instance(cluster_id: str = "gw-1", cluster_name: str = "") -> SimpleNamespace:
     return SimpleNamespace(
-        jiuwenclaw_id=jiuwenclaw_id,
-        jiuwenclaw_name=jiuwenclaw_name or jiuwenclaw_id,
+        cluster_id=cluster_id,
+        cluster_name=cluster_name or cluster_id,
     )
 
 
@@ -84,10 +84,10 @@ def _filter_resources(table: str, resources: list[SimpleNamespace], args, kwargs
         filters = args[0]
     if not isinstance(filters, dict):
         return resources
-    jid = filters.get("jiuwenclaw_id")
+    jid = filters.get("cluster_id")
     if not jid:
         return resources
-    return [r for r in resources if r.jiuwenclaw_id == jid]
+    return [r for r in resources if r.cluster_id == jid]
 
 
 @pytest.mark.asyncio
@@ -158,8 +158,8 @@ async def test_enumerates_matching_group_and_user_contexts() -> None:
     assert ("bot-alice", "g-other", "alice") in keys
     assert ("bot-all", "g-sales", "alice") in keys
     assert ("bot-all", "g-other", "alice") in keys
-    assert all(x["jiuwenclaw_id"] == "gw-1" for x in result)
-    assert all(x["jiuwenclaw_name"] == "集群一号" for x in result)
+    assert all(x["cluster_id"] == "gw-1" for x in result)
+    assert all(x["cluster_name"] == "集群一号" for x in result)
     sales = next(x for x in result if x["bot_id"] == "bot-sales")
     # 名称统一取管理面 Agent 模板中的名称。
     assert sales["agent_name"] == "Agent One"
@@ -287,8 +287,8 @@ def _context_handler(
             if table == "instance_service_resource"
             else agent_resources
         )
-        jid = (filters or {}).get("jiuwenclaw_id")
-        return [row for row in source if not jid or row.jiuwenclaw_id == jid]
+        jid = (filters or {}).get("cluster_id")
+        return [row for row in source if not jid or row.cluster_id == jid]
 
     async def get(table: str, filters: dict):
         if table == "service_config_template":
@@ -681,3 +681,65 @@ async def test_agent_template_upload_local_skill_flag_defaults_to_false() -> Non
         missing_tpl: False,
         string_tpl: False,
     }
+    assert all(item["allow_custom_connector"] is False for item in result)
+
+
+@pytest.mark.asyncio
+async def test_agent_template_allow_custom_connector_flag_defaults_to_false() -> None:
+    enabled_tpl = _uuid("agent-tpl-custom-on")
+    disabled_tpl = _uuid("agent-tpl-custom-off")
+    missing_tpl = _uuid("agent-tpl-custom-missing")
+    string_tpl = _uuid("agent-tpl-custom-string")
+    agent_templates = [
+        SimpleNamespace(
+            template_id=enabled_tpl, data={"allow_custom_connector": True}
+        ),
+        SimpleNamespace(template_id=disabled_tpl, data={}),
+        SimpleNamespace(template_id=missing_tpl, data=None),
+        SimpleNamespace(
+            template_id=string_tpl, data={"allow_custom_connector": "true"}
+        ),
+    ]
+    agents = [
+        _resource(resource_id="bot-custom-on", ref_template_id=enabled_tpl),
+        _resource(resource_id="bot-custom-off", ref_template_id=disabled_tpl),
+        _resource(resource_id="bot-custom-missing", ref_template_id=missing_tpl),
+        _resource(resource_id="bot-custom-string", ref_template_id=string_tpl),
+    ]
+    definitions = [
+        _definition(enabled_tpl, "", "Custom On"),
+        _definition(disabled_tpl, "", "Custom Off"),
+        _definition(missing_tpl, "", "Custom Missing"),
+        _definition(string_tpl, "", "Custom String"),
+    ]
+    handler = _context_handler(
+        agents,
+        [],
+        {},
+        definitions=definitions,
+        agent_templates=agent_templates,
+    )
+    service = UserConsoleService(handler)
+
+    with ExitStack() as stack:
+        _apply_common_patches(stack)
+        stack.enter_context(
+            patch.object(
+                runtime_config_sync,
+                "service_template_wire",
+                AsyncMock(return_value=({}, [])),
+            )
+        )
+        result = await service.list_accessible_contexts("alice", ["g-1"])
+
+    flags = {
+        item["agent_template_id"]: item["allow_custom_connector"]
+        for item in result
+    }
+    assert flags == {
+        enabled_tpl: True,
+        disabled_tpl: False,
+        missing_tpl: False,
+        string_tpl: False,
+    }
+    assert all(item["allow_local_skill_upload"] is False for item in result)

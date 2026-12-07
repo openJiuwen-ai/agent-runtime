@@ -46,7 +46,7 @@ def client_status(row: Any) -> dict:
 
 
 async def gateway_agent_data(
-    handler, config_id: str, data: dict | None, *, jiuwenclaw_id: str, overrides: dict | None = None,
+    handler, config_id: str, data: dict | None, *, cluster_id: str, overrides: dict | None = None,
     runtime_resources: list | None = None,
 ):
     """Dispatch only registrations using this Gateway's active runtime grants.
@@ -61,7 +61,7 @@ async def gateway_agent_data(
     if overrides is None and not any((row.data or {}).get(BINDING) for row in rows):
         return public_agent_template_data(data)
     resources = runtime_resources if runtime_resources is not None else await handler.list_records(
-        "instance_service_resource", {"jiuwenclaw_id": jiuwenclaw_id}, limit=100_000, offset=0,
+        "instance_service_resource", {"cluster_id": cluster_id}, limit=100_000, offset=0,
     )
 
     def value(row, key, default=None):
@@ -70,7 +70,7 @@ async def gateway_agent_data(
     runtime_ids = set()
     for resource in resources:
         if (
-            value(resource, "jiuwenclaw_id") == jiuwenclaw_id
+            value(resource, "cluster_id") == cluster_id
             and value(resource, "enabled", True)
             and not grant_expired(value(resource, "expires_at"))
         ):
@@ -94,12 +94,12 @@ async def gateway_agent_data(
     return result
 
 
-async def refresh_gateway_agent_clients(handler, jiuwenclaw_id: str, *, runtime_resources: list):
+async def refresh_gateway_agent_clients(handler, cluster_id: str, *, runtime_resources: list):
     """Refresh private credentials after this instance's runtime grants change."""
     from manager_server.core.template.push_template_to_gateway import upsert_agent_template_on_gateway
 
     resources = await handler.list_records(
-        "instance_agent_resource", {"jiuwenclaw_id": jiuwenclaw_id}, limit=100_000, offset=0,
+        "instance_agent_resource", {"cluster_id": cluster_id}, limit=100_000, offset=0,
     )
     for config_id in sorted({row.ref_template_id for row in resources}):
         rows = await handler.list_records(
@@ -108,7 +108,7 @@ async def refresh_gateway_agent_clients(handler, jiuwenclaw_id: str, *, runtime_
         if any((row.data or {}).get(BINDING) or (row.data or {}).get(OPERATION) for row in rows):
             async with AgentTemplateService(handler).reserve_template(config_id):
                 await upsert_agent_template_on_gateway(
-                    handler, jiuwenclaw_id, config_id, runtime_resources=runtime_resources,
+                    handler, cluster_id, config_id, runtime_resources=runtime_resources,
                 )
 
 

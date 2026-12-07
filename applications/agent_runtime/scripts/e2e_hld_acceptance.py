@@ -820,7 +820,7 @@ async def stage2c_mounts(c: Client, r) -> None:
     """全量真实规格(--with-mounts 专用):真实 config_sync 形状的 e2e 化——
     主容器三种挂载 + 显式 container_port/readiness 参数 + sidecar jiuwenbox
     完整规格,逐字段断言 + 容器内 exec 实证(2026-08-28 双真镜像手工全量
-    验证记录在 docs/feature/2026-08-sidecar-containers.md)。"""
+    验证记录在 .agents/agent-docs/features/2026-08-sidecar-containers.md)。"""
     if not WITH_MOUNTS:
         return
     print("\n== 阶段 2c：全量真实规格 —— 三种挂载 / 特权四件套 / 逐字段断言 ==")

@@ -21,7 +21,7 @@ def _frame() -> dict:
         "type": "config.push",
         "payload": {
             "revision": "2026-06-01T10:00:00Z",
-            "jiuwenclaw_id": "gw-1",
+            "cluster_id": "gw-1",
             "config": {"model_templates": {"op": "create", "template": {"api_key": "sk"}}},
         },
     }
@@ -31,7 +31,7 @@ def _verify(frame, public_raw) -> bool:
     sig = frame["payload"]["sig"]
     signing = build_signing_string(
         revision=frame["payload"]["revision"],
-        jiuwenclaw_id=frame["payload"]["jiuwenclaw_id"],
+        cluster_id=frame["payload"]["cluster_id"],
         config=frame["payload"]["config"],
         alg=sig["alg"],
         key_id=sig["key_id"],
@@ -54,6 +54,7 @@ def test_attach_signature_fields_and_alg():
     assert sig["alg"] == ALG_ED25519
     assert sig["key_id"] == "v1"
     assert sig["ts"] and sig["nonce"] and sig["value"]
+    assert frame["payload"]["cluster_id"] == "gw-1"
 
 
 def test_signature_roundtrip_valid():

@@ -24,8 +24,8 @@
     - Cluster Management
       - [Cluster Admission](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Admission.md)
       - Cluster Configuration
-        - [Agent](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Agent.md)
-        - [Runtime](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Runtime.md)
+        - [Agent Resources](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Agent%20Resources.md)
+        - [Runtime Resources](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Runtime%20Resources.md)
         - [Log Masking](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Log%20Masking.md)
         - [Log Levels](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Log%20Levels.md)
         - [Audit Log](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Audit%20Log.md)

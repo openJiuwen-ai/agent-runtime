@@ -29,7 +29,7 @@ class ApprovalActionBody(BaseModel):
 class UserConsoleExpandSubmitBody(BaseModel):
     """用户面扩容申请：配额快照由 Manager 服务端解析。"""
 
-    jiuwenclaw_id: str = Field(..., min_length=1, max_length=64)
+    cluster_id: str = Field(..., min_length=1, max_length=64)
     group_id: str = Field(default="", max_length=64)
     bot_id: str = Field(..., min_length=1, max_length=64)
     requested_limit_bytes: int = Field(..., ge=1)

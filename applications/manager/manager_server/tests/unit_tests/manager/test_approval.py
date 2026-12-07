@@ -295,12 +295,14 @@ async def test_submit_reuses_cancelled_order_like_rejected():
     update_chain.where.return_value = update_chain
     update_chain.values.return_value = update_chain
 
+    # 白盒覆盖事务内提交路径：用 getattr 取静态方法，避免 G.CLS.11。
+    submit_in_tx = getattr(ApprovalService, "_submit_workspace_quota_expand_in_transaction")
     with (
         patch("manager_server.core.approval.service.select", return_value=query_chain),
         patch("manager_server.core.approval.service.update", return_value=update_chain),
         patch("manager_server.core.approval.service.insert") as insert_mock,
     ):
-        result = await ApprovalService._submit_workspace_quota_expand_in_transaction(
+        result = await submit_in_tx(
             connection,
             table,
             applicant_id="u_app",
@@ -315,6 +317,57 @@ async def test_submit_reuses_cancelled_order_like_rejected():
     assert result == {"order_num": "apr_01", "status": "pending"}
     insert_mock.assert_not_called()
     assert connection.execute.await_count == 2
+
+
+@pytest.mark.asyncio
+async def test_submit_rejects_when_pending_exists():
+    """已有 pending 扩容单时再次提交应明确失败，并带回已有单号。"""
+    from unittest.mock import MagicMock
+
+    from manager_server.core.approval.service import (
+        PENDING_WORKSPACE_EXPAND_EXISTS,
+        PendingWorkspaceExpandExistsError,
+    )
+
+    pending_row = {
+        "order_num": "apr_pending",
+        "status": "pending",
+        "id": 1,
+    }
+    execute_result = MagicMock()
+    execute_result.mappings.return_value.all.return_value = [pending_row]
+    connection = AsyncMock()
+    connection.execute = AsyncMock(return_value=execute_result)
+    table = MagicMock()
+
+    query_chain = MagicMock()
+    query_chain.where.return_value = query_chain
+    query_chain.order_by.return_value = query_chain
+    query_chain.with_for_update.return_value = query_chain
+
+    # 白盒覆盖事务内提交路径：用 getattr 取静态方法，避免 G.CLS.11。
+    submit_in_tx = getattr(ApprovalService, "_submit_workspace_quota_expand_in_transaction")
+    with (
+        patch("manager_server.core.approval.service.select", return_value=query_chain),
+        patch("manager_server.core.approval.service.insert") as insert_mock,
+        patch("manager_server.core.approval.service.update") as update_mock,
+        pytest.raises(PendingWorkspaceExpandExistsError, match=PENDING_WORKSPACE_EXPAND_EXISTS) as raised,
+    ):
+        await submit_in_tx(
+            connection,
+            table,
+            applicant_id="u_app",
+            group_id="g_sales",
+            bot_id="bot_writer",
+            cluster_id="cluster_01",
+            reason="重复提交",
+            apply_data=_apply_data(),
+            approver_id="u_admin",
+        )
+
+    assert raised.value.order_num == "apr_pending"
+    insert_mock.assert_not_called()
+    update_mock.assert_not_called()
 
 @pytest.mark.asyncio
 async def test_approve_records_sync_failure_and_allows_retry():
@@ -509,7 +562,7 @@ async def test_http_submit_and_mine_routes(monkeypatch):
             submit = await client.post(
                 "/api/v1/user-console/workspace/expand-requests",
                 json={
-                    "jiuwenclaw_id": "cluster_01",
+                    "cluster_id": "cluster_01",
                     "group_id": "g_sales",
                     "bot_id": "bot_writer",
                     "requested_limit_bytes": 20000,

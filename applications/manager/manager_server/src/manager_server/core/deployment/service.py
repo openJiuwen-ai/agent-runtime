@@ -32,7 +32,10 @@ from manager_server.core.deployment.toolkit import (
     parse_tool_defaults,
     read_tool_version,
 )
-from manager_server.core.instance.instance_service import InstanceService
+from manager_server.core.instance.instance_service import (
+    InstanceService,
+    normalize_requested_cluster_id,
+)
 from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.logger import get_logger
 from manager_server.infrastructure.utils import iso_datetime, utc_now
@@ -75,7 +78,7 @@ def _row_to_dict(row: Any) -> dict:
         "deployment_id": getattr(row, "deployment_id", ""),
         "action": str(params.get("action") or "up"),
         "namespace": getattr(row, "namespace", ""),
-        "jiuwenclaw_name": getattr(row, "jiuwenclaw_name", ""),
+        "cluster_name": getattr(row, "cluster_name", ""),
         "deploy_mode": getattr(row, "deploy_mode", ""),
         "status": getattr(row, "status", ""),
         "phase": getattr(row, "phase", ""),
@@ -96,7 +99,7 @@ def _row_to_dict(row: Any) -> dict:
 
 def _summary_of(row_dict: dict) -> dict:
     return {key: row_dict[key] for key in (
-        "deployment_id", "action", "namespace", "jiuwenclaw_name", "deploy_mode", "status",
+        "deployment_id", "action", "namespace", "cluster_name", "deploy_mode", "status",
         "phase", "instance_jid", "error_summary", "created_by",
         "created_at", "started_at", "finished_at",
     )}
@@ -152,11 +155,21 @@ class DeploymentService:
         }
         params["env"] = {**persist_text, **dict(params.get("env") or {})}
         params["env"]["AGENT_RUNTIME_DEPLOY_MODE"] = deploy_mode
-        params["action"] = str(getattr(body, "action", "up") or "up")
+        action_value = str(getattr(body, "action", "up") or "up")
+        params["action"] = action_value
+        # 集群 ID 只用于成功后的自动注册，不进入 deploy.sh。留空则注册时生成 UUID。
+        params.pop("cluster_id", None)
+        requested_id = str(getattr(body, "cluster_id", None) or "").strip()
+        if requested_id and action_value != "down":
+            try:
+                requested_id = normalize_requested_cluster_id(requested_id)
+            except ValueError as exc:
+                raise DeploymentError(str(exc), status_code=400) from exc
+            params["cluster_id"] = requested_id
         row_data = {
             "deployment_id": deployment_id,
             "namespace": namespace,
-            "jiuwenclaw_name": str(body.jiuwenclaw_name or "").strip() or namespace,
+            "cluster_name": str(body.cluster_name or "").strip() or namespace,
             "deploy_mode": deploy_mode,
             "status": "pending",
             "phase": "pending",
@@ -197,7 +210,7 @@ class DeploymentService:
                 r for r in rows
                 if search in str(getattr(r, "deployment_id", "")).lower()
                 or search in str(getattr(r, "namespace", "")).lower()
-                or search in str(getattr(r, "jiuwenclaw_name", "")).lower()
+                or search in str(getattr(r, "cluster_name", "")).lower()
                 or search in str(getattr(r, "status", "")).lower()
             ]
         total = len(rows)
@@ -426,13 +439,24 @@ async def register_instance_for_namespace(handler: DBHandler, task: dict) -> tup
     """
     namespace = task["namespace"]
     hosts = derive_instance_hosts(namespace)
+    params = task.get("params") or {}
+    requested_id = str(params.get("cluster_id") or "").strip()
     existing = await handler.list_records(
         "instance_info", {"gateway_host": hosts["gateway_host"]}, limit=1, offset=0
     )
     if existing:
-        return str(getattr(existing[0], "jiuwenclaw_id", "")), "命中已有实例（同 Gateway host），跳过重复注册"
+        existing_id = str(getattr(existing[0], "cluster_id", "") or "")
+        if requested_id and requested_id != existing_id:
+            return (
+                None,
+                "部署成功但实例自动注册失败: "
+                f"Gateway 地址已绑定集群 {existing_id}，"
+                f"与指定的集群 ID {requested_id} 不一致（可手工登记）",
+            )
+        return existing_id, "命中已有实例（同 Gateway host），跳过重复注册"
     body = CreateInstanceBody(
-        jiuwenclaw_name=task.get("jiuwenclaw_name") or namespace,
+        cluster_id=requested_id or None,
+        cluster_name=task.get("cluster_name") or namespace,
         namespace=namespace,
         created_by=task.get("created_by") or "manager-deploy",
         gateway_host=hosts["gateway_host"],
@@ -446,11 +470,11 @@ async def register_instance_for_namespace(handler: DBHandler, task: dict) -> tup
         row = await InstanceService(handler).create(body)
     except ValueError as exc:
         return None, f"部署成功但实例自动注册失败: {exc}（可手工登记）"
-    # InstanceService.create 返回 dict（或行对象），两种形态都取 jiuwenclaw_id
+    # InstanceService.create 返回 dict（或行对象），取 cluster_id
     if isinstance(row, dict):
-        jid = str(row.get("jiuwenclaw_id", "") or "")
+        jid = str(row.get("cluster_id", "") or "")
     else:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "")
+        jid = str(getattr(row, "cluster_id", "") or "")
     return jid, None
 
 
@@ -461,7 +485,7 @@ def _task_fields(row: Any) -> dict:
     return {
         "deployment_id": getattr(row, "deployment_id", ""),
         "namespace": getattr(row, "namespace", ""),
-        "jiuwenclaw_name": getattr(row, "jiuwenclaw_name", ""),
+        "cluster_name": getattr(row, "cluster_name", ""),
         "deploy_mode": getattr(row, "deploy_mode", "full"),
         "params": dict(getattr(row, "params", None) or {}),
         "defaults_snapshot": dict(getattr(row, "defaults_snapshot", None) or {}),

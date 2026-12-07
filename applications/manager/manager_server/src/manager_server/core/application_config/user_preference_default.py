@@ -59,7 +59,7 @@ def _row_extras(obj: Any) -> dict[str, Any] | None:
 def _row_to_dict(obj: Any) -> dict[str, Any]:
     return {
         "id": getattr(obj, "id"),
-        "jiuwenclaw_id": getattr(obj, "jiuwenclaw_id"),
+        "cluster_id": getattr(obj, "cluster_id"),
         "preferred_language": _require_language(
             getattr(obj, "preferred_language", None)
         ),
@@ -83,14 +83,14 @@ def _row_to_gateway_body(obj: Any) -> dict[str, Any]:
 
 async def push_user_preference_default_sync_to_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any]:
     """全量同步：有镜像才 PUT Gateway；无镜像跳过（不自动建 ``__default__``）。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
-    row = await handler.get(_TABLE, {"jiuwenclaw_id": jid})
+    row = await handler.get(_TABLE, {"cluster_id": jid})
     if row is None:
         return {
             "success_flag": True,
@@ -110,10 +110,10 @@ class UserPreferenceDefaultService:
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
 
-    async def get(self, jiuwenclaw_id: str) -> dict[str, Any] | None:
+    async def get(self, cluster_id: str) -> dict[str, Any] | None:
         existing = await self._handler.get(
             _TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is None:
             return None
@@ -121,7 +121,7 @@ class UserPreferenceDefaultService:
 
     async def upsert(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         *,
         preferred_language: str,
         extras: Any = _UNSET,
@@ -136,13 +136,13 @@ class UserPreferenceDefaultService:
         if extras_provided:
             gateway_body["extras"] = extras_value
         try:
-            await gateway_request(jiuwenclaw_id, "PUT", _GATEWAY_PATH, gateway_body)
+            await gateway_request(cluster_id, "PUT", _GATEWAY_PATH, gateway_body)
         except Exception as exc:
             raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         existing = await self._handler.get(
             _TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is not None:
             updates: dict[str, Any] = {
@@ -153,7 +153,7 @@ class UserPreferenceDefaultService:
                 updates["extras"] = extras_value
             updated = await self._handler.update(
                 _TABLE,
-                {"jiuwenclaw_id": jiuwenclaw_id},
+                {"cluster_id": cluster_id},
                 updates,
             )
             if updated is None:
@@ -163,7 +163,7 @@ class UserPreferenceDefaultService:
         created = await self._handler.create(
             _TABLE,
             {
-                "jiuwenclaw_id": jiuwenclaw_id,
+                "cluster_id": cluster_id,
                 "preferred_language": lang,
                 "extras": extras_value if extras_provided else None,
                 "created_at": now,

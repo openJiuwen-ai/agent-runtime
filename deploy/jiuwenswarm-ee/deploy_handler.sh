@@ -433,6 +433,21 @@ prepare_web_tls() {
   else
     fingerprint=$(python3 "$SCRIPT_DIR/web_tls.py" "$KCTL_NS" "$hosts" "$CONF_DIR/web-ca.crt") || error "Cannot prepare user Web TLS"
   fi
+  # An edge Route may already own the customer's public certificate or a path.
+  # Keep these on the router and re-encrypt to the now TLS-enabled Web service.
+  if ! is_k8s_cluster && jq -e '
+    (.spec.path // "") != "" or
+    (.spec.tls | [.certificate, .key, .caCertificate, .externalCertificate.name] | any(. != null and . != ""))
+  ' "$tmp/web-route.json" >/dev/null; then
+    if [ -s "$CONF_DIR/web-ca.crt" ]; then
+      WEB_CA_FILE="$CONF_DIR/web-ca.crt" yq -i '(select(.kind == "Route") | .spec.tls.destinationCACertificate) =
+        load_str(strenv(WEB_CA_FILE))' "$file" || error "Cannot render Web destination CA"
+    elif ! jq -e '.spec.tls.destinationCACertificate | strings | length > 0' "$tmp/web-route.json" >/dev/null; then
+      error "To keep the existing edge certificate or path, supply the Web issuer in jiuwenswarm-web-tls/ca.crt for re-encryption"
+    fi
+    yq -i '(select(.kind == "Route") | .spec.tls) |=
+      (.termination = "reencrypt" | .insecureEdgeTerminationPolicy = "Redirect")' "$file" || error "Cannot render re-encrypt Route"
+  fi
   WEB_TLS_DIGEST="$fingerprint" yq -i 'with(select(.kind == "Deployment"); .spec.template.metadata.annotations."jiuwenswarm.io/web-tls-sha256" = strenv(WEB_TLS_DIGEST))' "$file"
 }
 
@@ -442,35 +457,35 @@ reconcile_web_tls() {
   local file="$CONF_DIR/web.yaml" resp resource patch code
   resp="$(kctl_tmpdir)/web-tls-response"
   resource="$(kctl_kind_path Deployment "$KCTL_NS")/jiuwenswarm-web"
-  patch=$(yq 'select(.kind == "Deployment")' "$file" | yq -o=json -I=0 '.spec.template as $t |
-    {"spec":{"template":{"metadata":{"annotations":$t.metadata.annotations},
-    "spec":{"volumes":[$t.spec.volumes[] | select(.name == "web-tls")],
-    "containers":[$t.spec.containers[] | select(.name == "web") |
-    {"name":.name,"image":.image,"ports":[.ports[] | select(.name == "https")],"readinessProbe":.readinessProbe,
-    "volumeMounts":[.volumeMounts[] | select(.name == "web-tls")]}]}}}}' -) || error "Cannot render Web Deployment patch"
+  patch=$(yq -o=json 'select(.kind == "Deployment")' "$file" | jq -ec '
+    .spec.template as $pod |
+    ($pod.spec.containers[] | select(.name == "web")) as $web |
+    ($pod.spec.volumes // [] | map(select(.name == "web-tls")) | first) as $volume |
+    ($web.volumeMounts // [] | map(select(.name == "web-tls")) | first) as $mount |
+    {spec: {template: {
+      metadata: {annotations: {"jiuwenswarm.io/web-tls-sha256": $pod.metadata.annotations["jiuwenswarm.io/web-tls-sha256"]}},
+      spec: {
+        volumes: [$volume // {name:"web-tls", "$patch":"delete"}],
+        containers: [$web | {
+          name, image, readinessProbe,
+          ports: [.ports[] | select(.containerPort == 5173)],
+          env: [.env[] | select(.name == "WEB_TLS_VERIFY" or .name == "USER_WEB_EDGE_TLS")],
+          volumeMounts: [$mount // {mountPath:"/etc/nginx/web-tls", "$patch":"delete"}]
+        }]
+      }
+    }}}') || error "Cannot render Web Deployment patch"
   code=$(kctl_patch_strategic "$resource" "$patch" "$resp")
   [ "$code" = 200 ] || error "Cannot update user Web Deployment (HTTP $code)"
   resource="$(kctl_kind_path Service "$KCTL_NS")/jiuwenswarm-web"
-  code=$(kctl_patch_strategic "$resource" '{"spec":{"ports":[{"name":"https","port":5173,"protocol":"TCP","targetPort":5173}]}}' "$resp")
+  patch=$(yq -o=json 'select(.kind == "Service")' "$file" | jq -ec '{spec:{ports:[.spec.ports[] | select(.port == 5173)]}}') || error "Cannot render Web Service patch"
+  code=$(kctl_patch_strategic "$resource" "$patch" "$resp")
   [ "$code" = 200 ] || error "Cannot update user Web Service (HTTP $code)"
   resource="$(kctl_kind_path Route "$KCTL_NS")/jiuwenswarm-web"
-  code=$(kctl_patch "$resource" '{"spec":{"port":{"targetPort":"https"},"tls":{"termination":"passthrough","insecureEdgeTerminationPolicy":"None","certificate":null,"key":null,"caCertificate":null,"destinationCACertificate":null}}}' "$resp")
+  # Merge only routing fields. The router's certificate, key and external Secret belong to the customer.
+  patch=$(yq -o=json 'select(.kind == "Route")' "$file" | jq -ec '
+    {spec:{port:.spec.port,tls:(.spec.tls | if .termination == "reencrypt" then . else . + {destinationCACertificate:null} end)}}') || error "Cannot render Web Route patch"
+  code=$(kctl_patch "$resource" "$patch" "$resp")
   [ "$code" = 200 ] || error "Cannot update user Web Route (HTTP $code)"
-}
-
-# Existing OCP Deployments are reused. Reconcile the Manager probe CA volume (legacy mount).
-reconcile_manager_web_probe() {
-  local resource patch code
-  resource="$(kctl_kind_path Deployment "$KCTL_NS")/jiuwenswarm-manager-server"
-  patch=$(yq 'select(.kind == "Deployment")' "$CONF_DIR/manager-server.yaml" | yq -o=json -I=0 '
-    .spec.template.spec as $s | {"spec":{"template":{"spec":{
-      "volumes":[$s.volumes[] | select(.name == "web-probe-ca")],
-      "containers":[$s.containers[] | select(.name == "manager") | {
-        "name":.name,"image":.image,"volumeMounts":[.volumeMounts[] | select(.name == "web-probe-ca")]
-      }]
-    }}}}' -) || error "Cannot render Manager Web probe patch"
-  code=$(kctl_patch_strategic "$resource" "$patch" "$(kctl_tmpdir)/manager-probe-response")
-  [ "$code" = 200 ] || error "Cannot update Manager Web probe (HTTP $code)"
 }
 
 # 专用 SA 不会自动继承 default 的镜像拉取凭据；从同 ns default SA 复制 imagePullSecrets。
@@ -488,10 +503,23 @@ sync_manager_server_sa_pull_secrets() {
   [ "$code" = 200 ] || info "manager-server SA imagePullSecrets 同步跳过 (HTTP $code)"
 }
 
+# manager Deployment apply 前：应用运行时默认 ConfigMap（渲染阶段已生成
+# conf/manager-runtime-defaults.yaml，内容 = agentserver.json 最终载荷）。
+# 幂等：kctl_apply_resource 内容不变则无更新；先于 manager Deployment 存在。
+# MANAGER_RUNTIME_DEFAULTS_ENABLED=false 时渲染阶段即不产出该清单（缺文件告警
+# 也不会出现），此处按开关直接跳过
+apply_manager_runtime_defaults() {
+  [ "${DEPLOY_VARS["MANAGER_RUNTIME_DEFAULTS_ENABLED"]}" = true ] || return 0
+  local cm="$CONF_DIR/manager-runtime-defaults.yaml"
+  [ -f "$cm" ] || { warning "缺少 $cm（先渲染 manager-server），跳过运行时默认 ConfigMap"; return 0; }
+  kctl_apply_resource "$cm"
+}
+
 component_prepare() { # $1=组件
   case "$1" in
-    gateway|runtime|manager-server|web-server) link_mtls_prepare;;
-    web) prepare_web_tls;;
+    gateway|runtime|web-server) link_mtls_prepare;;
+    manager-server) link_mtls_prepare; apply_manager_runtime_defaults;;
+    web) if [ "${DEPLOY_VARS[WEB_TLS_VERIFY]}" = true ]; then prepare_web_tls; fi;;
     nfs)  local p="${DEPLOY_VARS["NFS_HOST_PATH"]}"
           mkdir -p "$p" || error "NFS 导出根目录创建失败: $p（检查部署节点本地权限）"
           chmod -R 777 "$p" || error "NFS 导出根目录授权失败: $p（须 777 供随机 uid 客户端写入）";;
@@ -521,7 +549,6 @@ deploy_component() { # $1=组件 $2=序号 $3=总数
     reconcile_link_mtls "$comp"
     case "$comp" in
       web) reconcile_web_tls;;
-      manager-server) reconcile_manager_web_probe;;
     esac
   fi
   case "$comp" in
@@ -607,10 +634,91 @@ delete_component() { # $1=组件 $2=序号 $3=总数
   fi
   kctl_run delete "${paths[@]}"
   DOWN_DELETED_ANY=1
+  component_teardown "$comp"
   wait_deleted "$comp"
   KCTL_NS="$saved_ns"
   progress_json component component="$comp" index="$idx" total="$n" state=ok
   _CURRENT_COMPONENT=""
+}
+
+# ---------- down 后置清理：回收 up 时创建但不占用 conf/ 清单的资源 ----------
+# 这些资源由组件的 prepare/ensure 阶段直建（kubectl/REST 直连，见 component_prepare
+# 与 ensure_manager_deploy_credentials），不在 component_files 卸载清单内，down 主流程
+# 按清单对账删不到；随所属组件在 component_teardown 兜底回收。
+# 全部 best-effort：单资源回收失败仅告警，不中断卸载主流程
+
+# web：prepare_web_tls 经 web_tls.py 直建的 TLS 资源（叶子/CA Secret）。
+# 客户自备证书（无 deploy 属主注解）保留；其余按名回收（ignore-not-found 幂等）
+teardown_web_tls() {
+  if ! is_k8s_cluster; then
+    WEB_TLS_CLUSTER_SERVER="$KCTL_SERVER" WEB_TLS_CLUSTER_TOKEN="$KCTL_TOKEN" \
+      WEB_TLS_CLUSTER_INSECURE="${DEPLOY_VARS[CLUSTER_API_INSECURE]:-true}" \
+      python3 "$SCRIPT_DIR/web_tls.py" "$KCTL_NS" --delete
+  else
+    python3 "$SCRIPT_DIR/web_tls.py" "$KCTL_NS" --delete
+  fi || warning "Web TLS 资源回收失败（保留现场，人工检查: kubectl -n $KCTL_NS get secret -o name | grep -E 'web-(tls|dev-ca)'）"
+}
+
+# manager-server：
+# - ConfigMap jiuwenswarm-manager-runtime-defaults：conf/ 渲染产物随 agentserver.json
+#   存在与否浮动（缺清单不阻断卸载），故不进卸载清单，按名回收
+# - 部署凭证 Secret（k8s: MANAGER_DEPLOY_KUBECONFIG_SECRET / openshift: token Secret）：
+#   仅回收带 auto-created 注解的（本工具自动创建）；手工预建的保留
+teardown_manager_server() {
+  local resp secret code
+  resp="$(kctl_tmpdir)/teardown-manager-server"
+  kctl_delete_named ConfigMap "$KCTL_NS" jiuwenswarm-manager-runtime-defaults "$resp" \
+    || warning "configmap/jiuwenswarm-manager-runtime-defaults 回收失败（人工检查: kubectl -n $KCTL_NS get configmap jiuwenswarm-manager-runtime-defaults）"
+  if is_k8s_cluster; then
+    secret="${DEPLOY_VARS["MANAGER_DEPLOY_KUBECONFIG_SECRET"]}"
+  else
+    secret="${DEPLOY_VARS["MANAGER_DEPLOY_TOKEN_SECRET"]:-manager-deploy-token}"
+  fi
+  [ -n "$secret" ] || return 0
+  code=$(kctl_http GET "/api/v1/namespaces/$KCTL_NS/secrets/$secret" "$resp")
+  case "$code" in
+    200) ;;
+    404) return 0;;
+    *)   warning "部署凭证 Secret $secret 探测失败（HTTP $code），跳过回收"; return 0;;
+  esac
+  if [ "$(yq -r '.metadata.annotations."jiuwenswarm.io/auto-created" // ""' "$resp" 2>/dev/null)" = "deploy" ]; then
+    kctl_delete_named Secret "$KCTL_NS" "$secret" "$resp" \
+      || warning "secret/$secret 回收失败（人工检查: kubectl -n $KCTL_NS get secret $secret）"
+  else
+    info "secret/$secret 缺 auto-created 注解（非本工具自动创建），保留"
+  fi
+}
+
+# link mTLS：link_mtls_prepare 直建的证书材料 Secret（enforce 模式）按角色随组件回收；
+# agentserver 材料由 runtime 与沙箱 Pod 共用，随 runtime 一并回收。不判当前 mTLS 模式：
+# off 模式下资源本就不存在（404 幂等），up→down 间配置漂移也能兜底
+teardown_link_mtls() { # $1=组件
+  local -a roles=()
+  case "$1" in
+    gateway)        roles=(gateway);;
+    runtime)        roles=(runtime agentserver);;
+    manager-server) roles=(manager);;
+    web-server)     roles=(web-server);;
+    *) return 0;;
+  esac
+  local role resp
+  resp="$(kctl_tmpdir)/teardown-link-mtls"
+  for role in "${roles[@]}"; do
+    kctl_delete_named Secret "$KCTL_NS" "jiuwenswarm-link-$role" "$resp" \
+      || warning "secret/jiuwenswarm-link-$role 回收失败（人工检查: kubectl -n $KCTL_NS get secret jiuwenswarm-link-$role）"
+  done
+}
+
+# 组件 → 卸载后置清理（delete_component 在清单删除后调用；调用方已将 KCTL_NS
+# 置为组件实际 ns）
+component_teardown() { # $1=组件
+  case "$1" in
+    web)            teardown_web_tls;;
+    gateway)        teardown_link_mtls "$1";;
+    runtime)        teardown_link_mtls "$1";;
+    manager-server) teardown_manager_server; teardown_link_mtls "$1";;
+    web-server)     teardown_link_mtls "$1";;
+  esac
 }
 
 # down 末尾回收孤儿共享依赖（secret/redis）：已无存活依赖方时自动卸载；

@@ -9,6 +9,7 @@ import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { Empty } from '../../components/Empty';
 import { Pagination } from '../../components/Pagination';
 import { ListSearchInput } from '../../components/ListSearchInput';
+import { WorkspaceNote } from '../../components/WorkspaceNote';
 import { formatTime } from '../../utils/format';
 import { toast } from '../../stores/uiStore';
 import { DeploymentStatusBadge } from './deploymentStatus';
@@ -82,7 +83,7 @@ function DeploymentListTable({
                       </td>
                       <td className="mono text-[11px]">{task.namespace}</td>
                       <td>
-                        <div className="font-medium text-text-strong">{task.jiuwenclaw_name}</div>
+                        <div className="font-medium text-text-strong">{task.cluster_name}</div>
                       </td>
                       <td>
                         <span className="tag">{t(`deployments.mode.${task.deploy_mode}`, { defaultValue: task.deploy_mode })}</span>
@@ -194,12 +195,12 @@ export function DeploymentListPage() {
   return (
     <>
       <div className="manager-page flex min-w-0 flex-col gap-4">
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
-          <div className="min-w-[7.5rem] max-w-[12rem] shrink-0 sm:max-w-[16rem]">
-            <div className="page-title truncate" title={t('deployments.title')}>
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
+          <div className="min-w-0 max-w-full flex-[1_1_28rem] sm:max-w-[46rem]">
+            <div className="page-title">
               {t('deployments.title')}
             </div>
-            <div className="page-subtitle truncate" title={t('deployments.subtitle')}>
+            <div className="page-subtitle">
               {t('deployments.subtitle')}
             </div>
           </div>
@@ -266,6 +267,10 @@ export function DeploymentListPage() {
               }}
             />
           )}
+
+          <WorkspaceNote title={t('deployments.workspaceNoteTitle')}>
+            {t('deployments.workspaceNoteBody')}
+          </WorkspaceNote>
         </div>
       </div>
     </>

@@ -13,7 +13,8 @@ import subprocess
 import pytest
 
 DEPLOY = Path(__file__).resolve().parents[6] / "deploy"
-SCRIPT = DEPLOY / "openshift/web_tls.py"
+TOOL = DEPLOY / "jiuwenswarm-ee"
+SCRIPT = TOOL / "web_tls.py"
 spec = importlib.util.spec_from_file_location("web_tls", SCRIPT)
 tls = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(tls)
@@ -39,10 +40,6 @@ class TestSecrets(tls.Secrets):
         return resource
 
 
-def test_standalone_deploy_tools_ship_same_certificate_helper():
-    assert (DEPLOY / "jiuwenswarm-ee/web_tls.py").read_bytes() == SCRIPT.read_bytes()
-
-
 def test_managed_certificate_defaults_to_localhost(tmp_path):
     store = TestSecrets()
     ca = tmp_path / "root.pem"
@@ -65,12 +62,7 @@ def test_public_names_and_custom_certificate_lifecycle(tmp_path, caplog):
     hosts = tls.names("web.example.test,192.0.2.12")
     digest = tls.prepare(store, hosts.copy(), tmp_path, ca)
     root = ca.read_bytes()
-    cert_key = "jiuwenswarm-web.web-test.crt"
-    assert store.maps["web-test"]["data"] == {cert_key: root.decode()}
-    store.maps["manager"] = {"metadata": {"namespace": "manager", "name": tls.PROBE_TRUST},
-                             "data": {"other.space.crt": "another anchor"}}
-    assert tls.prepare(store, hosts, tmp_path, ca, manager_namespace="manager") == digest
-    assert store.maps["manager"]["data"] == {"other.space.crt": "another anchor", cert_key: root.decode()}
+    assert tls.prepare(store, hosts, tmp_path, ca) == digest
     for dns in ["jiuwenswarm-web.web-test", "jiuwenswarm-web.web-test.svc.cluster.local"]:
         tls.openssl("verify", "-CAfile", ca, "-verify_hostname", dns, tmp_path / "tls.crt")
     for kind, value in tls.names("localhost,127.0.0.1,::1,192.0.2.12,web.example.test"):
@@ -90,7 +82,6 @@ def test_public_names_and_custom_certificate_lifecycle(tmp_path, caplog):
     with pytest.raises(ValueError, match=r"DNS other\.example\.test$"):
         tls.prepare(store, tls.names("other.example.test"), tmp_path, ca)
     assert store.objects == {tls.LEAF: leaf}
-    assert cert_key not in store.maps["web-test"]["data"]
     assert not ca.exists()
     # An explicitly supplied but unrelated CA must still stop deployment.
     wrong_ca = tmp_path / "wrong-ca.pem"
@@ -99,10 +90,8 @@ def test_public_names_and_custom_certificate_lifecycle(tmp_path, caplog):
     leaf["data"]["ca.crt"] = base64.b64encode(wrong_ca.read_bytes()).decode()
     with pytest.raises(subprocess.CalledProcessError):
         tls.prepare(store, hosts, tmp_path, ca)
-    assert cert_key not in store.maps["web-test"]["data"]
     leaf["data"]["ca.crt"] = base64.b64encode(root).decode()
     assert tls.prepare(store, hosts=tls.names("web.example.test"), directory=tmp_path, ca_out=ca) == changed
-    assert store.maps["web-test"]["data"] == {cert_key: root.decode()}
     assert store.objects[tls.LEAF] is leaf
 
 
@@ -131,34 +120,38 @@ def test_custom_certificate_covers_registered_and_configured_probe_hosts(tmp_pat
     assert store.objects == {tls.LEAF: leaf}
 
 
-@pytest.mark.skipif(shutil.which("yq") is None, reason="deployment tool requires yq")
-def test_ocp_web_reconciliation_emits_one_patch_per_resource(tmp_path):
-    # The rendered input contains multiple YAML documents. The API accepts one JSON object per PATCH.
-    manifest = (DEPLOY / "openshift/templates/web.template.yaml").read_text()
-    manifest = manifest.replace("<<WEB_REPLICAS>>", "2").replace("<<WEB_IMAGE>>", "web:latest")
-    (tmp_path / "web.yaml").write_text(manifest)
-    manager = (DEPLOY / "openshift/templates/manager-server.template.yaml").read_text()
-    manager = manager.replace("<<MANAGER_SERVER_IMAGE>>", "manager:candidate").replace("<<NAMESPACE>>", "web-test")
-    (tmp_path / "manager-server.yaml").write_text(manager)
+@pytest.mark.skipif(
+    shutil.which("yq") is None or shutil.which("jq") is None,
+    reason="OpenShift Web reconciliation requires yq and jq",
+)
+@pytest.mark.parametrize(("mode", "edge_cert", "termination"), [
+    ("True", "", "passthrough"), ("false", "customer-certificate", "edge"),
+    ("true", "customer-certificate", "reencrypt"),
+])
+def test_ocp_web_reconciliation_emits_one_patch_per_resource(tmp_path, mode, edge_cert, termination):
     fixture = Path(__file__).resolve().parent / "fixtures" / "reconcile_web_tls.sh"
     # Prefer the installed Bash (including Homebrew on macOS) and keep yq discoverable.
     tool_path = os.pathsep.join(("/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin", os.environ["PATH"]))
-    subprocess.run([fixture, DEPLOY / "openshift", tmp_path], env={**os.environ, "PATH": tool_path}, check=True)
+    subprocess.run([fixture, TOOL, tmp_path, mode, edge_cert], env={**os.environ, "PATH": tool_path}, check=True)
     pod = json.loads((tmp_path / "deployments-jiuwenswarm-web.json").read_text())["spec"]["template"]["spec"]
     assert pod["containers"][0]["image"] == "web:latest"
-    assert pod["containers"][0]["readinessProbe"]["httpGet"]["scheme"] == "HTTPS"
-    assert pod["volumes"][0]["secret"]["secretName"] == tls.LEAF
-    assert json.loads((tmp_path / "services-jiuwenswarm-web.json").read_text())["spec"]["ports"][0]["name"] == "https"
-    route = json.loads((tmp_path / "routes-jiuwenswarm-web.json").read_text())
-    assert route["spec"]["tls"]["termination"] == "passthrough"
-    deployment = json.loads((tmp_path / "deployments-jiuwenswarm-manager-server.json").read_text())
-    manager_pod = deployment["spec"]["template"]["spec"]
-    assert manager_pod["volumes"][0]["configMap"]["name"] == tls.PROBE_TRUST
-    container = manager_pod["containers"][0]
-    assert container["image"] == "manager:candidate"
-    assert container["volumeMounts"][0]["readOnly"] is True
-    # user_web 探活已移除：不再注入 MANAGER_WEB_USER_WEB_TARGET
-    assert not any(
-        isinstance(item, dict) and item.get("name") == "MANAGER_WEB_USER_WEB_TARGET"
-        for item in (container.get("env") or [])
-    )
+    scheme = "http" if mode == "false" else "https"
+    assert pod["containers"][0]["readinessProbe"]["httpGet"]["scheme"] == scheme.upper()
+    env = {item["name"]: item["value"] for item in pod["containers"][0]["env"]}
+    assert env == {"WEB_TLS_VERIFY": mode.lower(), "USER_WEB_EDGE_TLS": str(mode == "false").lower()}
+    if mode == "false":
+        assert pod["volumes"] == [{"name": "web-tls", "$patch": "delete"}]
+        assert pod["containers"][0]["volumeMounts"] == [{"mountPath": "/etc/nginx/web-tls", "$patch": "delete"}]
+        assert not (tmp_path / "web-ca.crt").exists()
+    else:
+        assert pod["volumes"][0]["secret"]["secretName"] == tls.LEAF
+    assert json.loads((tmp_path / "services-jiuwenswarm-web.json").read_text())["spec"]["ports"][0]["name"] == scheme
+    route = json.loads((tmp_path / "routes-jiuwenswarm-web.json").read_text())["spec"]
+    assert route["port"]["targetPort"] == scheme
+    assert route["tls"]["termination"] == termination
+    assert not {"key", "certificate", "externalCertificate", "caCertificate"}.intersection(route["tls"])
+    if termination == "reencrypt":
+        assert route["tls"]["destinationCACertificate"].strip() == "public test CA"
+    # 遗留探针 CA 挂载已随探针重构移除（afec52b7），模板不再挂载、
+    # reconcile 不再产生 manager-server patch
+    assert not (tmp_path / "deployments-jiuwenswarm-manager-server.json").exists()

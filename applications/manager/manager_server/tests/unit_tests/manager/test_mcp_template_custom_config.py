@@ -59,7 +59,7 @@ async def test_mcp_without_dynamic_token_url_keeps_existing_contract(manager_api
 async def test_mcp_extensions_are_published_and_updated_on_gateway(manager_api: ManagerApiHarness):
     h = manager_api
     jid = await h.create_instance()
-    await h.handler.update("instance_info", {"jiuwenclaw_id": jid}, {"gateway_status": "online"})
+    await h.handler.update("instance_info", {"cluster_id": jid}, {"gateway_status": "online"})
     mcp = await _create(h, _ENTRY)
     tid = mcp["template_id"]
     agent = await h.http.post(

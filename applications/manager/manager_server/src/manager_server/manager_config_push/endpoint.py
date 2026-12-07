@@ -22,38 +22,38 @@ def resolve_runtime_endpoint(row: Any) -> str | None:
     return host or None
 
 
-async def require_gateway_endpoint(jiuwenclaw_id: str) -> str:
+async def require_gateway_endpoint(cluster_id: str) -> str:
     from manager_server.infrastructure.db import get_db_handler
 
-    row = await get_instance_row(get_db_handler(), jiuwenclaw_id)
+    row = await get_instance_row(get_db_handler(), cluster_id)
     if row is None:
-        raise ValueError(f"instance not found: {jiuwenclaw_id!r}")
+        raise ValueError(f"instance not found: {cluster_id!r}")
     endpoint = resolve_gateway_endpoint(row)
     if not endpoint:
         raise ValueError(
-            f"no gateway_host for jiuwenclaw_id={jiuwenclaw_id!r}; "
+            f"no gateway_host for cluster_id={cluster_id!r}; "
             "set gateway_host on the instance"
         )
     return endpoint
 
 
-async def require_runtime_endpoint(jiuwenclaw_id: str) -> str:
+async def require_runtime_endpoint(cluster_id: str) -> str:
     """按实例解析 Runtime 基址（``runtime_host``）。"""
     from manager_server.infrastructure.db import get_db_handler
 
-    row = await get_instance_row(get_db_handler(), jiuwenclaw_id)
+    row = await get_instance_row(get_db_handler(), cluster_id)
     if row is None:
-        raise ValueError(f"instance not found: {jiuwenclaw_id!r}")
+        raise ValueError(f"instance not found: {cluster_id!r}")
     endpoint = resolve_runtime_endpoint(row)
     if not endpoint:
         raise ValueError(
-            f"no runtime_host for jiuwenclaw_id={jiuwenclaw_id!r}; "
+            f"no runtime_host for cluster_id={cluster_id!r}; "
             "set runtime_host on the instance"
         )
     return endpoint
 
 
-async def list_reachable_jiuwenclaw_ids(
+async def list_reachable_cluster_ids(
     handler: DBHandler | None = None,
     *,
     status: str = "online",
@@ -69,7 +69,7 @@ async def list_reachable_jiuwenclaw_ids(
     )
     out: list[str] = []
     for row in rows:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         if jid and resolve_gateway_endpoint(row):
             out.append(jid)
     return out

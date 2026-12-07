@@ -52,10 +52,62 @@ def test_no_secret_preserves_pre_upgrade_pod_hash(sidecars):
     legacy = deepcopy(current)
     for container in [legacy["main_container"], *(legacy["sidecars"] or [])]:
         container.pop("secret_mounts")
+        # 2026-12 initContainer 模式新增键(restart_policy/探针 command)同为
+        # 升级后补齐的缺省键:旧 pod_spec_json 不携带,legacy 模拟须同步剥除
+        # (deploy_fingerprint 投影弹出 None 与之对齐,新增字段零误日落)
+        container.pop("restart_policy", None)
+        container.get("readiness_probe", {}).pop("command", None)
+    if legacy.get("pod_labels") == {}:
+        legacy["pod_labels"] = None  # pod_labels 上线前存量的投影口径
     persisted_hash = fingerprint({k: legacy[k] for k in DEPLOY_VER_FIELDS})
     assert template.deploy_ver() == persisted_hash
     assert _deploy_ver(legacy) == _deploy_ver(current) == persisted_hash
     assert current == before
+
+
+def test_init_sidecars_absent_matches_pre_init_container_hash():
+    """init_sidecars 缺省/None 被指纹过滤,与新增前口径(无此键)同 hash,配置后变化。"""
+    template = Template(template_id="t", main_container={"image": "agent:1"})
+    subset = template.deploy_subset()
+    # 旧口径 = DEPLOY_VER_FIELDS 尚无 init_sidecars:投影省略该键。
+    # fingerprint 滤顶层 None → 「键存在且为 None」≡「键不存在」,故
+    # 现版本(None)与旧版本(无键)对同一配置必得同一 hash
+    without_key = {k: v for k, v in subset.items() if k != "init_sidecars"}
+    assert template.deploy_ver() == _deploy_ver(without_key)
+    assert _deploy_ver(subset) == _deploy_ver(without_key)
+    # 配置 init sidecar(exec 探针 + restartPolicy)→ 指纹变化(A 类日落)
+    with_init = deepcopy(subset)
+    with_init["init_sidecars"] = [{
+        "name": "spire-helper", "image": "helper:1",
+        "image_pull_policy": "IfNotPresent", "command": None, "args": None,
+        "ports": None, "env": {}, "env_from": None,
+        "resources": {"cpu_request": None, "memory_request": None,
+                      "cpu_limit": None, "memory_limit": None},
+        "host_path_mounts": [], "configmap_mounts": [], "secret_mounts": [],
+        "pvc_mounts": [], "nfs_mounts": [], "empty_dir_mounts": [],
+        "security_context": {"run_as_user": None, "run_as_group": None,
+                             "privileged": False, "capabilities_add": [],
+                             "capabilities_drop": [], "seccomp_unconfined": False,
+                             "apparmor_unconfined": False},
+        "readiness_probe": {"probe_type": "exec", "path": None,
+                            "initial_delay": 5, "period": 10, "timeout": 3,
+                            "command": ["test", "-S", "/s"]},
+        "restart_policy": "Always",
+    }]
+    assert template.deploy_ver() != Template(
+        template_id="t", main_container={"image": "agent:1"},
+        init_sidecars=with_init["init_sidecars"]).deploy_ver()
+    assert _deploy_ver(with_init) == Template(
+        template_id="t", main_container={"image": "agent:1"},
+        init_sidecars=with_init["init_sidecars"]).deploy_ver()
+    # init 列表顺序 = k8s initContainers 启动顺序,重排同样必须换指纹
+    two = deepcopy(with_init["init_sidecars"])
+    two.append(dict(deepcopy(two[0]), name="spire-helper-2"))
+    ordered = Template(template_id="t", main_container={"image": "agent:1"},
+                       init_sidecars=two)
+    reordered = Template(template_id="t", main_container={"image": "agent:1"},
+                         init_sidecars=list(reversed(two)))
+    assert ordered.deploy_ver() != reordered.deploy_ver()
 
 
 @pytest.mark.parametrize("target", ["main", "sidecar"])

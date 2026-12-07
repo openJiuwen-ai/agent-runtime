@@ -63,7 +63,7 @@ async def test_manager_api_v1_is_not_routed_to_gateway(
 
 
 @pytest.mark.asyncio
-async def test_identity_proxy_pins_the_manager_login_surface(
+async def test_web_relays_identity_requests_to_manager(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
 ) -> None:
@@ -94,8 +94,8 @@ async def test_identity_proxy_pins_the_manager_login_surface(
     assert response.status_code == 200
     assert response.json()["data"]["contexts"] == []
     assert captured == {
-        "url": "http://identity:8770/v1/auth/federation/connections",
-        "surface": "manager",
+        "url": "http://manager-api:8765/idp/v1/auth/federation/connections",
+        "surface": None,
     }
 
 

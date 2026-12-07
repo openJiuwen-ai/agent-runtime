@@ -20,7 +20,7 @@ from manager_server.infrastructure.template_ref import (
 from manager_server.infrastructure.utils import utc_now
 from manager_server.manager_config_push import (
     gateway_request,
-    list_reachable_jiuwenclaw_ids,
+    list_reachable_cluster_ids,
 )
 from manager_server.models.instance_resource_models import (
     INSTANCE_AGENT_RESOURCE_TABLE_DEF,
@@ -36,11 +36,14 @@ from manager_server.models.template_models import (
     EMBEDDING_TEMPLATE_TABLE_DEF,
     EXTENSION_CONFIG_TEMPLATE_TABLE_DEF,
     MCP_TEMPLATE_TABLE_DEF,
+    SOURCE_CONFIG_TEMPLATE_TABLE_DEF,
     MODEL_TEMPLATE_TABLE_DEF,
     EXPERT_PACKAGE_TEMPLATE_TABLE_DEF,
     PERMISSIONS_TEMPLATE_TABLE_DEF,
     EXECUTION_GUARD_TEMPLATE_TABLE_DEF,
     ADVANCED_CONFIG_TEMPLATE_TABLE_DEF,
+    A2UI_TEMPLATE_TABLE_DEF,
+    REACT_TEMPLATE_TABLE_DEF,
     SKILL_PREBUILT_TEMPLATE_TABLE_DEF,
 )
 from manager_server.schemas.template_slot_schemas import (
@@ -49,12 +52,19 @@ from manager_server.schemas.template_slot_schemas import (
     EXPERT_PACKAGE_SLOT,
     EXTENSION_CONFIG_SLOT,
     MCP_SLOT,
+    SOURCE_CONFIG_SLOT,
     MODEL_TEMPLATE_SLOTS,
     EXECUTION_GUARD_SLOT,
     ADVANCED_CONFIG_SLOT,
+    A2UI_SLOT,
     PERMISSIONS_SLOT,
+    REACT_SLOT,
     SERVICE_CONFIG_SLOT,
     SKILL_PREBUILT_SLOT,
+)
+from manager_server.core.template.compressor_model_resolver import (
+    find_react_templates_referencing_model,
+    resolve_react_body_models,
 )
 
 logger = get_logger(__name__)
@@ -137,6 +147,16 @@ TEMPLATE_KIND_SPECS: dict[str, TemplateKindSpec] = {
         table_name=ADVANCED_CONFIG_TEMPLATE_TABLE_DEF.table_name,
         slot_keys=frozenset({ADVANCED_CONFIG_SLOT}),
     ),
+    "a2ui_templates": TemplateKindSpec(
+        config_section="a2ui_templates",
+        table_name=A2UI_TEMPLATE_TABLE_DEF.table_name,
+        slot_keys=frozenset({A2UI_SLOT}),
+    ),
+    "react_templates": TemplateKindSpec(
+        config_section="react_templates",
+        table_name=REACT_TEMPLATE_TABLE_DEF.table_name,
+        slot_keys=frozenset({REACT_SLOT}),
+    ),
     "extension_config_templates": TemplateKindSpec(
         config_section="extension_config_templates",
         table_name=EXTENSION_CONFIG_TEMPLATE_TABLE_DEF.table_name,
@@ -146,6 +166,11 @@ TEMPLATE_KIND_SPECS: dict[str, TemplateKindSpec] = {
         config_section="mcp_templates",
         table_name=MCP_TEMPLATE_TABLE_DEF.table_name,
         slot_keys=frozenset({MCP_SLOT}),
+    ),
+    "source_config_templates": TemplateKindSpec(
+        config_section="source_config_templates",
+        table_name=SOURCE_CONFIG_TEMPLATE_TABLE_DEF.table_name,
+        slot_keys=frozenset({SOURCE_CONFIG_SLOT}),
     ),
     # Agent 模板：被 instance_agent_resource.ref_template_id 引用，不走 jid_template_ref slot。
     AGENT_TEMPLATES_KIND: TemplateKindSpec(
@@ -175,14 +200,17 @@ _TEMPLATE_HTTP_PATHS: dict[str, str] = {
     "permissions_templates": "/api/v1/permissions-templates",
     "execution_guard_templates": "/api/v1/execution-guard-templates",
     "advanced_config_templates": "/api/v1/advanced-config-templates",
+    "a2ui_templates": "/api/v1/a2ui-templates",
+    "react_templates": "/api/v1/react-templates",
     "mcp_templates": "/api/v1/mcp-templates",
+    "source_config_templates": "/api/v1/source-config-templates",
     AGENT_TEMPLATES_KIND: "/api/v1/agent-templates",
 }
 _PUSH_DROP_KEYS = frozenset({
     "id",
     "created_at",
     "updated_at",
-    "jiuwenclaw_id",
+    "cluster_id",
 })
 _PUSH_KIND_DROP_KEYS: dict[str, frozenset[str]] = {
     "expert_package_templates": frozenset({"revision"}),
@@ -198,8 +226,11 @@ _ROW_TO_OUT_MODULES: dict[str, str] = {
     "permissions_templates": "manager_server.core.template.permissions_template",
     "execution_guard_templates": "manager_server.core.template.execution_guard_template",
     "advanced_config_templates": "manager_server.core.template.advanced_config_template",
+    "a2ui_templates": "manager_server.core.template.a2ui_template",
+    "react_templates": "manager_server.core.template.react_template",
     "extension_config_templates": "manager_server.core.template.extension_config_template",
     "mcp_templates": "manager_server.core.template.mcp_template",
+    "source_config_templates": "manager_server.core.template.source_config_template",
     AGENT_TEMPLATES_KIND: "manager_server.core.template.agent_template",
 }
 
@@ -229,7 +260,7 @@ def _clean_template(template: dict[str, Any], kind: str) -> dict[str, Any]:
 
 
 async def _create_template_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     kind: str,
     template: dict[str, Any],
     **kwargs: Any,
@@ -239,7 +270,7 @@ async def _create_template_on_gateway(
     if section in {"a2a_outbound_templates", "a2a_access_policies"}:
         payload["updated_at"] = template.get("updated_at")
     return await gateway_request(
-        jiuwenclaw_id,
+        cluster_id,
         "POST",
         _template_base_path(section),
         payload,
@@ -248,7 +279,7 @@ async def _create_template_on_gateway(
 
 
 async def _update_template_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     kind: str,
     template_id: str,
     updates: dict[str, Any],
@@ -259,7 +290,7 @@ async def _update_template_on_gateway(
     if not tid:
         raise ValueError("template_id is required")
     return await gateway_request(
-        jiuwenclaw_id,
+        cluster_id,
         "PATCH",
         f"{_template_base_path(section)}/{tid}",
         dict(updates),
@@ -268,7 +299,7 @@ async def _update_template_on_gateway(
 
 
 async def _delete_template_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     kind: str,
     template_id: str,
     **kwargs: Any,
@@ -277,7 +308,7 @@ async def _delete_template_on_gateway(
     if not tid:
         raise ValueError("template_id is required")
     return await gateway_request(
-        jiuwenclaw_id,
+        cluster_id,
         "DELETE",
         f"{_template_base_path(kind)}/{tid}",
         {},
@@ -286,7 +317,7 @@ async def _delete_template_on_gateway(
 
 
 async def _sync_templates_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     kind: str,
     templates: list[dict[str, Any]],
     **kwargs: Any,
@@ -297,7 +328,7 @@ async def _sync_templates_on_gateway(
         if not isinstance(tmpl, dict):
             continue
         last = await _create_template_on_gateway(
-            jiuwenclaw_id,
+            cluster_id,
             section,
             tmpl,
             **kwargs,
@@ -353,7 +384,7 @@ def extract_template_ids_from_template_ref(
 
 async def _count_slot_pairs_from_agent_resources(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> Counter[tuple[str, str]]:
     """每个 Agent 模板对其 ``agent_template.template_ref`` 贡献一组 slot 引用。
 
@@ -364,7 +395,7 @@ async def _count_slot_pairs_from_agent_resources(
     counter: Counter[tuple[str, str]] = Counter()
     rows = await handler.list_records(
         INSTANCE_AGENT_RESOURCE_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -386,13 +417,13 @@ async def _count_slot_pairs_from_agent_resources(
 
 async def _count_slot_pairs_from_service_resources(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> Counter[tuple[str, str]]:
     """每个 ``resource_id`` 对其 ``ref_template_id`` 贡献一条 ``service_config`` 引用。"""
     counter: Counter[tuple[str, str]] = Counter()
     rows = await handler.list_records(
         INSTANCE_SERVICE_RESOURCE_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -412,27 +443,27 @@ async def _count_slot_pairs_from_service_resources(
 
 async def _count_slot_pairs_for_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> Counter[tuple[str, str]]:
     """合并 Gateway 普通模板引用与 Runtime 服务配置引用（同表、不同 slot）。"""
-    counter = await _count_slot_pairs_from_agent_resources(handler, jiuwenclaw_id)
-    counter.update(await _count_slot_pairs_from_service_resources(handler, jiuwenclaw_id))
+    counter = await _count_slot_pairs_from_agent_resources(handler, cluster_id)
+    counter.update(await _count_slot_pairs_from_service_resources(handler, cluster_id))
     return counter
 
 
 async def _slot_pairs_for_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     slot_keys: frozenset[str],
 ) -> set[tuple[str, str]]:
-    counter = await _count_slot_pairs_for_gateway(handler, jiuwenclaw_id)
+    counter = await _count_slot_pairs_for_gateway(handler, cluster_id)
     return {pair for pair in counter if pair[0] in slot_keys}
 
 
 async def collect_referenced_template_ids_for_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     kind: str,
 ) -> set[str]:
     """汇总某 Gateway 需要同步的某类模板 ``template_id``。
@@ -440,7 +471,7 @@ async def collect_referenced_template_ids_for_gateway(
     普通模板：从 Agent 资源绑定的 ``agent_template.template_ref`` 抽取。
     Agent 模板：从 ``instance_agent_resource.ref_template_id`` 抽取。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return set()
     normalized = _normalize_kind(kind)
@@ -473,11 +504,11 @@ async def collect_referenced_template_ids_for_gateway(
 
 async def _agent_template_ids_bound_on_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> set[str]:
     rows = await handler.list_records(
         INSTANCE_AGENT_RESOURCE_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -489,7 +520,7 @@ async def _agent_template_ids_bound_on_gateway(
     return out
 
 
-async def _jiuwenclaw_ids_binding_agent_template(
+async def _cluster_ids_binding_agent_template(
     handler: DBHandler,
     template_id: str,
 ) -> set[str]:
@@ -504,7 +535,7 @@ async def _jiuwenclaw_ids_binding_agent_template(
     )
     out: set[str] = set()
     for row in rows:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         if jid:
             out.add(jid)
     return out
@@ -514,7 +545,7 @@ async def _count_agent_template_resource_references(
     handler: DBHandler,
     template_id: str,
 ) -> int:
-    """统计绑定了指定 agent 模板的 distinct ``(jiuwenclaw_id, resource_id)`` 数。"""
+    """统计绑定了指定 agent 模板的 distinct ``(cluster_id, resource_id)`` 数。"""
     tid = str(template_id or "").strip()
     if not tid:
         return 0
@@ -526,7 +557,7 @@ async def _count_agent_template_resource_references(
     )
     seen: set[tuple[str, str]] = set()
     for row in rows:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         rid = str(getattr(row, "resource_id", "") or "").strip()
         if jid and rid:
             seen.add((jid, rid))
@@ -594,7 +625,7 @@ async def _scan_agent_resource_references_for_template(
     for row in resource_rows:
         ref_template_id = str(getattr(row, "ref_template_id", "") or "").strip()
         resource_id = str(getattr(row, "resource_id", "") or "").strip()
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         if not ref_template_id or not resource_id or not jid:
             continue
         dedupe_key = (jid, ref_template_id, resource_id)
@@ -617,27 +648,27 @@ async def _scan_agent_resource_references_for_template(
     return jids, count
 
 
-async def collect_referenced_jiuwenclaw_ids_for_template(
+async def collect_referenced_cluster_ids_for_template(
     handler: DBHandler,
     template_id: str,
     kind: str,
 ) -> set[str]:
-    """查找引用了指定 ``template_id`` 的全部 ``jiuwenclaw_id``。
+    """查找引用了指定 ``template_id`` 的全部 ``cluster_id``。
 
     普通模板：``jid_template_ref`` 或扫描 Agent 资源的 ``template_ref``。
     Agent 模板：``instance_agent_resource.ref_template_id``。
     """
     normalized = _normalize_kind(kind)
     if normalized == AGENT_TEMPLATES_KIND:
-        return await _jiuwenclaw_ids_binding_agent_template(handler, template_id)
+        return await _cluster_ids_binding_agent_template(handler, template_id)
     if normalized == "a2a_outbound_templates":
         rows = await _list_active_jid_template_ref_rows(
             handler, template_id, slot_keys=frozenset({_A2A_OUTBOUND_PROJECTION_SLOT})
         )
         return {
-            str(getattr(row, "jiuwenclaw_id", ""))
+            str(getattr(row, "cluster_id", ""))
             for row in rows
-            if getattr(row, "jiuwenclaw_id", None)
+            if getattr(row, "cluster_id", None)
         }
 
     lookup = await _resolve_template_ref_lookup(handler, template_id, normalized)
@@ -648,7 +679,7 @@ async def collect_referenced_jiuwenclaw_ids_for_template(
         rows = await _list_active_jid_template_ref_rows(handler, tid, slot_keys=slot_keys)
         jids: set[str] = set()
         for row in rows:
-            jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+            jid = str(getattr(row, "cluster_id", "") or "").strip()
             if jid:
                 jids.add(jid)
         return jids
@@ -656,9 +687,9 @@ async def collect_referenced_jiuwenclaw_ids_for_template(
     return jids
 
 
-async def _reachable_gateway_jiuwenclaw_ids(handler: DBHandler) -> set[str]:
+async def _reachable_gateway_cluster_ids(handler: DBHandler) -> set[str]:
     """已上报 ``gateway_endpoint`` 的实例集合（HTTP 可达目标）。"""
-    return set(await list_reachable_jiuwenclaw_ids(handler))
+    return set(await list_reachable_cluster_ids(handler))
 
 
 async def _referencing_reachable_jids(
@@ -671,8 +702,8 @@ async def _referencing_reachable_jids(
     tid = str(template_id or "").strip()
     if not tid:
         return []
-    jids = await collect_referenced_jiuwenclaw_ids_for_template(handler, tid, normalized)
-    reachable = await _reachable_gateway_jiuwenclaw_ids(handler)
+    jids = await collect_referenced_cluster_ids_for_template(handler, tid, normalized)
+    reachable = await _reachable_gateway_cluster_ids(handler)
     return sorted(jid for jid in jids if jid in reachable)
 
 
@@ -734,12 +765,18 @@ async def _build_sync_payloads(
     kind: str,
     template_ids: set[str],
     *,
-    jiuwenclaw_id: str | None = None,
+    cluster_id: str | None = None,
     runtime_resources: list | None = None,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], dict[str, str]]:
+    """构建同步载荷，返回 ``(payloads, skipped)``。
+
+    ``skipped`` 记录因 react body 模型解析失败而被跳过的 ``template_id -> 错误信息``；
+    调用方据此决定向上抛出或写入同步结果，避免网关缺模板却返回成功。
+    """
     spec = TEMPLATE_KIND_SPECS[_normalize_kind(kind)]
     row_to_sync = _resolve_row_to_sync(kind)
     templates: list[dict[str, Any]] = []
+    skipped: dict[str, str] = {}
     for template_id in sorted(template_ids):
         row = await handler.get(spec.table_name, {spec.id_field: template_id})
         if row is not None:
@@ -747,16 +784,55 @@ async def _build_sync_payloads(
             if _normalize_kind(kind) == AGENT_TEMPLATES_KIND:
                 from manager_server.core.agent_definition.keycloak_client import gateway_agent_data
 
-                if not jiuwenclaw_id:
-                    raise ValueError("jiuwenclaw_id is required for Agent credential dispatch")
+                if not cluster_id:
+                    raise ValueError("cluster_id is required for Agent credential dispatch")
                 payload["data"] = await gateway_agent_data(
-                    handler, template_id, payload.get("data"), jiuwenclaw_id=jiuwenclaw_id,
+                    handler, template_id, payload.get("data"), cluster_id=cluster_id,
                     runtime_resources=runtime_resources,
                 )
             if _normalize_kind(kind) == "a2a_outbound_templates":
                 payload = await _with_a2a_network_policy(handler, payload)
+            if _normalize_kind(kind) == "react_templates":
+                # 门槛必须用原始行数据：row_to_out 会把 NULL/非 dict 的 data 兜底成空 dict，
+                # 按 payload["body"] 判断会让跳过分支不可达，空 body 照样下发清空网关配置。
+                if not isinstance(getattr(row, "data", None), dict):
+                    logger.warning(
+                        "[push_template] skip react template %s: data is null or not a dict",
+                        payload.get("template_id"),
+                    )
+                    skipped[str(payload.get("template_id") or template_id)] = (
+                        "react data is null or not a dict"
+                    )
+                    continue
+                try:
+                    payload["body"] = await resolve_react_body_models(handler, payload["body"])
+                except ValueError as exc:
+                    # 单条 react 模板的模型引用解析失败不中止整批同步，但需让调用方可观测。
+                    logger.warning(
+                        "[push_template] skip react template %s: %s",
+                        payload.get("template_id"),
+                        exc,
+                    )
+                    skipped[str(payload.get("template_id") or template_id)] = str(exc)
+                    continue
+            if _normalize_kind(kind) == AGENT_TEMPLATES_KIND:
+                # Agent 模板下发前校验其 template_ref 引用的 react 模板可解析：
+                # 任一 react 引用悬空都会让 Agent 运行期失败，跳过并让调用方可观测，
+                # 避免网关出现悬空 template_ref（覆盖全量同步/ensure/upsert 全部路径）。
+                ref_pairs = slot_template_pairs_from_template_ref(read_template_ref_from_row(row))
+                react_ids = {i for slot, i in ref_pairs if slot == REACT_SLOT}
+                try:
+                    await _validate_react_templates_resolvable(
+                        handler, react_ids, f"agent template {template_id}"
+                    )
+                except ValueError as exc:
+                    logger.warning(
+                        "[push_template] skip agent template %s: %s", template_id, exc
+                    )
+                    skipped[str(template_id)] = str(exc)
+                    continue
             templates.append(payload)
-    return templates
+    return templates, skipped
 
 
 async def _with_a2a_network_policy(
@@ -771,20 +847,47 @@ async def _with_a2a_network_policy(
 
 async def sync_referenced_templates_to_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, dict[str, Any]]:
     """将某 Gateway 引用的全部模板类型 bulk 同步到 Config Receiver。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
     results: dict[str, dict[str, Any]] = {}
     for kind in TEMPLATE_KIND_ORDER:
         normalized = _normalize_kind(kind)
         referenced_ids = await collect_referenced_template_ids_for_gateway(handler, jid, normalized)
-        templates = await _build_sync_payloads(handler, normalized, referenced_ids, jiuwenclaw_id=jid)
-        results[kind] = await _sync_templates_on_gateway(jid, normalized, templates)
+        templates, skipped = await _build_sync_payloads(
+            handler, normalized, referenced_ids, cluster_id=jid
+        )
+        result = await _sync_templates_on_gateway(jid, normalized, templates)
+        if skipped:
+            # 记录解析失败的模板，避免网关缺模板仍返回成功。
+            result = {**result, "failed": skipped, "success_flag": False}
+        results[kind] = result
     return results
+
+
+async def _validate_react_templates_resolvable(
+    handler: DBHandler, react_ids: set[str], owner: str
+) -> None:
+    """校验引用的 react 模板可解析，避免 Agent 模板带着悬空 template_ref 下发网关。"""
+    for item_id in sorted(react_ids):
+        react_row = await handler.get(
+            REACT_TEMPLATE_TABLE_DEF.table_name, {"template_id": item_id}
+        )
+        if react_row is None:
+            raise ValueError(f"react template {item_id} referenced by {owner} not found")
+        data = getattr(react_row, "data", None)
+        if not isinstance(data, dict):
+            raise ValueError(f"react template {item_id} data is null or not a dict")
+        try:
+            await resolve_react_body_models(handler, data)
+        except ValueError as exc:
+            raise ValueError(
+                f"react template {item_id} referenced by {owner} unresolvable: {exc}"
+            ) from exc
 
 
 async def update_template_on_referencing_gateways(
@@ -810,8 +913,26 @@ async def update_template_on_referencing_gateways(
             row = await handler.get(A2A_OUTBOUND_TEMPLATE_TABLE_DEF.table_name, {"template_id": tid})
             updates = {**updates, "data": getattr(row, "data", None)}
         updates = await _with_a2a_network_policy(handler, updates, network_policy)
+
+    # react 模板下发用「已解析模型」的 body；此处不原地改 updates，保证调用方落库仍存
+    # model_template_id（引用），仅在本次推送里内联 model/model_client。
+    push_updates = updates
+    if normalized == "react_templates" and isinstance(updates.get("body"), dict):
+        try:
+            resolved_body = await resolve_react_body_models(handler, updates["body"])
+        except ValueError as exc:
+            # 解析失败（如 model_template_id 指向已删除的模型模板）时遵循 continue_on_error：
+            # 仅记日志并跳过本次推送（resync 场景），否则向上抛出让调用方感知，不绕过该开关。
+            if continue_on_error:
+                logger.warning(
+                    "[push_template] react body resolve failed template_id=%s: %s", tid, exc
+                )
+                return
+            raise
+        push_updates = {**updates, "body": resolved_body}
+
     reachable = set(await _referencing_reachable_jids(handler, normalized, tid))
-    all_refs = await collect_referenced_jiuwenclaw_ids_for_template(handler, tid, normalized)
+    all_refs = await collect_referenced_cluster_ids_for_template(handler, tid, normalized)
 
     old_template_ref: Any | None = None
     new_template_ref = updates.get("template_ref")
@@ -823,11 +944,28 @@ async def update_template_on_referencing_gateways(
         existing = await handler.get(AGENT_TEMPLATE_TABLE_DEF.table_name, {"template_id": tid})
         old_template_ref = read_template_ref_from_row(existing) if existing is not None else {}
 
+    if old_template_ref is not None:
+        # Agent 模板下发前校验其新 template_ref 引用的全部 react 模板可解析（不限新增）：
+        # 网关 PATCH 会写入完整 template_ref，任一 react 引用悬空都会造成运行期失败。
+        # 校验失败时与上方 react body 解析失败同语义：continue_on_error 则跳过本次推送，
+        # 否则向上抛出让调用方感知（此时网关仍持有旧配置，可通过重试推送收敛）。
+        react_pairs = slot_template_pairs_from_template_ref(new_template_ref)
+        react_ids = {i for slot, i in react_pairs if slot == REACT_SLOT}
+        try:
+            await _validate_react_templates_resolvable(handler, react_ids, f"agent template {tid}")
+        except ValueError as exc:
+            if continue_on_error:
+                logger.warning(
+                    "[push_template] skip agent template %s: %s", tid, exc
+                )
+                return
+            raise
+
     errors: list[Exception] = []
     for jid in sorted(all_refs):
         if jid not in reachable:
             logger.info(
-                "[push_template] skip unreachable gateway jiuwenclaw_id=%s "
+                "[push_template] skip unreachable gateway cluster_id=%s "
                 "kind=%s action=update template_id=%s",
                 jid,
                 normalized,
@@ -849,12 +987,12 @@ async def update_template_on_referencing_gateways(
                 removed=set(),
             )
         try:
-            gateway_updates = updates
+            gateway_updates = push_updates
             if normalized == AGENT_TEMPLATES_KIND and "data" in updates:
                 from manager_server.core.agent_definition.keycloak_client import gateway_agent_data
 
-                gateway_updates = {**updates, "data": await gateway_agent_data(
-                    handler, tid, updates["data"], jiuwenclaw_id=jid, overrides=agent_client_overrides,
+                gateway_updates = {**push_updates, "data": await gateway_agent_data(
+                    handler, tid, updates["data"], cluster_id=jid, overrides=agent_client_overrides,
                 )}
             await _update_template_on_gateway(jid, normalized, tid, gateway_updates)
         except Exception as exc:
@@ -900,11 +1038,11 @@ async def delete_template_on_referencing_gateways(
     if not tid:
         return
     reachable = set(await _referencing_reachable_jids(handler, normalized, tid))
-    all_refs = await collect_referenced_jiuwenclaw_ids_for_template(handler, tid, normalized)
+    all_refs = await collect_referenced_cluster_ids_for_template(handler, tid, normalized)
     for jid in sorted(all_refs):
         if jid not in reachable:
             logger.info(
-                "[push_template] skip unreachable gateway jiuwenclaw_id=%s "
+                "[push_template] skip unreachable gateway cluster_id=%s "
                 "kind=%s action=delete template_id=%s",
                 jid,
                 normalized,
@@ -914,9 +1052,9 @@ async def delete_template_on_referencing_gateways(
         await _delete_template_on_gateway(jid, normalized, tid)
 
 
-def _ref_pk(jiuwenclaw_id: str, slot: str, template_id: str) -> dict[str, str]:
+def _ref_pk(cluster_id: str, slot: str, template_id: str) -> dict[str, str]:
     return {
-        "jiuwenclaw_id": jiuwenclaw_id,
+        "cluster_id": cluster_id,
         "slot": slot,
         "template_id": template_id,
     }
@@ -924,7 +1062,7 @@ def _ref_pk(jiuwenclaw_id: str, slot: str, template_id: str) -> dict[str, str]:
 
 async def _adjust_ref_count(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     slot: str,
     template_id: str,
     delta: int,
@@ -933,7 +1071,7 @@ async def _adjust_ref_count(
 ) -> None:
     if delta == 0:
         return
-    pk = _ref_pk(jiuwenclaw_id, slot, template_id)
+    pk = _ref_pk(cluster_id, slot, template_id)
     row = await handler.get(_JID_TEMPLATE_REF_TABLE, pk)
     if delta > 0:
         if row is None:
@@ -973,7 +1111,7 @@ async def _adjust_ref_count(
 
 async def _snapshot_template_totals(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     template_ids: set[str],
 ) -> dict[str, int]:
     totals: dict[str, int] = dict.fromkeys(template_ids, 0)
@@ -981,7 +1119,7 @@ async def _snapshot_template_totals(
         return totals
     rows = await handler.list_records(
         _JID_TEMPLATE_REF_TABLE,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -1014,7 +1152,7 @@ async def _desired_a2a_outbound_ids(handler: DBHandler, policy_ids: set[str]) ->
 
 async def _reconcile_a2a_projection(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     added: set[tuple[str, str]],
     removed: set[tuple[str, str]],
@@ -1023,7 +1161,7 @@ async def _reconcile_a2a_projection(
         return
     rows = await handler.list_records(
         _JID_TEMPLATE_REF_TABLE,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -1047,16 +1185,16 @@ async def _reconcile_a2a_projection(
     )
     now = utc_now()
     for tid in sorted(desired - current):
-        payloads = await _build_sync_payloads(handler, "a2a_outbound_templates", {tid})
+        payloads, _ = await _build_sync_payloads(handler, "a2a_outbound_templates", {tid})
         if payloads:
-            await _create_template_on_gateway(jiuwenclaw_id, "a2a_outbound_templates", payloads[0])
+            await _create_template_on_gateway(cluster_id, "a2a_outbound_templates", payloads[0])
             await _adjust_ref_count(
-                handler, jiuwenclaw_id, _A2A_OUTBOUND_PROJECTION_SLOT, tid, 1, now=now
+                handler, cluster_id, _A2A_OUTBOUND_PROJECTION_SLOT, tid, 1, now=now
             )
     for tid in sorted(current - desired):
-        await _delete_template_on_gateway(jiuwenclaw_id, "a2a_outbound_templates", tid)
+        await _delete_template_on_gateway(cluster_id, "a2a_outbound_templates", tid)
         await _adjust_ref_count(
-            handler, jiuwenclaw_id, _A2A_OUTBOUND_PROJECTION_SLOT, tid, -1, now=now
+            handler, cluster_id, _A2A_OUTBOUND_PROJECTION_SLOT, tid, -1, now=now
         )
 
 
@@ -1072,7 +1210,7 @@ async def _resolve_template_kind(handler: DBHandler, template_id: str) -> str | 
 
 async def _apply_slot_pair_delta(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     added: set[tuple[str, str]],
     removed: set[tuple[str, str]],
@@ -1084,7 +1222,7 @@ async def _apply_slot_pair_delta(
     触发 create/delete，避免「Manager 已记账、Gateway 缺模板」的不一致。
     """
     _ = skip_runtime_update
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid or (not added and not removed):
         return
 
@@ -1102,6 +1240,10 @@ async def _apply_slot_pair_delta(
     for _, tid in removed:
         tid_delta[tid] -= 1
 
+    # 先解析全部载荷（含 react body 模型解析）：解析失败的模板仅告警并跳过（不创建、
+    # 不更新其引用计数，留给重试触发），其余模板照常增删与计数——一处失败不应阻断整批引用变更。
+    actions: list[tuple[str, str, dict[str, Any] | None]] = []
+    skip_ref_tids: set[str] = set()
     for tid in sorted(affected_template_ids):
         before = before_totals[tid]
         after = before + tid_delta[tid]
@@ -1109,23 +1251,41 @@ async def _apply_slot_pair_delta(
         if kind is None:
             continue
         if before <= 0 < after:
-            payloads = await _build_sync_payloads(handler, kind, {tid})
+            payloads, skipped = await _build_sync_payloads(handler, kind, {tid})
+            if skipped:
+                logger.warning(
+                    "[push_template] skip unresolvable template(s) on slot delta: %s",
+                    "; ".join(f"{tid}({err})" for tid, err in sorted(skipped.items())),
+                )
+                skip_ref_tids.add(tid)
+                continue
             if not payloads:
                 continue
-            await _create_template_on_gateway(jid, kind, payloads[0])
+            actions.append((tid, kind, payloads[0]))
         elif before > 0 >= after:
+            actions.append((tid, kind, None))
+
+    # 解析成功的模板统一做网关增删。
+    for tid, kind, payload in actions:
+        if payload is None:
             await _delete_template_on_gateway(jid, kind, tid)
+        else:
+            await _create_template_on_gateway(jid, kind, payload)
 
     now = utc_now()
     for slot, tid in removed:
+        if tid in skip_ref_tids:
+            continue
         await _adjust_ref_count(handler, jid, slot, tid, -1, now=now)
     for slot, tid in added:
+        if tid in skip_ref_tids:
+            continue
         await _adjust_ref_count(handler, jid, slot, tid, 1, now=now)
 
 
 async def sync_gateway_templates_after_template_ref_change(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     old_template_ref: Any,
     new_template_ref: Any,
@@ -1135,7 +1295,7 @@ async def sync_gateway_templates_after_template_ref_change(
     new_pairs = slot_template_pairs_from_template_ref(new_template_ref)
     await _apply_slot_pair_delta(
         handler,
-        jiuwenclaw_id,
+        cluster_id,
         added=new_pairs - old_pairs,
         removed=old_pairs - new_pairs,
         skip_runtime_update=skip_runtime_update,
@@ -1144,19 +1304,19 @@ async def sync_gateway_templates_after_template_ref_change(
 
 async def rebuild_jid_template_ref_for_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> None:
     """从 Agent / Service 资源引用重建某实例的 ``jid_template_ref`` 索引。
 
     Gateway 普通模板槽位与 Runtime ``service_config`` 槽位同表共存。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
         return
 
     existing = await handler.list_records(
         _JID_TEMPLATE_REF_TABLE,
-        {"jiuwenclaw_id": jid},
+        {"cluster_id": jid},
         limit=_LIST_ALL_CAP,
         offset=0,
     )
@@ -1180,7 +1340,7 @@ async def rebuild_jid_template_ref_for_gateway(
         await handler.create(
             _JID_TEMPLATE_REF_TABLE,
             {
-                "jiuwenclaw_id": jid,
+                "cluster_id": jid,
                 "slot": slot,
                 "template_id": template_id,
                 "ref_count": ref_count,
@@ -1198,7 +1358,7 @@ async def rebuild_jid_template_ref_for_gateway(
         await handler.create(
             _JID_TEMPLATE_REF_TABLE,
             {
-                "jiuwenclaw_id": jid,
+                "cluster_id": jid,
                 "slot": _A2A_OUTBOUND_PROJECTION_SLOT,
                 "template_id": template_id,
                 "ref_count": 1,
@@ -1209,7 +1369,7 @@ async def rebuild_jid_template_ref_for_gateway(
         )
 
 
-async def collect_jiuwenclaw_ids_referencing_template(
+async def collect_cluster_ids_referencing_template(
     handler: DBHandler,
     template_id: str,
     *,
@@ -1222,7 +1382,7 @@ async def collect_jiuwenclaw_ids_referencing_template(
     rows = await _list_active_jid_template_ref_rows(handler, tid, slot_keys=slot_keys)
     jids: set[str] = set()
     for row in rows:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         if jid:
             jids.add(jid)
     return jids
@@ -1255,7 +1415,7 @@ async def count_config_effective_policy_references_for_template(
 
 async def ensure_referenced_templates_on_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     template_ref: Any,
 ) -> None:
     """确保 ``template_ref`` 中的普通模板已存在于 Gateway（不调整引用计数）。"""
@@ -1263,7 +1423,7 @@ async def ensure_referenced_templates_on_gateway(
     if not pairs:
         return
     if any(slot == A2A_ACCESS_POLICY_SLOT for slot, _ in pairs):
-        await _reconcile_a2a_projection(handler, jiuwenclaw_id, added=pairs, removed=pairs)
+        await _reconcile_a2a_projection(handler, cluster_id, added=pairs, removed=pairs)
     by_kind: dict[str, set[str]] = {}
     for _slot, tid in pairs:
         kind = await _resolve_template_kind(handler, tid)
@@ -1271,9 +1431,18 @@ async def ensure_referenced_templates_on_gateway(
             continue
         by_kind.setdefault(kind, set()).add(tid)
     for kind, template_ids in sorted(by_kind.items()):
-        payloads = await _build_sync_payloads(handler, kind, template_ids)
+        payloads, skipped = await _build_sync_payloads(handler, kind, template_ids)
+        if skipped:
+            # 解析失败必须上抛：否则引用方会以悬空 template 引用被继续下发，
+            # 且 push_agent_resources_sync_to_gateway 的 failed_templates 记账
+            # 依赖本函数对依赖模板失败抛 ValueError，吞掉会让「网关缺模板却报成功」。
+            # 上层按模板/资源粒度捕获，单点失败不会阻断同批其余资源下发。
+            raise ValueError(
+                "unresolvable template reference(s) on ensure: "
+                + "; ".join(f"{tid}({err})" for tid, err in sorted(skipped.items()))
+            )
         for tmpl in payloads:
-            await _create_template_on_gateway(jiuwenclaw_id, kind, tmpl)
+            await _create_template_on_gateway(cluster_id, kind, tmpl)
 
 
 async def reconcile_a2a_projection_on_referencing_gateways(
@@ -1292,14 +1461,16 @@ async def sync_new_a2a_outbound_to_gateways(handler: DBHandler, template_id: str
         limit=_LIST_ALL_CAP,
         offset=0,
     )
-    reachable = await _reachable_gateway_jiuwenclaw_ids(handler)
-    for jid in sorted({str(getattr(row, "jiuwenclaw_id", "")) for row in rows} & reachable):
-        pair_ids = {
-            str(getattr(row, "template_id", ""))
-            for row in rows
-            if str(getattr(row, "jiuwenclaw_id", "")) == jid
-            and int(getattr(row, "ref_count", 0) or 0) > 0
-        }
+    reachable = await _reachable_gateway_cluster_ids(handler)
+    cluster_ids = {str(getattr(row, "cluster_id", "")) for row in rows}
+    for jid in sorted(cluster_ids & reachable):
+        pair_ids: set[str] = set()
+        for row in rows:
+            if str(getattr(row, "cluster_id", "")) != jid:
+                continue
+            if int(getattr(row, "ref_count", 0) or 0) <= 0:
+                continue
+            pair_ids.add(str(getattr(row, "template_id", "")))
         if not pair_ids or template_id not in await _desired_a2a_outbound_ids(handler, pair_ids):
             continue
         await _reconcile_a2a_projection(
@@ -1312,7 +1483,7 @@ async def sync_new_a2a_outbound_to_gateways(handler: DBHandler, template_id: str
 
 async def upsert_agent_template_on_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     template_id: str,
     *,
     runtime_resources: list | None = None,
@@ -1321,21 +1492,26 @@ async def upsert_agent_template_on_gateway(
     tid = str(template_id or "").strip()
     if not tid:
         raise ValueError("template_id is required")
-    payloads = await _build_sync_payloads(
-        handler, AGENT_TEMPLATES_KIND, {tid}, jiuwenclaw_id=jiuwenclaw_id,
+    payloads, skipped = await _build_sync_payloads(
+        handler, AGENT_TEMPLATES_KIND, {tid}, cluster_id=cluster_id,
         runtime_resources=runtime_resources,
     )
     if not payloads:
+        if skipped:
+            raise ValueError(
+                f"agent template {tid} skipped: "
+                + "; ".join(f"{k}({v})" for k, v in sorted(skipped.items()))
+            )
         raise ValueError(f"agent_template not found: {tid}")
-    await _create_template_on_gateway(jiuwenclaw_id, AGENT_TEMPLATES_KIND, payloads[0])
+    await _create_template_on_gateway(cluster_id, AGENT_TEMPLATES_KIND, payloads[0])
 
 
 async def delete_agent_template_on_gateway(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     template_id: str,
 ) -> None:
     """从 Gateway 删除单个 agent 模板。"""
-    await _delete_template_on_gateway(jiuwenclaw_id, AGENT_TEMPLATES_KIND, template_id)
+    await _delete_template_on_gateway(cluster_id, AGENT_TEMPLATES_KIND, template_id)
 
 
 async def assert_template_not_referenced(
@@ -1362,6 +1538,49 @@ async def assert_template_not_referenced(
         )
 
 
+async def resync_react_templates_referencing_model(
+    handler: DBHandler,
+    model_template_id: str,
+) -> None:
+    """模型模板更新后，重推引用了它的 react 模板（解析出最新 model/model_client 内联推送）。
+
+    失败只记日志，不阻断模型模板本身的更新。
+    """
+    tid = str(model_template_id or "").strip()
+    if not tid:
+        return
+    try:
+        react_ids = await find_react_templates_referencing_model(handler, tid)
+        for react_id in sorted(react_ids):
+            row = await handler.get(
+                REACT_TEMPLATE_TABLE_DEF.table_name, {"template_id": react_id}
+            )
+            if row is None:
+                continue
+            data = getattr(row, "data", None)
+            if not isinstance(data, dict):
+                # data 为 NULL/非 dict 时跳过：用空 body PATCH 会清空网关侧 react 配置。
+                continue
+            try:
+                await update_template_on_referencing_gateways(
+                    handler,
+                    "react_templates",
+                    react_id,
+                    {"body": data},
+                    continue_on_error=True,
+                )
+            except Exception as exc:
+                logger.warning(
+                    "[react_resync] react template %s resync after model %s update failed: %s",
+                    react_id,
+                    tid,
+                    exc,
+                )
+    except Exception as exc:
+        # resync 为 best-effort：扫描/取行任何异常都不应把已成功的模型更新升级为失败。
+        logger.warning("[react_resync] model %s resync scan failed: %s", tid, exc)
+
+
 async def assert_template_deletable(
     handler: DBHandler,
     template_id: str,
@@ -1372,7 +1591,7 @@ async def assert_template_deletable(
 
 
 async def count_agent_references_for_template(handler: DBHandler, template_id: str) -> int:
-    """统计仍绑定指定 Agent 模板的 Agent 数（distinct ``(jiuwenclaw_id, resource_id)``）。"""
+    """统计仍绑定指定 Agent 模板的 Agent 数（distinct ``(cluster_id, resource_id)``）。"""
     return await _count_agent_template_resource_references(handler, template_id)
 
 
@@ -1388,7 +1607,7 @@ async def count_agent_reference_counts(handler: DBHandler) -> dict[str, int]:
     )
     for row in rows:
         tid = str(getattr(row, "ref_template_id", "") or "").strip()
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         rid = str(getattr(row, "resource_id", "") or "").strip()
         if not tid or not jid or not rid:
             continue
@@ -1431,6 +1650,7 @@ __all__ = (
     "ensure_referenced_templates_on_gateway",
     "rebuild_jid_template_ref_for_gateway",
     "reconcile_a2a_projection_on_referencing_gateways",
+    "resync_react_templates_referencing_model",
     "slot_template_pairs_from_template_ref",
     "sync_gateway_templates_after_template_ref_change",
     "sync_new_a2a_outbound_to_gateways",

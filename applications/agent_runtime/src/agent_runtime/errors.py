@@ -82,7 +82,7 @@ class ScopeFull(AgentRuntimeError):
 
     场景 F 快失败（2026-09）：不排队、不订阅，立即 503 + retry_after；背压
     责任在 gateway（SM 设计 §8.3 指数退避契约不变）。有界等待已整体拆除，
-    见 docs/feature/2026-09-scope-full-fastfail.md。
+    见 .agents/agent-docs/features/2026-09-scope-full-fastfail.md。
     """
 
     code = ErrorCode.SCOPE_FULL

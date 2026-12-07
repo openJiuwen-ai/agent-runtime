@@ -44,11 +44,12 @@ _CONTAINER_FIELDS = {
     "container_id", "name", "image", "data", "ports", "env", "resources", "command", "args",
     "imagePullPolicy", "image_pull_policy", "envFrom", "env_from", "volumeMounts", "volume_mounts",
     "securityContext", "security_context", "readinessProbe", "readiness_probe",
+    "restartPolicy", "restart_policy",
 }
 _CONTAINER_ALIASES = {
     "imagePullPolicy": "image_pull_policy", "envFrom": "env_from",
     "volumeMounts": "volume_mounts", "securityContext": "security_context",
-    "readinessProbe": "readiness_probe",
+    "readinessProbe": "readiness_probe", "restartPolicy": "restart_policy",
 }
 
 
@@ -128,8 +129,8 @@ def build_deployment_plan(document: Any, source: str) -> DeploymentPlan:
         ServiceConfigContainerCreateBody(template_name=wire.get("name") or "agent", **row)
         data = dict(row.get("data") or {})
         data["_meta"] = {
-            "template_name": f"部署默认 · {row['name']} · {fingerprint[:8]}"[:128],
-            "description": "由部署工具渲染的 agentserver.json 自动生成",
+            "template_name": f"Deployment default · {row['name']} · {fingerprint[:8]}"[:128],
+            "description": "Auto-generated from agentserver.json rendered by the deploy tool",
             "enabled": True,
         }
         data["deployment_default"] = {"fingerprint": fingerprint, "source_container_id": wire["container_id"]}
@@ -155,12 +156,27 @@ def build_deployment_plan(document: Any, source: str) -> DeploymentPlan:
             raise ValueError("sidecar_container_ids references a missing container")
         if len(set([main, *sidecars])) != len([main, *sidecars]):
             raise ValueError("a runtime template cannot bind the same container twice")
+        init_sidecars = wire.get("init_sidecar_container_ids", [])
+        if not isinstance(init_sidecars, list) or any(
+                not isinstance(cid, str) or cid not in mapped for cid in init_sidecars
+        ):
+            raise ValueError("init_sidecar_container_ids references a missing container")
+        if any(cid not in sidecars for cid in init_sidecars):
+            raise ValueError(
+                "init_sidecar_container_ids entries must also be listed in sidecar_container_ids"
+            )
         values = {key: value for key, value in wire.items() if key in ServiceConfigTemplateCreateBody.model_fields}
+        source_name = wire.get("template_name") or wire["template_id"]
+        default_description = (
+            "Auto-generated from agentserver.json rendered by the deploy tool; "
+            "bind to a cluster before use"
+        )
         values.update(
-            template_name=f"部署默认 · {wire.get('template_name') or wire['template_id']} · {fingerprint[:8]}"[:128],
-            description=wire.get("description") or "由部署工具渲染的 agentserver.json 自动生成；绑定到集群后使用",
+            template_name=f"Deployment default · {source_name} · {fingerprint[:8]}"[:128],
+            description=wire.get("description") or default_description,
             main_container_id=mapped[main],
             sidecar_container_ids=[mapped[cid] for cid in sidecars],
+            init_sidecar_container_ids=[mapped[cid] for cid in init_sidecars],
             node_name=wire.get("nodeName", wire.get("node_name")),
             fs_group=wire.get("fsGroup", wire.get("fs_group")),
         )
@@ -377,6 +393,9 @@ def preview_deployment_defaults() -> dict[str, Any]:
             })
         body.main_container_id = _preview_container_id(body.main_container_id)
         body.sidecar_container_ids = [_preview_container_id(cid) for cid in body.sidecar_container_ids or []]
+        body.init_sidecar_container_ids = [
+            _preview_container_id(cid) for cid in body.init_sidecar_container_ids or []
+        ]
         templates.append({
             "source_template_id": row["data"]["deployment_default"]["source_template_id"],
             "template": body.model_dump(mode="json"), "containers": containers,
@@ -414,6 +433,9 @@ async def restore_deployment_defaults(
     values["sidecar_container_ids"] = [
         _preview_container_id(cid) for cid in source.get("sidecar_container_ids") or []
     ]
+    values["init_sidecar_container_ids"] = [
+        _preview_container_id(cid) for cid in source.get("init_sidecar_container_ids") or []
+    ]
     values.update(request.template.model_dump(exclude_unset=True))
     # Keep source metadata while accepting non-reserved form metadata. The
     # recovery path never accepts inline container writes or deployment grants.
@@ -430,8 +452,13 @@ async def restore_deployment_defaults(
     body = ServiceConfigTemplateCreateBody(**values)
     main = (body.main_container_id or "").strip()
     sidecars = body.sidecar_container_ids or []
+    init_sidecars = body.init_sidecar_container_ids or []
     if not main or any(not cid.strip() for cid in sidecars):
         raise ValueError("请选择主容器，并补全 Sidecar 容器选择。")
+    if any(not cid.strip() for cid in init_sidecars) or any(
+            cid not in sidecars for cid in init_sidecars
+    ):
+        raise ValueError("initContainer 标记必须指向已绑定的 Sidecar 容器。")
     ids = [main, *sidecars]
     if len(ids) != len(set(ids)):
         raise ValueError("主容器和 Sidecar 不能重复选择同一个容器模板。")
@@ -462,6 +489,9 @@ async def restore_deployment_defaults(
                         raise ValueError("所选容器模板已不存在，请重新选择。")
             body.main_container_id = mapped.get(main, main)
             body.sidecar_container_ids = [mapped.get(cid, cid) for cid in sidecars]
+            body.init_sidecar_container_ids = [
+                mapped.get(cid, cid) for cid in init_sidecars
+            ]
             row = ServiceConfigTemplateService.build_row_for_create(body, template_id=template_id, data=data)
             row.update(created_at=now, updated_at=now)
             await session.execute(handler.get_table(_TEMPLATES).insert().values(**row))

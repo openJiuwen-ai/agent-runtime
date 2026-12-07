@@ -80,7 +80,7 @@ export function ClusterManagementActions({ instanceId, name, namespace, onDelete
       const created = await DeploymentApi.create({
         action: 'down',
         namespace: namespace ?? '',
-        jiuwenclaw_name: name,
+        cluster_name: name,
       });
       await InstanceApi.remove(instanceId).catch(() => undefined);
       toast('success', t('topology.undeployStarted'));

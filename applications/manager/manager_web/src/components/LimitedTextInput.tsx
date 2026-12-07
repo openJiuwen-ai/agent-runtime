@@ -1,6 +1,7 @@
 import type { ChangeEvent, CompositionEvent, KeyboardEvent } from 'react';
 
 interface LimitedTextInputProps {
+  id?: string;
   ariaLabel?: string;
   value: string;
   onChange: (value: string) => void;
@@ -30,6 +31,7 @@ function duringImeComposition(event: ChangeEvent<HTMLInputElement>): boolean {
 }
 
 export function LimitedTextInput({
+  id,
   ariaLabel,
   value,
   onChange,
@@ -61,6 +63,7 @@ export function LimitedTextInput({
   return (
     <div className="flex items-center gap-2">
       <input
+        id={id}
         className={`input flex-1 min-w-0 ${className ?? ''}`}
         type={type}
         aria-label={ariaLabel}

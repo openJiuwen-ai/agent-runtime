@@ -504,7 +504,6 @@ async def apply_role_rows(
                 **filters,
                 "granted_by": operator_id,
                 "expires_at": _normalize_expiry(item.get("expires_at")),
-                "data": None,
                 "created_at": now,
                 "created_by": operator_id,
                 "updated_at": now,

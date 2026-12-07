@@ -59,7 +59,7 @@ async def _make_task(handler: SQLiteHandler, deployment_id: str = "dp-run-1") ->
         {
             "deployment_id": deployment_id,
             "namespace": "ns-run",
-            "jiuwenclaw_name": "run-instance",
+            "cluster_name": "run-instance",
             "deploy_mode": "full",
             "status": "running",
             "phase": "validate",
@@ -73,7 +73,7 @@ async def _make_task(handler: SQLiteHandler, deployment_id: str = "dp-run-1") ->
     return {
         "deployment_id": deployment_id,
         "namespace": "ns-run",
-        "jiuwenclaw_name": "run-instance",
+        "cluster_name": "run-instance",
         "deploy_mode": "full",
         "params": {},
         "defaults_snapshot": {},
@@ -234,7 +234,7 @@ async def test_stale_heartbeat_reconcile(handler, monkeypatch):
             {
                 "deployment_id": deployment_id,
                 "namespace": f"ns-{deployment_id}",
-                "jiuwenclaw_name": "x",
+                "cluster_name": "x",
                 "deploy_mode": "full",
                 "status": "running",
                 "phase": "apply",
@@ -286,7 +286,7 @@ async def test_execute_task_success_preserves_progress(handler, monkeypatch):
     task = await _make_task(handler, "dp-exec-1")
     task["params"] = {
         "namespace": "ns-run",
-        "jiuwenclaw_name": "run-instance",
+        "cluster_name": "run-instance",
         "deploy_mode": "full",
         "env": {"AGENT_RUNTIME_DEPLOY_MODE": "full"},
     }
@@ -395,7 +395,7 @@ async def test_execute_down_skips_db_and_register(handler, monkeypatch):
     task = await _make_task(handler, "dp-exec-down")
     task["params"] = {
         "namespace": "ns-run",
-        "jiuwenclaw_name": "run-instance",
+        "cluster_name": "run-instance",
         "deploy_mode": "full",
         "action": "down",
         "env": {"AGENT_RUNTIME_DEPLOY_MODE": "full"},

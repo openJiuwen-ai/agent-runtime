@@ -140,7 +140,7 @@ export function WizardDeploymentStatus({ deploymentId, onContinue, onLeave }: Pr
   const { detail, instance, taskError, healthError, waitingTooLong } = state;
   const status = detail?.status.toLowerCase() || 'pending';
   const deployed = isDeploymentComplete(detail);
-  const ready = Boolean(deployed && detail?.instance_jid && instance?.jiuwenclaw_id === detail.instance_jid
+  const ready = Boolean(deployed && detail?.instance_jid && instance?.cluster_id === detail.instance_jid
     && allComponentsConnected(instance) && !taskError && !healthError && !probeError && !probing && !state.checking);
   const components = Object.entries(detail?.progress?.components || {}).sort((a, b) => a[1].index - b[1].index);
   const failed = ['failed', 'cancelled', 'interrupted'].includes(status);
@@ -188,7 +188,7 @@ export function WizardDeploymentStatus({ deploymentId, onContinue, onLeave }: Pr
     <section className="card wizard-card wizard-deployment-status">
       <div className="wizard-deployment-status__summary">
         <div>
-          <h3>{detail?.jiuwenclaw_name || tr('新集群部署任务', 'New cluster deployment')}</h3>
+          <h3>{detail?.cluster_name || tr('新集群部署任务', 'New cluster deployment')}</h3>
           <p className="mono">{detail?.namespace ? `${detail.namespace} · ` : ''}{deploymentId}</p>
         </div>
         {detail && <DeploymentStatusBadge status={status} spinning={status === 'running'} />}

@@ -6,7 +6,7 @@ from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from manager_server.schemas.common_schemas import INT32_MAX
+from manager_server.schemas.common_schemas import INT32_MAX, QUOTA_MAX_BYTES
 from manager_server.schemas.template_schemas import SwarmflowConfig
 
 
@@ -47,7 +47,9 @@ class WorkspaceQuotaPolicyCreateBody(BaseModel):
     match_expr: Any = None
     # 管理员策略须 ≥ 0；负数域留给审批等系统写入（不经本 Create body）。
     priority: int = Field(default=0, ge=0, le=INT32_MAX)
-    limit_bytes: int
+    # TODO(error-code): 长期由后端错误码协议返回稳定校验码；当前超限仍走 FastAPI 422，
+    # 前端按 Pydantic type 本地化。上限与前端 QUOTA_MAX_BYTES 保持一致。
+    limit_bytes: int = Field(ge=-1, le=QUOTA_MAX_BYTES)
     soft_percent: int = Field(ge=0, le=100, default=80)
     hard_percent: int = Field(ge=0, le=100, default=100)
     source_order_num: str | None = Field(default=None, max_length=64)
@@ -58,7 +60,8 @@ class WorkspaceQuotaPolicyPatchBody(BaseModel):
 
     policy_name: str | None = Field(default=None, min_length=1, max_length=128)
     policy_desc: str | None = Field(default=None, max_length=512)
-    limit_bytes: int | None = None
+    # TODO(error-code): 同上；PATCH 也须与 Create/前端保持同一上限。
+    limit_bytes: int | None = Field(default=None, ge=-1, le=QUOTA_MAX_BYTES)
     match_expr: Any = None
     priority: int | None = Field(default=None, ge=0, le=INT32_MAX)
     soft_percent: int | None = Field(default=None, ge=0, le=100)

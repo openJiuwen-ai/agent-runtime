@@ -55,7 +55,7 @@ MCP 需要先绑定到 **Agent 模板** 的「MCP配置」槽位，再将该 Age
 
    ![绑定 MCP 到 Agent 模板](../../../assets/核心功能/统一管理平台/Agent资源/MCP配置/mcp-02-agent-template-slots.png)
 
-2. **配置到集群**：参考[快速上手](../../../快速开始/快速上手.md)中的「配置集群配置」章节，将该 Agent 模板添加到集群并授权。
+2. **配置到集群**：参考[Agent资源](../集群管理/集群配置/Agent资源.md#添加-agent)中的「添加 Agent」章节，将该 Agent 模板添加到集群并授权。
 
    ![将 Agent 模板配置到集群](../../../assets/核心功能/统一管理平台/Agent资源/MCP配置/mcp-03-cluster.png)
 

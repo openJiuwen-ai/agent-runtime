@@ -32,6 +32,9 @@ from manager_server.infrastructure.template_ref import (
 ModelTypeLiteral = Literal["default", "video", "audio", "vision", "image_gen"]
 ExtensionComponentLiteral = Literal["gateway", "agent_server"]
 ExtensionHookTypeLiteral = Literal["pre_request", "post_request", "error", "schedule"]
+# k8s per-container restartPolicy：仅 init 容器支持（普通容器跟随 pod 级）；
+# 容器模板下拉三选，默认 Always（spire-helper 类常驻 init sidecar 唯一合理值）
+ContainerRestartPolicyLiteral = Literal["Always", "OnFailure", "Never"]
 TemplateIdPath = Annotated[str, Field(min_length=1, max_length=100)]
 TemplateRefField = Annotated[dict[str, list[str]], BeforeValidator(normalize_template_ref)]
 OptionalTemplateRefField = Annotated[
@@ -333,8 +336,8 @@ class ModelTemplateConnectionTestOut(BaseModel):
     model_id_found: bool | None = None
     detail: str | None = None
     # 失败分类码：timeout / network / auth / balance / rate_limit /
-    # not_found / model_not_found / target_blocked / redirect / server /
-    # http_error / unknown；成功时为 None。
+    # not_found / model_not_found / empty_response / target_blocked /
+    # redirect / server / http_error / unknown；成功时为 None。
     error_code: str | None = None
 
 
@@ -912,6 +915,113 @@ class AdvancedConfigTemplateOut(BaseModel):
     updated_at: str | None
 
 
+class A2uiTemplateCreateBody(SafeTextMixin):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    template_name: str = Field(..., min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    enabled: bool = True
+    a2ui_enabled: bool = False
+    protocol_version: str = Field(default="0.8", min_length=1, max_length=16)
+    stream_validation_enabled: bool = True
+    dev_smoke_tools_enabled: bool = False
+    data: dict[str, Any] | None = None
+
+
+class A2uiTemplateUpdateBody(SafeTextMixin):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    template_name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    enabled: bool | None = None
+    a2ui_enabled: bool | None = None
+    protocol_version: str | None = Field(default=None, min_length=1, max_length=16)
+    stream_validation_enabled: bool | None = None
+    dev_smoke_tools_enabled: bool | None = None
+    data: dict[str, Any] | None = None
+
+
+class A2uiTemplateListQuery(BaseModel):
+    page: int = Field(1, ge=1)
+    page_size: int = Field(20, ge=1, le=200)
+    enabled: bool | None = None
+    search: str | None = Field(
+        default=None,
+        description="按 template_id、template_name、description 模糊搜索",
+    )
+    sort_by: str | None = Field(
+        default=None,
+        description="排序字段：template_name、description、updated_at",
+    )
+    sort_order: str | None = Field(default=None, description="排序方向：asc、desc")
+
+
+class A2uiTemplateOut(BaseModel):
+    id: int
+    template_id: str
+    template_name: str
+    description: str | None
+    enabled: bool
+    reference_count: int = 0
+    a2ui_enabled: bool
+    protocol_version: str
+    stream_validation_enabled: bool
+    dev_smoke_tools_enabled: bool
+    data: dict[str, Any] | None
+    created_at: str | None
+    updated_at: str | None
+
+
+
+
+class ReactTemplateCreateBody(SafeTextMixin):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    template_name: str = Field(..., min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    enabled: bool = True
+    body: dict[str, Any] = Field(
+        ...,
+        description=("完整 react 段，结构与 config.yaml::react 一致（不含模型三键）"),
+    )
+
+
+class ReactTemplateUpdateBody(SafeTextMixin):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    template_name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    enabled: bool | None = None
+    body: dict[str, Any] | None = None
+
+
+class ReactTemplateListQuery(BaseModel):
+    page: int = Field(1, ge=1)
+    page_size: int = Field(20, ge=1, le=200)
+    enabled: bool | None = None
+    search: str | None = Field(
+        default=None,
+        description="按 template_id、template_name、description 模糊搜索",
+    )
+    sort_by: str | None = Field(
+        default=None,
+        description="排序字段：template_name、description、updated_at",
+    )
+    sort_order: str | None = Field(default=None, description="排序方向：asc、desc")
+
+
+class ReactTemplateOut(BaseModel):
+    id: int
+    template_id: str
+    template_name: str
+    description: str | None
+    enabled: bool
+    reference_count: int = 0
+    body: dict[str, Any]
+    data: dict[str, Any] | None = None
+    created_at: str | None
+    updated_at: str | None
+
 _VALID_MCP_TRANSPORTS = frozenset(
     {
         "stdio",
@@ -1013,6 +1123,173 @@ class McpTemplateOut(BaseModel):
     updated_at: str | None
 
 
+
+SOURCE_CONFIG_KINDS = frozenset({"skill", "connector", "plugin"})
+
+
+def validate_source_kind(kind: str) -> str:
+    value = str(kind or "").strip().lower()
+    if value not in SOURCE_CONFIG_KINDS:
+        raise ValueError(
+            "kind must be one of: " + ", ".join(sorted(SOURCE_CONFIG_KINDS))
+        )
+    return value
+
+
+def validate_source_entry(entry: dict[str, Any]) -> dict[str, Any]:
+    if not isinstance(entry, dict):
+        raise ValueError("source_entry must be a JSON object")
+    normalized = dict(entry)
+    source_id = str(normalized.get("source_id") or "").strip()
+    provider_type = str(normalized.get("provider_type") or "").strip()
+    if not source_id:
+        raise ValueError("source_entry.source_id is required")
+    if not provider_type:
+        raise ValueError("source_entry.provider_type is required")
+    normalized["source_id"] = source_id
+    normalized["provider_type"] = provider_type
+    if "enabled" in normalized:
+        normalized["enabled"] = bool(normalized.get("enabled"))
+    if "priority" in normalized and normalized["priority"] is not None:
+        try:
+            normalized["priority"] = int(normalized["priority"])
+        except (TypeError, ValueError) as exc:
+            raise ValueError("source_entry.priority must be an integer") from exc
+    if "capabilities" in normalized and normalized["capabilities"] is not None:
+        caps = normalized["capabilities"]
+        if not isinstance(caps, (list, tuple, set, frozenset)):
+            raise ValueError("source_entry.capabilities must be an array")
+        normalized["capabilities"] = [
+            str(item).strip() for item in caps if str(item).strip()
+        ]
+    if "options" in normalized and normalized["options"] is not None:
+        if not isinstance(normalized["options"], dict):
+            raise ValueError("source_entry.options must be an object")
+    if "download_policy" in normalized and normalized["download_policy"] is not None:
+        if not isinstance(normalized["download_policy"], dict):
+            raise ValueError("source_entry.download_policy must be an object")
+        policy = dict(normalized["download_policy"])
+        hosts = policy.get("allowed_hosts")
+        if hosts is None:
+            raise ValueError("source_entry.download_policy.allowed_hosts is required")
+        if not isinstance(hosts, list):
+            raise ValueError(
+                "source_entry.download_policy.allowed_hosts must be an array"
+            )
+        cleaned_hosts = [str(item).strip() for item in hosts if str(item).strip()]
+        if not cleaned_hosts:
+            raise ValueError(
+                "source_entry.download_policy.allowed_hosts must not be empty"
+            )
+        policy["allowed_hosts"] = cleaned_hosts
+        normalized["download_policy"] = policy
+    else:
+        raise ValueError(
+            "source_entry.download_policy.allowed_hosts is required"
+        )
+    if "verify_ssl" in normalized and normalized["verify_ssl"] is not None:
+        if not isinstance(normalized["verify_ssl"], bool):
+            raise ValueError("source_entry.verify_ssl must be a boolean")
+    if "allow_insecure_http" in normalized and normalized["allow_insecure_http"] is not None:
+        if not isinstance(normalized["allow_insecure_http"], bool):
+            raise ValueError("source_entry.allow_insecure_http must be a boolean")
+    for key in ("endpoint_ref", "auth_ref"):
+        if key in normalized and normalized[key] is not None:
+            normalized[key] = str(normalized[key]).strip() or None
+    return normalized
+
+
+class SourceConfigTemplateCreateBody(SafeTextMixin):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    template_name: str = Field(..., min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    kind: str = Field(..., min_length=1, max_length=32)
+    source_entry: dict[str, Any]
+    enabled: bool = True
+    data: dict[str, Any] | None = None
+
+    @field_validator("kind")
+    @classmethod
+    def _validate_kind(cls, value: str) -> str:
+        return validate_source_kind(value)
+
+    @field_validator("source_entry")
+    @classmethod
+    def _validate_source_entry(cls, value: dict[str, Any]) -> dict[str, Any]:
+        return validate_source_entry(value)
+
+
+class SourceConfigTemplateUpdateBody(SafeTextMixin):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    template_name: str | None = Field(default=None, min_length=1, max_length=128)
+    description: str | None = Field(default=None, max_length=512)
+    kind: str | None = Field(default=None, min_length=1, max_length=32)
+    source_entry: dict[str, Any] | None = None
+    enabled: bool | None = None
+    data: dict[str, Any] | None = None
+
+    @field_validator("kind")
+    @classmethod
+    def _validate_kind(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return validate_source_kind(value)
+
+    @field_validator("source_entry")
+    @classmethod
+    def _validate_source_entry(
+        cls, value: dict[str, Any] | None
+    ) -> dict[str, Any] | None:
+        if value is None:
+            return None
+        return validate_source_entry(value)
+
+
+class SourceConfigTemplateListQuery(BaseModel):
+    page: int = Field(1, ge=1)
+    page_size: int = Field(20, ge=1, le=200)
+    enabled: bool | None = None
+    kind: str | None = Field(
+        default=None,
+        description="按 kind 过滤：skill / connector / plugin",
+    )
+    search: str | None = Field(
+        default=None,
+        description="按 template_id、名称、描述、kind、source_id、provider_type 模糊搜索",
+    )
+    sort_by: str | None = Field(
+        default=None,
+        description="排序字段：template_name、description、kind、updated_at",
+    )
+    sort_order: str | None = Field(default=None, description="排序方向：asc、desc")
+
+    @field_validator("kind")
+    @classmethod
+    def _validate_kind(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        stripped = str(value).strip()
+        if not stripped:
+            return None
+        return validate_source_kind(stripped)
+
+
+class SourceConfigTemplateOut(BaseModel):
+    id: int
+    template_id: str
+    template_name: str
+    description: str | None
+    kind: str
+    source_entry: dict[str, Any]
+    enabled: bool
+    reference_count: int = 0
+    data: dict[str, Any] | None
+    created_at: str | None
+    updated_at: str | None
+
+
 # 与库表类型上限一致：integer → 有符号 32 位
 _SERVICE_INT_MAX = INT32_MAX
 
@@ -1038,6 +1315,7 @@ class ServiceConfigContainerCreateBody(SafeTextMixin):
     command: list[str] | None = None
     args: list[str] | None = None
     readiness_probe: dict[str, Any] | None = None
+    restart_policy: ContainerRestartPolicyLiteral | None = "Always"
     enabled: bool = True
     data: dict[str, Any] | None = None
 
@@ -1060,6 +1338,7 @@ class ServiceConfigContainerUpdateBody(SafeTextMixin):
     command: list[str] | None = None
     args: list[str] | None = None
     readiness_probe: dict[str, Any] | None = None
+    restart_policy: ContainerRestartPolicyLiteral | None = None
     enabled: bool | None = None
     data: dict[str, Any] | None = None
 
@@ -1103,6 +1382,8 @@ class ServiceConfigContainerOut(BaseModel):
     command: list[str] | None
     args: list[str] | None
     readiness_probe: dict[str, Any] | None
+    # 仅 init 形态装配时生效（k8s 普通容器无 per-container restartPolicy）
+    restart_policy: ContainerRestartPolicyLiteral | None = None
     # 引用统计：被多少个运行时模板绑定（main + sidecar，去重）
     reference_count: int = 0
     enabled: bool
@@ -1126,15 +1407,55 @@ class ServiceConfigTemplateCreateBody(SafeTextMixin):
     ready_poll_interval: int = Field(default=2, ge=1, le=_SERVICE_INT_MAX)
     main_container_id: str | None = Field(default=None, max_length=100)
     sidecar_container_ids: list[str] | None = None
+    # init 形态 sidecar 标记（sidecar_container_ids 的有序子集；列表序 =
+    # k8s initContainers 启动顺序，多个 init sidecar 时即"优先创建"顺序）
+    init_sidecar_container_ids: list[str] | None = None
     volumes: list[dict[str, Any]] | None = None
+    pod_labels: dict[str, str] | None = None
     min_idle_pods: int = Field(default=0, ge=0, le=_SERVICE_INT_MAX)
     pod_concurrency: int = Field(default=2, ge=1, le=_SERVICE_INT_MAX)
     pod_ttl: int = Field(default=300, ge=1, le=_SERVICE_INT_MAX)
     message_timeout: int = Field(default=600, ge=1, le=_SERVICE_INT_MAX)
     scope_concurrency: int = Field(default=3, ge=1, le=_SERVICE_INT_MAX)
     session_ttl: int = Field(default=60, ge=1, le=_SERVICE_INT_MAX)
+    periodic_refresh_enabled: bool = False
+    periodic_refresh_times: list[str] | None = None
+    periodic_refresh_timezone: str = Field(
+        default="Asia/Shanghai", max_length=64)
     enabled: bool = True
     data: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _normalize_pod_labels(self) -> ServiceConfigTemplateCreateBody:
+        from openjiuwen_runtime.foundation.config_contract.template_spec import (
+            normalize_pod_labels_fields,
+        )
+
+        kwargs: dict[str, Any] = {"pod_labels": self.pod_labels}
+        normalize_pod_labels_fields("", kwargs)
+        self.pod_labels = kwargs["pod_labels"]
+        return self
+
+    @model_validator(mode="after")
+    def _normalize_periodic_refresh(self) -> ServiceConfigTemplateCreateBody:
+        from openjiuwen_runtime.foundation.config_contract.template_spec import (
+            normalize_periodic_refresh_fields,
+        )
+
+        kwargs: dict[str, Any] = {
+            "periodic_refresh_enabled": self.periodic_refresh_enabled,
+            "periodic_refresh_times": list(self.periodic_refresh_times or []),
+            "periodic_refresh_timezone": self.periodic_refresh_timezone,
+        }
+        normalize_periodic_refresh_fields("", kwargs)
+        self.periodic_refresh_enabled = kwargs["periodic_refresh_enabled"]
+        self.periodic_refresh_times = kwargs["periodic_refresh_times"]
+        self.periodic_refresh_timezone = kwargs["periodic_refresh_timezone"]
+        return self
+
+
+class ServiceConfigTemplateImportBody(BaseModel):
+    templates: list[ServiceConfigTemplateCreateBody] = Field(min_length=1)
 
 
 class DeploymentDefaultsRestoreBody(BaseModel):
@@ -1160,15 +1481,67 @@ class ServiceConfigTemplateUpdateBody(SafeTextMixin):
     ready_poll_interval: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
     main_container_id: str | None = Field(default=None, max_length=100)
     sidecar_container_ids: list[str] | None = None
+    init_sidecar_container_ids: list[str] | None = None
     volumes: list[dict[str, Any]] | None = None
+    pod_labels: dict[str, str] | None = None
     min_idle_pods: int | None = Field(default=None, ge=0, le=_SERVICE_INT_MAX)
     pod_concurrency: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
     pod_ttl: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
     message_timeout: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
     scope_concurrency: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
     session_ttl: int | None = Field(default=None, ge=1, le=_SERVICE_INT_MAX)
+    periodic_refresh_enabled: bool | None = None
+    periodic_refresh_times: list[str] | None = None
+    periodic_refresh_timezone: str | None = Field(default=None, max_length=64)
     enabled: bool | None = None
     data: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _normalize_pod_labels_partial(
+        self,
+    ) -> ServiceConfigTemplateUpdateBody:
+        if "pod_labels" not in self.model_fields_set:
+            return self
+        from openjiuwen_runtime.foundation.config_contract.template_spec import (
+            normalize_pod_labels_fields,
+        )
+
+        kwargs: dict[str, Any] = {"pod_labels": self.pod_labels}
+        normalize_pod_labels_fields("", kwargs)
+        self.pod_labels = kwargs["pod_labels"]
+        return self
+
+    @model_validator(mode="after")
+    def _normalize_periodic_refresh_partial(
+        self,
+    ) -> ServiceConfigTemplateUpdateBody:
+        """部分更新：只规范化本次给出的字段形态；启用+时刻完备性由合并行预检兜底。"""
+        from openjiuwen_runtime.foundation.config_contract.template_spec import (
+            normalize_periodic_refresh_fields,
+        )
+
+        fields_set = self.model_fields_set
+        if not ({
+            "periodic_refresh_enabled",
+            "periodic_refresh_times",
+            "periodic_refresh_timezone",
+        } & fields_set):
+            return self
+        # 用 enabled=false 跑规范化，避免「只改 timezone」被空 times 误杀；
+        # enabled=true 且缺时刻由 service 层 merged_row 预检拒绝。
+        kwargs: dict[str, Any] = {"periodic_refresh_enabled": False}
+        if "periodic_refresh_times" in fields_set:
+            kwargs["periodic_refresh_times"] = list(
+                self.periodic_refresh_times or [])
+        if "periodic_refresh_timezone" in fields_set:
+            kwargs["periodic_refresh_timezone"] = (
+                self.periodic_refresh_timezone or "Asia/Shanghai")
+        normalize_periodic_refresh_fields("", kwargs)
+        if "periodic_refresh_times" in fields_set:
+            self.periodic_refresh_times = kwargs["periodic_refresh_times"]
+        if "periodic_refresh_timezone" in fields_set:
+            self.periodic_refresh_timezone = kwargs["periodic_refresh_timezone"]
+        return self
 
 
 class ServiceConfigTemplateListQuery(BaseModel):
@@ -1208,7 +1581,9 @@ class ServiceConfigTemplateOut(BaseModel):
     ready_poll_interval: int
     main_container_id: str | None
     sidecar_container_ids: list[str] | None
+    init_sidecar_container_ids: list[str] | None = None
     volumes: list[dict[str, Any]] | None
+    pod_labels: dict[str, str] | None = None
     main_image: str | None = None
     # 绑定关系投影：main 绑定在前，sidecar 随后；未解析到的引用不出现在列表
     bound_containers: list[ServiceConfigContainerBrief] | None = None
@@ -1218,6 +1593,9 @@ class ServiceConfigTemplateOut(BaseModel):
     message_timeout: int
     scope_concurrency: int
     session_ttl: int
+    periodic_refresh_enabled: bool = False
+    periodic_refresh_times: list[str] | None = None
+    periodic_refresh_timezone: str = "Asia/Shanghai"
     enabled: bool
     data: dict[str, Any] | None
     created_at: str | None
@@ -1248,7 +1626,7 @@ class SwarmflowConfig(BaseModel):
     default_enabled: bool = False
     max_workflows: int = Field(default=16, ge=1, le=10_000)
     agents_per_run: int | None = Field(default=None, ge=1, le=10_000)
-    max_agents_total: int = Field(default=64, ge=1, le=100_000)
+    max_agents_total: int | None = Field(default=None, ge=1, le=100_000)
     swarmflow_budget: int | None = Field(default=None, ge=1, le=10_000_000)
 
 

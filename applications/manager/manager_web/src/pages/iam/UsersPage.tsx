@@ -179,7 +179,7 @@ export function UsersPage() {
   return (
     <>
       <div className="iam-workspace flex min-w-0 flex-col gap-4">
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
           <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
             <div className="page-title truncate" title={t('iam.users')}>
               {t('iam.users')}
@@ -219,7 +219,7 @@ export function UsersPage() {
         </div>
 
         <div className="flex w-full min-w-0 shrink-0 flex-col gap-4">
-          <div className="card manager-page-table iam-table-card !p-0">
+          <div className="card manager-page-table manager-page-table--hug iam-table-card !p-0">
             {loading ? (
               <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
             ) : error ? (
@@ -421,7 +421,7 @@ export function UsersPage() {
   );
 }
 
-type BatchRow = { username: string; password: string; display_name?: string };
+type BatchRow = { username: string; password: string; display_name?: string; orgs: string[] };
 type BatchResp = {
   summary: { total: number; ok: number; failed: number };
   results: Array<{ row: number; username: string; ok: boolean; user_id?: string; warnings?: string[]; error?: string }>;
@@ -438,8 +438,8 @@ function BatchImportModal({
 
   function downloadTemplate() {
     const ws = XLSX.utils.aoa_to_sheet([
-      ['username', 'password', 'display_name'],
-      ['zhangsan', 'Pass@123', '张三'],
+      ['username', 'password', 'display_name', 'orgs'],
+      ['zhangsan', 'Pass@123', '张三', ''],
     ]);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'users');
@@ -465,6 +465,7 @@ function BatchImportModal({
           username: String(r.username ?? '').trim(),
           password: String(r.password ?? '').trim(),
           display_name: String(r.display_name ?? '').trim() || undefined,
+          orgs: String(r.orgs ?? '').split(/[,，;；\r\n]+/).map((org) => org.trim()).filter(Boolean),
         })));
       } catch (err) {
         toast('danger', String(err));
@@ -526,12 +527,13 @@ function BatchImportModal({
           </div>
           <div style={{ maxHeight: 220, overflow: 'auto', border: '1px solid #ddd', borderRadius: 6 }}>
             <table className="table" style={{ width: '100%', fontSize: 12 }}>
-              <thead><tr><th>{t('iam.username')}</th><th>{t('iam.displayName')}</th></tr></thead>
+              <thead><tr><th>{t('iam.username')}</th><th>{t('iam.displayName')}</th><th>{t('nav.orgs')}</th></tr></thead>
               <tbody>
                 {rows.map((r, i) => (
                   <tr key={i} style={!r.username || !r.password || !isValidIdentityId(r.username) ? { background: 'rgba(192,57,43,0.08)' } : undefined}>
                     <td>{r.username || '—'}{!r.password && <span style={{ color: '#c0392b' }}> ·{t('iam.batchNoPwd')}</span>}{!!r.username && !isValidIdentityId(r.username) && <span style={{ color: '#c0392b' }}> ·{t('iam.idCharsetInvalid', { field: t('iam.username') })}</span>}</td>
                     <td>{r.display_name || r.username}</td>
+                    <td>{r.orgs.join(", ") || "—"}</td>
                   </tr>
                 ))}
               </tbody>

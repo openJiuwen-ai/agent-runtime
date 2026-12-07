@@ -1,7 +1,7 @@
 import {
   A2AAccessPolicyTemplateApi, AgentTemplateApi, EmbeddingTemplateApi, ExtensionTemplateApi, ExpertPackageTemplateApi,
   InstanceAgentResourceApi, InstanceApi, McpTemplateApi, ModelTemplateApi,
-  ExecutionGuardTemplateApi, AdvancedConfigTemplateApi, PermissionsTemplateApi, SkillPrebuiltTemplateApi, type AgentTemplate,
+  ExecutionGuardTemplateApi, AdvancedConfigTemplateApi, A2uiTemplateApi, PermissionsTemplateApi, SkillPrebuiltTemplateApi, SourceConfigTemplateApi, type AgentTemplate,
 } from './api';
 import { collectPages } from '../utils/overview';
 import { parseRefChain } from '../utils/templateRef';
@@ -13,9 +13,11 @@ const catalogs: Record<string, { get: (id: string) => Promise<{ template_name: s
   expert_package: { get: id => ExpertPackageTemplateApi.get(id), path: '/expert-package-templates' },
   extension_config: { get: id => ExtensionTemplateApi.get(id), path: '/extension-config-templates' },
   mcp: { get: id => McpTemplateApi.get(id), path: '/mcp-templates' },
+  source_config: { get: id => SourceConfigTemplateApi.get(id), path: '/source-config-templates' },
   permissions: { get: id => PermissionsTemplateApi.get(id), path: '/safety-guardrails' },
   execution_guard: { get: id => ExecutionGuardTemplateApi.get(id), path: '/execution-guard-templates' },
   advanced_config: { get: id => AdvancedConfigTemplateApi.get(id), path: '/advanced-config-templates' },
+  a2ui: { get: id => A2uiTemplateApi.get(id), path: '/a2ui-templates' },
   // A2A 管理页暂隐藏：仍解析策略名称，但不提供目录跳转
   a2a_access_policy: { get: async id => { const policy = await A2AAccessPolicyTemplateApi.get(id); return { template_name: policy.policy_name, enabled: policy.enabled }; } },
 };
@@ -51,7 +53,7 @@ export async function loadAgentBindings(templateId: string) {
   const results = [];
   for (const instance of instances) {
     try {
-      const resources = await collectPages((page, page_size) => InstanceAgentResourceApi.listInstanceAgentResources(instance.jiuwenclaw_id, { page, page_size }));
+      const resources = await collectPages((page, page_size) => InstanceAgentResourceApi.listInstanceAgentResources(instance.cluster_id, { page, page_size }));
       results.push({ instance, resources: resources.filter(r => r.ref_template_id === templateId), error: null });
     } catch (error) {
       results.push({ instance, resources: [], error: (error as Error).message });

@@ -7,13 +7,16 @@ try {
   const { runtimeBindingDraftKey, readRuntimeBindingDraft, writeRuntimeBindingDraft, applyRuntimeTemplateChoice, consumeRuntimeBindingAction } = await server.ssrLoadModule('/src/utils/runtimeBindingDraft.ts');
   const { runtimeCatalogPath, runtimeClusterReturnPath } = await server.ssrLoadModule('/src/utils/runtimeResourceNavigation.ts');
   const { collectPages } = await server.ssrLoadModule('/src/utils/overview.ts');
-  const draft = { addTemplateId: 'old', addResourceName: '客服运行时', addResourceDesc: '范围暂存', addPriority: 7, addMatchExpr: 'user_id == "user-a"', addExpiresAt: '2027-01-01T10:30' };
+  const draft = { addTemplateId: 'old', addResourceId: '', addResourceName: '客服运行时', addResourceDesc: '范围暂存', addPriority: 7, addMatchExpr: 'user_id == "user-a"', addExpiresAt: '2027-01-01T10:30' };
 
   test('runtime binding drafts isolate users, clusters and separator-like identifiers', () => {
     assert.notEqual(runtimeBindingDraftKey('admin', 'cluster-a'), runtimeBindingDraftKey('user', 'cluster-a'));
     assert.notEqual(runtimeBindingDraftKey('admin', 'cluster-a'), runtimeBindingDraftKey('admin', 'cluster-b'));
     assert.notEqual(runtimeBindingDraftKey('a:b', 'c'), runtimeBindingDraftKey('a', 'b:c'));
     assert.deepEqual(readRuntimeBindingDraft({ getItem: () => JSON.stringify(draft) }, 'key'), draft);
+    // 旧草稿无 addResourceId 时按空串兼容
+    const { addResourceId: _omit, ...legacy } = draft;
+    assert.deepEqual(readRuntimeBindingDraft({ getItem: () => JSON.stringify(legacy) }, 'key'), { ...legacy, addResourceId: '' });
   });
 
   test('missing or damaged storage does not open a false draft; blank priority stays invalid', () => {

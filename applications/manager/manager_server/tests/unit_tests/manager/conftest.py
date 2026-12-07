@@ -19,6 +19,7 @@ from openjiuwen_runtime.foundation.db.sqlite_handler import SQLiteHandler
 from sqlalchemy.exc import SAWarning
 
 from manager_server.infrastructure.db import get_db_handler
+from manager_server.infrastructure.errors import register_error_handlers
 from manager_server.models.table_init import init_all_tables
 from manager_server.routers.auth_guards import get_current_user, require_admin
 from manager_server.routers.register import router_register
@@ -34,14 +35,15 @@ class _GatewayAckSimulator:
 
     async def gateway_request(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         method: str,
         path: str,
         business: dict[str, Any] | None = None,
         **_kwargs: Any,
     ) -> dict[str, Any]:
-        _ = jiuwenclaw_id
-        self.calls.append((jiuwenclaw_id, method, path, dict(business or {})))
+        # 参数名与 manager_config_push.client.gateway_request 对齐
+        _ = cluster_id
+        self.calls.append((cluster_id, method, path, dict(business or {})))
         return {
             "success_flag": True,
             "result": None,
@@ -68,7 +70,7 @@ class ManagerApiHarness:
     http: AsyncClient
     handler: DBHandler
     app: FastAPI
-    jiuwenclaw_id: str = field(default="")
+    cluster_id: str = field(default="")
     gateway_sim: _GatewayAckSimulator = field(default_factory=_GatewayAckSimulator)
 
     @staticmethod
@@ -82,19 +84,19 @@ class ManagerApiHarness:
         return f"/api/v1/instances{suffix}"
 
     def scoped_url(self, path: str) -> str:
-        if not self.jiuwenclaw_id:
-            raise ValueError("jiuwenclaw_id required for instance-scoped API")
-        return f"/api/v1/instances/{self.jiuwenclaw_id}{path}"
+        if not self.cluster_id:
+            raise ValueError("cluster_id required for instance-scoped API")
+        return f"/api/v1/instances/{self.cluster_id}{path}"
 
     async def create_instance(self, *, name: str = "ut-demo-instance") -> str:
         resp = await self.http.post(
             self.instances_url(),
-            json=instance_create_body(jiuwenclaw_name=name),
+            json=instance_create_body(cluster_name=name),
         )
         _require_http_ok(resp)
         data = resp.json()["data"]
-        self.jiuwenclaw_id = data["jiuwenclaw_id"]
-        return self.jiuwenclaw_id
+        self.cluster_id = data["cluster_id"]
+        return self.cluster_id
 
     async def post_json(self, path: str, body: dict[str, Any]) -> dict[str, Any]:
         if path.startswith(
@@ -243,6 +245,7 @@ async def manager_api(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, request: 
     monkeypatch.setattr(db_mod, "_db_handler", handler)
 
     app = FastAPI()
+    register_error_handlers(app)
     router_register(app)
 
     def _override_get_db_handler() -> DBHandler:

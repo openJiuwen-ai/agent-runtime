@@ -93,6 +93,37 @@ async def test_extension_config_template_list_filter(manager_api: ManagerApiHarn
         assert item["hook_type"] == "pre_request"
 
 
+@pytest.mark.asyncio
+async def test_runtime_json_batch_is_atomic_and_shares_containers(manager_api: ManagerApiHarness):
+    api = manager_api.http
+    url = "/api/v1/service-config-templates/import"
+    shared = {"container_id": "batch-shared", "image": "test-agent:latest", "name": "agent"}
+    first = {
+        "template_name": "First",
+        "main_container_id": shared["container_id"],
+        "data": {"config_sync": {"containers": [shared]}},
+    }
+    second = {"template_name": "Second", "main_container_id": "missing"}
+    rejected = await api.post(url, json={"templates": [first, second]})
+    assert rejected.status_code == 400, rejected.text
+    assert not await manager_api.handler.count_records("service_config_container", {})
+    assert not await manager_api.handler.count_records("service_config_template", {})
+
+    second["main_container_id"] = shared["container_id"]
+    restored = await api.post(url, json={"templates": [first, second]})
+    assert restored.status_code == 200, restored.text
+    assert [row["template_name"] for row in restored.json()["data"]] == ["First", "Second"]
+    assert await manager_api.handler.count_records("service_config_container", {}) == 1
+    assert await manager_api.handler.count_records("service_config_template", {}) == 2
+
+    second["template_name"] = "Must Roll Back"
+    collision = await api.post(url, json={"templates": [first, second]})
+    assert collision.status_code == 400, collision.text
+    assert "conflicts with an existing record" in collision.text
+    assert await manager_api.handler.count_records("service_config_container", {}) == 1
+    assert await manager_api.handler.count_records("service_config_template", {}) == 2
+
+
 # --- service_config_container（容器模板）---
 
 
@@ -426,3 +457,38 @@ async def test_service_config_default_rawdata(
 
     data = await h.get_json("/service-config-templates/default-rawdata")
     assert data == payload
+
+
+@pytest.mark.parametrize(
+    ("language", "expected"),
+    [
+        ("zh", "预置技能模板不存在或已被删除，请刷新列表后重试"),
+        (
+            "en",
+            "Preset skill template not found or deleted. Refresh the list and try again.",
+        ),
+    ],
+)
+@pytest.mark.asyncio
+async def test_skill_prebuilt_not_found_detail_localized(
+    manager_api: ManagerApiHarness,
+    language: str,
+    expected: str,
+):
+    """并发删除后保存：404 detail 按 X-Language 返回本地化文案。"""
+    h = manager_api
+    _key, create_body = skill_prebuilt_templates()[0]
+    created = await h.post_json("/skill-prebuilt-templates", create_body)
+    template_id = created["template_id"]
+    await h.delete_ok(f"/skill-prebuilt-templates/{template_id}")
+
+    resp = await h.http.patch(
+        h.templates_url(f"/skill-prebuilt-templates/{template_id}"),
+        json={"description": "并发删除后保存"},
+        headers={"X-Language": language},
+    )
+
+    assert resp.status_code == 404
+    detail = resp.json()["detail"]
+    assert detail["code"] == "skill_prebuilt_template_not_found"
+    assert detail["message"] == expected

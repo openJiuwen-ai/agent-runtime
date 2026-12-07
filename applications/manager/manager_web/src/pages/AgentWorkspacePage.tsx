@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { AgentTemplateApi, ApiError, InstanceApi, type AgentTemplate } from '../services/api';
 import { loadAgentTemplateCatalog } from '../services/agentTemplateCatalog';
-import { loadAgentBindings } from '../services/agentWorkspace';
 import { agentReferenceSlots, agentResourceCatalogPath } from '../utils/agentTemplateNavigation';
 import { useAsync } from '../hooks/useAsync';
 import { useGuideAutoOpen } from '../hooks/useGuideAutoOpen';
@@ -67,9 +66,7 @@ export function AgentWorkspacePage() {
   const [editing, setEditing] = useState<AgentTemplate | null>(null);
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<AgentTemplate | null>(null);
-  const [more, setMore] = useState<AgentTemplate | null>(null);
-  const deleteBlockedHint = more ? agentConfigDeleteBlockedHint(more, t) : undefined;
-  const [confirm, setConfirm] = useState<{ row: AgentTemplate; action: 'delete' | 'toggle' } | null>(null);
+  const [confirm, setConfirm] = useState<AgentTemplate | null>(null);
   const [busy, setBusy] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
   const [items, setItems] = useState<AgentTemplate[]>([]);
@@ -131,8 +128,6 @@ export function AgentWorkspacePage() {
   }, [result.data]);
 
   const context = useAsync(async () => cluster ? InstanceApi.get(cluster) : null, [cluster]);
-  const impact = useAsync(async () => more ? loadAgentBindings(more.template_id) : [], [more?.template_id]);
-  const bindingCount = impact.data?.reduce((n, row) => n + row.resources.length, 0) || 0;
   useEffect(() => {
     if (!result.loading && result.data && page > Math.max(1, Math.ceil(result.data.total / pageSize))) {
       updateQuery({ page: String(Math.max(1, Math.ceil(result.data.total / pageSize))) });
@@ -171,24 +166,20 @@ export function AgentWorkspacePage() {
     }
   };
 
-  const mutate = async (target: NonNullable<typeof confirm>) => {
+  const mutate = async (target: AgentTemplate) => {
     if (busy) return;
     setBusy(true);
     try {
-      if (target.action === 'delete') {
-        const blockedHint = agentConfigDeleteBlockedHint(target.row, t);
-        if (blockedHint) {
-          toast('danger', blockedHint);
-          return;
-        }
-        await AgentTemplateApi.remove(target.row.template_id);
+      const blockedHint = agentConfigDeleteBlockedHint(target, t);
+      if (blockedHint) {
+        toast('warn', blockedHint);
+        return;
       }
-      else await AgentTemplateApi.update(target.row.template_id, { enabled: !target.row.enabled });
-      if (saved?.template_id === target.row.template_id) setSaved(null);
-      setMore(null);
+      await AgentTemplateApi.remove(target.template_id);
+      if (saved?.template_id === target.template_id) setSaved(null);
       setConfirm(null);
       bumpGuideRevision();
-      toast('success', t(target.action === 'delete' ? 'success.deleted' : 'success.saved'));
+      toast('success', t('success.deleted'));
       await result.reload();
     } catch (error) {
       toast('danger', templateInUseMessage(error, t) ?? (error instanceof ApiError ? error.detail : (error as Error).message));
@@ -199,7 +190,7 @@ export function AgentWorkspacePage() {
 
   return <div className="manager-page agent-workspace">
     <div className="flex min-w-0 flex-col gap-4">
-      <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
+      <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
         <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
           <div className="page-title truncate" title={t('agentTemplate.title')}>{t('agentTemplate.title')}</div>
           <div className="page-subtitle truncate" title={t('agentTemplate.subtitle')}>{t('agentTemplate.subtitle')}</div>
@@ -218,7 +209,7 @@ export function AgentWorkspacePage() {
         </div>
       </div>
 
-      {cluster && <div className="template-context" role="status"><div><strong>{tr('正在为集群准备模板', 'Preparing a template for a cluster')}{context.data ? ` · ${context.data.jiuwenclaw_name}` : ''}</strong><p>{context.error ? tr('集群信息读取失败。可继续管理模板，返回集群后重试。', 'Could not load cluster information. You can manage templates and retry in the cluster.') : tr('新建后返回此集群继续绑定，也可以直接选择下方已有模板。', 'Create a template and return to bind it, or select an existing template below.')}</p></div><button className="btn sm" onClick={() => returnToCluster()}>{tr('返回集群配置', 'Return to cluster')}</button></div>}
+      {cluster && <div className="template-context" role="status"><div><strong>{tr('正在为集群准备模板', 'Preparing a template for a cluster')}{context.data ? ` · ${context.data.cluster_name}` : ''}</strong><p>{context.error ? tr('集群信息读取失败。可继续管理模板，返回集群后重试。', 'Could not load cluster information. You can manage templates and retry in the cluster.') : tr('新建后返回此集群继续绑定，也可以直接选择下方已有模板。', 'Create a template and return to bind it, or select an existing template below.')}</p></div><button className="btn sm" onClick={() => returnToCluster()}>{tr('返回集群配置', 'Return to cluster')}</button></div>}
       {saved && <div className="template-context template-saved" role="status"><div><strong>{tr('模板已保存', 'Template saved')} · {saved.template_name}</strong><p>{tr('接下来将模板绑定到集群，并在集群内检查准入和运行资源。', 'Next, bind it to a cluster and check admission and runtime resources there.')}</p></div><div className="flex flex-wrap gap-2"><button className="btn primary sm" onClick={() => navigate(bindPath(saved.template_id))}>{tr('绑定已有集群', 'Bind to a cluster')}</button><button className="btn sm" onClick={() => navigate(`/configuration-wizard?${new URLSearchParams({ template: saved.template_id, returnTo: currentPath })}`)}>{tr('注册集群并配置', 'Register and configure cluster')}</button><button className="btn ghost sm" onClick={() => setSaved(null)}>{tr('稍后配置', 'Later')}</button></div></div>}
       {(refType || refId) && <div className="template-filter-note flex justify-between items-center gap-2"><span>{tr('正在查看引用此资源的模板：', 'Templates referencing: ')}<strong>{params.get('refName') || refId || refType}</strong></span>{resourceCatalog && <button className="btn ghost sm" onClick={() => navigate(resourceCatalog)}>{tr('返回资源目录', 'Return to resource catalog')}</button>}</div>}
 
@@ -280,7 +271,7 @@ export function AgentWorkspacePage() {
                         onChange={(value) => handleSortChange('updated_at', value)}
                       />
                     </th>
-                    <th className="whitespace-nowrap min-w-[9.5rem]">{t('common.actions')}</th>
+                    <th className="whitespace-nowrap min-w-[12.5rem]">{t('common.actions')}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -291,6 +282,7 @@ export function AgentWorkspacePage() {
                       </td>
                     </tr>
                   ) : items.map((agent) => {
+                    const deleteBlockedHint = agentConfigDeleteBlockedHint(agent, t);
                     const capabilities = Object.entries(agent.template_ref || {}).filter(([, refs]) => refs.length);
                     return (
                       <tr key={agent.template_id}>
@@ -327,30 +319,25 @@ export function AgentWorkspacePage() {
                         <td className="mono text-[11px] text-muted whitespace-nowrap">
                           {formatTime(agent.updated_at)}
                         </td>
-                        <td className="whitespace-nowrap min-w-[9.5rem]">
+                        <td className="whitespace-nowrap min-w-[12.5rem]">
                           <div className="flex items-center gap-1">
-                            <ResourceExportButton resourceType="agent-template" resourceIds={[agent.template_id]} />
                             <button
                               className="btn sm ghost"
                               onClick={() => { setEditing(agent); setOpen(true); }}
                             >
                               {t('common.edit')}
                             </button>
-                            <button
-                              className="btn sm ghost"
-                              disabled={!agent.enabled}
-                              title={!agent.enabled ? tr('请先启用模板', 'Enable this template first') : undefined}
-                              onClick={() => (cluster ? returnToCluster(agent.template_id) : navigate(bindPath(agent.template_id)))}
-                            >
-                              {cluster ? tr('选择并返回', 'Select') : tr('绑定集群', 'Bind')}
-                            </button>
-                            <button
-                              className="btn sm ghost"
-                              aria-label={`${tr('更多操作', 'More actions')} · ${agent.template_name}`}
-                              onClick={() => setMore(agent)}
-                            >
-                              ···
-                            </button>
+                            <ResourceExportButton resourceType="agent-template" resourceIds={[agent.template_id]} />
+                            <span title={deleteBlockedHint}>
+                              <button
+                                className="btn sm danger"
+                                disabled={busy || !!deleteBlockedHint}
+                                aria-description={deleteBlockedHint}
+                                onClick={() => setConfirm(agent)}
+                              >
+                                {t('common.delete')}
+                              </button>
+                            </span>
                           </div>
                         </td>
                       </tr>
@@ -384,11 +371,8 @@ export function AgentWorkspacePage() {
       if (!editing && cluster) returnToCluster(agent.template_id);
       else if (!editing) setSaved(agent);
     }} />
-    <Modal open={!!more} title={`${tr('模板操作', 'Template actions')} · ${more?.template_name || ''}`} onClose={() => { if (!busy) setMore(null); }} footer={<button className="btn" disabled={busy} onClick={() => setMore(null)}>{tr('关闭', 'Close')}</button>}>
-      {more && <div className="flex flex-col gap-4"><p className="text-muted text-sm">{impact.loading ? tr('正在检查集群引用…', 'Checking cluster bindings…') : impact.error || impact.data?.some(row => row.error) ? tr('部分集群引用读取失败，请先打开详情核对。', 'Some cluster bindings could not be checked. Review details first.') : tr(`该模板共有 ${bindingCount} 条集群绑定。`, `This template has ${bindingCount} cluster bindings.`)}</p><div className="flex flex-wrap gap-2"><button className="btn" onClick={() => navigate(detailPath(more.template_id))}>{tr('查看详情与绑定', 'View details and bindings')}</button><ResourceExportButton resourceType="agent-template" resourceIds={[more.template_id]} /><button className="btn" disabled={busy} onClick={() => { setConfirm({ row: more, action: 'toggle' }); setMore(null); }}>{more.enabled ? tr('停用模板', 'Disable template') : tr('启用模板', 'Enable template')}</button><button className="btn danger" disabled={busy || !!deleteBlockedHint} title={deleteBlockedHint} onClick={() => { setConfirm({ row: more, action: 'delete' }); setMore(null); }}>{tr('删除模板', 'Delete template')}</button></div><p className="text-muted text-sm">{tr('变更模板状态会影响引用它的集群。', 'Changing template status affects clusters referencing it.')} {deleteBlockedHint}</p></div>}
-    </Modal>
-    <Modal open={!!confirm} title={tr('确认模板变更', 'Confirm template change')} onClose={() => { if (!busy) setConfirm(null); }} footer={<><button className="btn" disabled={busy} onClick={() => setConfirm(null)}>{tr('取消', 'Cancel')}</button><button className={confirm?.action === 'delete' || confirm?.row.enabled ? 'btn danger' : 'btn primary'} disabled={busy} onClick={() => { if (confirm) void mutate(confirm); }}>{busy ? tr('正在保存…', 'Saving…') : tr('确认', 'Confirm')}</button></>}>
-      <p className="text-sm">{confirm?.action === 'delete' ? t('agentTemplate.deleteConfirm', { name: confirm.row.template_name }) : tr(`确认${confirm?.row.enabled ? '停用' : '启用'}模板「${confirm?.row.template_name || ''}」？已引用此模板的集群配置会随之更新。`, `Change the status of "${confirm?.row.template_name || ''}"? Referencing cluster configurations will be updated.`)}</p><ConfigRefreshCostHint scope="template" />
+    <Modal open={!!confirm} title={tr('确认删除模板', 'Confirm delete template')} onClose={() => { if (!busy) setConfirm(null); }} footer={<><button className="btn" disabled={busy} onClick={() => setConfirm(null)}>{tr('取消', 'Cancel')}</button><button className="btn danger" disabled={busy} onClick={() => { if (confirm) void mutate(confirm); }}>{busy ? tr('正在删除…', 'Deleting…') : tr('确认删除', 'Delete')}</button></>}>
+      <p className="text-sm">{confirm ? t('agentTemplate.deleteConfirm', { name: confirm.template_name }) : null}</p><ConfigRefreshCostHint scope="template" />
     </Modal>
   </div>;
 }

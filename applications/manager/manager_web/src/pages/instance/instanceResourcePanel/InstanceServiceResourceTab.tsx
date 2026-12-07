@@ -46,6 +46,11 @@ import {
   applyRuntimeTemplateChoice, consumeRuntimeBindingAction, emptyRuntimeBindingDraft,
   readRuntimeBindingDraft, runtimeBindingDraftKey, writeRuntimeBindingDraft, type RuntimeBindingDraft,
 } from '../../../utils/runtimeBindingDraft';
+import {
+  isValidOptionalResourceId,
+  RESOURCE_ID_MAX_LENGTH,
+  sanitizeResourceIdInput,
+} from '../../../utils/resourceId';
 
 interface Props {
   instanceId: string;
@@ -65,6 +70,7 @@ const DEFAULT_SORT_FIELD: SortField = 'priority';
 
 /** Align with instance_service_resource ColumnDefinition length. */
 const FIELD_MAX_LENGTH = {
+  resource_id: RESOURCE_ID_MAX_LENGTH,
   resource_name: 128,
   resource_desc: 512,
 } as const;
@@ -168,6 +174,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
   const [delTarget, setDelTarget] = useState<InstanceServiceResource | null>(null);
   const [confirmBatchDelete, setConfirmBatchDelete] = useState(false);
   const [addTemplateId, setAddTemplateId] = useState('');
+  const [addResourceId, setAddResourceId] = useState('');
   const [addResourceName, setAddResourceName] = useState('');
   const [addResourceDesc, setAddResourceDesc] = useState('');
   const [addPriority, setAddPriority] = useState(0);
@@ -186,6 +193,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
 
   const addDraft = {
     addTemplateId,
+    addResourceId,
     addResourceName,
     addResourceDesc,
     addPriority,
@@ -218,6 +226,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
     const priority = draft.addPriority === null ? NaN : draft.addPriority;
     markAddClean({ ...draft, addPriority: priority });
     setAddTemplateId(draft.addTemplateId);
+    setAddResourceId(draft.addResourceId);
     setAddResourceName(draft.addResourceName);
     setAddResourceDesc(draft.addResourceDesc);
     setAddPriority(priority);
@@ -243,7 +252,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
   useEffect(() => {
     if (!showAdd || restoredDraftKey !== handoffKey) return;
     let draft: RuntimeBindingDraft = {
-      addTemplateId, addResourceName, addResourceDesc,
+      addTemplateId, addResourceId, addResourceName, addResourceDesc,
       addPriority, addMatchExpr, addExpiresAt,
     };
     const canConsumeAction = (requestedTemplate || requestCreate) && !catalogState.loading && !!catalogState.data;
@@ -260,7 +269,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
     }
     persistAddDraft(draft);
     if (canConsumeAction) navigate(consumeRuntimeBindingAction(path, params), { replace: true });
-  }, [showAdd, restoredDraftKey, handoffKey, requestedTemplate, requestCreate, catalogState.loading, catalogState.data, addTemplateId, addResourceName, addResourceDesc, addPriority, addMatchExpr, addExpiresAt, persistAddDraft, params, path, navigate, t]);
+  }, [showAdd, restoredDraftKey, handoffKey, requestedTemplate, requestCreate, catalogState.loading, catalogState.data, addTemplateId, addResourceId, addResourceName, addResourceDesc, addPriority, addMatchExpr, addExpiresAt, persistAddDraft, params, path, navigate, t]);
 
   function clearHandoffDraft() {
     setRestoredDraftKey(null);
@@ -668,6 +677,10 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
                     toast('warn', t(`${sr}.priorityInvalid`));
                     return;
                   }
+                  if (!isValidOptionalResourceId(addResourceId)) {
+                    toast('warn', t(`${sr}.resourceIdHint`));
+                    return;
+                  }
                   const err = validateMatchExprModel(parseMatchExpr(addMatchExpr));
                   if (err) {
                     toast('danger', t('policies.matchExpr.invalid'));
@@ -675,11 +688,13 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
                   }
                   setBusy(true);
                   try {
+                    const customId = addResourceId.trim();
                     await InstanceServiceResourceApi.create(instanceId, {
                       ref_template_id: addTemplateId,
                       match_exprs: [addMatchExpr],
                       resource_name: addResourceName.trim(),
                       resource_desc: addResourceDesc.trim() || null,
+                      ...(customId ? { resource_id: customId } : {}),
                       priority: addPriority,
                       expires_at: addExpiresAt ? new Date(addExpiresAt).toISOString() : null,
                     });
@@ -687,6 +702,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
                     clearHandoffDraft();
                     setShowAdd(false);
                     setAddTemplateId('');
+                    setAddResourceId('');
                     setAddResourceName('');
                     setAddResourceDesc('');
                     setAddPriority(0);
@@ -724,6 +740,19 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
             }}
           />
           {canChooseTemplate && <div className="mt-4">
+            <label className="block mb-3">
+              <FieldLabel>{t(`${sr}.resourceId`)}</FieldLabel>
+              <LimitedTextInput
+                className="mt-1 mono"
+                value={addResourceId}
+                maxLength={FIELD_MAX_LENGTH.resource_id}
+                onChange={(value) => setAddResourceId(sanitizeResourceIdInput(value))}
+                placeholder={t(`${sr}.resourceIdPlaceholder`)}
+              />
+              <div className="text-[11px] text-muted mt-1">
+                {t(`${sr}.resourceIdHint`)}
+              </div>
+            </label>
             <label className="block mb-3">
               <FieldLabel required>{t(`${sr}.resourceName`)}</FieldLabel>
               <LimitedTextInput

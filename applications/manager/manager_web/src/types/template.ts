@@ -244,6 +244,33 @@ export interface PermissionsTemplateCreateBody {
 
 export type PermissionsTemplateUpdateBody = Partial<PermissionsTemplateCreateBody>;
 
+export type SourceConfigKind = 'skill' | 'connector' | 'plugin';
+
+export interface SourceConfigTemplate {
+  id: number;
+  template_id: string;
+  template_name: string;
+  description?: string | null;
+  kind: SourceConfigKind | string;
+  source_entry: Record<string, unknown>;
+  enabled: boolean;
+  reference_count: number;
+  data?: Record<string, unknown> | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface SourceConfigTemplateCreateBody {
+  template_name: string;
+  description?: string | null;
+  kind: SourceConfigKind | string;
+  source_entry: Record<string, unknown>;
+  enabled?: boolean;
+  data?: Record<string, unknown>;
+}
+
+export type SourceConfigTemplateUpdateBody = Partial<SourceConfigTemplateCreateBody>;
+
 export interface ExecutionGuardTemplate {
   id: number;
   template_id: string;
@@ -257,6 +284,7 @@ export interface ExecutionGuardTemplate {
   created_at?: string | null;
   updated_at?: string | null;
 }
+
 
 export interface ExecutionGuardTemplateCreateBody {
   template_name: string;
@@ -298,6 +326,62 @@ export interface AdvancedConfigTemplateCreateBody {
 
 export type AdvancedConfigTemplateUpdateBody = Partial<AdvancedConfigTemplateCreateBody>;
 
+export interface A2uiTemplate {
+  id: number;
+  template_id: string;
+  template_name: string;
+  description?: string | null;
+  enabled: boolean;
+  /** 界面功能开关，对应运行时 config.a2ui.enabled。配方本身是否启用看 enabled。 */
+  a2ui_enabled: boolean;
+  protocol_version: string;
+  stream_validation_enabled: boolean;
+  dev_smoke_tools_enabled: boolean;
+  /** 只读：在 Agent 配置模板 a2ui 槽位引用本模板的 Agent 配置模板数 */
+  reference_count: number;
+  data?: Record<string, unknown> | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface A2uiTemplateCreateBody {
+  template_name: string;
+  description?: string | null;
+  enabled?: boolean;
+  a2ui_enabled?: boolean;
+  protocol_version?: string;
+  stream_validation_enabled?: boolean;
+  dev_smoke_tools_enabled?: boolean;
+  data?: Record<string, unknown> | null;
+}
+
+export type A2uiTemplateUpdateBody = Partial<A2uiTemplateCreateBody>;
+
+/** React 运行策略模板（企业版 config.yaml::react 段上移管理面）。 */
+export interface ReactTemplate {
+  id: number;
+  template_id: string;
+  template_name: string;
+  description?: string | null;
+  enabled: boolean;
+  /** 只读：在 Agent 模板 react 槽位引用本模板的 Agent 模板数 */
+  reference_count: number;
+  body: Record<string, unknown>;
+  data?: Record<string, unknown> | null;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ReactTemplateCreateBody {
+  template_name: string;
+  description?: string;
+  enabled?: boolean;
+  body: Record<string, unknown>;
+  data?: Record<string, unknown>;
+}
+
+export type ReactTemplateUpdateBody = Partial<ReactTemplateCreateBody>;
+
 export interface ServiceConfigTemplate {
   id: number;
   template_id: string;
@@ -313,7 +397,10 @@ export interface ServiceConfigTemplate {
   ready_poll_interval: number;
   main_container_id?: string | null;
   sidecar_container_ids?: string[] | null;
+  /** initContainer 装配标记：sidecar_container_ids 的有序子集（列表序 = 启动顺序） */
+  init_sidecar_container_ids?: string[] | null;
   volumes?: Record<string, unknown>[] | null;
+  pod_labels?: Record<string, string> | null;
   /** 只读：绑定的容器模板摘要（main 在前，仅含可解析的绑定） */
   bound_containers?: ServiceConfigContainerBrief[] | null;
   /** 只读：从绑定容器派生的主容器镜像 */
@@ -324,6 +411,9 @@ export interface ServiceConfigTemplate {
   message_timeout: number;
   scope_concurrency: number;
   session_ttl: number;
+  periodic_refresh_enabled?: boolean;
+  periodic_refresh_times?: string[] | null;
+  periodic_refresh_timezone?: string;
   enabled: boolean;
   data?: Record<string, unknown> | null;
   created_at?: string | null;
@@ -343,18 +433,27 @@ export interface ServiceConfigTemplateCreateBody {
   ready_poll_interval?: number;
   main_container_id?: string;
   sidecar_container_ids?: string[];
+  /** null = 清空全部 initContainer 标记（与模板行 null 对齐） */
+  init_sidecar_container_ids?: string[] | null;
   volumes?: Record<string, unknown>[];
+  pod_labels?: Record<string, string>;
   min_idle_pods?: number;
   pod_concurrency?: number;
   pod_ttl?: number;
   message_timeout?: number;
   scope_concurrency?: number;
   session_ttl?: number;
+  periodic_refresh_enabled?: boolean;
+  periodic_refresh_times?: string[];
+  periodic_refresh_timezone?: string;
   enabled?: boolean;
   data?: Record<string, unknown>;
 }
 
 export type ServiceConfigTemplateUpdateBody = Partial<ServiceConfigTemplateCreateBody>;
+
+/** k8s per-container restartPolicy：仅 initContainer 形态装配时生效（普通容器跟随 pod 级） */
+export type ContainerRestartPolicy = 'Always' | 'OnFailure' | 'Never';
 
 export interface A2AOutboundTemplate {
   id: number;
@@ -479,6 +578,8 @@ export interface ContainerTemplate {
   readiness_probe?: Record<string, unknown> | null;
   command?: string[] | null;
   args?: string[] | null;
+  /** 仅 initContainer 形态装配时渲染生效（普通容器跟随 pod 级 restartPolicy） */
+  restart_policy?: ContainerRestartPolicy | null;
   /** 只读：引用该容器模板的运行时模板数量 */
   reference_count: number;
   enabled: boolean;
@@ -503,6 +604,7 @@ export interface ContainerTemplateCreateBody {
   readiness_probe?: Record<string, unknown> | null;
   command?: string[] | null;
   args?: string[] | null;
+  restart_policy?: ContainerRestartPolicy | null;
   enabled?: boolean;
   data?: Record<string, unknown> | null;
 }

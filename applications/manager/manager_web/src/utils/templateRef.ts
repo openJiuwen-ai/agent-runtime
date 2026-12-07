@@ -10,9 +10,12 @@ export const TEMPLATE_REF_SLOTS = [
   'skill_prebuilt',
   'extension_config',
   'mcp',
+  'source_config',
   'permissions',
   'execution_guard',
   'advanced_config',
+  'a2ui',
+  'react',
   'a2a_access_policy',
   'expert_package',
 ] as const;
@@ -28,9 +31,12 @@ export const TEMPLATE_REF_EDITOR_SLOTS = [
   'skill_prebuilt',
   'extension_config',
   'mcp',
+  'source_config',
   'permissions',
   'execution_guard',
   'advanced_config',
+  'a2ui',
+  'react',
   'a2a_access_policy',
   'expert_package',
 ] as const;
@@ -40,9 +46,10 @@ export const MULTI_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
   'skill_prebuilt',
   'extension_config',
   'mcp',
+  'source_config',
 ]);
 
-/** 各槽位至多一条引用：视频/音频/视觉/生图/Embedding 模型、安全护栏、执行护栏、高级配置、专家包。 */
+/** 各槽位至多一条引用：视频/音频/视觉/生图/Embedding 模型、安全护栏、执行护栏、高级配置、A2UI、React、专家包。 */
 export const SINGLE_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
   'video_model',
   'audio_model',
@@ -52,9 +59,12 @@ export const SINGLE_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
   'permissions',
   'execution_guard',
   'advanced_config',
+  'a2ui',
+  'react',
   'a2a_access_policy',
   'expert_package',
 ]);
+
 
 export function isSingleValueTemplateRefSlot(slot: string): boolean {
   return SINGLE_VALUE_TEMPLATE_REF_SLOTS.has(slot.trim());

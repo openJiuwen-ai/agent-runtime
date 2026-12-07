@@ -15,8 +15,10 @@ from manager_server.core.template.push_template_to_runtime import (
     unrecord_service_template_ref_on_runtime,
 )
 from manager_server.infrastructure.common import resolve_order_by
+from manager_server.infrastructure.errors import AppError, ErrorCodes
 from manager_server.infrastructure.logger import get_logger
 from manager_server.infrastructure.match_expr import merge_match_exprs
+from manager_server.infrastructure.resource_id import is_valid_resource_id
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, strip_optional, utc_now
 from manager_server.models.instance_resource_models import INSTANCE_SERVICE_RESOURCE_TABLE_DEF
 from manager_server.models.template_models import SERVICE_CONFIG_TEMPLATE_TABLE_DEF
@@ -61,7 +63,7 @@ def grant_out(row: Any) -> dict[str, Any]:
         expr = []
     return {
         "id": _g(row, "id"),
-        "jiuwenclaw_id": _g(row, "jiuwenclaw_id"),
+        "cluster_id": _g(row, "cluster_id"),
         "resource_id": _g(row, "resource_id"),
         "resource_name": _g(row, "resource_name"),
         "resource_desc": _g(row, "resource_desc"),
@@ -84,27 +86,28 @@ class InstanceServiceResourceService:
         self._h = handler
         self._tpl = ServiceConfigTemplateService(handler)
 
-    async def _refresh_agent_clients(self, jiuwenclaw_id: str, resource_rows: list[Any]) -> None:
+    async def _refresh_agent_clients(self, cluster_id: str, resource_rows: list[Any]) -> None:
         from manager_server.core.agent_definition.keycloak_client import refresh_gateway_agent_clients
 
         try:
-            await refresh_gateway_agent_clients(self._h, jiuwenclaw_id, runtime_resources=resource_rows)
+            await refresh_gateway_agent_clients(self._h, cluster_id, runtime_resources=resource_rows)
         except Exception as exc:
             raise ValueError("failed to refresh Agent credentials on Gateway; please retry") from exc
 
-    async def list_grants(self, template_id: str, jiuwenclaw_id: str | None = None) -> list[dict[str, Any]]:
+    async def list_grants(self, template_id: str, cluster_id: str | None = None) -> list[dict[str, Any]]:
         filters: dict[str, Any] = {"ref_template_id": template_id}
-        if jiuwenclaw_id:
-            filters["jiuwenclaw_id"] = jiuwenclaw_id
+        if cluster_id:
+            filters["cluster_id"] = cluster_id
         rows = await self._h.list_records(_GRANT, filters, limit=_CAP, offset=0)
         return [grant_out(r) for r in rows]
 
     async def create_resource(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         template_id: str,
         match_exprs: list[Any],
         *,
+        resource_id: str | None = None,
         resource_name: str | None = None,
         resource_desc: str | None = None,
         priority: int = 0,
@@ -115,11 +118,29 @@ class InstanceServiceResourceService:
     ) -> list[dict[str, Any]]:
         if not match_exprs:
             raise ValueError("match_exprs must not be empty")
+        rid = (resource_id or "").strip() or None
+        if rid:
+            if not is_valid_resource_id(rid):
+                raise AppError(
+                    ErrorCodes.RESOURCE_ID_INVALID,
+                    status_code=400,
+                    resource_id=rid,
+                )
+            # resource_id 全局唯一；创建时若已存在则拒绝，避免误覆盖
+            existing = await self._h.list_records(
+                _GRANT, {"resource_id": rid}, limit=1, offset=0
+            )
+            if existing:
+                raise AppError(
+                    ErrorCodes.RESOURCE_ID_ALREADY_EXISTS,
+                    status_code=409,
+                    resource_id=rid,
+                )
         return await self._write_grants(
-            jiuwenclaw_id,
+            cluster_id,
             template_id,
             match_exprs,
-            resource_id=None,
+            resource_id=rid,
             resource_name=resource_name,
             resource_desc=resource_desc,
             priority=priority,
@@ -131,7 +152,7 @@ class InstanceServiceResourceService:
 
     async def update_resource(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         resource_id: str,
         match_exprs: list[Any],
         *,
@@ -151,7 +172,7 @@ class InstanceServiceResourceService:
             raise ValueError("match_exprs must not be empty")
         existing = await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": rid},
+            {"cluster_id": cluster_id, "resource_id": rid},
             limit=_CAP,
             offset=0,
         )
@@ -162,7 +183,7 @@ class InstanceServiceResourceService:
         if not template_id:
             raise ValueError("ref_template_id is required")
         return await self._write_grants(
-            jiuwenclaw_id,
+            cluster_id,
             template_id,
             match_exprs,
             resource_id=rid,
@@ -176,10 +197,10 @@ class InstanceServiceResourceService:
             data=data,
         )
 
-    async def _list_instance_rows(self, jiuwenclaw_id: str) -> list[Any]:
+    async def _list_instance_rows(self, cluster_id: str) -> list[Any]:
         return await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
             limit=_CAP,
             offset=0,
         )
@@ -187,7 +208,7 @@ class InstanceServiceResourceService:
     async def _assert_unique_enabled_priority(
         self,
         *,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         priority: int,
         enabled: bool,
         exclude_resource_id: str | None = None,
@@ -197,7 +218,7 @@ class InstanceServiceResourceService:
             return
         rows = await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id, "enabled": True},
+            {"cluster_id": cluster_id, "enabled": True},
             limit=_CAP,
             offset=0,
         )
@@ -227,7 +248,7 @@ class InstanceServiceResourceService:
 
     async def _write_grants(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         template_id: str,
         match_exprs: list[Any],
         *,
@@ -249,7 +270,7 @@ class InstanceServiceResourceService:
         if normalized_resource_id:
             existing = await self._h.list_records(
                 _GRANT,
-                {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": normalized_resource_id},
+                {"cluster_id": cluster_id, "resource_id": normalized_resource_id},
                 limit=_CAP,
                 offset=0,
             )
@@ -266,7 +287,7 @@ class InstanceServiceResourceService:
         )
 
         await self._assert_unique_enabled_priority(
-            jiuwenclaw_id=jiuwenclaw_id,
+            cluster_id=cluster_id,
             priority=int(priority),
             enabled=bool(enabled),
             exclude_resource_id=resolved_resource_id if normalized_resource_id else None,
@@ -279,7 +300,7 @@ class InstanceServiceResourceService:
         if created_at is None:
             created_at = now
         grant_row = {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "resource_id": resolved_resource_id,
             "resource_name": resolved_name,
             "resource_desc": resolved_desc,
@@ -295,7 +316,7 @@ class InstanceServiceResourceService:
         }
 
         # 先 sync Runtime（目标态），成功后再写 Manager / 引用索引
-        current = await self._list_instance_rows(jiuwenclaw_id)
+        current = await self._list_instance_rows(cluster_id)
         before_resource_ids: set[str] = set()
         for r in current:
             if str(_g(r, "ref_template_id") or "").strip() != template_id:
@@ -307,32 +328,32 @@ class InstanceServiceResourceService:
         projected = self._project_upsert(current, resolved_resource_id, grant_row)
         try:
             await sync_runtime_config(
-                self._h, jiuwenclaw_id, resource_rows=projected
+                self._h, cluster_id, resource_rows=projected
             )
         except Exception as exc:
             raise ValueError(f"failed to sync to runtime: {exc}") from exc
 
-        await self._refresh_agent_clients(jiuwenclaw_id, projected)
+        await self._refresh_agent_clients(cluster_id, projected)
 
         if normalized_resource_id:
             await _delete_where(
                 self._h,
                 _GRANT,
-                {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": normalized_resource_id},
+                {"cluster_id": cluster_id, "resource_id": normalized_resource_id},
                 "id",
             )
         await self._h.create(_GRANT, grant_row)
-        await auto_bind_from_match_expr(self._h, jiuwenclaw_id, merged_expr)
+        await auto_bind_from_match_expr(self._h, cluster_id, merged_expr)
         if is_new_for_template:
             await record_service_template_ref_on_runtime(
-                self._h, jiuwenclaw_id, template_id
+                self._h, cluster_id, template_id
             )
         # 改绑：仅当本实例已无其它 resource 引用旧模板时才 unrecord，
         # 避免 R1/R2 同绑 tpl-old 时改绑 R1 把仍被 R2 使用的旧模板索引清掉。
         if old_template_id and old_template_id != template_id:
             remaining = await self._h.list_records(
                 _GRANT,
-                {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": old_template_id},
+                {"cluster_id": cluster_id, "ref_template_id": old_template_id},
                 limit=_CAP,
                 offset=0,
             )
@@ -343,45 +364,45 @@ class InstanceServiceResourceService:
             )
             if not still_referenced:
                 await unrecord_service_template_ref_on_runtime(
-                    self._h, jiuwenclaw_id, old_template_id
+                    self._h, cluster_id, old_template_id
                 )
         _log.info(
             "[InstanceResource] instance_service_resource.write",
-            jiuwenclaw_id=jiuwenclaw_id,
+            cluster_id=cluster_id,
             template_id=template_id,
             previous_template_id=old_template_id or None,
             resource_id=resolved_resource_id,
             n=1,
         )
-        return await self.list_grants(template_id, jiuwenclaw_id)
+        return await self.list_grants(template_id, cluster_id)
 
-    async def remove_resource(self, jiuwenclaw_id: str, resource_id: str) -> bool:
+    async def remove_resource(self, cluster_id: str, resource_id: str) -> bool:
         rid = str(resource_id).strip()
         if not rid:
             return False
-        filters = {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": rid}
+        filters = {"cluster_id": cluster_id, "resource_id": rid}
         rows = await self._h.list_records(_GRANT, filters, limit=_CAP, offset=0)
         if not rows:
             return False
 
-        current = await self._list_instance_rows(jiuwenclaw_id)
+        current = await self._list_instance_rows(cluster_id)
         projected = self._project_without(current, rid)
         ref_template_id = str(_g(rows[0], "ref_template_id") or "").strip()
         try:
             await sync_runtime_config(
-                self._h, jiuwenclaw_id, resource_rows=projected
+                self._h, cluster_id, resource_rows=projected
             )
         except Exception as exc:
             raise ValueError(f"failed to sync to runtime: {exc}") from exc
 
-        await self._refresh_agent_clients(jiuwenclaw_id, projected)
+        await self._refresh_agent_clients(cluster_id, projected)
 
         for r in rows:
             await self._h.delete(_GRANT, {"id": _g(r, "id")})
         if ref_template_id:
             siblings = await self._h.list_records(
                 _GRANT,
-                {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": ref_template_id},
+                {"cluster_id": cluster_id, "ref_template_id": ref_template_id},
                 limit=_CAP,
                 offset=0,
             )
@@ -391,20 +412,20 @@ class InstanceServiceResourceService:
             )
             if not still_referenced:
                 await unrecord_service_template_ref_on_runtime(
-                    self._h, jiuwenclaw_id, ref_template_id
+                    self._h, cluster_id, ref_template_id
                 )
         _log.info(
             "[InstanceResource] instance_service_resource.remove",
-            jiuwenclaw_id=jiuwenclaw_id,
+            cluster_id=cluster_id,
             resource_id=rid,
             rows=len(rows),
         )
         return True
 
     async def remove_from_instance(
-        self, jiuwenclaw_id: str, template_id: str, *, resource_id: str | None = None
+        self, cluster_id: str, template_id: str, *, resource_id: str | None = None
     ) -> bool:
-        filters: dict[str, Any] = {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": template_id}
+        filters: dict[str, Any] = {"cluster_id": cluster_id, "ref_template_id": template_id}
         if resource_id:
             filters["resource_id"] = resource_id
         rows = await self._h.list_records(_GRANT, filters, limit=_CAP, offset=0)
@@ -425,7 +446,7 @@ class InstanceServiceResourceService:
             for r in rows
             if _g(r, "resource_id") and _g(r, "ref_template_id")
         }
-        current = await self._list_instance_rows(jiuwenclaw_id)
+        current = await self._list_instance_rows(cluster_id)
         projected = [
             row
             for row in current
@@ -433,22 +454,22 @@ class InstanceServiceResourceService:
         ]
         try:
             await sync_runtime_config(
-                self._h, jiuwenclaw_id, resource_rows=projected
+                self._h, cluster_id, resource_rows=projected
             )
         except Exception as exc:
             raise ValueError(f"failed to sync to runtime: {exc}") from exc
 
-        await self._refresh_agent_clients(jiuwenclaw_id, projected)
+        await self._refresh_agent_clients(cluster_id, projected)
 
         for r in rows:
             await self._h.delete(_GRANT, {"id": _g(r, "id")})
         for _rid, tid in sorted(unrecord_pairs):
             await unrecord_service_template_ref_on_runtime(
-                self._h, jiuwenclaw_id, tid
+                self._h, cluster_id, tid
             )
         _log.info(
             "[InstanceResource] instance_service_resource.remove_from_instance",
-            jiuwenclaw_id=jiuwenclaw_id,
+            cluster_id=cluster_id,
             template_id=template_id,
             resource_id=resource_id,
             rows=len(rows),
@@ -460,7 +481,7 @@ class InstanceServiceResourceService:
 
     async def list_instance_resources(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         *,
         page: int = 1,
         page_size: int = 20,
@@ -485,7 +506,7 @@ class InstanceServiceResourceService:
         )
         rows = await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
             limit=_CAP,
             offset=0,
             order_by=order_by,

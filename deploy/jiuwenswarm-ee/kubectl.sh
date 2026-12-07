@@ -16,7 +16,7 @@ _DEPLOY_KUBECTL_SH=1
 #   ./kubectl.sh --server URL --token TOK    # 覆盖 API server / 凭证
 #
 # 函数库用法（source 后调用）：
-#   check_dependency                           # 校验运行依赖（按 CLUSTER_TYPE: curl/yq/oc 或 yq/kubectl）
+#   check_dependency                           # 校验运行依赖（OpenShift: curl/yq/jq，无 TOKEN 时另需 oc；K8s: yq/kubectl）
 #   kctl_check_vars                            # 校验集群配置并解析 server/NS/TOKEN → KCTL_*（幂等；k8s 免地址、置 kubeconfig 哨兵）
 #   kctl_kind_path Service my-ns               # → stdout: REST 集合路径；未知 kind 返回 1
 #   kctl_http GET "$path/名称" resp文件        # → stdout: http_code（网络瞬断自动重试）
@@ -61,7 +61,7 @@ check_dependency() {
   if is_k8s_cluster; then
     require_cmds "${DEPS_K8S[@]}"
   else
-    require_cmds curl yq
+    require_cmds "${DEPS_OPENSHIFT[@]}"
     [ -n "${TOKEN:-}" ] || require_cmds oc
   fi
 }
@@ -323,6 +323,29 @@ kctl_delete_pods_by_label() { # $1=namespace $2=labelSelector
       *)   warning "pod 删除失败($code): $name";;
     esac
   done
+}
+
+# 按名称 best-effort 删除 namespaced 资源（down 后置清理专用：up 时不经 conf/ 清单
+# 直建的资源，见 deploy_handler.sh 的 teardown_*）。k8s 形态 raw DELETE 通道不支持，
+# 落最小清单走文件动词；openshift 走 raw DELETE。404（不存在）视为成功幂等。
+# 失败返回非零、响应留在 $4，由调用方告警——单资源回收失败不中断卸载主流程
+kctl_delete_named() { # $1=kind $2=namespace $3=资源名 $4=resp文件
+  local path res code
+  path=$(kctl_kind_path "$1" "$2") || return 1
+  if is_k8s_cluster; then
+    res="$(kctl_tmpdir)/delete-named-$3.yaml"
+    printf 'apiVersion: v1\nkind: %s\nmetadata:\n  name: %s\n  namespace: %s\n' "$1" "$3" "$2" > "$res"
+    local out
+    out=$(kubectl delete -f "$res" --ignore-not-found --wait=false 2>/dev/null) || return 1
+    printf '%s' "200" > "$4"
+    [ -n "$out" ] && info "已回收: $(echo "$out" | sed 's/ deleted//g; s/ from [^ ]* namespace//g' | tr '\n' ' ' | sed 's/ $//')"
+    return 0
+  fi
+  code=$(kctl_http DELETE "$path/$3" "$4")
+  case "$code" in
+    200|201|404) return 0;;
+    *) return 1;;
+  esac
 }
 
 # 确保目标 namespace/Project 存在。供编排层（deploy.sh up 前置）调用；

@@ -37,6 +37,11 @@ PUBLIC = {
     ("GET", "/api/manager-ws/status"),
     ("DELETE", "/api/v1/user-console/active-cluster"),
 }
+# Identity enforces the policy of each relayed endpoint (login, session or directory).
+IDENTITY_DELEGATED = {
+    (method, "/idp/v1/{path:path}")
+    for method in ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS")
+}
 # Each exception needs an explicit ownership/admission regression test. New
 # token-only management routes must not silently pass the coverage assertion.
 USER_SCOPED = {
@@ -89,7 +94,7 @@ def assert_route_policy(app):
             key = (method, route.path)
             assert key not in observed, f"duplicate route: {key}"
             observed.add(key)
-            if key in PUBLIC:
+            if key in PUBLIC or key in IDENTITY_DELEGATED:
                 assert get_current_user not in dependencies, key
                 assert require_admin not in dependencies and not permissions, key
                 continue
@@ -116,7 +121,7 @@ def assert_route_policy(app):
                     }.get(module)
                     if expected:
                         assert permissions == {expected}, f"wrong permission for method: {key}"
-    assert PUBLIC | USER_SCOPED <= observed
+    assert PUBLIC | USER_SCOPED | IDENTITY_DELEGATED <= observed
 
 
 def test_final_route_authentication_and_authorization_coverage():
@@ -203,7 +208,7 @@ def protected_route_cases():
     for route in routes(make_app()):
         is_legacy = require_admin in set(calls(route.dependant))
         for method in route.methods:
-            if (method, route.path) not in PUBLIC:
+            if (method, route.path) not in PUBLIC | IDENTITY_DELEGATED:
                 cases.append((method, route.path, is_legacy))
     return cases
 
@@ -269,7 +274,7 @@ async def test_local_roles_not_identity_admin_and_permission_boundaries(secure_a
     assert (
         await client.post(
             "/api/v1/user-console/active-cluster",
-            json={"jiuwenclaw_id": "missing"},
+            json={"cluster_id": "missing"},
             headers=headers,
         )
     ).status_code == 403
@@ -373,8 +378,9 @@ async def test_public_logout_cleanup_works_with_expired_token(secure_api, signin
     headers = {"Authorization": "Bearer " + token(signing_key, exp=1)}
     response = await client.delete("/api/v1/user-console/active-cluster", headers=headers)
     assert response.status_code == 200
-    assert "jiuwenclaw_id=" in response.headers["set-cookie"]
-    assert "Max-Age=0" in response.headers["set-cookie"]
+    set_cookie = response.headers["set-cookie"]
+    assert "cluster_id=" in set_cookie
+    assert "Max-Age=0" in set_cookie
     assert (await client.get("/api/health", headers=headers)).status_code == 200
 
 

@@ -16,7 +16,7 @@ JID_TEMPLATE_REF_TABLE_DEF = TableDefinition(
     table_name="jid_template_ref",
     columns=[
         ColumnDefinition(
-            "jiuwenclaw_id",
+            "cluster_id",
             "string",
             length=64,
             primary_key=True,

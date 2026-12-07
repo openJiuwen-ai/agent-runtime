@@ -39,7 +39,7 @@ const K8S_NS_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
 
 /** 与 instance_info 表 ColumnDefinition length 一致 */
 const FIELD_MAX_LENGTH = {
-  jiuwenclaw_name: 128,
+  cluster_name: 128,
   description: 4096,
   namespace: 63,
   gateway_host: 512,
@@ -191,7 +191,7 @@ export function CreateInstanceModal({ open, onClose, onCreated }: Props) {
     setSaving(true);
     try {
       await InstanceApi.create({
-        jiuwenclaw_name: name.trim().slice(0, FIELD_MAX_LENGTH.jiuwenclaw_name),
+        cluster_name: name.trim().slice(0, FIELD_MAX_LENGTH.cluster_name),
         description: description.trim().slice(0, FIELD_MAX_LENGTH.description) || undefined,
         ...(namespace !== undefined ? { namespace } : {}),
         space_id: 'default',
@@ -230,7 +230,7 @@ export function CreateInstanceModal({ open, onClose, onCreated }: Props) {
           <FieldLabel required>{t('instanceForm.name')}</FieldLabel>
           <LimitedTextInput
             value={name}
-            maxLength={FIELD_MAX_LENGTH.jiuwenclaw_name}
+            maxLength={FIELD_MAX_LENGTH.cluster_name}
             onChange={setName}
           />
         </div>

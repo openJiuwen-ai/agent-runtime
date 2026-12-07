@@ -2,9 +2,11 @@
 
 """配置下发加签：为 config.push 帧附加 Ed25519 签名。
 
-签名覆盖 ``revision``、``jiuwenclaw_id``、``config`` 及签名元数据
+签名覆盖 ``revision``、``cluster_id``、``config`` 及签名元数据
 （``alg``/``key_id``/``ts``/``nonce``），经确定性 JSON 规范化后由 Manager
 的 Ed25519 私钥计算；Gateway 用握手分发的 Manager 公钥验签。
+
+线协议实例键为 ``cluster_id``。
 """
 
 from __future__ import annotations
@@ -49,7 +51,7 @@ def canonical_json(obj: Any) -> str:
 def build_signing_string(
     *,
     revision: str,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     config: Any,
     alg: str,
     key_id: str,
@@ -60,7 +62,7 @@ def build_signing_string(
     return canonical_json(
         {
             "revision": revision,
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "config": config,
             "alg": alg,
             "key_id": key_id,
@@ -78,6 +80,10 @@ def _utc_now_iso_ms() -> str:
     )
 
 
+def _payload_cluster_id(payload: dict[str, Any]) -> str:
+    return str(payload.get("cluster_id") or "")
+
+
 def attach_signature(
     frame: dict[str, Any],
     signer: SignatureProvider,
@@ -92,9 +98,10 @@ def attach_signature(
     payload = frame["payload"]
     ts = ts or _utc_now_iso_ms()
     nonce = nonce or secrets.token_hex(16)
+    cluster_id = _payload_cluster_id(payload)
     signing = build_signing_string(
         revision=payload["revision"],
-        jiuwenclaw_id=payload["jiuwenclaw_id"],
+        cluster_id=cluster_id,
         config=payload["config"],
         alg=signer.alg,
         key_id=key_id,

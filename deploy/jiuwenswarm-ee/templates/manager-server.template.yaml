@@ -96,17 +96,8 @@ spec:
         app: jiuwenswarm-manager-server
     spec:
       serviceAccountName: jiuwenswarm-manager-server-sa
-      volumes:
-        - name: web-probe-ca
-          configMap:
-            name: jiuwenswarm-web-probe-ca
-            optional: true
       containers:
       - name: manager
-        volumeMounts:
-        - name: web-probe-ca
-          mountPath: /etc/manager/web-probe-ca
-          readOnly: true
         image: <<MANAGER_SERVER_IMAGE>>
         imagePullPolicy: IfNotPresent
         ports:
@@ -118,6 +109,8 @@ spec:
             - secretRef:
                 name: jiuwenswarm-secret-configmap
         env:
+        - name: MANAGER_RUNTIME_DEFAULTS_ENABLED
+          value: "<<MANAGER_RUNTIME_DEFAULTS_ENABLED>>"
         - name: REDIS_URL
           value: "<<REDIS_URL>>"  # 凭据经 REDIS_USER/REDIS_PASSWORD 注入
         - name: REDIS_USER
@@ -148,6 +141,8 @@ spec:
           value: "<<MANAGER_DB_NAME>>"
         - name: MANAGER_PG_SCHEMA
           value: "<<MANAGER_PG_SCHEMA>>"
+        - name: MANAGER_WEB_IDP_TARGET
+          value: "http://jiuwenswarm-identity:8770"
         - name: IDENTITY_PUBLIC_KEY_URL
           value: "http://jiuwenswarm-identity:8770/v1/auth/public_key"
         # nginx 变量 proxy_pass 需 FQDN；短名作回退时由 Manager 扩成 *.svc.cluster.local
@@ -160,7 +155,7 @@ spec:
           value: "<<AGENTSERVER_POD_DNS_LIST>>"
         # MANAGER_WEB_*_TARGET 为 manager-web nginx 的 proxy_pass 上游（nginx 要求 FQDN）
         - name: MANAGER_WEB_USER_WEB_TARGET
-          value: "https://jiuwenswarm-web.<<NAMESPACE>>.svc.cluster.local:5173"
+          value: "<<WEB_SERVICE_SCHEME>>://jiuwenswarm-web.<<NAMESPACE>>.svc.cluster.local:5173"
         - name: MANAGER_WEB_GATEWAY_HTTP_TARGET
           value: "http://jiuwenswarm-gateway.<<NAMESPACE>>.svc.cluster.local:19000"
         - name: MANAGER_WEB_GATEWAY_WS_TARGET

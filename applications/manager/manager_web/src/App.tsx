@@ -26,14 +26,17 @@ import { CreateDeploymentPage } from './pages/deployment/CreateDeploymentPage';
 import { ModelTemplatesPage } from './pages/templates/ModelTemplatesPage';
 import { EmbeddingTemplatesPage } from './pages/templates/EmbeddingTemplatesPage';
 import { ExtensionTemplatesPage } from './pages/templates/ExtensionTemplatesPage';
-import { McpTemplatesPage } from './pages/templates/McpTemplatesPage';
-import { SkillPrebuiltTemplatesPage } from './pages/templates/SkillPrebuiltTemplatesPage';
+import { McpConnectorsPage } from './pages/templates/McpConnectorsPage';
+import { SourceConfigTemplatesPage } from './pages/templates/SourceConfigTemplatesPage';
+import { SkillsPage } from './pages/templates/SkillsPage';
 import { ContainerTemplatesPage } from './pages/templates/ContainerTemplatesPage';
 import { ServiceConfigTemplatesPage } from './pages/templates/ServiceConfigTemplatesPage';
 import { AgentDefinitionsPage } from './pages/templates/AgentDefinitionsPage';
 import { SafetyGuardrailsPage } from './pages/templates/SafetyGuardrailsPage';
 import { ExecutionGuardrailsPage } from './pages/templates/ExecutionGuardrailsPage';
 import { AdvancedConfigPage } from './pages/templates/AdvancedConfigPage';
+import { A2uiConfigPage } from './pages/templates/A2uiConfigPage';
+import { ReactTemplatesPage } from './pages/templates/ReactTemplatesPage';
 import { matchRoute, RouterProvider, useRouter } from './router';
 import { AuthProvider, useAuth } from './auth/AuthContext';
 import { LoginPage } from './pages/LoginPage';
@@ -176,18 +179,14 @@ function RouteView() {
     );
   }
   if (path === '/mcp-templates') {
-    return (
-      <div className="manager-page">
-        <McpTemplatesPage />
-      </div>
-    );
+    return <ResourceWorkspaceFrame><McpConnectorsPage /></ResourceWorkspaceFrame>;
+  }
+  if (path === '/source-config-templates') {
+    // 兼容旧书签 / Agent 引用跳转；日常入口在「技能」「连接器」合页
+    return <ResourceWorkspaceFrame><SourceConfigTemplatesPage /></ResourceWorkspaceFrame>;
   }
   if (path === '/skill-prebuilt-templates') {
-    return (
-      <div className="manager-page">
-        <SkillPrebuiltTemplatesPage />
-      </div>
-    );
+    return <ResourceWorkspaceFrame><SkillsPage /></ResourceWorkspaceFrame>;
   }
   if (path === '/container-templates') {
     return <ContainerTemplatesPage />;
@@ -204,6 +203,12 @@ function RouteView() {
   }
   if (path === '/advanced-config-templates') {
     return <ResourceWorkspaceFrame><AdvancedConfigPage /></ResourceWorkspaceFrame>;
+  }
+  if (path === '/a2ui-templates') {
+    return <ResourceWorkspaceFrame><A2uiConfigPage /></ResourceWorkspaceFrame>;
+  }
+  if (path === '/react-templates') {
+    return <ResourceWorkspaceFrame><ReactTemplatesPage /></ResourceWorkspaceFrame>;
   }
   // A2A 管理页签暂时隐藏：旧书签与残留入口显式回到总览，避免静默落到末尾 OverviewPage
   if (path === '/a2a-management') {

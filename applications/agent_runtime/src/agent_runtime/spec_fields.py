@@ -30,10 +30,14 @@ DEPLOY_FIELDS: tuple[str, ...] = (
     "fs_group",            # Pod 级 securityContext.fsGroup(变更需重部署 Pod)
     "pod_name",
     "sse_path",             # gateway 直连 URL 路径段（RM 拼 pod_sse_url）
+    "pod_labels",           # 自定义 Pod labels（系统键渲染期强制覆盖）
     # 容器级（canonical 整体；主容器含 nfs/sse 端口/探针等,sidecars 为
     # name 升序 canonical 列表,None = 无 sidecar）
     "main_container",
     "sidecars",
+    # init 形态 sidecar（2026-12 initContainer 模式;**保序**列表——下发顺序
+    # 即 k8s initContainers 启动顺序,重排 = 行为变化,必须进指纹）
+    "init_sidecars",
 )
 
 # deploy 指纹涵盖字段（deploy 子集 + ready 超时参数——影响 deploy 行为与版本）
@@ -46,6 +50,9 @@ POLICY_FIELDS: tuple[str, ...] = (
     "session_ttl",
     "pod_ttl",
     "min_idle_pods",
+    "periodic_refresh_enabled",
+    "periodic_refresh_times",
+    "periodic_refresh_timezone",
 )
 
 
@@ -54,12 +61,29 @@ def deploy_fingerprint(spec: dict[str, Any]) -> str:
 
     缺省补齐只解决旧配置重新计算的一致性。已注册 Pod 的 hash 不会重算，
     因此空 secret_mounts 只在指纹投影中省略；非空挂载完整参与计算。
+    空 ``pod_labels``（``{}`` / 缺省）投影为 None 后被 fingerprint 过滤，
+    与本字段上线前的指纹对齐，避免存量误日落。
+    同理（2026-12 initContainer 模式）：容器 ``restart_policy`` 与探针
+    ``command`` 为 None（未配置）时投影省略——fingerprint 只滤顶层 None，
+    嵌套 None 会进入序列化，必须显式弹出才能与新增字段前的存量 hash 相等；
+    实际配置了值（init 形态重启策略 / exec 探针命令）则指纹变化并触发日落。
     原始配置和渲染规范形保留字段，调用方的字典不会被修改。
     """
     normalized = normalize_pod_spec(spec)
     containers = [normalized.get("main_container"),
-                  *(normalized.get("sidecars") or [])]
+                  *(normalized.get("sidecars") or []),
+                  *(normalized.get("init_sidecars") or [])]
     for container in containers:
-        if isinstance(container, dict) and container.get("secret_mounts") == []:
+        if not isinstance(container, dict):
+            continue
+        if container.get("secret_mounts") == []:
             container.pop("secret_mounts")
-    return fingerprint({name: normalized.get(name) for name in DEPLOY_VER_FIELDS})
+        if container.get("restart_policy") is None:
+            container.pop("restart_policy", None)
+        probe = container.get("readiness_probe")
+        if isinstance(probe, dict) and probe.get("command") is None:
+            probe.pop("command")
+    projected = {name: normalized.get(name) for name in DEPLOY_VER_FIELDS}
+    if projected.get("pod_labels") == {}:
+        projected["pod_labels"] = None
+    return fingerprint(projected)

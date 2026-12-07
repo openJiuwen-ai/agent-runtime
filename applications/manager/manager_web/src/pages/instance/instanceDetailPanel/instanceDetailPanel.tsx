@@ -141,7 +141,7 @@ function ResourceMeter({
               : `Usage ${u || '—'} / quota ${q}`
             : zh
               ? `占用 ${u}（未配置配额）`
-              : `Usage ${u} (no quota)`
+              : `Usage ${u} (quota not configured)`
       }
     >
       <div className="resource-meter__ring" aria-hidden>
@@ -164,7 +164,7 @@ function ResourceMeter({
             ? `${u || '—'} / ${q}`
             : zh
               ? `${u || '—'} / 未配置配额`
-              : `${u || '—'} / no quota`}
+              : `${u || '—'} / not configured`}
         </div>
       </div>
     </div>
@@ -316,9 +316,9 @@ export function InstanceDetailPanel({
 
   return (
     <div className="flex flex-col gap-4">
-      <div className="page-header flex-wrap items-start gap-y-3">
+      <div className="page-header cluster-resource-list__header w-full min-w-0 flex-wrap items-start gap-y-3">
         <ClusterContentHeading section="status" />
-        <div className="flex flex-wrap gap-2">
+        <div className="cluster-resource-list__actions">
           <button className="btn sm" disabled={probing} onClick={onRefresh}>
             {probing
               ? zh

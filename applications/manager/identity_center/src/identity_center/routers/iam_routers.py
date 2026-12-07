@@ -144,9 +144,17 @@ async def batch_create_users(body: UsersBatchCreateBody, handler: _Handler):
     仅忽略该组织并归入无组织(告警),绝不使建用户失败。
     """
     usvc = UserService(handler)
-    # 一次性载入有效组织，内存校验（id 与名称都可匹配）
-    orgs_page = await OrgService(handler).list(1, 200)
-    orgs = orgs_page.get("items", []) if isinstance(orgs_page, dict) else []
+    # Resolve names and IDs across all directory pages before creating users.
+    orgs = []
+    if any(item.orgs for item in body.users):
+        org_service = OrgService(handler)
+        page = 1
+        while True:
+            response = await org_service.list(page, 200, sort_by="group_id", sort_order="asc")
+            orgs.extend(response["items"])
+            if len(orgs) >= response["total"] or not response["items"]:
+                break
+            page += 1
     valid_ids = {org["group_id"] for org in orgs}
     name_to_id = {
         org["display_name"]: org["group_id"] for org in orgs if org.get("display_name")

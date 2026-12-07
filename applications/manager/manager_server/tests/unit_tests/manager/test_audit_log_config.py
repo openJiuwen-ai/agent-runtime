@@ -53,7 +53,7 @@ async def test_upsert_pushes_gateway_before_create():
     handler.get = AsyncMock(return_value=None)
     created = MagicMock(
         id=1,
-        jiuwenclaw_id="jid-1",
+        cluster_id="jid-1",
         schema_version="1.0.0",
         otel_enabled=True,
         otel_endpoint="http://collector:4317",
@@ -94,7 +94,7 @@ async def test_upsert_pushes_gateway_before_create():
         result = await svc.upsert("jid-1", _valid_payload())
 
     assert order == ["gateway", "create"]
-    assert result["jiuwenclaw_id"] == "jid-1"
+    assert result["cluster_id"] == "jid-1"
     assert result["revision"] == 1
     assert "service" not in (result.get("body") or {})
     gw_mock.assert_awaited_once()
@@ -144,7 +144,7 @@ async def test_upsert_strips_service_from_body():
     handler.get = AsyncMock(return_value=None)
     created = MagicMock(
         id=1,
-        jiuwenclaw_id="jid-1",
+        cluster_id="jid-1",
         schema_version="1.0.0",
         otel_enabled=True,
         otel_endpoint="http://collector:4317",
@@ -183,7 +183,7 @@ async def test_upsert_increments_revision_on_update():
     existing = MagicMock(revision=3)
     updated = MagicMock(
         id=1,
-        jiuwenclaw_id="jid-1",
+        cluster_id="jid-1",
         schema_version="1.0.0",
         otel_enabled=True,
         otel_endpoint="http://collector:4317",
@@ -374,6 +374,11 @@ async def test_sync_data_includes_audit_log_push():
         ),
         patch(
             "manager_server.core.instance.instance_data_lifecycle.push_content_masking_config_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_cluster_identity_to_gateway",
             new_callable=AsyncMock,
             return_value=ack,
         ),

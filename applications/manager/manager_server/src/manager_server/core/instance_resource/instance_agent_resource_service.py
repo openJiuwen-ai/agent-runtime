@@ -15,8 +15,10 @@ from manager_server.core.template.push_agent_template_to_gateway import (
     unload_agent_template_if_unreferenced,
 )
 from manager_server.infrastructure.common import resolve_order_by
+from manager_server.infrastructure.errors import AppError, ErrorCodes
 from manager_server.infrastructure.logger import get_logger
 from manager_server.infrastructure.match_expr import merge_match_exprs
+from manager_server.infrastructure.resource_id import is_valid_resource_id
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, strip_optional, utc_now
 from manager_server.core.instance_access import auto_bind_from_match_expr
 from manager_server.models.instance_resource_models import INSTANCE_AGENT_RESOURCE_TABLE_DEF
@@ -57,7 +59,7 @@ def grant_out(row: Any) -> dict[str, Any]:
         expr = []
     return {
         "id": _g(row, "id"),
-        "jiuwenclaw_id": _g(row, "jiuwenclaw_id"),
+        "cluster_id": _g(row, "cluster_id"),
         "resource_id": _g(row, "resource_id"),
         "resource_name": _g(row, "resource_name"),
         "resource_desc": _g(row, "resource_desc"),
@@ -94,19 +96,20 @@ class InstanceAgentResourceService:
         self._h = handler
         self._tpl = AgentTemplateService(handler)
 
-    async def list_grants(self, template_id: str, jiuwenclaw_id: str | None = None) -> list[dict[str, Any]]:
+    async def list_grants(self, template_id: str, cluster_id: str | None = None) -> list[dict[str, Any]]:
         filters: dict[str, Any] = {"ref_template_id": template_id}
-        if jiuwenclaw_id:
-            filters["jiuwenclaw_id"] = jiuwenclaw_id
+        if cluster_id:
+            filters["cluster_id"] = cluster_id
         rows = await self._h.list_records(_GRANT, filters, limit=_CAP, offset=0)
         return [grant_out(r) for r in rows]
 
     async def create_resource(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         template_id: str,
         match_exprs: list[Any],
         *,
+        resource_id: str | None = None,
         resource_name: str | None = None,
         resource_desc: str | None = None,
         granted_by: str | None = None,
@@ -116,11 +119,29 @@ class InstanceAgentResourceService:
     ) -> list[dict[str, Any]]:
         if not match_exprs:
             raise ValueError("match_exprs must not be empty")
+        rid = (resource_id or "").strip() or None
+        if rid:
+            if not is_valid_resource_id(rid):
+                raise AppError(
+                    ErrorCodes.RESOURCE_ID_INVALID,
+                    status_code=400,
+                    resource_id=rid,
+                )
+            # resource_id 全局唯一；创建时若已存在则拒绝，避免误覆盖
+            existing = await self._h.list_records(
+                _GRANT, {"resource_id": rid}, limit=1, offset=0
+            )
+            if existing:
+                raise AppError(
+                    ErrorCodes.RESOURCE_ID_ALREADY_EXISTS,
+                    status_code=409,
+                    resource_id=rid,
+                )
         return await self._write_grants(
-            jiuwenclaw_id,
+            cluster_id,
             template_id,
             match_exprs,
-            resource_id=None,
+            resource_id=rid,
             resource_name=resource_name,
             resource_desc=resource_desc,
             granted_by=granted_by,
@@ -131,7 +152,7 @@ class InstanceAgentResourceService:
 
     async def update_resource(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         resource_id: str,
         match_exprs: list[Any],
         *,
@@ -150,7 +171,7 @@ class InstanceAgentResourceService:
             raise ValueError("match_exprs must not be empty")
         existing = await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": rid},
+            {"cluster_id": cluster_id, "resource_id": rid},
             limit=_CAP,
             offset=0,
         )
@@ -161,7 +182,7 @@ class InstanceAgentResourceService:
         if not template_id:
             raise ValueError("ref_template_id is required")
         return await self._write_grants(
-            jiuwenclaw_id,
+            cluster_id,
             template_id,
             match_exprs,
             resource_id=rid,
@@ -176,7 +197,7 @@ class InstanceAgentResourceService:
 
     async def _write_grants(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         template_id: str,
         match_exprs: list[Any],
         *,
@@ -194,7 +215,7 @@ class InstanceAgentResourceService:
         normalized_resource_id = (resource_id or "").strip() or None
         before_template_refs = await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": template_id},
+            {"cluster_id": cluster_id, "ref_template_id": template_id},
             limit=_CAP,
             offset=0,
         )
@@ -209,7 +230,7 @@ class InstanceAgentResourceService:
         if normalized_resource_id:
             existing = await self._h.list_records(
                 _GRANT,
-                {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": normalized_resource_id},
+                {"cluster_id": cluster_id, "resource_id": normalized_resource_id},
                 limit=_CAP,
                 offset=0,
             )
@@ -230,7 +251,7 @@ class InstanceAgentResourceService:
         if created_at is None:
             created_at = now
         grant_row = {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "resource_id": resolved_resource_id,
             "resource_name": resolved_name,
             "resource_desc": resolved_desc,
@@ -247,7 +268,7 @@ class InstanceAgentResourceService:
         # 先推 Gateway，成功后再写 Manager，避免 Manager 有数据而 Gateway 缺失
         await sync_agent_resource_to_gateway(
             self._h,
-            jiuwenclaw_id,
+            cluster_id,
             resolved_resource_id,
             template_id,
             was_first_for_template=was_first_for_template,
@@ -268,42 +289,42 @@ class InstanceAgentResourceService:
             await _delete_where(
                 self._h,
                 _GRANT,
-                {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": normalized_resource_id},
+                {"cluster_id": cluster_id, "resource_id": normalized_resource_id},
                 "id",
             )
         await self._h.create(_GRANT, grant_row)
-        await auto_bind_from_match_expr(self._h, jiuwenclaw_id, merged_expr)
+        await auto_bind_from_match_expr(self._h, cluster_id, merged_expr)
         # 改绑：旧模板若已无引用，从 Gateway 卸载（不删当前 resource）。
         # Manager 已落库：卸载失败只告警，避免接口 500 导致前端重试却再也清不掉旧模板。
         if old_template_id and old_template_id != template_id:
             try:
                 await unload_agent_template_if_unreferenced(
-                    self._h, jiuwenclaw_id, old_template_id
+                    self._h, cluster_id, old_template_id
                 )
             except Exception as exc:  # noqa: BLE001
                 _log.warning(
                     "[InstanceResource] unload old agent template failed after rebind "
-                    "jiuwenclaw_id=%s resource_id=%s old_template_id=%s: %s",
-                    jiuwenclaw_id,
+                    "cluster_id=%s resource_id=%s old_template_id=%s: %s",
+                    cluster_id,
                     resolved_resource_id,
                     old_template_id,
                     exc,
                 )
         _log.info(
             "[InstanceResource] instance_agent_resource.write",
-            jiuwenclaw_id=jiuwenclaw_id,
+            cluster_id=cluster_id,
             template_id=template_id,
             previous_template_id=old_template_id or None,
             resource_id=resolved_resource_id,
             n=1,
         )
-        return await self.list_grants(template_id, jiuwenclaw_id)
+        return await self.list_grants(template_id, cluster_id)
 
-    async def remove_resource(self, jiuwenclaw_id: str, resource_id: str) -> bool:
+    async def remove_resource(self, cluster_id: str, resource_id: str) -> bool:
         rid = str(resource_id).strip()
         if not rid:
             return False
-        filters = {"jiuwenclaw_id": jiuwenclaw_id, "resource_id": rid}
+        filters = {"cluster_id": cluster_id, "resource_id": rid}
         rows = await self._h.list_records(_GRANT, filters, limit=_CAP, offset=0)
         if not rows:
             return False
@@ -312,7 +333,7 @@ class InstanceAgentResourceService:
         if ref_template_id:
             sibling_rows = await self._h.list_records(
                 _GRANT,
-                {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": ref_template_id},
+                {"cluster_id": cluster_id, "ref_template_id": ref_template_id},
                 limit=_CAP,
                 offset=0,
             )
@@ -326,7 +347,7 @@ class InstanceAgentResourceService:
 
         await delete_agent_resource_from_gateway(
             self._h,
-            jiuwenclaw_id,
+            cluster_id,
             rid,
             ref_template_id=ref_template_id,
             remaining_resources_after=remaining_after,
@@ -335,16 +356,16 @@ class InstanceAgentResourceService:
             await self._h.delete(_GRANT, {"id": _g(r, "id")})
         _log.info(
             "[InstanceResource] instance_agent_resource.remove",
-            jiuwenclaw_id=jiuwenclaw_id,
+            cluster_id=cluster_id,
             resource_id=rid,
             rows=len(rows),
         )
         return True
 
     async def remove_from_instance(
-        self, jiuwenclaw_id: str, template_id: str, *, resource_id: str | None = None
+        self, cluster_id: str, template_id: str, *, resource_id: str | None = None
     ) -> bool:
-        filters: dict[str, Any] = {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": template_id}
+        filters: dict[str, Any] = {"cluster_id": cluster_id, "ref_template_id": template_id}
         if resource_id:
             filters["resource_id"] = resource_id
         rows = await self._h.list_records(_GRANT, filters, limit=_CAP, offset=0)
@@ -357,7 +378,7 @@ class InstanceAgentResourceService:
         # 按模板统计删除前的 resource 集合，推 Gateway 时传入删除后剩余数
         all_for_template = await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id, "ref_template_id": template_id},
+            {"cluster_id": cluster_id, "ref_template_id": template_id},
             limit=_CAP,
             offset=0,
         )
@@ -371,7 +392,7 @@ class InstanceAgentResourceService:
             remaining_ids.discard(rid)
             await delete_agent_resource_from_gateway(
                 self._h,
-                jiuwenclaw_id,
+                cluster_id,
                 rid,
                 ref_template_id=ref_template_id,
                 remaining_resources_after=len(remaining_ids),
@@ -382,7 +403,7 @@ class InstanceAgentResourceService:
             await self._h.delete(_GRANT, {"id": _g(r, "id")})
         _log.info(
             "[InstanceResource] instance_agent_resource.remove_from_instance",
-            jiuwenclaw_id=jiuwenclaw_id,
+            cluster_id=cluster_id,
             template_id=template_id,
             resource_id=resource_id,
             rows=len(rows),
@@ -394,7 +415,7 @@ class InstanceAgentResourceService:
 
     async def list_instance_agent_resources(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         *,
         page: int = 1,
         page_size: int = 20,
@@ -418,7 +439,7 @@ class InstanceAgentResourceService:
         )
         rows = await self._h.list_records(
             _GRANT,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
             limit=_CAP,
             offset=0,
             order_by=order_by,

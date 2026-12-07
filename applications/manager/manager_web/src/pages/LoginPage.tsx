@@ -5,6 +5,7 @@ import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { ApiError, AuthApi, FederationConnection } from '../services/api';
 import { getProductName } from '../utils/env';
 import { beginBrowserLogin } from '../auth/federation/client';
+import './LoginPage.css';
 
 export function LoginPage({ denied = false }: { denied?: boolean }) {
   const { t } = useTranslation();
@@ -80,11 +81,11 @@ export function LoginPage({ denied = false }: { denied?: boolean }) {
   }
 
   return (
-    <div className="relative flex items-center justify-center h-screen p-8">
-      <div className="absolute right-6 top-6" data-testid="login-language-switcher">
+    <div className="login-page relative flex items-center justify-center h-screen p-8">
+      <div className="absolute right-6 top-6 z-10" data-testid="login-language-switcher">
         <LanguageSwitcher />
       </div>
-      <form className="card" style={{ width: 360 }} onSubmit={onSubmit}>
+      <form className="card login-page__card" style={{ width: 360 }} onSubmit={onSubmit}>
         <div className="flex items-center gap-2 mb-4">
           <img src="/logo.svg" alt={getProductName()} style={{ height: 28 }} />
           <div className="card-title">{t('auth.loginTitle')}</div>

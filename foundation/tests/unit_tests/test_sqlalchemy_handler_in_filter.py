@@ -18,7 +18,7 @@ async def test_list_records_supports_in_filter(tmp_path) -> None:
         table_name="demo_template",
         columns=[
             ColumnDefinition("id", "integer", primary_key=True, autoincrement=True),
-            ColumnDefinition("jiuwenclaw_id", "string", length=64, nullable=False),
+            ColumnDefinition("cluster_id", "string", length=64, nullable=False),
             ColumnDefinition("template_id", "string", length=100, nullable=False),
             ColumnDefinition("enabled", "boolean", nullable=False, default=True),
         ],
@@ -27,21 +27,21 @@ async def test_list_records_supports_in_filter(tmp_path) -> None:
 
     await handler.create(
         "demo_template",
-        {"jiuwenclaw_id": "inst-1", "template_id": "t1", "enabled": True},
+        {"cluster_id": "inst-1", "template_id": "t1", "enabled": True},
     )
     await handler.create(
         "demo_template",
-        {"jiuwenclaw_id": "inst-1", "template_id": "t2", "enabled": True},
+        {"cluster_id": "inst-1", "template_id": "t2", "enabled": True},
     )
     await handler.create(
         "demo_template",
-        {"jiuwenclaw_id": "inst-1", "template_id": "t3", "enabled": False},
+        {"cluster_id": "inst-1", "template_id": "t3", "enabled": False},
     )
 
     rows = await handler.list_records(
         "demo_template",
         {
-            "jiuwenclaw_id": "inst-1",
+            "cluster_id": "inst-1",
             "enabled": True,
             "template_id": ["t1", "t2", "missing"],
         },
@@ -52,7 +52,7 @@ async def test_list_records_supports_in_filter(tmp_path) -> None:
 
     assert await handler.count_records(
         "demo_template",
-        {"jiuwenclaw_id": "inst-1", "template_id": ["t1", "t2"]},
+        {"cluster_id": "inst-1", "template_id": ["t1", "t2"]},
     ) == 2
 
     await handler.disconnect()

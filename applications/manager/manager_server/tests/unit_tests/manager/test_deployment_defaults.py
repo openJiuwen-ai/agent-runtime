@@ -72,7 +72,7 @@ async def test_status_is_readonly_initialize_is_idempotent_and_preserves_wire(ma
     assert await manager_api.handler.count_records("instance_service_resource", {}) == 0
     cluster_id = await manager_api.create_instance()
     await manager_api.handler.create("instance_service_resource", {
-        "resource_id": "deployment-binding", "jiuwenclaw_id": cluster_id,
+        "resource_id": "deployment-binding", "cluster_id": cluster_id,
         "ref_template_id": template.template_id, "resource_name": "deployment runtime",
         "priority": 0, "enabled": True, "granted_by": "admin",
         "created_at": utc_now(), "updated_at": utc_now(),
@@ -262,7 +262,7 @@ async def test_restore_copies_original_containers_and_keeps_existing_records(man
     original = await manager_api.handler.get('service_config_template', {'template_id': tid})
     cluster_id = await manager_api.create_instance()
     await manager_api.handler.create('instance_service_resource', {
-        'resource_id': 'existing-default-binding', 'jiuwenclaw_id': cluster_id,
+        'resource_id': 'existing-default-binding', 'cluster_id': cluster_id,
         'ref_template_id': tid, 'resource_name': 'existing runtime',
         'priority': 7, 'enabled': True, 'granted_by': 'admin',
         'created_at': utc_now(), 'updated_at': utc_now(),

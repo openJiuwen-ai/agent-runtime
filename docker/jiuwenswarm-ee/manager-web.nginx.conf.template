@@ -1,10 +1,10 @@
 # =====================================================================
 # Manager Web nginx 配置模板(UBI 镜像专用)
 #
-# 由 docker/openshift/manager-web-nginx-start.sh 在启动时 envsubst 渲染:
+# 由 docker/jiuwenswarm-ee/manager-web-nginx-start.sh 在启动时 envsubst 渲染:
 #   /etc/nginx/templates/default.conf.template → /opt/app-root/etc/nginx.d/default.conf
 # 环境变量与部署注入的同名 env 一致(必须全部提供):
-#   MANAGER_WEB_PORT / MANAGER_WEB_PROXY_TARGET / MANAGER_WEB_IDP_TARGET /
+#   MANAGER_WEB_PORT / MANAGER_WEB_PROXY_TARGET /
 #   WORKSPACE_QUOTA_ENABLED
 #
 # =====================================================================
@@ -55,12 +55,10 @@ server {
         proxy_redirect ${MANAGER_WEB_PROXY_TARGET}/ /;
     }
 
-    # ---------- /idp → Identity(免鉴权,认证服务自身校验) ----------
+    # ---------- /idp → Manager Server ----------
     location = /idp { return 307 /idp/; }
     location ^~ /idp/ {
-        rewrite ^/idp/(.*)$ /$1 break;
-        proxy_set_header X-Jiuwen-Web-Surface manager;
-        proxy_pass ${MANAGER_WEB_IDP_TARGET};
+        proxy_pass ${MANAGER_WEB_PROXY_TARGET};
     }
 
     location ~ ^/(?:chat|gateway-api|file-api|share-api|ws|manager-api)(?:/|$) {

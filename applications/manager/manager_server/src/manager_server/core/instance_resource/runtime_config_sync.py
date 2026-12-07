@@ -28,7 +28,10 @@ from manager_server.infrastructure.match_expr import evaluate_match_expr
 from manager_server.infrastructure.utils import iso_datetime
 from manager_server.manager_config_push.client import runtime_request
 from manager_server.models.instance_resource_models import INSTANCE_SERVICE_RESOURCE_TABLE_DEF
-from manager_server.models.template_models import SERVICE_CONFIG_TEMPLATE_TABLE_DEF
+from manager_server.models.template_models import (
+    SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN,
+    SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
+)
 
 _log = get_logger(__name__)
 _CAP = 100_000
@@ -52,6 +55,12 @@ _TEMPLATE_WIRE_KEYS = (
     "pod_ttl",
     "min_idle_pods",
     "message_timeout",
+    "pod_labels",
+    "periodic_refresh_enabled",
+    "periodic_refresh_times",
+    "periodic_refresh_timezone",
+    # init 形态 sidecar 有序子集（initContainer 装配标记；列表序 = 启动顺序）
+    "init_sidecar_container_ids",
 )
 
 
@@ -87,7 +96,7 @@ def _scope_id(resource_id: str) -> str:
 
 
 async def build_service_scope_index(
-    handler: DBHandler, jiuwenclaw_id: str
+    handler: DBHandler, cluster_id: str
 ) -> list[dict[str, Any]]:
     """Build the runtime scope index for one instance.
 
@@ -99,7 +108,7 @@ async def build_service_scope_index(
     """
     resources = await handler.list_records(
         INSTANCE_SERVICE_RESOURCE_TABLE_DEF.table_name,
-        {"jiuwenclaw_id": jiuwenclaw_id},
+        {"cluster_id": cluster_id},
         limit=_CAP,
         offset=0,
     )
@@ -261,11 +270,21 @@ def rule_groups_to_routing_rules(rules: list[dict[str, Any]]) -> str:
 
 
 async def service_template_wire(
-    handler: DBHandler, row: Any
+    handler: DBHandler,
+    row: Any,
+    *,
+    container_overrides: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]] | None:
-    """模板行 → (split 形态 template wire, containers)（从 DB 加载容器）。"""
+    """模板行 → (split 形态 template wire, containers)（从 DB 加载容器）。
+
+    ``container_overrides``：container_id → 尚未落库的目标 wire（见
+    :func:`load_wires_for_template`）。
+    """
     return service_template_wire_from_containers(
-        row, await load_wires_for_template(handler, row)
+        row,
+        await load_wires_for_template(
+            handler, row, container_overrides=container_overrides
+        ),
     )
 
 
@@ -288,6 +307,13 @@ def service_template_wire_from_containers(
     if not isinstance(sidecar_ids, list):
         sidecar_ids = []
     sidecar_ids = [str(x) for x in sidecar_ids if isinstance(x, str) and x.strip()]
+    # init 形态标记（有序子集）：非法（越界/重复）视为模板不可用，跳过该模板
+    init_sidecar_ids = _g(row, SERVICE_CONFIG_TEMPLATE_INIT_SIDECAR_COLUMN)
+    if not isinstance(init_sidecar_ids, list):
+        init_sidecar_ids = []
+    init_sidecar_ids = [
+        str(x) for x in init_sidecar_ids if isinstance(x, str) and x.strip()
+    ]
 
     if not (isinstance(main_cid, str) and main_cid.strip()):
         _log.warning(
@@ -313,6 +339,19 @@ def service_template_wire_from_containers(
             "(save full containers via Manager edit page / import)",
             tid,
             missing_sidecars,
+        )
+        return None
+
+    invalid_init = [
+        cid for cid in init_sidecar_ids
+        if cid not in sidecar_ids or init_sidecar_ids.count(cid) > 1
+    ]
+    if invalid_init:
+        _log.warning(
+            "runtime sync skip template %s: init_sidecar_container_ids must be "
+            "a duplicate-free subset of sidecar_container_ids, invalid entries %s",
+            tid,
+            invalid_init,
         )
         return None
 
@@ -353,6 +392,15 @@ def service_template_wire_from_containers(
         "pod_ttl": int(_g(row, "pod_ttl") or 300),
         "min_idle_pods": int(_g(row, "min_idle_pods") or 0),
         "message_timeout": int(_g(row, "message_timeout") or 600),
+        "periodic_refresh_enabled": bool(
+            _g(row, "periodic_refresh_enabled", False)),
+        "periodic_refresh_times": (
+            list(_g(row, "periodic_refresh_times") or [])
+            if isinstance(_g(row, "periodic_refresh_times"), list)
+            else []
+        ),
+        "periodic_refresh_timezone": str(
+            _g(row, "periodic_refresh_timezone") or "Asia/Shanghai"),
         "main_container_id": main_cid,
     }
     node_name = _g(row, "node_name")
@@ -366,14 +414,24 @@ def service_template_wire_from_containers(
         wire["kubeconfig"] = kubeconfig
     if sidecar_ids:
         wire["sidecar_container_ids"] = sidecar_ids
+    if init_sidecar_ids:
+        wire["init_sidecar_container_ids"] = init_sidecar_ids
     volumes = _g(row, "volumes")
     if isinstance(volumes, list) and volumes:
         wire["volumes"] = volumes
+    pod_labels = _g(row, "pod_labels")
+    if isinstance(pod_labels, dict) and pod_labels:
+        wire["pod_labels"] = {
+            str(k): str(v)
+            for k, v in pod_labels.items()
+            if isinstance(k, str) and isinstance(v, str)
+        }
 
     # 仅保留白名单键，杜绝 mixed
     allowed = set(_TEMPLATE_WIRE_KEYS) | {
         "main_container_id",
         "sidecar_container_ids",
+        "init_sidecar_container_ids",
         "volumes",
         "nodeName",
         "fsGroup",
@@ -413,18 +471,21 @@ def preflight_template_binding(
 
 async def build_runtime_config(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     resource_rows: list[Any] | None = None,
+    template_overrides: dict[str, Any] | None = None,
+    container_overrides: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, list[dict[str, Any]]]:
     """将实例 Service Resource 全量投影为 Runtime ``{containers, templates, scopes}``。
 
-    ``resource_rows`` 可传入尚未落库的投影行，用于「先 sync 再写库」。
+    ``resource_rows`` / ``template_overrides``（template_id → 模板行）/ ``container_overrides``
+    （container_id → wire）可传入尚未落库的目标态，用于「先 sync 再写库」。
     """
     if resource_rows is None:
         resources = await handler.list_records(
             INSTANCE_SERVICE_RESOURCE_TABLE_DEF.table_name,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
             limit=_CAP,
             offset=0,
         )
@@ -443,18 +504,20 @@ async def build_runtime_config(
             continue
 
         service_id = str(_g(resource, "ref_template_id") or "").strip()
-        service = (
-            await handler.get(
+        service = None
+        if template_overrides and service_id in template_overrides:
+            service = template_overrides[service_id]
+        elif service_id:
+            service = await handler.get(
                 SERVICE_CONFIG_TEMPLATE_TABLE_DEF.table_name, {"template_id": service_id}
             )
-            if service_id
-            else None
-        )
         if service is None or not bool(_g(service, "enabled", True)):
             _log.warning("runtime sync skipped resource without enabled service template: %s", rid)
             continue
 
-        wired = await service_template_wire(handler, service)
+        wired = await service_template_wire(
+            handler, service, container_overrides=container_overrides
+        )
         if wired is None:
             _log.warning(
                 "runtime sync skipped resource %s: template %s cannot form split payload",
@@ -505,26 +568,35 @@ def validate_runtime_config_payload(rawdata: dict[str, Any]) -> list[dict[str, s
 
 async def sync_runtime_config(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     resource_rows: list[Any] | None = None,
+    template_overrides: dict[str, Any] | None = None,
+    container_overrides: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """向对应实例的 Runtime 全量同步 Service Resource 投影。
 
     目标地址取自该实例 ``runtime_host``（与 Gateway 下发对称）。
-    调用方应在 Manager 落库前传入 ``resource_rows``（目标态），避免 Manager/Runtime 不一致。
+    调用方应在 Manager 落库前传入 ``resource_rows`` / ``template_overrides`` /
+    ``container_overrides``（目标态），避免 Manager/Runtime 不一致。
     无 runtime endpoint 时跳过（返回 ``{skipped: True}``）；其它 HTTP 错误上抛。
     下发前先用 foundation 本地校验投影，非法配置在写 Manager 库之前就被拒绝
     （issue #203，与 Runtime config_sync 共用同一套规则）。
     """
-    rawdata = await build_runtime_config(handler, jiuwenclaw_id, resource_rows=resource_rows)
+    rawdata = await build_runtime_config(
+        handler,
+        cluster_id,
+        resource_rows=resource_rows,
+        template_overrides=template_overrides,
+        container_overrides=container_overrides,
+    )
     errors = validate_runtime_config_payload(rawdata)
     if errors:
         from manager_server.core.template.runtime_validation import (
             raise_from_validation_errors,
         )
 
-        raise_from_validation_errors(errors, template_id=str(jiuwenclaw_id or ""))
+        raise_from_validation_errors(errors, template_id=str(cluster_id or ""))
     envelope = {
         "type": "config_sync",
         "metadata": {
@@ -532,13 +604,13 @@ async def sync_runtime_config(
             "session_id": None,
             "user_id": "manager",
             "bot_id": "manager",
-            "extra": {"group_id": jiuwenclaw_id},
+            "extra": {"group_id": cluster_id},
         },
         "rawdata": rawdata,
     }
     try:
         body = await runtime_request(
-            jiuwenclaw_id,
+            cluster_id,
             "POST",
             "/api/session/config_sync",
             envelope,
@@ -548,14 +620,14 @@ async def sync_runtime_config(
         msg = str(exc)
         if "no runtime_host" in msg or "instance not found" in msg:
             _log.info(
-                "no runtime endpoint for jiuwenclaw_id=%s; runtime sync skipped",
-                jiuwenclaw_id,
+                "no runtime endpoint for cluster_id=%s; runtime sync skipped",
+                cluster_id,
             )
             return {"skipped": True}
         raise
     _log.info(
         "runtime config synced",
-        jiuwenclaw_id=jiuwenclaw_id,
+        cluster_id=cluster_id,
         containers=len(rawdata["containers"]),
         templates=len(rawdata["templates"]),
         scopes=len(rawdata["scopes"]),
@@ -564,16 +636,16 @@ async def sync_runtime_config(
     # Pod 名固定 {prefix}-{0..N-1}（StatefulSet 稳定命名），host 为 headless
     # service DNS（Pod 重建后域名自愈）。pending 由 runtime 后台 adopt 循环自愈。
     try:
-        await register_external_pods(handler, jiuwenclaw_id, rawdata=rawdata)
+        await register_external_pods(handler, cluster_id, rawdata=rawdata)
     except Exception:
         _log.exception(
-            "register external pods failed jiuwenclaw_id=%s", jiuwenclaw_id)
+            "register external pods failed cluster_id=%s", cluster_id)
     return body
 
 
 async def register_external_pods(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     *,
     rawdata: dict[str, Any] | None = None,
 ) -> dict[str, Any] | None:
@@ -589,11 +661,11 @@ async def register_external_pods(
     if not dns_env:
         _log.info(
             "register external pods skipped: AGENTSERVER_POD_DNS_LIST not set "
-            "jiuwenclaw_id=%s", jiuwenclaw_id,
+            "cluster_id=%s", cluster_id,
         )
         return None
     if rawdata is None:
-        rawdata = await build_runtime_config(handler, jiuwenclaw_id)
+        rawdata = await build_runtime_config(handler, cluster_id)
     scope_ids = [
         str(s.get("scope_id"))
         for s in rawdata.get("scopes", [])
@@ -617,12 +689,12 @@ async def register_external_pods(
                 "session_id": None,
                 "user_id": "manager",
                 "bot_id": "manager",
-                "extra": {"group_id": jiuwenclaw_id},
+                "extra": {"group_id": cluster_id},
             },
             "rawdata": {"scope_id": scope_id, "pods": pods},
         }
         result["scopes"][scope_id] = await runtime_request(
-            jiuwenclaw_id,
+            cluster_id,
             "POST",
             "/api/session/register_pods",
             envelope,
@@ -630,7 +702,7 @@ async def register_external_pods(
         )
         _log.info(
             "external agentserver pods registered",
-            jiuwenclaw_id=jiuwenclaw_id,
+            cluster_id=cluster_id,
             scope_id=scope_id,
             pods=len(pods),
         )

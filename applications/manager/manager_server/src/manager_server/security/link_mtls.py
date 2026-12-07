@@ -134,11 +134,11 @@ class ManagerLinkMTLSConfig:
             )
 
     async def binding_headers(
-        self, handler: DBHandler | None, jiuwenclaw_id: str
+        self, handler: DBHandler | None, cluster_id: str
     ) -> dict[str, str]:
         if not self.enforced:
             return {}
-        jid = str(jiuwenclaw_id or "").strip()
+        jid = str(cluster_id or "").strip()
         if handler is None:
             raise ManagerLinkMTLSError("binding database is required in enforce mode")
         row = await self._binding_row(handler, jid)
@@ -147,7 +147,7 @@ class ManagerLinkMTLSConfig:
     async def target(
         self,
         handler: DBHandler | None,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         *,
         role: str,
         endpoint: str,
@@ -162,7 +162,7 @@ class ManagerLinkMTLSConfig:
             raise ManagerLinkMTLSError("enforce requires a pinned manager profile")
         if handler is None:
             raise ManagerLinkMTLSError("binding database is required in enforce mode")
-        jid = str(jiuwenclaw_id or "").strip()
+        jid = str(cluster_id or "").strip()
         row = await self._binding_row(handler, jid)
         bound_endpoint = str(getattr(row, f"mtls_{role}_endpoint", "") or "").strip()
         resolved_authority = _endpoint_authority(resolved)
@@ -190,10 +190,10 @@ class ManagerLinkMTLSConfig:
 
     async def _binding_row(self, handler: DBHandler, jid: str) -> Any:
         if not jid:
-            raise ManagerLinkMTLSError("jiuwenclaw_id is required")
+            raise ManagerLinkMTLSError("cluster_id is required")
         row: Any = await handler.get(
             INSTANCE_LINK_BINDING_TABLE_DEF.table_name,
-            {"jiuwenclaw_id": jid},
+            {"cluster_id": jid},
         )
         if row is None and self.profile is not None:
             from manager_server.core.instance.link_binding_service import (
@@ -211,16 +211,16 @@ class ManagerLinkMTLSConfig:
                 # uniqueness conflicts when no row was created for this ID.
                 concurrent = await handler.get(
                     INSTANCE_LINK_BINDING_TABLE_DEF.table_name,
-                    {"jiuwenclaw_id": jid},
+                    {"cluster_id": jid},
                 )
                 if concurrent is None:
                     raise ManagerLinkMTLSError(str(exc)) from exc
             row = await handler.get(
                 INSTANCE_LINK_BINDING_TABLE_DEF.table_name,
-                {"jiuwenclaw_id": jid},
+                {"cluster_id": jid},
             )
         if row is None or str(getattr(row, "status", "")) != "bound":
-            raise ManagerLinkMTLSError(f"no active link binding for jiuwenclaw_id={jid!r}")
+            raise ManagerLinkMTLSError(f"no active link binding for cluster_id={jid!r}")
         self._validate_manager_identity(row)
         return row
 

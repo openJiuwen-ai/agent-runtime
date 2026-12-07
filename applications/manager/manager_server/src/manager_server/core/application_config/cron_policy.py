@@ -37,7 +37,7 @@ def _require_limit(raw: Any) -> int:
 def _row_to_dict(obj: Any) -> dict[str, Any]:
     return {
         "id": getattr(obj, "id"),
-        "jiuwenclaw_id": getattr(obj, "jiuwenclaw_id"),
+        "cluster_id": getattr(obj, "cluster_id"),
         "max_jobs_per_user": _require_limit(getattr(obj, "max_jobs_per_user", 5)),
         "created_at": _format_ts(getattr(obj, "created_at", None)),
         "updated_at": _format_ts(getattr(obj, "updated_at", None)),
@@ -50,14 +50,14 @@ def _row_to_gateway_body(obj: Any) -> dict[str, Any]:
 
 async def push_cron_policy_sync_to_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any]:
     """全量同步：将该实例的 cron_policy PUT 到 Gateway。没有托管行则跳过。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
-    row = await handler.get(_CRON_POLICY_TABLE, {"jiuwenclaw_id": jid})
+    row = await handler.get(_CRON_POLICY_TABLE, {"cluster_id": jid})
     if row is None:
         return {
             "success_flag": True,
@@ -77,34 +77,34 @@ class CronPolicyService:
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
 
-    async def get(self, jiuwenclaw_id: str) -> dict[str, Any] | None:
+    async def get(self, cluster_id: str) -> dict[str, Any] | None:
         existing = await self._handler.get(
             _CRON_POLICY_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is None:
             return None
         return _row_to_dict(existing)
 
-    async def upsert(self, jiuwenclaw_id: str, *, max_jobs_per_user: int) -> dict[str, Any]:
+    async def upsert(self, cluster_id: str, *, max_jobs_per_user: int) -> dict[str, Any]:
         from manager_server.infrastructure.utils import utc_now
 
         limit = _require_limit(max_jobs_per_user)
         now = utc_now()
         gateway_body = {"max_jobs_per_user": limit}
         try:
-            await gateway_request(jiuwenclaw_id, "PUT", _GATEWAY_PATH, gateway_body)
+            await gateway_request(cluster_id, "PUT", _GATEWAY_PATH, gateway_body)
         except Exception as exc:
             raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         existing = await self._handler.get(
             _CRON_POLICY_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is not None:
             updated = await self._handler.update(
                 _CRON_POLICY_TABLE,
-                {"jiuwenclaw_id": jiuwenclaw_id},
+                {"cluster_id": cluster_id},
                 {"max_jobs_per_user": limit, "updated_at": now},
             )
             if updated is None:
@@ -114,7 +114,7 @@ class CronPolicyService:
         created = await self._handler.create(
             _CRON_POLICY_TABLE,
             {
-                "jiuwenclaw_id": jiuwenclaw_id,
+                "cluster_id": cluster_id,
                 "max_jobs_per_user": limit,
                 "created_at": now,
                 "updated_at": now,
@@ -124,20 +124,20 @@ class CronPolicyService:
             raise ValueError("failed to create cron policy")
         return _row_to_dict(created)
 
-    async def delete(self, jiuwenclaw_id: str) -> None:
+    async def delete(self, cluster_id: str) -> None:
         existing = await self._handler.get(
             _CRON_POLICY_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is None:
             raise ValueError("cron policy not found")
         try:
-            await gateway_request(jiuwenclaw_id, "DELETE", _GATEWAY_PATH, {})
+            await gateway_request(cluster_id, "DELETE", _GATEWAY_PATH, {})
         except Exception as exc:
             raise ValueError(f"failed to sync to gateway: {exc}") from exc
         deleted = await self._handler.delete(
             _CRON_POLICY_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if not deleted:
             raise ValueError("failed to delete cron policy")

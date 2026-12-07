@@ -28,24 +28,24 @@ _SCAN_LOCK_KEY = "manager:heartbeat:scan-lock"
 async def _probe_one_side(
     handler: DBHandler,
     *,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     side: str,
     host: str | None,
 ) -> tuple[str, str, bool | None]:
     """返回 ``(jid, side, result)``；``result`` 为 None 表示跳过（无 host）。"""
     base = str(host or "").strip().rstrip("/")
     if not base:
-        return jiuwenclaw_id, side, None
+        return cluster_id, side, None
     alive = await check_config_host_alive(
         base, side=side, timeout=_PROBE_TIMEOUT  # type: ignore[arg-type]
     )
     await apply_health_probe_result(
         handler,
-        jiuwenclaw_id=jiuwenclaw_id,
+        cluster_id=cluster_id,
         service_type=side,
         alive=alive,
     )
-    return jiuwenclaw_id, side, alive
+    return cluster_id, side, alive
 
 
 async def scan_instance_health_once(handler: DBHandler) -> dict[str, int]:
@@ -66,7 +66,7 @@ async def scan_instance_health_once(handler: DBHandler) -> dict[str, int]:
 
     tasks = []
     for row in rows:
-        jid = str(getattr(row, "jiuwenclaw_id", "") or "").strip()
+        jid = str(getattr(row, "cluster_id", "") or "").strip()
         if not jid:
             continue
         gw_host = getattr(row, "gateway_host", None)
@@ -75,7 +75,7 @@ async def scan_instance_health_once(handler: DBHandler) -> dict[str, int]:
             tasks.append(
                 _guarded(
                     _probe_one_side(
-                        handler, jiuwenclaw_id=jid, side="gateway", host=gw_host
+                        handler, cluster_id=jid, side="gateway", host=gw_host
                     )
                 )
             )
@@ -83,7 +83,7 @@ async def scan_instance_health_once(handler: DBHandler) -> dict[str, int]:
             tasks.append(
                 _guarded(
                     _probe_one_side(
-                        handler, jiuwenclaw_id=jid, side="runtime", host=rt_host
+                        handler, cluster_id=jid, side="runtime", host=rt_host
                     )
                 )
             )

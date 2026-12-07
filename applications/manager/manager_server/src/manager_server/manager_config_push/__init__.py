@@ -13,7 +13,7 @@ from manager_server.manager_config_push.client import (
     runtime_request,
 )
 from manager_server.manager_config_push.endpoint import (
-    list_reachable_jiuwenclaw_ids,
+    list_reachable_cluster_ids,
     require_gateway_endpoint,
     require_runtime_endpoint,
 )
@@ -21,7 +21,7 @@ from manager_server.manager_config_push.endpoint import (
 __all__ = (
     "gateway_request",
     "http_request",
-    "list_reachable_jiuwenclaw_ids",
+    "list_reachable_cluster_ids",
     "require_gateway_endpoint",
     "require_runtime_endpoint",
     "runtime_request",

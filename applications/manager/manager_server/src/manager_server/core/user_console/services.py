@@ -1,7 +1,7 @@
 """用户控制台业务逻辑：当前用户可访问的 Agent 上下文组合。
 
 instance_grant 在 core/instance_access；instance_agent_resource 在 core/instance_resource。
-返回 (bot_id, group_id, user_id, jiuwenclaw_id) 组合；任选其一即可访问对应 Agent。
+返回 (bot_id, group_id, user_id, cluster_id) 组合；任选其一即可访问对应 Agent。
 """
 
 from __future__ import annotations
@@ -143,7 +143,7 @@ class UserConsoleService:
     ) -> tuple[list[dict[str, Any]], int]:
         """返回 ``(上下文列表, 过滤前有授权的组合数)``。
 
-        业务键均为 id：``bot_id`` / ``group_id`` / ``user_id`` / ``jiuwenclaw_id``。
+        业务键均为 id：``bot_id`` / ``group_id`` / ``user_id`` / ``cluster_id``。
 
         ``agent_id`` 由 ``runtime_template_id`` + ``agent_template_id`` 经 base62
         可逆编码得到（43 字符，见 ``agent_identity`` 模块）；只返回已在管理面
@@ -184,7 +184,7 @@ class UserConsoleService:
         matched = 0
         for jid in sorted(admitted):
             rows = await self._h.list_records(
-                _GRANT, {"jiuwenclaw_id": jid}, limit=_CAP, offset=0
+                _GRANT, {"cluster_id": jid}, limit=_CAP, offset=0
             )
             cluster_name = name_by_jid.get(jid) or jid
             scope_index = (
@@ -233,17 +233,24 @@ class UserConsoleService:
                             "bot_id": bot_id,
                             "group_id": group_id,
                             "user_id": uid,
-                            "jiuwenclaw_id": jid,
+                            "cluster_id": jid,
                             "runtime_template_id": runtime_template_id,
                             "agent_template_id": agent_template_id,
                             "agent_id": agent_id,
                             "agent_name": agent_name,
                             "resource_name": resource_name,
-                            "allow_local_skill_upload": template_flags.get(
-                                agent_template_id, False
+                            "allow_local_skill_upload": bool(
+                                (
+                                    template_flags.get(agent_template_id) or {}
+                                ).get("allow_local_skill_upload")
+                            ),
+                            "allow_custom_connector": bool(
+                                (
+                                    template_flags.get(agent_template_id) or {}
+                                ).get("allow_custom_connector")
                             ),
                             "group_name": group_name,
-                            "jiuwenclaw_name": cluster_name,
+                            "cluster_name": cluster_name,
                         }
                     )
         # 用户面下拉只展示 agent_name（默认 agent_ + agent_id，可由管理员改名），
@@ -252,20 +259,20 @@ class UserConsoleService:
             key=lambda x: (
                 str(x.get("agent_name") or ""),
                 str(x.get("group_name") or ""),
-                str(x.get("jiuwenclaw_name") or ""),
+                str(x.get("cluster_name") or ""),
                 str(x.get("bot_id") or ""),
                 str(x.get("group_id") or ""),
-                str(x.get("jiuwenclaw_id") or ""),
+                str(x.get("cluster_id") or ""),
             )
         )
         return out, matched
 
-    async def _agent_template_flags(self) -> dict[str, bool]:
+    async def _agent_template_flags(self) -> dict[str, dict[str, bool]]:
         """Agent 配置模板的扩展开关；缺失或非法一律按 false 处理。"""
         rows = await self._h.list_records(
             _AGENT_TEMPLATE, {}, limit=_CAP, offset=0
         )
-        flags: dict[str, bool] = {}
+        flags: dict[str, dict[str, bool]] = {}
         for row in rows:
             template_id = str(_g(row, "template_id") or "").strip()
             if not template_id:
@@ -276,10 +283,11 @@ class UserConsoleService:
                     data = json.loads(data)
                 except ValueError:
                     data = None
-            flags[template_id] = bool(
-                isinstance(data, dict)
-                and data.get("upload_local_skill") is True
-            )
+            payload = data if isinstance(data, dict) else {}
+            flags[template_id] = {
+                "allow_local_skill_upload": payload.get("upload_local_skill") is True,
+                "allow_custom_connector": payload.get("allow_custom_connector") is True,
+            }
         return flags
 
     async def _agent_definition_names(self) -> dict[tuple[str, str], str]:
@@ -300,16 +308,16 @@ class UserConsoleService:
         return names
 
     async def _instance_display_names(self, jids: set[str]) -> dict[str, str]:
-        """``jiuwenclaw_id`` → ``jiuwenclaw_name``（缺省回退为 id）。"""
+        """``cluster_id`` → ``cluster_name``（缺省回退为 id）。"""
         if not jids:
             return {}
         rows = await self._h.list_records(_INSTANCE_INFO, {}, limit=_CAP, offset=0)
         out: dict[str, str] = {}
         for r in rows:
-            jid = str(_g(r, "jiuwenclaw_id") or "").strip()
+            jid = str(_g(r, "cluster_id") or "").strip()
             if jid not in jids:
                 continue
-            name = str(_g(r, "jiuwenclaw_name") or "").strip() or jid
+            name = str(_g(r, "cluster_name") or "").strip() or jid
             out[jid] = name
         return out
 
@@ -334,11 +342,11 @@ class UserConsoleService:
     async def user_can_access_instance(
         self,
         user_id: str,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         groups: list[str] | None = None,
     ) -> bool:
         """当前用户是否对指定集群有 instance_grant 准入。"""
-        jid = str(jiuwenclaw_id or "").strip()
+        jid = str(cluster_id or "").strip()
         if not jid:
             return False
         member_groups = {
@@ -354,7 +362,7 @@ class UserConsoleService:
         self,
         user_id: str,
         *,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         group_id: str,
         bot_id: str,
         groups: list[str] | None = None,
@@ -362,7 +370,7 @@ class UserConsoleService:
     ) -> bool:
         """当前用户是否可对指定三元组 + 集群提交扩容（与 agent-contexts 同一准入口径）。"""
         uid = str(user_id or "").strip()
-        jid = str(jiuwenclaw_id or "").strip()
+        jid = str(cluster_id or "").strip()
         gid = str(group_id or "").strip()
         bid = str(bot_id or "").strip()
         if not uid or not jid or not bid:
@@ -372,7 +380,7 @@ class UserConsoleService:
         )
         for item in contexts:
             if (
-                str(item.get("jiuwenclaw_id") or "") == jid
+                str(item.get("cluster_id") or "") == jid
                 and str(item.get("bot_id") or "") == bid
                 and str(item.get("group_id") or "") == gid
             ):

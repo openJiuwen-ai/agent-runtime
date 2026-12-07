@@ -31,6 +31,11 @@ _FORMULA_PREFIXES = ("=", "+", "-", "@")
 
 
 def _cell_value(value: Any) -> Any:
+    # Excel stores only 15 significant digits in numeric cells.
+    if isinstance(value, int) and abs(value) >= 10**15:
+        return str(value)
+    if isinstance(value, str) and len(value) > 32_767:
+        raise ValueError("workbook value exceeds Excel's 32,767 character cell limit")
     if value is None or isinstance(value, (str, int, float, bool, datetime, date)):
         return value
     return str(value)
@@ -73,7 +78,7 @@ def _apply_sheet_style(ws, headers: list[str]) -> None:
         cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
     for col_index, header in enumerate(headers, start=1):
         if header.endswith("_id") or header in {
-            "jiuwenclaw_id",
+            "cluster_id",
             "resource_id",
             "template_id",
             "container_id",
@@ -154,6 +159,8 @@ def dump_workbook(data: WorkbookData) -> bytes:
 
     output = BytesIO()
     wb.save(output)
+    if output.tell() > MAX_WORKBOOK_BYTES:
+        raise ValueError("workbook exceeds 20 MiB limit")
     return output.getvalue()
 
 
@@ -187,16 +194,22 @@ def load_workbook_data(raw: bytes, *, expected_resource_type: str) -> WorkbookDa
         raise ValueError(f"unsupported format_version: {format_version}")
 
     sheets: list[SheetData] = []
+    seen_sheets: set[str] = set()
     for manifest in metadata_rows:
         name = str(manifest.get("sheet_name") or "").strip()
         if not name:
             continue
+        if name in seen_sheets:
+            raise ValueError(f"duplicate manifest sheet: {name}")
+        seen_sheets.add(name)
         if name not in wb.sheetnames:
             raise ValueError(f"manifest sheet missing: {name}")
         ws = wb[name]
         sheet_headers = [str(cell.value or "").strip() for cell in ws[1]]
         if not all(sheet_headers):
             raise ValueError(f"blank header in sheet: {name}")
+        if len(sheet_headers) != len(set(sheet_headers)):
+            raise ValueError(f"duplicate header in sheet: {name}")
         rows = []
         for values in ws.iter_rows(min_row=2, values_only=True):
             if all(value is None or value == "" for value in values):

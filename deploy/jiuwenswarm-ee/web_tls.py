@@ -21,7 +21,6 @@ from urllib.parse import urlsplit
 
 LEAF = "jiuwenswarm-web-tls"
 CA = "jiuwenswarm-web-dev-ca"
-PROBE_TRUST = "jiuwenswarm-web-probe-ca"
 OWNER = "jiuwenswarm.io/web-tls"
 RENEW_SECONDS = 30 * 24 * 60 * 60
 DIGEST_LOGGER = logging.getLogger("web_tls.digest")
@@ -55,7 +54,7 @@ class Secrets:
                 conn.request(method, path, body, headers)
                 response = conn.getresponse()
                 data = response.read()
-                if response.status == 404 and method == "GET":
+                if response.status == 404 and method in ("GET", "DELETE"):
                     return None
                 if response.status == 409:
                     raise FileExistsError("concurrent TLS update")
@@ -67,6 +66,13 @@ class Secrets:
         args = ["kubectl", "-n", namespace]
         if method == "GET":
             args += ["get", kind, name, "--ignore-not-found", "-o", "json"]
+        elif method == "DELETE":
+            # kubectl delete 只支持 -o name，删除结果无需解析（--ignore-not-found 幂等）
+            args += ["delete", kind, name, "--ignore-not-found"]
+            result = subprocess.run(args, input=body, capture_output=True)
+            if result.returncode:
+                raise ValueError(f"kubectl {method} of Web TLS {kind} failed (exit {result.returncode})")
+            return None
         else:
             args += ["create" if method == "POST" else "replace", "-f", "-", "-o", "json"]
         result = subprocess.run(args, input=body, capture_output=True)
@@ -118,6 +124,16 @@ def export_fields(resource, directory, keys):
         (directory / key).write_bytes(base64.b64decode(resource["data"][key], validate=True))
 
 
+def _public_pem_only(pem: bytes) -> None:
+    """Reject CA files carrying anything but public certificate blocks (e.g. a
+    private key pasted into ca.crt) before the PEM is written to ca_out and
+    rendered into the Route / customer manifests."""
+    blocks = re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.S)
+    if not blocks or b"".join(pem.split()) != b"".join(b"".join(block.split()) for block in blocks):
+        raise ValueError("ca.crt must contain only public PEM certificates")
+    ssl.create_default_context(cadata=pem.decode("ascii"))
+
+
 def check_leaf(directory, hosts):
     cert, key = directory / "tls.crt", directory / "tls.key"
     ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER).load_cert_chain(cert, key)
@@ -140,33 +156,10 @@ def check_leaf(directory, hosts):
     return entries
 
 
-def publish_probe_ca(store, manager_namespace, key, pem):
-    """Publish one Service's public trust chain without overwriting peer entries."""
-    current = store.request("GET", PROBE_TRUST, kind="configmap", namespace=manager_namespace)
-    data = dict((current or {}).get("data", {}))
-    if pem:
-        # A customer-provided ca.crt can contain multiple certificates. Never publish private PEM data.
-        blocks = re.findall(rb"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", pem, re.S)
-        if not blocks or b"".join(pem.split()) != b"".join(b"".join(block.split()) for block in blocks):
-            raise ValueError("ca.crt must contain only public PEM certificates")
-        ssl.create_default_context(cadata=pem.decode("ascii"))
-        data[key] = pem.decode("ascii")
-    else:
-        data.pop(key, None)
-    if data == (current or {}).get("data", {}):
-        return
-    resource = {"apiVersion": "v1", "kind": "ConfigMap", "data": data,
-                "metadata": dict(current["metadata"]) if current else
-                {"namespace": manager_namespace, "name": PROBE_TRUST}}
-    store.request("PUT" if current else "POST", PROBE_TRUST if current else "", resource,
-                  kind="configmap", namespace=manager_namespace)
-
-
-def prepare(store, hosts, directory, ca_out, *, service="jiuwenswarm-web", manager_namespace=None):
-    manager_namespace = manager_namespace or store.namespace
+def prepare(store, hosts, directory, ca_out, *, service="jiuwenswarm-web"):
     fq_service = f"{service}.{store.namespace}"
     service_names = names(f"{service},{fq_service},{fq_service}.svc,{fq_service}.svc.cluster.local")
-    probe_ca = None
+    ca_pem = None
     leaf = store.request("GET", LEAF)
     managed = leaf and leaf["metadata"].get("annotations", {}).get(OWNER) == "deploy"
     if leaf and not managed:
@@ -181,7 +174,7 @@ def prepare(store, hosts, directory, ca_out, *, service="jiuwenswarm-web", manag
             # tls.crt may also carry intermediate certificates.
             openssl("verify", "-CAfile", directory / "ca.crt", "-untrusted", directory / "tls.crt",
                     "-purpose", "sslserver", directory / "tls.crt")
-            probe_ca = (directory / "ca.crt").read_bytes()
+            ca_pem = (directory / "ca.crt").read_bytes()
         else:
             logging.getLogger(__name__).info(
                 "%s has no ca.crt; Manager will verify the certificate using its own trust store when probing Web.",
@@ -232,11 +225,13 @@ def prepare(store, hosts, directory, ca_out, *, service="jiuwenswarm-web", manag
             check_leaf(directory, hosts)
             openssl("verify", "-CAfile", ca_cert, cert)
             store.save(LEAF, "kubernetes.io/tls", {"tls.crt": cert.read_bytes(), "tls.key": key.read_bytes()}, leaf)
-        probe_ca = ca_cert.read_bytes()
-    publish_probe_ca(store, manager_namespace, fq_service + ".crt", probe_ca)
-    if probe_ca:
+        ca_pem = ca_cert.read_bytes()
+    if ca_pem:
+        # 内容闸门：ca_out 会渲染进 Route destinationCACertificate 与客户清单，
+        # 拒绝夹带私钥等非公开证书块的 CA 文件（两分支统一生效）
+        _public_pem_only(ca_pem)
         with tempfile.NamedTemporaryFile(dir=ca_out.parent, delete=False) as output:
-            output.write(probe_ca)
+            output.write(ca_pem)
         os.replace(output.name, ca_out)
         fingerprint = openssl("x509", "-in", ca_out, "-noout", "-sha256", "-fingerprint").stdout.decode().strip()
         logging.getLogger(__name__).info("User Web public CA: %s (%s)", ca_out, fingerprint)
@@ -245,21 +240,46 @@ def prepare(store, hosts, directory, ca_out, *, service="jiuwenswarm-web", manag
     return hashlib.sha256((directory / "tls.crt").read_bytes()).hexdigest()
 
 
+def teardown(store, *, service="jiuwenswarm-web"):
+    """Remove the TLS material created by prepare() on namespace teardown.
+
+    Customer-provided certificates (without the deploy owner annotation) are
+    kept.
+    """
+    logger = logging.getLogger(__name__)
+    for name in (LEAF, CA):
+        resource = store.request("GET", name)
+        if not resource:
+            continue
+        if resource.get("metadata", {}).get("annotations", {}).get(OWNER) == "deploy":
+            store.request("DELETE", name)
+            logger.info("Deleted %s", name)
+        else:
+            logger.info("Keeping %s: no %s annotation (not created by the deploy tool)", name, OWNER)
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("namespace")
-    parser.add_argument("hosts")
-    parser.add_argument("ca_output", type=Path)
+    parser.add_argument("hosts", nargs="?", default=None)
+    parser.add_argument("ca_output", type=Path, nargs="?", default=None)
     parser.add_argument("--service", default="jiuwenswarm-web")
+    parser.add_argument("--delete", action="store_true",
+                        help="remove TLS material created by the deploy tool; customer-provided certificates are kept")
     args = parser.parse_args()
     store = Secrets(args.namespace)
+    if args.delete:
+        teardown(store, service=args.service)
+        return
+    # hosts 允许空串（WEB_TLS_HOSTS 未配置时只签 Service/localhost 域名），仅拦缺参
+    if args.hosts is None or args.ca_output is None:
+        parser.error("hosts and ca_output are required unless --delete is given")
     for attempt in range(3):
         try:
             with tempfile.TemporaryDirectory() as temp:
                 digest = prepare(
                     store, names(args.hosts), Path(temp), args.ca_output, service=args.service,
-                    manager_namespace=os.environ.get("WEB_TLS_MANAGER_NAMESPACE"),
                 )
         except FileExistsError:
             if attempt == 2:

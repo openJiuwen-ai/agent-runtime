@@ -52,7 +52,7 @@ class LogMaskingRuleListQuery(BaseModel):
 
 class LogMaskingRuleOut(BaseModel):
     id: int
-    jiuwenclaw_id: str
+    cluster_id: str
     rule_id: str
     rule_name: str
     description: str | None

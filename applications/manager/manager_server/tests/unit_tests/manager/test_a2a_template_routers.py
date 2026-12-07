@@ -372,7 +372,7 @@ async def test_a2a_policy_slot_is_indexed_for_gateway_projection(
         return ["gateway-1"]
 
     monkeypatch.setattr(
-        "manager_server.core.template.push_template_to_gateway.list_reachable_jiuwenclaw_ids",
+        "manager_server.core.template.push_template_to_gateway.list_reachable_cluster_ids",
         reachable,
     )
     outbound = await _create_agent(manager_api)
@@ -396,7 +396,7 @@ async def test_a2a_policy_slot_is_indexed_for_gateway_projection(
     await manager_api.handler.create(
         "instance_agent_resource",
         {
-            "jiuwenclaw_id": "gateway-1",
+            "cluster_id": "gateway-1",
             "resource_id": "resource-1",
             "resource_name": "Bound agent",
             "ref_template_id": agent["template_id"],
@@ -407,7 +407,7 @@ async def test_a2a_policy_slot_is_indexed_for_gateway_projection(
     )
     await rebuild_jid_template_ref_for_gateway(manager_api.handler, "gateway-1")
     rows = await manager_api.handler.list_records(
-        "jid_template_ref", {"jiuwenclaw_id": "gateway-1"}, limit=10, offset=0
+        "jid_template_ref", {"cluster_id": "gateway-1"}, limit=10, offset=0
     )
     assert {(row.slot, row.template_id) for row in rows} == {
         ("a2a_access_policy", policy["policy_id"]),
@@ -461,7 +461,7 @@ async def test_a2a_policy_slot_is_indexed_for_gateway_projection(
         return {"gateway-1", "gateway-2"}
 
     monkeypatch.setattr(push, "_referencing_reachable_jids", two_gateways)
-    monkeypatch.setattr(push, "collect_referenced_jiuwenclaw_ids_for_template", two_gateways)
+    monkeypatch.setattr(push, "collect_referenced_cluster_ids_for_template", two_gateways)
     original_request = push.gateway_request
     attempted = []
 
@@ -531,7 +531,7 @@ async def test_empty_denylist_fans_out_new_agent_to_referencing_gateway(
         return ["gateway-1"]
 
     monkeypatch.setattr(
-        "manager_server.core.template.push_template_to_gateway.list_reachable_jiuwenclaw_ids",
+        "manager_server.core.template.push_template_to_gateway.list_reachable_cluster_ids",
         reachable,
     )
     policy = await manager_api.post_json(
@@ -550,7 +550,7 @@ async def test_empty_denylist_fans_out_new_agent_to_referencing_gateway(
     await manager_api.handler.create(
         "instance_agent_resource",
         {
-            "jiuwenclaw_id": "gateway-1",
+            "cluster_id": "gateway-1",
             "resource_id": "resource-fanout",
             "resource_name": "Bound agent",
             "ref_template_id": agent["template_id"],

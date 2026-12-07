@@ -35,13 +35,14 @@ def _validate_level(value: str | None, field_name: str) -> str | None:
 def _row_to_dict(obj: Any) -> dict[str, Any]:
     return {
         "id": getattr(obj, "id"),
-        "jiuwenclaw_id": getattr(obj, "jiuwenclaw_id"),
+        "cluster_id": getattr(obj, "cluster_id"),
         "level": getattr(obj, "level", "INFO"),
         "console_level": getattr(obj, "console_level", None),
         "gateway": getattr(obj, "gateway", None),
         "channel": getattr(obj, "channel", None),
         "agent_server": getattr(obj, "agent_server", None),
         "full": getattr(obj, "full", None),
+        "harness": getattr(obj, "harness", None),
         "created_at": _format_ts(getattr(obj, "created_at", None)),
         "updated_at": _format_ts(getattr(obj, "updated_at", None)),
     }
@@ -55,19 +56,20 @@ def _row_to_gateway_body(obj: Any) -> dict[str, Any]:
         "channel": getattr(obj, "channel", None),
         "agent_server": getattr(obj, "agent_server", None),
         "full": getattr(obj, "full", None),
+        "harness": getattr(obj, "harness", None),
     }
 
 
 async def push_logging_config_sync_to_gateway(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
 ) -> dict[str, Any]:
     """全量同步：将 Manager MDB 中该实例 logging 配置 PUT 到 Gateway。"""
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
 
-    row = await handler.get(_LOGGING_CONFIG_TABLE, {"jiuwenclaw_id": jid})
+    row = await handler.get(_LOGGING_CONFIG_TABLE, {"cluster_id": jid})
     if row is None:
         return {
             "success_flag": True,
@@ -88,10 +90,10 @@ class LoggingConfigService:
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
 
-    async def get(self, jiuwenclaw_id: str) -> dict[str, Any] | None:
+    async def get(self, cluster_id: str) -> dict[str, Any] | None:
         existing = await self._handler.get(
             _LOGGING_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is None:
             return None
@@ -99,7 +101,7 @@ class LoggingConfigService:
 
     async def upsert(
         self,
-        jiuwenclaw_id: str,
+        cluster_id: str,
         *,
         level: str = "INFO",
         console_level: str | None = None,
@@ -107,6 +109,7 @@ class LoggingConfigService:
         channel: str | None = None,
         agent_server: str | None = None,
         full: str | None = None,
+        harness: str | None = None,
     ) -> dict[str, Any]:
         from manager_server.infrastructure.utils import utc_now
 
@@ -116,11 +119,12 @@ class LoggingConfigService:
         channel = _validate_level(channel, "channel")
         agent_server = _validate_level(agent_server, "agent_server")
         full = _validate_level(full, "full")
+        harness = _validate_level(harness, "harness")
 
         now = utc_now()
         existing = await self._handler.get(
             _LOGGING_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
 
         if existing is not None:
@@ -139,6 +143,7 @@ class LoggingConfigService:
                     else getattr(existing, "agent_server", None)
                 ),
                 "full": full if full is not None else getattr(existing, "full", None),
+                "harness": harness if harness is not None else getattr(existing, "harness", None),
             }
         else:
             gateway_body = {
@@ -148,11 +153,12 @@ class LoggingConfigService:
                 "channel": channel,
                 "agent_server": agent_server,
                 "full": full,
+                "harness": harness,
             }
 
         try:
             await gateway_request(
-                jiuwenclaw_id,
+                cluster_id,
                 "PUT",
                 "/api/v1/logging",
                 gateway_body,
@@ -175,10 +181,12 @@ class LoggingConfigService:
                 update_data["agent_server"] = agent_server
             if full is not None:
                 update_data["full"] = full
+            if harness is not None:
+                update_data["harness"] = harness
 
             updated = await self._handler.update(
                 _LOGGING_CONFIG_TABLE,
-                {"jiuwenclaw_id": jiuwenclaw_id},
+                {"cluster_id": cluster_id},
                 update_data,
             )
             if updated is None:
@@ -186,13 +194,14 @@ class LoggingConfigService:
             return _row_to_dict(updated)
 
         row_data = {
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "level": level,
             "console_level": console_level,
             "gateway": gateway,
             "channel": channel,
             "agent_server": agent_server,
             "full": full,
+            "harness": harness,
             "created_at": now,
             "updated_at": now,
         }
@@ -201,22 +210,22 @@ class LoggingConfigService:
             raise ValueError("failed to create logging config")
         return _row_to_dict(created)
 
-    async def delete(self, jiuwenclaw_id: str) -> None:
+    async def delete(self, cluster_id: str) -> None:
         existing = await self._handler.get(
             _LOGGING_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if existing is None:
             raise ValueError("logging config not found")
 
         try:
-            await gateway_request(jiuwenclaw_id, "DELETE", "/api/v1/logging", {})
+            await gateway_request(cluster_id, "DELETE", "/api/v1/logging", {})
         except Exception as exc:
             raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         deleted = await self._handler.delete(
             _LOGGING_CONFIG_TABLE,
-            {"jiuwenclaw_id": jiuwenclaw_id},
+            {"cluster_id": cluster_id},
         )
         if not deleted:
             raise ValueError("failed to delete logging config")

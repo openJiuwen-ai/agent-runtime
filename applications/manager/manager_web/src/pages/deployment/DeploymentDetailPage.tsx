@@ -289,7 +289,7 @@ export function DeploymentDetailPage({ deploymentId }: Props) {
   return (
     <div className="flex min-w-0 flex-col gap-4">
       <div className="page-header w-full min-w-0 flex-wrap items-center gap-y-3">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2">
+        <div className="cluster-workspace-header__identity min-w-0 flex-wrap">
           <button
             type="button"
             className="btn ghost sm shrink-0"
@@ -300,10 +300,10 @@ export function DeploymentDetailPage({ deploymentId }: Props) {
             ←
           </button>
           <div className="min-w-0 max-w-full flex-1 sm:max-w-[16rem] sm:flex-none">
-            <div className="page-title truncate" title={detail.jiuwenclaw_name}>
-              {detail.jiuwenclaw_name}
-            </div>
-            <div className="text-[11px] text-muted mono truncate" title={deploymentId}>
+            <h1 className="page-title truncate" title={detail.cluster_name}>
+              {detail.cluster_name}
+            </h1>
+            <div className="text-[11px] text-muted mono truncate pl-3" title={deploymentId}>
               {deploymentId}
             </div>
           </div>

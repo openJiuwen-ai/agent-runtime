@@ -185,7 +185,7 @@ class AgentRuntimeConfig:
     # 回填（索引只靠 config_sync 下发自建）；force = 无条件重扫（修索引漂移）。
     # 常态枚举恒读索引集合，与本项无关，见 resource_manager/state.known_scope_ids
     rm_scope_reindex: str = "auto"
-    # 系统自评估（docs/spec/evaluation.md）：采样/评估两 job + LLM 分析（默认禁用）
+    # 系统自评估（.agents/agent-docs/specs/agent_runtime/evaluation.md）：采样/评估两 job + LLM 分析（默认禁用）
     eval_sample_interval: int = 30             # sys_sample：趋势采样间隔（下限钳 5s）
     eval_interval: int = 300                   # sys_eval：评估报告间隔（下限钳 30s）
     eval_llm_base_url: str = ""                # OpenAI 兼容端点；与 model 均非空才启用

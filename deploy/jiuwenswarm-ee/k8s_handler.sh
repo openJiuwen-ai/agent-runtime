@@ -395,7 +395,7 @@ apply_k8s_extras() { # $@=本次渲染的清单文件名
       web.yaml)
         ensure_node_port WEB_NODE_PORT jiuwenswarm-web-nodeport
         append_nodeport_svc "$CONF_DIR/web.yaml" jiuwenswarm-web-nodeport \
-          jiuwenswarm-web "${DEPLOY_VARS["WEB_NODE_PORT"]}" https 5173;;
+          jiuwenswarm-web "${DEPLOY_VARS["WEB_NODE_PORT"]}" "${DEPLOY_VARS[WEB_SERVICE_SCHEME]}" 5173;;
       minio.yaml)
         ensure_node_port MINIO_API_NODE_PORT minio-api-nodeport
         ensure_node_port MINIO_CONSOLE_NODE_PORT minio-console-nodeport
@@ -430,6 +430,9 @@ apply_k8s_extras() { # $@=本次渲染的清单文件名
 # （dev 挂载仅 CLI 部署使用）、CLUSTER_TYPE/RENDER_ONLY 等为工具自管；
 # 仅取单行完整键值（`KEY="value"` 或 `KEY=value`），多行跨行值不注入。
 apply_manager_deploy_env_snapshot() { # $@=本次渲染的清单文件名
+  # 部署实例功能总开关（MANAGER_DEPLOY_ENABLED=false）：defaults 快照的唯一消费方
+  # （程序化部署的部署默认参数）随功能一并关闭，不注入
+  [ "${DEPLOY_VARS["MANAGER_DEPLOY_ENABLED"]}" = true ] || return 0
   local f key val json=""
   for f in "$@"; do
     case "${f%.yaml}" in manager-server) ;; *) continue;; esac
@@ -460,11 +463,30 @@ apply_manager_deploy_env_snapshot() { # $@=本次渲染的清单文件名
 # - openshift 形态：token 取 MANAGER_DEPLOY_TOKEN_FILE 指定文件，否则本机 oc 登录态
 #   （oc whoami -t；OAuth token 会过期，生产建议专用 SA 长期 token 手工预建）。
 # 创建统一走 kctl 通道（两形态一致；openshift 无 kubectl）。
-# 安全门：仅 manager-server 在本次目标里；已存在不覆盖（保护手工预建的长期凭证）；
-# openshift 取不到 token 时 warning 放行（pod 卡 ContainerCreating 有明确事件）。
-# down 不回收：凭证独立于组件生命周期，跨 up 幂等复用。
+# 安全门：仅 manager-server 在本次目标里；已存在不覆盖（保护手工预建的长期凭证）。
+# 凭证不可得时降级放行（部署功能降级，pod 正常启动，而非卡 ContainerCreating）：
+# - k8s：置空 MANAGER_DEPLOY_KUBECONFIG_SECRET（空串语义=禁用注入）；
+# - openshift：标记 MANAGER_DEPLOY_TOKEN_UNAVAILABLE（token Secret 空串语义=
+#   「用默认名」，不能以置空表达禁用，见 apply_manager_deploy_credentials）。
+# 降级开关依赖本函数先于渲染执行（deploy.sh main），否则注入已落清单、开关失效。
+# 自动创建的凭证带 auto-created 注解，down 回收（teardown_manager_server）；
+# 手工预建的（无注解）保留，凭证独立于组件生命周期跨 up 复用。
+# openshift 形态 token 不可得：标记不可用并告警。apply_manager_deploy_credentials
+# 渲染时据此跳过凭证卷注入（MANAGER_DEPLOY_TOKEN_SECRET 空串语义为「用默认名」，
+# 不能像 k8s 形态那样以置空表达禁用）。manager-server 正常启动，部署功能降级为
+# 任务 validate 阶段的明确 403 文案；预建 Secret 后重跑 up 即恢复注入
+_manager_deploy_token_unavailable() { # $1=secret名 $2=原因
+  DEPLOY_VARS["MANAGER_DEPLOY_TOKEN_UNAVAILABLE"]="true"
+  warning "openshift 部署凭证不可得（$2）：本次不注入凭证卷（manager-server 以降级模式启动，不再卡 ContainerCreating）；
+可手工预建 Secret $1 后重跑 up 恢复: kubectl/oc create secret generic $1 --from-file=token=<token文件>"
+}
+
 ensure_manager_deploy_credentials() {
   in_array manager-server "${TARGETS[@]}" || return 0
+  # 部署实例功能总开关（MANAGER_DEPLOY_ENABLED=false）：跳过凭证创建与注入——
+  # 部署凭证名配置被忽略，manager-server 零集群 RBAC，部署 API validate 阶段 403；
+  # 存量凭证 Secret 不受影响（down 时按名回收）
+  [ "${DEPLOY_VARS["MANAGER_DEPLOY_ENABLED"]}" = true ] || { info "MANAGER_DEPLOY_ENABLED=false：跳过部署凭证创建与注入（部署实例功能关闭）"; return 0; }
   local secret key value
   if is_k8s_cluster; then
     secret="${DEPLOY_VARS["MANAGER_DEPLOY_KUBECONFIG_SECRET"]}"
@@ -488,10 +510,10 @@ ensure_manager_deploy_credentials() {
       value="$(tr -d '\r\n' < "$token_file" | base64 -w0)"
     elif command -v oc >/dev/null 2>&1; then
       local tok; tok="$(oc whoami -t 2>/dev/null)"
-      [ -n "$tok" ] || { warning "oc 登录态取不到 token，请手工预建 Secret $secret（或配 MANAGER_DEPLOY_TOKEN_FILE）"; return 0; }
+      [ -n "$tok" ] || { _manager_deploy_token_unavailable "$secret" "oc 登录态取不到 token（或配 MANAGER_DEPLOY_TOKEN_FILE）"; return 0; }
       value="$(printf '%s' "$tok" | base64 -w0)"
     else
-      warning "无法自动获取 token（无 MANAGER_DEPLOY_TOKEN_FILE 且本机无 oc），请手工预建 Secret $secret"
+      _manager_deploy_token_unavailable "$secret" "无 MANAGER_DEPLOY_TOKEN_FILE 且本机无 oc"
       return 0
     fi
     key="token"
@@ -512,9 +534,10 @@ _ensure_deploy_secret_via_kctl() { # $1=ns $2=secret名 $3=键名 $4=base64值
   esac
   if is_k8s_cluster; then
     # k8s 通道资源操作走文件动词（raw POST 不支持）：Secret 落清单后 kubectl create；
-    # AlreadyExists（409）视为并发创建沿用（探测 404 后的窄窗口竞态）
+    # AlreadyExists（409）视为并发创建沿用（探测 404 后的窄窗口竞态）。
+    # auto-created 注解标记本工具自动创建，down 据此回收（teardown_manager_server）
     body="$(kctl_tmpdir)/ensure-deploy-secret.yaml"
-    printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\n  namespace: %s\ntype: Opaque\ndata:\n  %s: %s\n' \
+    printf 'apiVersion: v1\nkind: Secret\nmetadata:\n  name: %s\n  namespace: %s\n  annotations:\n    jiuwenswarm.io/auto-created: "deploy"\ntype: Opaque\ndata:\n  %s: %s\n' \
       "$secret" "$ns" "$key" "$value" > "$body"
     err="$(kctl_tmpdir)/ensure-deploy-secret.err"
     if kubectl create -f "$body" >/dev/null 2>"$err"; then
@@ -528,7 +551,7 @@ _ensure_deploy_secret_via_kctl() { # $1=ns $2=secret名 $3=键名 $4=base64值
   # （内部 --data-binary @file），须先落盘再传，直接传内容字符串会被 curl 当文件名
   # （报 error encountered when reading a file → HTTP 000）
   body="$(kctl_tmpdir)/ensure-deploy-secret-body"
-  printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"%s","namespace":"%s"},"type":"Opaque","data":{"%s":"%s"}}' \
+  printf '{"apiVersion":"v1","kind":"Secret","metadata":{"name":"%s","namespace":"%s","annotations":{"jiuwenswarm.io/auto-created":"deploy"}},"type":"Opaque","data":{"%s":"%s"}}' \
     "$secret" "$ns" "$key" "$value" > "$body"
   code=$(kctl_http POST "/api/v1/namespaces/$ns/secrets" "$resp" "$body")
   case "$code" in
@@ -546,6 +569,9 @@ _ensure_deploy_secret_via_kctl() { # $1=ns $2=secret名 $3=键名 $4=base64值
 # 两形态都注入 env MANAGER_DEPLOY_CLUSTER_TYPE（manager-server 据此选定部署子进程的
 # 形态与凭证通道）。manager-server SA 自身保持零集群 RBAC。
 apply_manager_deploy_credentials() { # $@=本次渲染的清单文件名
+  # 部署实例功能总开关（MANAGER_DEPLOY_ENABLED=false）：不注入任何部署凭证配置
+  # （凭证名配置被忽略，零集群 RBAC）；openshift 形态同享该显式禁用通道
+  [ "${DEPLOY_VARS["MANAGER_DEPLOY_ENABLED"]}" = true ] || return 0
   local f secret mounts envs
   if is_k8s_cluster; then
     secret="${DEPLOY_VARS["MANAGER_DEPLOY_KUBECONFIG_SECRET"]}"
@@ -554,6 +580,9 @@ apply_manager_deploy_credentials() { # $@=本次渲染的清单文件名
     envs='[{"name": "MANAGER_DEPLOY_KUBECONFIG", "value": "/etc/manager/deploy-kubeconfig"}, {"name": "MANAGER_DEPLOY_CLUSTER_TYPE", "value": "k8s"}]'
     local vol='{"name": "manager-deploy-credential", "secret": {"secretName": "'"$secret"'"}}'
   else
+    # ensure_manager_deploy_credentials 标记 token 不可得时跳过注入
+    # （MANAGER_DEPLOY_TOKEN_SECRET 空串语义为「用默认名」，不能以置空表达禁用）
+    [ "${DEPLOY_VARS["MANAGER_DEPLOY_TOKEN_UNAVAILABLE"]:-}" = "true" ] && return 0
     secret="${DEPLOY_VARS["MANAGER_DEPLOY_TOKEN_SECRET"]:-manager-deploy-token}"
     mounts='[{"name": "manager-deploy-credential", "mountPath": "/etc/manager/deploy-token", "subPath": "token", "readOnly": true}]'
     envs='[{"name": "MANAGER_DEPLOY_TOKEN", "value": "/etc/manager/deploy-token"}, {"name": "MANAGER_DEPLOY_CLUSTER_TYPE", "value": "openshift"}, {"name": "MANAGER_DEPLOY_API_SERVER", "value": "'"${DEPLOY_VARS["CLUSTER_API_SERVER"]}"'"}]'

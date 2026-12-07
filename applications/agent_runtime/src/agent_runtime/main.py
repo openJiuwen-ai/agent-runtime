@@ -71,6 +71,10 @@ from .session_manager.config_store import (
 from .session_manager.facade import SessionManagerFacade
 from .session_manager.handlers import register_handlers
 from .session_manager.orchestrator import SessionOrchestrator
+from .session_manager.periodic_refresh import (
+    PERIODIC_REFRESH_INTERVAL_SEC,
+    PeriodicRefresher,
+)
 from .session_manager.state import SessionState
 from .session_manager.sweeper import SessionSweeper
 from .visualization_api import register_visualization_api
@@ -96,6 +100,8 @@ TICK_TIMEOUTS = {
     # sys_eval：LLM timeout(默认 60s,eval_llm_timeout 可调但须小于此值)
     # + 规则计算 + 采样窗口读,120 留余量
     "sys_eval": 120,
+    # periodic_refresh：按模板日落可能逐 scope bump + soft-remove
+    "periodic_refresh": 300,
 }
 
 
@@ -243,6 +249,8 @@ class OrchestratorSystemContext(SystemContext):
             deploy_mode=self.arc.deploy_mode,
         )
         self.sm_sweeper = SessionSweeper(sm_state, self.rm_facade)
+        self.periodic_refresher = PeriodicRefresher(
+            self.sm_config_store, sm_state)
         self.rm_sweeper = ResourceSweeper(
             rm_state,
             self.k8s,
@@ -321,6 +329,14 @@ class OrchestratorSystemContext(SystemContext):
                 interval_sec=max(arc.eval_interval, 30),
                 lock_key=job_lock_key("sys_eval"),
                 tick_timeout_sec=TICK_TIMEOUTS["sys_eval"],
+            ),
+            # 模板级定期重建：始终注册，无启用模板时 refresh_once 空转
+            self.create_single_leader_job(
+                name="periodic_refresh",
+                on_tick=self.periodic_refresher.refresh_once,
+                interval_sec=PERIODIC_REFRESH_INTERVAL_SEC,
+                lock_key=job_lock_key("periodic_refresh"),
+                tick_timeout_sec=TICK_TIMEOUTS["periodic_refresh"],
             ),
         ]
         return jobs
@@ -438,6 +454,7 @@ class OrchestratorSystemContext(SystemContext):
             "rm_reconcile": self.arc.reconcile_interval,
             "sys_sample": self.arc.eval_sample_interval,
             "sys_eval": self.arc.eval_interval,
+            "periodic_refresh": PERIODIC_REFRESH_INTERVAL_SEC,
         }
 
     async def _telemetry_flush_loop(self) -> None:
@@ -637,7 +654,7 @@ def _register_healthz(app: App) -> None:
 
     lifespan 完成即 sysctx 就绪（启动期 fail-fast：Redis/DB 不可用直接起不来），
     因此「state.sysctx 存在」== 进程可服务；未就绪返回 503。
-    附带 instance_id / namespace / pod_name，供 Manager 手动绑定回写（不下发 jiuwenclaw_id）。
+    附带 instance_id / namespace / pod_name，供 Manager 手动绑定回写（不下发 cluster_id）。
 
     注：main.py 顶部有 ``from __future__ import annotations``，字符串注解经
     ``get_type_hints`` 用**模块全局**解析 —— Request 必须顶层导入，函数内

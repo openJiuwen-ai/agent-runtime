@@ -147,18 +147,21 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
     if dialect.name not in {"postgresql", "mysql", "mariadb"}:
         raise ValueError("User backend projections require PostgreSQL or MySQL/MariaDB")
     views = (
+        # 基表列与视图对外列统一为 cluster_*。
         ("user_access_instance", "instance_info",
-         "jiuwenclaw_id, jiuwenclaw_name, gateway_host AS gateway_http, "
-         "gateway_host AS gateway_ws"),
+         "cluster_id, cluster_name, "
+         "gateway_host AS gateway_http, gateway_host AS gateway_ws"),
         ("user_access_instance_grant", "instance_grant",
-         "jiuwenclaw_id, subject_type, subject_id, login_policy, enabled, expires_at"),
+         "cluster_id, subject_type, subject_id, login_policy, "
+         "enabled, expires_at"),
         # The user plane only needs the Agent template name to gate the entry
         # list; template payloads and identifiers other than the pair key stay
         # inside Manager.
         ("user_access_agent_definition", "agent_definition",
          "agent_config_template_id, runtime_template_id, agent_name"),
         ("user_access_instance_service_resource", "instance_service_resource",
-         "jiuwenclaw_id, resource_id, ref_template_id, priority, match_expr, enabled, expires_at"),
+         "cluster_id, resource_id, ref_template_id, priority, "
+         "match_expr, enabled, expires_at"),
     )
     for view, table, columns in views:
         security = "SQL SECURITY DEFINER " if mysql_family else ""
@@ -167,20 +170,25 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
             f"AS SELECT {columns} FROM {prefix}{quote(table)}"
         ))
     agent_select = (
-        "r.jiuwenclaw_id, r.resource_id, r.resource_name, r.match_expr, "
-        "r.enabled, r.expires_at, r.ref_template_id, "
+        "r.cluster_id, r.resource_id, r.resource_name, "
+        "r.match_expr, r.enabled, r.expires_at, r.ref_template_id, "
     )
     if mysql_family:
         agent_select += (
             "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.upload_local_skill')) = 'BOOLEAN' "
             "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.upload_local_skill')) = 'true' "
-            "THEN 1 ELSE 0 END AS upload_local_skill"
+            "THEN 1 ELSE 0 END AS upload_local_skill, "
+            "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.allow_custom_connector')) = 'BOOLEAN' "
+            "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.allow_custom_connector')) = 'true' "
+            "THEN 1 ELSE 0 END AS allow_custom_connector"
         )
         security = "SQL SECURITY DEFINER "
     else:
         agent_select += (
             "COALESCE((CAST(t.data AS jsonb) -> 'upload_local_skill') = 'true'::jsonb, false) "
-            "AS upload_local_skill"
+            "AS upload_local_skill, "
+            "COALESCE((CAST(t.data AS jsonb) -> 'allow_custom_connector') = 'true'::jsonb, false) "
+            "AS allow_custom_connector"
         )
         security = ""
     await connection.execute(text(

@@ -28,7 +28,7 @@ import { loadClusterSetupCatalog } from '../../services/clusterSetup';
 type ViewMode = 'brief' | 'list';
 
 type InstanceSortField =
-  | 'jiuwenclaw_name'
+  | 'cluster_name'
   | 'gateway_status'
   | 'runtime_status'
   | 'gateway_last_alive'
@@ -90,9 +90,9 @@ function InstanceListTable({
                 <th>
                   <TableColumnSort
                     label={t('topology.instanceName')}
-                    value={sortBy === 'jiuwenclaw_name' ? sortOrder : ''}
+                    value={sortBy === 'cluster_name' ? sortOrder : ''}
                     options={sortOptions}
-                    onChange={(value) => onSortChange('jiuwenclaw_name', value)}
+                    onChange={(value) => onSortChange('cluster_name', value)}
                   />
                 </th>
                 <th>
@@ -169,13 +169,13 @@ function InstanceListTable({
                 </tr>
               ) : (
                 items.map((instance) => (
-                  <tr key={instance.jiuwenclaw_id}>
+                  <tr key={instance.cluster_id}>
                     <td className="align-top">
-                      <div className="text-text-strong font-medium break-words" title={instance.jiuwenclaw_name}>
-                        {instance.jiuwenclaw_name}
+                      <div className="text-text-strong font-medium break-words" title={instance.cluster_name}>
+                        {instance.cluster_name}
                       </div>
-                      <div className="text-[11px] text-muted mono break-all" title={instance.jiuwenclaw_id}>
-                        {instance.jiuwenclaw_id}
+                      <div className="text-[11px] text-muted mono break-all" title={instance.cluster_id}>
+                        {instance.cluster_id}
                       </div>
                     </td>
                     <td className="whitespace-nowrap">
@@ -197,17 +197,17 @@ function InstanceListTable({
                       <div className="flex items-center gap-1">
                         <button
                           className="btn sm ghost"
-                          onClick={() => navigate(`/instances/${instance.jiuwenclaw_id}`)}
+                          onClick={() => navigate(`/instances/${instance.cluster_id}`)}
                         >
                           {t('redesign.clusterWorkbench')}
                         </button>
                         <button
                           className="btn sm ghost"
-                          onClick={() => navigate(`/instances/${encodeURIComponent(instance.jiuwenclaw_id)}/setup`)}
+                          onClick={() => navigate(`/instances/${encodeURIComponent(instance.cluster_id)}/setup`)}
                         >
                           {t('redesign.continueClusterSetup')}
                         </button>
-                        <ClusterManagementActions compact instanceId={instance.jiuwenclaw_id} name={instance.jiuwenclaw_name} namespace={instance.namespace} onDeleted={onChanged} />
+                        <ClusterManagementActions compact instanceId={instance.cluster_id} name={instance.cluster_name} namespace={instance.namespace} onDeleted={onChanged} />
                       </div>
                     </td>
                   </tr>
@@ -373,12 +373,12 @@ export function InstanceListPage() {
   return (
     <>
       <div className="cluster-management-workspace flex min-w-0 flex-col gap-4">
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
-          <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
-            <div className="page-title truncate" title={t('redesign.clusterManagement')}>
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
+          <div className="min-w-0 max-w-full flex-[1_1_28rem] sm:max-w-[46rem]">
+            <div className="page-title">
               {t('redesign.clusterManagement')}
             </div>
-            <div className="page-subtitle truncate" title={t('redesign.clusterManagementSubtitle')}>
+            <div className="page-subtitle">
               {t('redesign.clusterManagementSubtitle')}
             </div>
           </div>
@@ -428,7 +428,7 @@ export function InstanceListPage() {
             <div className="card"><Empty text={t('common.empty')} /></div>
           ) : (
             <div className="cluster-card-grid">
-              {(instances.data?.items ?? []).map(instance => <ClusterCard key={instance.jiuwenclaw_id} instance={instance} catalog={catalog} revision={`${guideRevision}:${configurationRevision}`} onChanged={refresh} />)}
+              {(instances.data?.items ?? []).map(instance => <ClusterCard key={instance.cluster_id} instance={instance} catalog={catalog} revision={`${guideRevision}:${configurationRevision}`} onChanged={refresh} />)}
             </div>
           )}
 

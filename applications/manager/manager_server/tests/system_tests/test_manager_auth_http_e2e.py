@@ -94,6 +94,7 @@ def services_fixture(tmp_path_factory):
             "MANAGER_DB_TYPE": "sqlite",
             "IDENTITY_PUBLIC_KEY_URL": append_url_path(urls["identity"], "/v1/auth/public_key"),
             "MANAGER_WEB_PROXY_TARGET": urls["manager"],
+            "MANAGER_WEB_IDP_TARGET": urls["identity"],
             "REDIS_URL": "",
             "MANAGER_HEARTBEAT_SCAN_INTERVAL_SECONDS": "3600",
             "AGENT_RUNTIME_SQLITE_PATH": str(directory / "runtime.db"),
@@ -230,8 +231,6 @@ def services_fixture(tmp_path_factory):
                 str(ports["manager_web"]),
                 "--proxy-target",
                 urls["manager"],
-                "--idp-target",
-                urls["identity"],
             ],
             append_url_path(urls["manager_web"], "/"),
         )
@@ -256,6 +255,16 @@ def login(client, origin, username, password, *, surface="manager"):
     )
     assert response.status_code == 200, f"Identity login failed with status {response.status_code}"
     return response.json()
+
+
+def test_client_can_use_manager_identity_api_without_manager_web(services):
+    client, urls, password, _ = services
+    manager = urls["manager"]
+    session = login(client, manager, "admin", password)
+    headers = {"Authorization": "Bearer " + session["access_token"]}
+    for path in ("/idp/v1/auth/me", "/idp/v1/users/", "/api/v1/authz/me"):
+        assert client.get(append_url_path(manager, path), headers=headers).status_code == 200
+    assert client.get(append_url_path(manager, "/idp/v1/users/")).status_code == 401
 
 
 def test_login_role_crud_proxy_and_downstream_persistence(services):
@@ -304,16 +313,16 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
         "POST",
         "/api/v1/instances/",
         {
-            "jiuwenclaw_name": "auth-e2e",
+            "cluster_name": "auth-e2e",
             "space_id": "auth-e2e",
             "gateway_host": urls["receiver"],
             "runtime_host": urls["runtime"],
         },
     )
-    jid = instance["jiuwenclaw_id"]
+    jid = instance["cluster_id"]
     scoped = f"/api/v1/instances/{jid}"
-    assert call("GET", scoped)["jiuwenclaw_name"] == "auth-e2e"
-    call("PATCH", scoped, {"jiuwenclaw_name": "auth-e2e-updated"})
+    assert call("GET", scoped)["cluster_name"] == "auth-e2e"
+    call("PATCH", scoped, {"cluster_name": "auth-e2e-updated"})
     call("PUT", append_url_path(scoped, "/logging"), {"level": "WARNING", "gateway": "ERROR"})
     assert call("GET", append_url_path(scoped, "/logging"))["level"] == "WARNING"
     # No downstream-auth override: Manager's real HTTP push changes Gateway DB.
@@ -368,7 +377,7 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
     call(
         "POST",
         "/api/v1/user-console/active-cluster",
-        {"jiuwenclaw_id": jid},
+        {"cluster_id": jid},
         headers=management_user,
         status=403,
     )
@@ -397,15 +406,15 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
         append_url_path(user_web, "/manager-api/v1/user-console/agent-contexts"),
         headers=user,
     )["contexts"]
-    assert len(contexts) == 1 and contexts[0]["jiuwenclaw_id"] == jid
+    assert len(contexts) == 1 and contexts[0]["cluster_id"] == jid
     selected = client.post(
         append_url_path(user_web, "/manager-api/v1/user-console/active-cluster"),
         headers=user,
-        json={"jiuwenclaw_id": jid},
+        json={"cluster_id": jid},
     )
     assert selected.status_code == 200
     assert "HttpOnly" in selected.headers["set-cookie"]
-    cookie_headers = {**user, "Cookie": f"jiuwenclaw_id={jid}"}
+    cookie_headers = {**user, "Cookie": f"cluster_id={jid}"}
     resolved = client.get(
         append_url_path(manager, "/api/v1/user-console/user-face-upstream"), headers=cookie_headers
     )
@@ -423,7 +432,7 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
     call(
         "POST",
         "/api/v1/user-console/active-cluster",
-        {"jiuwenclaw_id": jid},
+        {"cluster_id": jid},
         headers=user,
         status=403,
     )

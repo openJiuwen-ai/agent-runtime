@@ -1,6 +1,6 @@
 export interface LogMaskingRule {
   id: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   rule_id: string;
   rule_name: string;
   description?: string | null;
@@ -252,13 +252,14 @@ export type LogLevel = 'DEBUG' | 'INFO' | 'WARNING' | 'ERROR' | 'CRITICAL' | 'NO
 
 export interface LoggingConfig {
   id?: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   level: LogLevel;
   console_level?: LogLevel | null;
   gateway?: LogLevel | null;
   channel?: LogLevel | null;
   agent_server?: LogLevel | null;
   full?: LogLevel | null;
+  harness?: LogLevel | null;
   created_at?: string | null;
   updated_at?: string | null;
 }
@@ -270,6 +271,7 @@ export interface LoggingConfigUpsertBody {
   channel?: LogLevel | null;
   agent_server?: LogLevel | null;
   full?: LogLevel | null;
+  harness?: LogLevel | null;
 }
 
 /** 网页出站内容脱敏规则：与 Gateway content_masking_config.rules 同构 */
@@ -280,7 +282,7 @@ export interface ContentMaskingRule {
 
 export interface ContentMaskingConfig {
   id?: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   enabled: boolean;
   rules: ContentMaskingRule[];
   source?: string;
@@ -296,7 +298,7 @@ export interface ContentMaskingConfigUpsertBody {
 
 export interface CronPolicy {
   id?: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   max_jobs_per_user: number;
   created_at?: string | null;
   updated_at?: string | null;
@@ -310,7 +312,7 @@ export type PreferredLanguage = 'zh' | 'en';
 
 export interface UserPreferenceDefault {
   id?: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   preferred_language: PreferredLanguage;
   extras?: Record<string, unknown> | null;
   created_at?: string | null;
@@ -366,7 +368,7 @@ export interface AuditLogConfigUpsertBody {
 /** GET data（扁平列 + 权威 body） */
 export interface AuditLogConfig {
   id?: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   schema_version?: string;
   otel_enabled?: boolean;
   otel_endpoint?: string | null;

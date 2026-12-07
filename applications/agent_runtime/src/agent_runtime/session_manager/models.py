@@ -27,6 +27,7 @@ from ..containers import (
     main_sse_port,
     normalize_container,
     normalize_containers,
+    normalize_init_containers,
 )
 from ..spec_fields import DEPLOY_VER_FIELDS, POLICY_FIELDS, deploy_fingerprint  # noqa: F401
 
@@ -42,6 +43,10 @@ class Template:
     session_ttl: int = 60
     pod_ttl: int = 300
     min_idle_pods: int = 0
+    # 定期重建（B 类）：到点仅日落本模板 scopes；不入 deploy 指纹
+    periodic_refresh_enabled: bool = False
+    periodic_refresh_times: list[str] = field(default_factory=list)
+    periodic_refresh_timezone: str = "Asia/Shanghai"
     # deploy 子集（A 类）——Pod 级字段
     namespace: str = "default"
     node_name: str | None = None
@@ -50,6 +55,8 @@ class Template:
     fs_group: int | None = None
     pod_name: str = "agentserver"          # Pod 名前缀（pod_id = 前缀-随机后缀）
     sse_path: str = "/sse"
+    # 自定义 Pod labels（A 类；系统键 jiuwenswarm-component/app 由 RM 强制写入）
+    pod_labels: dict[str, str] = field(default_factory=dict)
     ready_timeout: int = 300               # deploy 等 Ready 的超时（秒）
     ready_poll_interval: int = 2
     # 主容器（canonical,见 containers.py;default = 空镜像哨兵,与旧
@@ -58,6 +65,10 @@ class Template:
     # 同 Pod sidecar 容器列表(canonical;None 与 [] 统一归一为 None——
     # fingerprint 只滤 None,[] 会扰动指纹)
     sidecars: list[dict[str, Any]] | None = None
+    # init 形态 sidecar 列表(2026-12 initContainer 模式;canonical,**保序**)
+    # ——渲染进 spec.initContainers[],下发顺序即 k8s 启动顺序(链式依赖);
+    # 元素必属 sidecars 子集(装配标记,校验在 config_contract 水合层)
+    init_sidecars: list[dict[str, Any]] | None = None
     # deploy 凭证（B 类例外：只影响新 deploy，不日落）
     kubeconfig: str | None = None
     # 元信息(enabled 已删:模板生命周期 = 存在性,禁用 = 从载荷删除,
@@ -73,11 +84,39 @@ class Template:
                            normalize_container(self.main_container,
                                                role=MAIN_ROLE))
         object.__setattr__(self, "sidecars", normalize_containers(self.sidecars))
+        # init sidecar 保序归一(启动顺序语义,不排序;见 normalize_init_containers)
+        object.__setattr__(self, "init_sidecars",
+                           normalize_init_containers(self.init_sidecars))
         # 路径字段归一：缺前导 '/' 的值会拼出 "http://ip:8080api/..."（端口段
         # 粘连路径，httpx 直接抛非法端口 → 健康 Pod 被探死无限重部署）
         value = self.sse_path or ""
         if value and not value.startswith("/"):
             object.__setattr__(self, "sse_path", f"/{value}")
+        # 定期重建：存量行缺列 / 快照缺键时归一，避免 None 进入调度判定
+        object.__setattr__(
+            self, "periodic_refresh_enabled", bool(self.periodic_refresh_enabled))
+        times = self.periodic_refresh_times
+        if not isinstance(times, list):
+            times = []
+        object.__setattr__(
+            self, "periodic_refresh_times",
+            [str(item) for item in times if item is not None])
+        tz = (self.periodic_refresh_timezone or "Asia/Shanghai").strip()
+        object.__setattr__(
+            self, "periodic_refresh_timezone", tz or "Asia/Shanghai")
+        # pod_labels：存量 NULL / 脏类型 → {}，保证 deploy_ver 与空配置一致
+        labels = self.pod_labels
+        if not isinstance(labels, dict):
+            labels = {}
+        object.__setattr__(
+            self,
+            "pod_labels",
+            {
+                str(k): str(v)
+                for k, v in labels.items()
+                if isinstance(k, str) and isinstance(v, str)
+            },
+        )
 
     # -------------------------------------------------------------- 兼容只读派生
 

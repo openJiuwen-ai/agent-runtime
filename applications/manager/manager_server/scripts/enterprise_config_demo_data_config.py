@@ -113,18 +113,18 @@ class SeedDemoConfigError(RuntimeError):
 
 class ManagerClient:
     def __init__(
-        self, base_url: str, jiuwenclaw_id: str, *, timeout: float = 120.0,
+        self, base_url: str, cluster_id: str, *, timeout: float = 120.0,
         access_token: str | None = None,
     ) -> None:
         self._base = base_url.rstrip("/")
-        self._jid = jiuwenclaw_id.strip()
+        self._jid = cluster_id.strip()
         self._timeout = timeout
         self._access_token = (access_token or os.environ.get("MANAGER_ACCESS_TOKEN", "")).strip()
         if not self._jid:
-            raise ValueError("jiuwenclaw_id 不能为空")
+            raise ValueError("cluster_id 不能为空")
 
     @property
-    def jiuwenclaw_id(self) -> str:
+    def cluster_id(self) -> str:
         return self._jid
 
     @property
@@ -466,7 +466,7 @@ def _service_config_templates() -> list[tuple[str, dict[str, Any]]]:
 
 def seed_demo_config(client: ManagerClient) -> dict[str, Any]:
     result: dict[str, Any] = {
-        "jiuwenclaw_id": client.jiuwenclaw_id,
+        "cluster_id": client.cluster_id,
         "model_templates": {},
         "embedding_templates": {},
         "extension_config_templates": {},
@@ -676,8 +676,8 @@ def _parse_args() -> argparse.Namespace:
         description="按 IAM agent_template / instance_agent_resource 写入演示数据",
     )
     p.add_argument(
-        "jiuwenclaw_id",
-        help="目标实例 jiuwenclaw_id",
+        "cluster_id",
+        help="目标实例 cluster_id",
     )
     p.add_argument(
         "--manager-base",
@@ -708,8 +708,8 @@ def main() -> None:
     if not os.environ.get("MANAGER_ACCESS_TOKEN", "").strip():
         logger.error("请先登录 Identity，并通过 MANAGER_ACCESS_TOKEN 环境变量提供有管理角色的 access token")
         raise SystemExit(1)
-    client = ManagerClient(args.manager_base, args.jiuwenclaw_id, timeout=args.timeout)
-    logger.info("[seed] jiuwenclaw_id=%s manager=%s", client.jiuwenclaw_id, client.base_url)
+    client = ManagerClient(args.manager_base, args.cluster_id, timeout=args.timeout)
+    logger.info("[seed] cluster_id=%s manager=%s", client.cluster_id, client.base_url)
 
     try:
         summary = seed_demo_config(client)
@@ -724,7 +724,7 @@ def main() -> None:
         logger.error(
             "请确认 Manager 已在 %s 启动，且实例 %s 已 provision。",
             args.manager_base,
-            args.jiuwenclaw_id,
+            args.cluster_id,
         )
         raise SystemExit(1) from exc
 

@@ -67,6 +67,8 @@ class SQLAlchemyHandler(DBHandler):
         self.engine = None
         self.session_factory = None
         self._table_models: dict[str, Any] = {}
+        # 反射自愈得到的未注册表模型：仅读路径可用，严禁用于写路径/注册判定。
+        self._reflected_models: dict[str, Any] = {}
         logger.debug("SQLAlchemyHandler created")
 
     def is_table_registered(self, table_name: str) -> bool:
@@ -179,11 +181,15 @@ class SQLAlchemyHandler(DBHandler):
             return self.engine.dialect.name
         return make_url(self.database_url).get_backend_name()
 
-    def _quote_identifier(self, identifier: str) -> str:
+    def quote_identifier(self, identifier: str) -> str:
+        """Quote a SQL identifier for the active dialect (MySQL/MariaDB vs others)."""
         if self._get_dialect_name() == "mysql":
             return "`" + identifier.replace("`", "``") + "`"
         escaped = identifier.replace('"', '""')
         return f'"{escaped}"'
+
+    def _quote_identifier(self, identifier: str) -> str:
+        return self.quote_identifier(identifier)
 
     def _get_column_sql_type(self, col_def: ColumnDefinition) -> str:
         data_type = col_def.data_type.lower()
@@ -255,8 +261,9 @@ class SQLAlchemyHandler(DBHandler):
         )
 
     def _sync_missing_columns(self, sync_conn, table_def: TableDefinition) -> None:
-        logger.warning(f"_sync_missing_columns {table_def.table_name}")
         inspector = inspect(sync_conn)
+        if not inspector.has_table(table_def.table_name):
+            return
         existing_columns = {
             column["name"] for column in inspector.get_columns(table_def.table_name)
         }
@@ -267,7 +274,7 @@ class SQLAlchemyHandler(DBHandler):
         for col_def in missing_columns:
             alter_sql = self._build_add_column_sql(table_def.table_name, col_def)
             sync_conn.execute(text(alter_sql))
-            logger.warning(
+            logger.info(
                 "Added missing column during table init: table=%s, column=%s",
                 table_def.table_name,
                 col_def.name,
@@ -362,6 +369,8 @@ class SQLAlchemyHandler(DBHandler):
                     Base.metadata.create_all(
                         sync_conn, tables=[table.__table__]
                     )
+                    # 存量表：幂等补齐 TableDefinition 中新增的可空列（reserve / 时间戳等）
+                    self._sync_missing_columns(sync_conn, table_def)
                     self._create_table_indexes(sync_conn, table_def)
 
                 await conn.run_sync(init_sync)
@@ -382,6 +391,60 @@ class SQLAlchemyHandler(DBHandler):
                 table_def.table_name, errno, sqlstate,
             )
         logger.debug("Table initialized: table_name=%s", table_def.table_name)
+
+    async def _reflect_unregistered_model(self, table_name: str) -> Any:
+        """未注册表自愈：从库内反射结构生成可查询模型。
+
+        企业版跨仓消费场景（agentserver 读 gateway 库 react_template 等新表）
+        依赖各服务 pin 的存储栈版本对齐；旧注册表未登记的表在此按需反射，
+        避免直接拒绝查询。反射失败仍按未初始化处理。
+        """
+        try:
+            from sqlalchemy import MetaData
+            from sqlalchemy.ext.automap import automap_base
+
+            meta = MetaData()
+            async with await self._get_session() as session:
+                conn = await session.connection()
+                await conn.run_sync(
+                    lambda sync_conn: meta.reflect(bind=sync_conn, only=[table_name])
+                )
+            if table_name not in meta.tables:
+                return None
+            base = automap_base(metadata=meta)
+            base.prepare()
+            model = getattr(base.classes, table_name, None)
+            if model is not None:
+                # 不写入 _table_models：写路径（create/update/delete）与
+                # is_table_registered 依赖注册表强约束，反射模型缺 TableDef
+                # 的默认值/审计字段逻辑，混入会把未注册表的写请求静默打通。
+                self._reflected_models[table_name] = model
+                logger.info(
+                    "[foundation] unregistered table reflected: table=%s",
+                    table_name,
+                )
+            return model
+        except Exception:
+            logger.warning(
+                "[foundation] table reflection failed: table=%s",
+                table_name,
+                exc_info=True,
+            )
+            return None
+
+    async def _resolve_model(self, table_name: str) -> Any:
+        """读路径统一取模型：注册表未命中时尝试反射自愈（见 _reflect_unregistered_model）。
+
+        仅读路径使用。写路径（create/update/delete）保持注册表强约束：
+        反射出的 automap 模型不携带 TableDef 的默认值/审计字段逻辑，
+        且未注册表的写请求属于存储栈版本错配，应显式失败而非静默打通。
+        """
+        model = self._table_models.get(table_name)
+        if not model:
+            model = self._reflected_models.get(table_name)
+        if not model:
+            model = await self._reflect_unregistered_model(table_name)
+        return model
 
     async def _get_session(self) -> AsyncSession:
         return self.session_factory()
@@ -420,7 +483,7 @@ class SQLAlchemyHandler(DBHandler):
 
     async def get(self, table_name: str, filters: dict) -> Optional[Any]:
         logger.debug("Getting record: table=%s, filters=%s", table_name, filters)
-        model = self._table_models.get(table_name)
+        model = await self._resolve_model(table_name)
         if not model:
             logger.error("Table not initialized: table=%s", table_name)
             raise ValueError(f"Table {table_name} not initialized")
@@ -524,7 +587,7 @@ class SQLAlchemyHandler(DBHandler):
             limit,
             offset,
         )
-        model = self._table_models.get(table_name)
+        model = await self._resolve_model(table_name)
         if not model:
             logger.error("Table not initialized: table=%s", table_name)
             raise ValueError(f"Table {table_name} not initialized")
@@ -566,7 +629,7 @@ class SQLAlchemyHandler(DBHandler):
             table_name,
             filters,
         )
-        model = self._table_models.get(table_name)
+        model = await self._resolve_model(table_name)
         if not model:
             logger.error("Table not initialized: table=%s", table_name)
             raise ValueError(f"Table {table_name} not initialized")

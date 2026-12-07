@@ -1,7 +1,9 @@
-# CLAUDE.md(根)
+@AGENTS.md
 
-多模块嵌套 git 仓库(独立于外层 jiuwenclaw,提交分开做)。
+# Claude Code Notes
 
-核心模块 agent_runtime(会话编排服务,M0–M8 已完成,维护期):一切开发指引见 `applications/agent_runtime/CLAUDE.md`(红线规则/测试/部署/文档体系,先读)。
-
-其余内容:`service/`(openjiuwen_runtime 服务框架:App/Envelope/SystemContext)、`applications/echo`(App 范式参考)、`docs/{zh,en}/`(平台用户文档,与 agent_runtime 服务无关)。
+- Keep shared project rules in `AGENTS.md` (and module-local `AGENTS.md`) so all coding agents use the same guidance.
+- Use this file only for Claude-specific imports or workflow notes.
+- Machine-local Claude Code overrides live in `.claude/settings.local.json`.
+- Run `/memory` to manage auto memory.
+- Run `/context` to see which files are loaded in the current session.

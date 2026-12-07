@@ -27,6 +27,9 @@ import type {
   McpTemplate,
   McpTemplateCreateBody,
   McpTemplateUpdateBody,
+  SourceConfigTemplateUpdateBody,
+  SourceConfigTemplateCreateBody,
+  SourceConfigTemplate,
   PermissionsTemplate,
   PermissionsTemplateCreateBody,
   PermissionsTemplateUpdateBody,
@@ -36,6 +39,12 @@ import type {
   AdvancedConfigTemplate,
   AdvancedConfigTemplateCreateBody,
   AdvancedConfigTemplateUpdateBody,
+  A2uiTemplate,
+  A2uiTemplateCreateBody,
+  A2uiTemplateUpdateBody,
+  ReactTemplate,
+  ReactTemplateCreateBody,
+  ReactTemplateUpdateBody,
   ServiceConfigTemplate,
   ServiceConfigTemplateCreateBody,
   ServiceConfigTemplateUpdateBody,
@@ -142,6 +151,46 @@ interface FastApiValidationErrorItem {
   type?: string;
   loc?: unknown[];
   msg?: string;
+  ctx?: Record<string, unknown>;
+}
+
+/** 结构化业务错误 detail：`{ code, message, ... }`。 */
+export interface ApiErrorDetailObject {
+  code?: string;
+  message?: string;
+  [key: string]: unknown;
+}
+
+const VALIDATION_TYPE_KEYS: Record<string, string> = {
+  // int_parsing_size 不是格式错误，而是数值过大（如 JSON 指数形式或超长数字串），
+  // 用“数值过大”避免误导用户。
+  int_parsing_size: 'errors.validation.numberTooLarge',
+  int_parsing: 'errors.validation.invalidInteger',
+  int_type: 'errors.validation.invalidInteger',
+  int_from_float: 'errors.validation.invalidInteger',
+  float_parsing: 'errors.validation.invalidNumber',
+  float_type: 'errors.validation.invalidNumber',
+  finite_number: 'errors.validation.invalidNumber',
+  missing: 'errors.validation.required',
+};
+
+/**
+ * TODO(error-code): 后端错误码协议落地后，优先按稳定 code 本地化；
+ * 当前按 Pydantic `type` 做兼容映射，未知类型才回退到原始 `msg`。
+ */
+function localizeValidationItem(item: FastApiValidationErrorItem): string {
+  const type = String(item.type || '');
+  const key = VALIDATION_TYPE_KEYS[type];
+  if (key) return i18n.t(key);
+
+  if (type === 'less_than_equal' && typeof item.ctx?.le === 'number') {
+    return i18n.t('errors.validation.maxValue', { max: item.ctx.le });
+  }
+  if (type === 'greater_than_equal' && typeof item.ctx?.ge === 'number') {
+    return i18n.t('errors.validation.minValue', { min: item.ctx.ge });
+  }
+
+  return String(item.msg || '').trim().replace(/^Value error,\s*/i, '');
 }
 
 /** 将 FastAPI / Pydantic 的 detail（string | object[]）转为可读文案。 */
@@ -153,9 +202,7 @@ export function formatApiErrorDetail(detail: unknown): string {
       .map((item) => {
         if (typeof item === 'string') return item.trim();
         if (item && typeof item === 'object' && 'msg' in item) {
-          return String((item as FastApiValidationErrorItem).msg || '')
-            .trim()
-            .replace(/^Value error,\s*/i, '');
+          return localizeValidationItem(item as FastApiValidationErrorItem);
         }
         return '';
       })
@@ -163,18 +210,39 @@ export function formatApiErrorDetail(detail: unknown): string {
     return messages.join(', ') || i18n.t('errors.validationFailed');
   }
   if (typeof detail === 'object') {
-    const obj = detail as Record<string, unknown>;
-    if (typeof obj.message === 'string') return obj.message.trim();
-    if (typeof obj.msg === 'string') return obj.msg.trim();
+    const obj = detail as ApiErrorDetailObject;
+    if (typeof obj.message === 'string' && obj.message.trim()) return obj.message.trim();
+    if (typeof obj.msg === 'string' && String(obj.msg).trim()) return String(obj.msg).trim();
   }
   return String(detail);
 }
 
+/** 从错误 body 提取稳定错误码（若有）。 */
+export function apiErrorCode(detail: unknown): string | undefined {
+  if (!detail || typeof detail !== 'object' || Array.isArray(detail)) return undefined;
+  const code = (detail as ApiErrorDetailObject).code;
+  return typeof code === 'string' && code.trim() ? code.trim() : undefined;
+}
+
 export class ApiError extends Error {
+  /** 后端业务错误码（如 resource_id_already_exists）；无则 undefined */
+  readonly code?: string;
+
   constructor(public status: number, public detail: string, public raw?: unknown) {
     super(detail || `HTTP ${status}`);
     this.name = 'ApiError';
+    const body = raw && typeof raw === 'object' ? (raw as { detail?: unknown }).detail : undefined;
+    this.code = apiErrorCode(body);
   }
+}
+
+/** 与 Manager Web i18n 对齐的请求语言头。 */
+function requestLanguageHeaders(): Record<string, string> {
+  const lang = (i18n.language || 'zh').toLowerCase().startsWith('zh') ? 'zh-CN' : 'en';
+  return {
+    'Accept-Language': lang,
+    'X-Language': lang.startsWith('zh') ? 'zh' : 'en',
+  };
 }
 
 interface RequestOptions {
@@ -233,7 +301,11 @@ async function requestCore<T>(
   accessToken = localStorage.getItem(ACCESS_KEY);
   refreshToken = localStorage.getItem(REFRESH_KEY);
   const url = resolveRequestUrl(base, path, buildQuery(opts.query));
-  const headers: Record<string, string> = { 'Content-Type': 'application/json', ...opts.headers };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...requestLanguageHeaders(),
+    ...opts.headers,
+  };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   const init: RequestInit = { method: opts.method ?? 'GET', headers };
   if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
@@ -289,8 +361,7 @@ function idpHttp<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 /**
  * IAM 写操作成功后回收团队配额（B1）。
  *
- * 管理面 nginx 把 ``/idp`` 直接反代到 identity，manager-server 的级联钩子不在链路上，
- * 因此由前端在删组织/删用户/移出成员/改组织成功后主动调用 reclaim 接口。
+ * 管理面通过 Manager Server 转发 IAM 请求。前端在删组织/删用户/移出成员/改组织成功后主动调用 reclaim 接口。
  * 只做后台触发：失败仅记录日志，不阻塞也不影响已经完成的主操作。
  */
 function reclaimTeams(path: string): void {
@@ -791,7 +862,7 @@ export type MatchExpr = string | string[];
 /** instance_agent_resource 表一行（授权即实例化）。 */
 export interface InstanceAgentResource {
   id: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   resource_id: string;
   resource_name: string | null;
   resource_desc: string | null;
@@ -1107,6 +1178,8 @@ export const InstanceAgentResourceApi = {
       match_exprs: MatchExpr[];
       resource_name: string;
       resource_desc?: string | null;
+      /** 可选；留空由服务端自动生成 */
+      resource_id?: string;
       enabled?: boolean;
       expires_at?: string | null;
     },
@@ -1142,7 +1215,7 @@ export const InstanceAgentResourceApi = {
 /** instance_service_resource 表一行（授权即实例化）。 */
 export interface InstanceServiceResource {
   id: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   resource_id: string;
   resource_name: string;
   resource_desc: string | null;
@@ -1191,6 +1264,8 @@ export const InstanceServiceResourceApi = {
       match_exprs: MatchExpr[];
       resource_name: string;
       resource_desc?: string | null;
+      /** 可选；留空由服务端自动生成 */
+      resource_id?: string;
       priority?: number;
       enabled?: boolean;
       expires_at?: string | null;
@@ -1230,7 +1305,7 @@ export type LoginPolicy = 'allow' | 'deny';
 
 export interface InstanceGrant {
   id: number;
-  jiuwenclaw_id: string;
+  cluster_id: string;
   subject_type: 'user' | 'org' | string;
   subject_id: string;
   granted_by: string | null;
@@ -1352,8 +1427,8 @@ export const InstanceBindingApi = {
 };
 
 export interface UserGateway {
-  jiuwenclaw_id: string;
-  jiuwenclaw_name: string;
+  cluster_id: string;
+  cluster_name: string;
   gateway_status: string;
   runtime_status?: string;
   space_id?: string;
@@ -1377,7 +1452,7 @@ export const InstanceApi = {
     runtime_status?: string;
     search?: string;
     sort_by?:
-      | 'jiuwenclaw_name'
+      | 'cluster_name'
       | 'gateway_status'
       | 'runtime_status'
       | 'gateway_last_alive'
@@ -1431,6 +1506,7 @@ async function workbookRequest<T>(
   const url = resolveRequestUrl(API_BASE, path, '');
   const headers: Record<string, string> = {
     'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    ...requestLanguageHeaders(),
   };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   let response = await fetch(url, { method: 'POST', headers, body: file });
@@ -1462,7 +1538,10 @@ async function workbookExportRequest(
 ): Promise<{ blob: Blob; filename: string }> {
   const path = `/v1/import-export/${encodeURIComponent(resourceType)}/export`;
   const url = resolveRequestUrl(API_BASE, path, '');
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...requestLanguageHeaders(),
+  };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
   let response = await fetch(url, {
     method: 'POST',
@@ -1781,6 +1860,32 @@ export const McpTemplateApi = {
     ),
 };
 
+export const SourceConfigTemplateApi = {
+  list: (params?: {
+    page?: number;
+    page_size?: number;
+    enabled?: boolean;
+    kind?: string;
+    search?: string;
+    sort_by?: 'template_name' | 'description' | 'kind' | 'updated_at';
+    sort_order?: 'asc' | 'desc';
+  }) => http<PageResult<SourceConfigTemplate>>('/v1/source-config-templates', { query: params }),
+  get: (id: string) =>
+    http<SourceConfigTemplate>(`/v1/source-config-templates/${encodeURIComponent(id)}`),
+  create: (body: SourceConfigTemplateCreateBody) =>
+    http<SourceConfigTemplate>('/v1/source-config-templates', { method: 'POST', body }),
+  update: (id: string, body: SourceConfigTemplateUpdateBody) =>
+    http<SourceConfigTemplate>(`/v1/source-config-templates/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  remove: (id: string) =>
+    http<{ deleted: boolean; template_id: string }>(
+      `/v1/source-config-templates/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    ),
+};
+
 export const ExecutionGuardTemplateApi = {
   list: (params?: {
     page?: number;
@@ -1802,6 +1907,31 @@ export const ExecutionGuardTemplateApi = {
   remove: (id: string) =>
     http<{ deleted: boolean; template_id: string }>(
       `/v1/execution-guard-templates/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+};
+
+export const A2uiTemplateApi = {
+  list: (params?: {
+    page?: number;
+    page_size?: number;
+    enabled?: boolean;
+    search?: string;
+    sort_by?: 'template_name' | 'description' | 'updated_at';
+    sort_order?: 'asc' | 'desc';
+  }) => http<PageResult<A2uiTemplate>>('/v1/a2ui-templates', { query: params }),
+  get: (id: string) =>
+    http<A2uiTemplate>(`/v1/a2ui-templates/${encodeURIComponent(id)}`),
+  create: (body: A2uiTemplateCreateBody) =>
+    http<A2uiTemplate>('/v1/a2ui-templates', { method: 'POST', body }),
+  update: (id: string, body: A2uiTemplateUpdateBody) =>
+    http<A2uiTemplate>(`/v1/a2ui-templates/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  remove: (id: string) =>
+    http<{ deleted: boolean; template_id: string }>(
+      `/v1/a2ui-templates/${encodeURIComponent(id)}`,
       { method: 'DELETE' }
     ),
 };
@@ -1880,6 +2010,31 @@ export interface DeploymentDefaultsPreview {
   templates: DeploymentDefaultPreviewItem[];
 }
 
+export const ReactTemplateApi = {
+  list: (params?: {
+    page?: number;
+    page_size?: number;
+    enabled?: boolean;
+    search?: string;
+    sort_by?: 'template_name' | 'description' | 'updated_at';
+    sort_order?: 'asc' | 'desc';
+  }) => http<PageResult<ReactTemplate>>('/v1/react-templates', { query: params }),
+  get: (id: string) =>
+    http<ReactTemplate>(`/v1/react-templates/${encodeURIComponent(id)}`),
+  create: (body: ReactTemplateCreateBody) =>
+    http<ReactTemplate>('/v1/react-templates', { method: 'POST', body }),
+  update: (id: string, body: ReactTemplateUpdateBody) =>
+    http<ReactTemplate>(`/v1/react-templates/${encodeURIComponent(id)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  remove: (id: string) =>
+    http<{ deleted: boolean; template_id: string }>(
+      `/v1/react-templates/${encodeURIComponent(id)}`,
+      { method: 'DELETE' }
+    ),
+};
+
 export const ServiceConfigTemplateApi = {
   previewDeploymentDefaults: () => http<DeploymentDefaultsPreview>('/v1/service-config-templates/deployment-defaults/preview'),
   restoreDeploymentDefaults: (body: { fingerprint: string; source_template_id: string; template: ServiceConfigTemplateCreateBody }) =>
@@ -1901,6 +2056,11 @@ export const ServiceConfigTemplateApi = {
   getDefaultRawdata: () => http<unknown>('/v1/service-config-templates/default-rawdata'),
   create: (body: ServiceConfigTemplateCreateBody) =>
     http<ServiceConfigTemplate>('/v1/service-config-templates', { method: 'POST', body }),
+  importTemplates: (templates: ServiceConfigTemplateCreateBody[]) =>
+    http<ServiceConfigTemplate[]>('/v1/service-config-templates/import', {
+      method: 'POST',
+      body: { templates },
+    }),
   update: (id: string, body: ServiceConfigTemplateUpdateBody) =>
     http<ServiceConfigTemplate>(`/v1/service-config-templates/${encodeURIComponent(id)}`, {
       method: 'PATCH',

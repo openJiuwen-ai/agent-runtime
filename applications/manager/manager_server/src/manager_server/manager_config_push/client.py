@@ -33,6 +33,9 @@ def _reject_detail(resp: httpx.Response) -> str:
     Runtime 失败信封用 ``error_message``（不是 FastAPI 的 ``detail``）；
     Gateway 422 的 ``detail`` 是 list（Pydantic 校验项），逐条抽 loc+msg；
     优先读信封字段，避免把整段 JSON 原文甩给上层 toast。
+
+    TODO(error-code): 长期应由下游返回稳定错误码，直接透传 code 而不是依赖英文 msg；
+    当前保留 loc+msg 解析作为错误码协议落地前的兼容路径。
     """
     text = (resp.text or "")[:500]
     try:
@@ -90,7 +93,7 @@ def _contains_credential_replace(value: Any) -> bool:
 
 
 async def http_request(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     role: LinkRole,
     method: str,
     path: str,
@@ -107,9 +110,9 @@ async def http_request(
     本函数挂 mTLS、发 ``method path``。业务响应解析由
     ``gateway_request`` / ``runtime_request`` 各自处理。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     if not jid:
-        raise ValueError("jiuwenclaw_id is required")
+        raise ValueError("cluster_id is required")
     if not path.startswith("/"):
         raise ValueError(f"path must start with /: {path!r}")
     base = str(endpoint or "").strip().rstrip("/")
@@ -158,7 +161,7 @@ async def http_request(
                 resp = await client.send(request)
     except Exception as exc:
         raise ValueError(
-            f"{role} HTTP push failed jiuwenclaw_id={jid!r} url={url}: {exc}"
+            f"{role} HTTP push failed cluster_id={jid!r} url={url}: {exc}"
         ) from exc
 
     if resp.status_code >= 400:
@@ -176,7 +179,7 @@ async def http_request(
 
 
 async def gateway_request(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     method: str,
     path: str,
     business: dict[str, Any] | None = None,
@@ -187,7 +190,7 @@ async def gateway_request(
 
     ``path`` 为绝对路径，如 ``/api/v1/logging``；``business`` 为业务字段 JSON。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     endpoint = await require_gateway_endpoint(jid)
     if offline_dev_enabled():
         logger.warning(
@@ -244,7 +247,7 @@ async def gateway_request(
     except Exception:  # noqa: BLE001, S110
         pass
 
-    logger.info("[ManagerConfigPush] ok jiuwenclaw_id=%s %s %s", jid, method.upper(), path)
+    logger.info("[ManagerConfigPush] ok cluster_id=%s %s %s", jid, method.upper(), path)
     return {
         "success_flag": True,
         "result": result,
@@ -253,7 +256,7 @@ async def gateway_request(
 
 
 async def runtime_request(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     method: str,
     path: str,
     payload: dict[str, Any] | None = None,
@@ -266,7 +269,7 @@ async def runtime_request(
     ``path`` 为绝对路径，如 ``/api/session/config_sync``。
     无 ``runtime_host`` 时抛 ``ValueError``（与 gateway_request 对称）。
     """
-    jid = str(jiuwenclaw_id or "").strip()
+    jid = str(cluster_id or "").strip()
     endpoint = await require_runtime_endpoint(jid)
     if offline_dev_enabled():
         logger.warning(
@@ -293,7 +296,7 @@ async def runtime_request(
     if isinstance(body, dict) and body.get("ok") is False:
         raise ValueError(body.get("error_message") or "agent runtime request failed")
     logger.info(
-        "[ManagerConfigPush] runtime ok jiuwenclaw_id=%s %s %s",
+        "[ManagerConfigPush] runtime ok cluster_id=%s %s %s",
         jid,
         method.upper(),
         path,

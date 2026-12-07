@@ -466,6 +466,7 @@ class RealK8sPodClient(K8sPodClient):
     def _build_container(
             self, c: Any, cont: dict[str, Any], *, role: str, idx: int,
             pod_id: str = "",
+            restart_policy: str | None = None,
             hp_seen: dict[tuple[str, Any], str] | None = None,
             cm_seen: dict[tuple, str] | None = None,
             secret_seen: dict[tuple, str] | None = None,
@@ -476,13 +477,18 @@ class RealK8sPodClient(K8sPodClient):
         """单个容器(canonical,见 containers.py)→ (V1Container, 挂载卷, Pod annotation)。
 
         主/sidecar 统一渲染器;role 差异收敛为两处:ports 有名(sse/http)vs
-        无名纯声明、探针恒 httpGet 打 sse 端口且无 timeout vs 可选 tcp/http
-        带 timeout。securityContext/command/args/挂载四族/env/envFrom/
+        无名纯声明、探针恒 httpGet 打 sse 端口且无 timeout vs 可选 tcp/http/
+        exec 带 timeout。securityContext/command/args/挂载四族/env/envFrom/
         resources 主/sidecar 一致渲染(apparmor 走 Pod annotation,role 无关;
         security_context 全默认时传 None = 走镜像默认)。挂载四族
         (hp/cm/pvc/nfs)主/sidecar 一致(_render_volume_mounts),pvc_seen/
         nfs_seen 跨容器共享同 claim/同 server+path 的卷(防 kubelet 挂第二
         个同源卷死锁)。
+
+        ``restart_policy``:k8s per-container restartPolicy 只有 init 容器
+        支持,且唯一合法值是 ``Always``——仅 init 形态装配的调用方传值,
+        其它值抛 ``DeployFailed``;普通容器渲染恒不带该字段(跟随 pod 级
+        restartPolicy)。
         """
         is_main = role == MAIN_ROLE
         volumes, mounts = _render_volume_mounts(
@@ -547,6 +553,18 @@ class RealK8sPodClient(K8sPodClient):
                 initial_delay_seconds=int(probe_spec.get("initial_delay") or 5),
                 period_seconds=int(probe_spec.get("period") or 5),
             )
+        elif probe_spec.get("probe_type") == "exec":
+            # exec 探针(spire-helper 类常驻 init 容器的 socket/文件就绪探测):
+            # 不打端口,无需 ports;command 空时不渲染探针(契约层已必填,防御)
+            command = [str(item) for item in (probe_spec.get("command") or [])]
+            if command:
+                probe = c.V1Probe(
+                    exec=c.V1ExecAction(command=command),
+                    initial_delay_seconds=int(
+                        probe_spec.get("initial_delay") or 5),
+                    period_seconds=int(probe_spec.get("period") or 10),
+                    timeout_seconds=int(probe_spec.get("timeout") or 3),
+                )
         elif probe_spec.get("probe_type"):
             common = {
                 "initial_delay_seconds": int(
@@ -592,6 +610,15 @@ class RealK8sPodClient(K8sPodClient):
             "resources": resources,
             "readiness_probe": probe,
         }
+        if restart_policy:
+            # 仅 init 形态装配透传(容器模板 restartPolicy 下拉);普通容器
+            # 不渲染该字段(跟随 pod 级 restartPolicy)。k8s 对 initContainers
+            # 只接受 Always,其它值在这里兜底拒绝(契约层已先行拦截,防绕过)。
+            if restart_policy != "Always":
+                raise DeployFailed(
+                    f"container {cont['name']!r} restart_policy must be "
+                    f"'Always' for initContainers, got {restart_policy!r}")
+            container_kwargs["restart_policy"] = restart_policy
         secctx = cont.get("security_context") or {}
         # securityContext 主/sidecar 全量一致渲染(决策 B:主容器特权面放开;
         # 全默认 → None,走镜像默认)
@@ -609,7 +636,15 @@ class RealK8sPodClient(K8sPodClient):
 
     def _build_pod_body(self, pod_id: str, spec: dict[str, Any]) -> Any:
         c = self._client
-        labels = {POD_LABEL_KEY: POD_LABEL_VALUE, "app": pod_id}
+        # 用户自定义 labels 先铺；系统键后写强制胜出（契约已禁保留键，此处双保险）
+        user_labels = spec.get("pod_labels") or {}
+        labels = {
+            str(k): str(v)
+            for k, v in user_labels.items()
+            if isinstance(k, str) and isinstance(v, str)
+        } if isinstance(user_labels, dict) else {}
+        labels[POD_LABEL_KEY] = POD_LABEL_VALUE
+        labels["app"] = pod_id
         # pod_spec 可能来自 Redis pod_spec_json 缓存(旧版本写入/手改):
         # normalize 补缺省键;shape 探测(缺 main_container = 旧扁平缓存)
         # fail-fast,防渲染出空镜像 Pod
@@ -621,8 +656,10 @@ class RealK8sPodClient(K8sPodClient):
                 "written before the unified container canonical? re-push "
                 "config_sync/config_refresh first)")
         sidecars = spec.get("sidecars") or []
-        # 容器名/端口冲突 fail-fast(防 Pod 建出来 agent 经 127.0.0.1 连错进程)
-        conflict = find_container_conflict(main, sidecars)
+        init_sidecars = spec.get("init_sidecars") or []
+        # 容器名/端口冲突 fail-fast(防 Pod 建出来 agent 经 127.0.0.1 连错进程);
+        # init sidecar 与普通 sidecar 同 Pod 共网络命名空间,合并查冲突
+        conflict = find_container_conflict(main, [*sidecars, *init_sidecars])
         if conflict:
             raise DeployFailed(f"pod spec containers invalid: {conflict}")
 
@@ -652,9 +689,40 @@ class RealK8sPodClient(K8sPodClient):
             volumes.extend(sc_volumes)
             annotations.update(sc_annotations)
 
+        # ---- init 形态 sidecar(2026-12 initContainer 模式;无 init_sidecars
+        # 时零改动:init_containers 仅 link-mtls 系统初始化,与历史逐字节一致):
+        # 渲染进 spec.initContainers[] 且 restartPolicy 透传容器模板值(普通
+        # 容器不带该字段);列表序 = 下发顺序 = k8s 启动顺序(链式依赖);
+        # 共享卷登记簿与主/普通 sidecar 同册(spire-socket 类 emptyDir 跨
+        # init/主容器共享同一 Pod 卷)
+        init_containers: list[Any] = []
+        for idx, sc in enumerate(init_sidecars):
+            # restart_policy 缺省 → 默认 Always:容器模板存量行未配置时键为
+            # None(文档约定「无关编辑不引入 Always 日落」),而 k8s 对 init
+            # 容器要求「带 readinessProbe 必须带 restartPolicy=Always」,不
+            # 兜底会被 apiserver 422 拒绝;init 装配语义本就只有 Always
+            # (契约层已拒 OnFailure/Never),故 None 在此视为 Always。
+            sc_container, sc_volumes, sc_annotations = (
+                self._build_container(c, sc, role=SIDECAR_ROLE, idx=idx,
+                                      pod_id=pod_id,
+                                      restart_policy=(
+                                          sc.get("restart_policy")
+                                          or "Always"),
+                                      hp_seen=hp_seen,
+                                      cm_seen=cm_seen, secret_seen=secret_seen,
+                                      pvc_seen=pvc_seen,
+                                      nfs_seen=nfs_seen, ed_seen=ed_seen))
+            init_containers.append(sc_container)
+            volumes.extend(sc_volumes)
+            annotations.update(sc_annotations)
+
         tls_volumes, tls_helpers, tls_init = self._inject_link_mtls(c, spec, container)
         volumes.extend(tls_volumes)
         containers.extend(tls_helpers)
+        # 模板声明 init 在前(用户装配意图,链式依赖),系统 link-material-init
+        # 追后:--once 完成型初始化不依赖 Always 常驻型,两语义下(k8s 1.19
+        # pre-native / 1.28+ native sidecar)都安全
+        init_containers.extend(tls_init)
 
         # Pod 级 securityContext.fsGroup(模板级 wire 键 fsGroup;None = 不设,
         # kubelet 不做卷属主修正——NFS 卷属主问题的官方修法)
@@ -670,7 +738,8 @@ class RealK8sPodClient(K8sPodClient):
                                     or self.default_namespace, labels=labels,
                                     annotations=annotations or None),
             spec=c.V1PodSpec(containers=containers,
-                             **({"init_containers": tls_init} if tls_init else {}),
+                             **({"init_containers": init_containers}
+                                if init_containers else {}),
                              hostname=(pod_id if self.link_mtls.enforced else None),
                              subdomain=(self.link_mtls.headless_service if self.link_mtls.enforced else None),
                              restart_policy="Always",
@@ -701,7 +770,9 @@ class RealK8sPodClient(K8sPodClient):
         helpers, initializers = [], []
         if private_copy:
             reserved = {"link-material-init", "link-material-sync"}
-            names = {item.get("name") for item in [main, *(spec.get("sidecars") or [])]}
+            all_specs = [main, *(spec.get("sidecars") or []),
+                         *(spec.get("init_sidecars") or [])]
+            names = {item.get("name") for item in all_specs}
             if names.intersection(reserved):
                 raise DeployFailed("container name is reserved for link material helpers")
             volumes.append(client.V1Volume(
@@ -976,10 +1047,18 @@ class FakeK8sPodClient(K8sPodClient):
         pod_id = f"{pod_spec.get('pod_name') or 'agentserver'}-{_random_suffix(8)}"
         self._ip_counter += 1
         pod_ip = f"10.42.{self._ip_counter // 250}.{self._ip_counter % 250 + 1}"
+        user_labels = pod_spec.get("pod_labels") or {}
+        labels = {
+            str(k): str(v)
+            for k, v in user_labels.items()
+            if isinstance(k, str) and isinstance(v, str)
+        } if isinstance(user_labels, dict) else {}
+        labels[POD_LABEL_KEY] = POD_LABEL_VALUE
+        labels["app"] = pod_id
         self.pods[(namespace, pod_id)] = PodInfo(
             pod_id=pod_id, namespace=namespace, phase="Running", ready=True,
             pod_ip=pod_ip,
-            labels={POD_LABEL_KEY: POD_LABEL_VALUE, "app": pod_id},
+            labels=labels,
         )
         if self.fail_after_create > 0:
             self.fail_after_create -= 1

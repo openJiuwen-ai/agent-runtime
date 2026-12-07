@@ -20,8 +20,11 @@ const HOST_PORT = {
 
 /** K8s DNS label：小写字母/数字/连字符，不以连字符首尾，最长 63 */
 const K8S_NS_RE = /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/;
+/** 与 instance_service.normalize_requested_cluster_id 一致。 */
+const CLUSTER_ID_RE = /^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,62}[A-Za-z0-9])?$/;
 
 const NAME_MAX_LENGTH = 128;
+const CLUSTER_ID_MAX_LENGTH = 64;
 const NAMESPACE_MAX_LENGTH = 63;
 
 function isValidK8sNamespace(ns: string): boolean {
@@ -93,6 +96,7 @@ export function DeploymentTaskForm({
 
   const [namespace, setNamespace] = useState('');
   const [name, setName] = useState('');
+  const [clusterId, setClusterId] = useState('');
   const [selectedAction, setAction] = useState<'up' | 'down'>('up');
   const action = setup ? 'up' : selectedAction;
   const [deployMode, setDeployMode] = useState<DeploymentDeployMode>('full');
@@ -150,7 +154,7 @@ export function DeploymentTaskForm({
       toast('warn', t('deployments.form.envImportEmpty'));
       return;
     }
-    setEnvDraft((prev) => ({ ...imported, ...prev }));
+    setEnvDraft((prev) => ({ ...prev, ...imported }));
     toast('success', t('deployments.form.envImportDone', { count: keys.length }));
   };
 
@@ -201,6 +205,11 @@ export function DeploymentTaskForm({
       setError(t('instanceForm.fieldRequired', { field: t('deployments.form.instanceName') }));
       return;
     }
+    const requestedClusterId = action === 'up' ? clusterId.trim() : '';
+    if (requestedClusterId && !CLUSTER_ID_RE.test(requestedClusterId)) {
+      setError(t('deployments.form.clusterIdInvalid'));
+      return;
+    }
     const timeoutRaw = waitTimeout.trim();
     let waitTimeoutSecs: number | undefined;
     if (timeoutRaw) {
@@ -229,7 +238,10 @@ export function DeploymentTaskForm({
       const result = await DeploymentApi.create({
         action,
         namespace: namespace.trim().slice(0, NAMESPACE_MAX_LENGTH),
-        jiuwenclaw_name: name.trim().slice(0, NAME_MAX_LENGTH),
+        cluster_name: name.trim().slice(0, NAME_MAX_LENGTH),
+        ...(requestedClusterId
+          ? { cluster_id: requestedClusterId.slice(0, CLUSTER_ID_MAX_LENGTH) }
+          : {}),
         deploy_mode: deployMode,
         ...(action === 'up' && Object.keys(env).length > 0 ? { env } : {}),
         ...(action === 'up' && waitTimeoutSecs !== undefined
@@ -300,6 +312,19 @@ export function DeploymentTaskForm({
             <LimitedTextInput ariaLabel={t('deployments.form.instanceName')} value={name} maxLength={NAME_MAX_LENGTH} onChange={setName} />
             <p className="text-xs text-muted mt-1">{t('deployments.form.instanceNameHint')}</p>
           </label>
+          {action === 'up' && (
+            <label className="label" htmlFor="deploy-create-cluster-id">{t('deployments.form.clusterId')} <span className="text-muted">{t('deployments.form.optional')}</span>
+              <LimitedTextInput
+                id="deploy-create-cluster-id"
+                ariaLabel={t('deployments.form.clusterId')}
+                value={clusterId}
+                maxLength={CLUSTER_ID_MAX_LENGTH}
+                placeholder={t('deployments.form.clusterIdPlaceholder')}
+                onChange={setClusterId}
+              />
+              <p className="text-xs text-muted mt-1">{t('deployments.form.clusterIdHint')}</p>
+            </label>
+          )}
         </div>
 
         <div className={action === 'down' ? 'hidden' : ''}>

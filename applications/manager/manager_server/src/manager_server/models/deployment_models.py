@@ -11,6 +11,7 @@ from openjiuwen_runtime.foundation.db.table_def import (
     ColumnDefinition,
     IndexDefinition,
     TableDefinition,
+    with_reserve_columns,
 )
 
 # 部署任务状态机（写入前由 service 层校验，此处仅存储）
@@ -25,14 +26,14 @@ DEPLOYMENT_STATUS_VALUES = (
 
 DEPLOYMENT_TASK_TABLE_DEF = TableDefinition(
     table_name="deployment_task",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "deployment_id", "string", length=64, primary_key=True, nullable=False
         ),
         # 目标命名空间（同 ns 同时只允许一个活跃任务，service 层校验）
         ColumnDefinition("namespace", "string", length=64, nullable=False),
         # 部署成功后自动注册实例用的名称
-        ColumnDefinition("jiuwenclaw_name", "string", length=128, nullable=False),
+        ColumnDefinition("cluster_name", "string", length=128, nullable=False),
         # AGENT_RUNTIME_DEPLOY_MODE（v1 仅 routing | full）
         ColumnDefinition("deploy_mode", "string", length=16, nullable=False),
         ColumnDefinition("status", "string", length=16, nullable=False),
@@ -63,7 +64,7 @@ DEPLOYMENT_TASK_TABLE_DEF = TableDefinition(
         ColumnDefinition("finished_at", "datetime3", nullable=True),
         # runner 心跳（reconcile 据此判定孤儿 running → interrupted）
         ColumnDefinition("heartbeat_at", "datetime3", nullable=True),
-    ],
+    ]),
     indexes=[
         IndexDefinition(["status"], unique=False),
         IndexDefinition(["namespace", "status"], unique=False),
@@ -73,7 +74,7 @@ DEPLOYMENT_TASK_TABLE_DEF = TableDefinition(
 
 DEPLOYMENT_LOG_TABLE_DEF = TableDefinition(
     table_name="deployment_log",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition(
             "id", "bigint", primary_key=True, autoincrement=True, nullable=False
         ),
@@ -83,7 +84,8 @@ DEPLOYMENT_LOG_TABLE_DEF = TableDefinition(
         # 单行截断到 2048 字符；总量超限后停止落库并写 truncated 标记行
         ColumnDefinition("content", "string", length=2048, nullable=False),
         ColumnDefinition("created_at", "datetime3", nullable=False),
-    ],
+        ColumnDefinition("updated_at", "datetime3", nullable=True),
+    ]),
     indexes=[
         IndexDefinition(["deployment_id", "seq"], unique=True),
     ],
@@ -93,10 +95,11 @@ DEPLOYMENT_LOG_TABLE_DEF = TableDefinition(
 # 首次读取时从工具树 .env.example 播种
 DEPLOYMENT_DEFAULT_ENV_TABLE_DEF = TableDefinition(
     table_name="deployment_default_env",
-    columns=[
+    columns=with_reserve_columns([
         ColumnDefinition("id", "string", length=32, primary_key=True, nullable=False),
         ColumnDefinition("env_json", "json", nullable=False),
+        ColumnDefinition("created_at", "datetime3", nullable=True),
         ColumnDefinition("updated_at", "datetime3", nullable=False),
         ColumnDefinition("updated_by", "string", length=64, nullable=True),
-    ],
+    ]),
 )

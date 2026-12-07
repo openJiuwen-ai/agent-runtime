@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 向 agent-runtime 发送一次 config_sync(三段式契约:containers/templates/scopes),
 # 触发 template + scope 下发。需 agent-runtime 已升级到容器表拆分版本
-# (docs/feature/2026-08-container-table-split.md);旧内联载荷过渡期仍被接受。
+# (.agents/agent-docs/features/2026-08-container-table-split.md);旧内联载荷过渡期仍被接受。
 
 set -euo pipefail
 

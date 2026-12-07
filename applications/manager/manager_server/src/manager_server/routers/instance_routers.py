@@ -114,15 +114,15 @@ async def probe_instance_health(
     return ResponseModel(code=200, message="success", data=stats)
 
 
-@instance_router.patch("/{jiuwenclaw_id}", response_model=ResponseModel)
+@instance_router.patch("/{cluster_id}", response_model=ResponseModel)
 async def update_instance(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     body: InstanceUpdateBody,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     svc = _svc(handler)
     try:
-        row = await svc.update(jiuwenclaw_id, body)
+        row = await svc.update(cluster_id, body)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     if row is None:
@@ -130,32 +130,32 @@ async def update_instance(
     return ResponseModel(code=200, message="success", data=row.model_dump())
 
 
-@instance_router.get("/{jiuwenclaw_id}", response_model=ResponseModel)
-async def get_instance(jiuwenclaw_id: str, handler: Annotated[DBHandler, Depends(get_db_handler)]):
+@instance_router.get("/{cluster_id}", response_model=ResponseModel)
+async def get_instance(cluster_id: str, handler: Annotated[DBHandler, Depends(get_db_handler)]):
     svc = _svc(handler)
-    row = await svc.get(jiuwenclaw_id)
+    row = await svc.get(cluster_id)
     if row is None:
         raise HTTPException(status_code=404, detail="instance not found")
     return ResponseModel(code=200, message="success", data=row.model_dump())
 
 
-@instance_router.delete("/{jiuwenclaw_id}", response_model=ResponseModel)
+@instance_router.delete("/{cluster_id}", response_model=ResponseModel)
 async def delete_instance(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
     force: bool = Query(False),
 ):
     _ = force  # 预留：后续对接 K8S 强制回收等
     svc = _svc(handler)
-    ok = await svc.delete(jiuwenclaw_id)
+    ok = await svc.delete(cluster_id)
     if not ok:
         raise HTTPException(status_code=404, detail="instance not found")
     return ResponseModel(code=200, message="success", data={"deleted": True})
 
 
-@instance_router.put("/{jiuwenclaw_id}/link-binding", response_model=ResponseModel)
+@instance_router.put("/{cluster_id}/link-binding", response_model=ResponseModel)
 async def bind_instance_link(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     body: LinkBindingCreateBody,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
     admin: AdminUser,
@@ -163,7 +163,7 @@ async def bind_instance_link(
     """建立当前有效的 Gateway ↔ Runtime 绑定；完全相同请求幂等。"""
     _ = admin
     try:
-        binding = await _link_svc(handler).bind(jiuwenclaw_id, body)
+        binding = await _link_svc(handler).bind(cluster_id, body)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except LinkBindingConflict as exc:
@@ -171,22 +171,22 @@ async def bind_instance_link(
     return ResponseModel(code=200, message="success", data=binding.model_dump())
 
 
-@instance_router.get("/{jiuwenclaw_id}/link-binding", response_model=ResponseModel)
+@instance_router.get("/{cluster_id}/link-binding", response_model=ResponseModel)
 async def get_instance_link_binding(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
     admin: AdminUser,
 ):
     _ = admin
-    binding = await _link_svc(handler).get(jiuwenclaw_id)
+    binding = await _link_svc(handler).get(cluster_id)
     if binding is None:
         raise HTTPException(status_code=404, detail="link binding not found")
     return ResponseModel(code=200, message="success", data=binding.model_dump())
 
 
-@instance_router.delete("/{jiuwenclaw_id}/link-binding", response_model=ResponseModel)
+@instance_router.delete("/{cluster_id}/link-binding", response_model=ResponseModel)
 async def unbind_instance_link(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
     admin: AdminUser,
     updated_by: str = Query("system", min_length=1, max_length=64),
@@ -194,7 +194,7 @@ async def unbind_instance_link(
     _ = admin
     try:
         binding, rotation_required = await _link_svc(handler).unbind(
-            jiuwenclaw_id, updated_by=updated_by
+            cluster_id, updated_by=updated_by
         )
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -210,28 +210,28 @@ async def unbind_instance_link(
     )
 
 
-@instance_router.get("/{jiuwenclaw_id}/component-status", response_model=ResponseModel)
+@instance_router.get("/{cluster_id}/component-status", response_model=ResponseModel)
 async def get_instance_component_status(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     """组件连接状态 + 命名空间内 Gateway/Runtime/AgentServer Pod 与 CPU/内存用量。"""
-    data = await build_component_status(handler, jiuwenclaw_id=jiuwenclaw_id)
+    data = await build_component_status(handler, cluster_id=cluster_id)
     if data is None:
         raise HTTPException(status_code=404, detail="instance not found")
     return ResponseModel(code=200, message="success", data=data)
 
 
-@instance_router.get("/{jiuwenclaw_id}/pods", response_model=ResponseModel)
+@instance_router.get("/{cluster_id}/pods", response_model=ResponseModel)
 async def get_instance_pods(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
     include_metrics: bool = Query(False, description="是否包含 CPU/Memory 使用率"),
 ):
-    """获取指定 jiuwenclaw 实例的所有 Pod 状态。
+    """获取指定集群实例的所有 Pod 状态。
 
     Args:
-        jiuwenclaw_id: jiuwenclaw 实例 ID（即 gateway_id）
+        cluster_id: 集群实例 ID（即 gateway_id）
         include_metrics: 是否包含 CPU/Memory 使用率
 
     Returns:
@@ -246,20 +246,19 @@ async def get_instance_pods(
             }
         }
     """
-    # 1. 验证 jiuwenclaw_id 是否存在
     svc = _svc(handler)
-    instance = await svc.get(jiuwenclaw_id)
+    instance = await svc.get(cluster_id)
     if instance is None:
         raise HTTPException(status_code=404, detail="instance not found")
 
     # 2. 读取 Gateway 上报的最近一次 Pod 状态快照（当前无写入路径时返回空）
-    pod_data = get_pod_status_snapshot(jiuwenclaw_id)
+    pod_data = get_pod_status_snapshot(cluster_id)
     if pod_data is None:
         pod_data = {
             "source": "no_snapshot",
             "stale": True,
             "snapshot_age_seconds": None,
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "namespace": getattr(instance, "namespace", None) or "default",
             "total": 0,
             "running": 0,
@@ -270,9 +269,9 @@ async def get_instance_pods(
     return ResponseModel(code=200, message="success", data=pod_data)
 
 
-@instance_router.get("/{jiuwenclaw_id}/request-volume", response_model=ResponseModel)
+@instance_router.get("/{cluster_id}/request-volume", response_model=ResponseModel)
 async def get_instance_request_volume(
-    jiuwenclaw_id: str,
+    cluster_id: str,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     """获取指定 Gateway 实例的业务量统计（排队中 / 运行中消息数）。
@@ -281,17 +280,17 @@ async def get_instance_request_volume(
     stale=true 表示快照已超过 90 秒未更新。
     """
     svc = _svc(handler)
-    instance = await svc.get(jiuwenclaw_id)
+    instance = await svc.get(cluster_id)
     if instance is None:
         raise HTTPException(status_code=404, detail="instance not found")
 
-    snapshot = get_pod_status_snapshot(jiuwenclaw_id)
+    snapshot = get_pod_status_snapshot(cluster_id)
     if snapshot is None:
         return ResponseModel(
             code=200,
             message="success",
             data={
-                "jiuwenclaw_id": jiuwenclaw_id,
+                "cluster_id": cluster_id,
                 "snapshot_time": None,
                 "stale": True,
                 "request_volume": None,
@@ -309,7 +308,7 @@ async def get_instance_request_volume(
         code=200,
         message="success",
         data={
-            "jiuwenclaw_id": jiuwenclaw_id,
+            "cluster_id": cluster_id,
             "snapshot_time": snapshot.get("snapshot_time"),
             "snapshot_age_seconds": snapshot.get("snapshot_age_seconds"),
             "stale": snapshot.get("stale", True),

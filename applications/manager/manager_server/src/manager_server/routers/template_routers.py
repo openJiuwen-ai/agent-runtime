@@ -45,6 +45,9 @@ from manager_server.core.template.model_template import (
     ModelTemplateService,
 )
 from manager_server.core.template.mcp_template import McpTemplateService
+from manager_server.core.template.source_config_template import (
+    SourceConfigTemplateService,
+)
 from manager_server.core.template.permissions_template import (
     PermissionsTemplateService,
 )
@@ -54,6 +57,8 @@ from manager_server.core.template.execution_guard_template import (
 from manager_server.core.template.advanced_config_template import (
     AdvancedConfigTemplateService,
 )
+from manager_server.core.template.a2ui_template import A2uiTemplateService
+from manager_server.core.template.react_template import ReactTemplateService
 from manager_server.core.template.service_config_container import (
     ServiceConfigContainerService,
 )
@@ -75,6 +80,7 @@ from manager_server.core.template.skill_prebuilt_template import (
 )
 from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.db import get_db_handler
+from manager_server.infrastructure.errors import AppError, ErrorCodes
 from manager_server.integrations.keycloak.agent_clients import RegistrationError
 from manager_server.routers.auth_guards import require_admin
 from manager_server.schemas.common_schemas import ResponseModel
@@ -107,6 +113,9 @@ from manager_server.schemas.template_schemas import (
     McpTemplateCreateBody,
     McpTemplateListQuery,
     McpTemplateUpdateBody,
+    SourceConfigTemplateCreateBody,
+    SourceConfigTemplateListQuery,
+    SourceConfigTemplateUpdateBody,
     PermissionsTemplateCreateBody,
     PermissionsTemplateListQuery,
     PermissionsTemplateUpdateBody,
@@ -116,11 +125,18 @@ from manager_server.schemas.template_schemas import (
     AdvancedConfigTemplateCreateBody,
     AdvancedConfigTemplateListQuery,
     AdvancedConfigTemplateUpdateBody,
+    A2uiTemplateCreateBody,
+    A2uiTemplateListQuery,
+    A2uiTemplateUpdateBody,
+    ReactTemplateCreateBody,
+    ReactTemplateListQuery,
+    ReactTemplateUpdateBody,
     ServiceConfigContainerCreateBody,
     ContainerDeploymentDefaultsRestoreBody,
     ServiceConfigContainerListQuery,
     ServiceConfigContainerUpdateBody,
     ServiceConfigTemplateCreateBody,
+    ServiceConfigTemplateImportBody,
     DeploymentDefaultsRestoreBody,
     ServiceConfigTemplateListQuery,
     ServiceConfigTemplateUpdateBody,
@@ -174,8 +190,20 @@ def _advanced_config_template_svc(handler: DBHandler) -> AdvancedConfigTemplateS
     return AdvancedConfigTemplateService(handler)
 
 
+def _a2ui_template_svc(handler: DBHandler) -> A2uiTemplateService:
+    return A2uiTemplateService(handler)
+
+
+def _react_template_svc(handler: DBHandler) -> ReactTemplateService:
+    return ReactTemplateService(handler)
+
+
 def _mcp_template_svc(handler: DBHandler) -> McpTemplateService:
     return McpTemplateService(handler)
+
+
+def _source_config_template_svc(handler: DBHandler) -> SourceConfigTemplateService:
+    return SourceConfigTemplateService(handler)
 
 
 def _service_config_template_svc(handler: DBHandler) -> ServiceConfigTemplateService:
@@ -837,7 +865,7 @@ async def get_skill_prebuilt_template(
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
     if row is None:
-        raise HTTPException(status_code=404, detail="skill prebuilt template not found")
+        raise AppError(ErrorCodes.SKILL_PREBUILT_TEMPLATE_NOT_FOUND, status_code=404)
     return ResponseModel(code=200, message="success", data=row.model_dump())
 
 
@@ -855,7 +883,7 @@ async def update_skill_prebuilt_template(
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
     if row is None:
-        raise HTTPException(status_code=404, detail="skill prebuilt template not found")
+        raise AppError(ErrorCodes.SKILL_PREBUILT_TEMPLATE_NOT_FOUND, status_code=404)
     return ResponseModel(code=200, message="success", data=row.model_dump())
 
 
@@ -872,7 +900,7 @@ async def delete_skill_prebuilt_template(
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
     if not ok:
-        raise HTTPException(status_code=404, detail="skill prebuilt template not found")
+        raise AppError(ErrorCodes.SKILL_PREBUILT_TEMPLATE_NOT_FOUND, status_code=404)
     return ResponseModel(
         code=200, message="success", data={"deleted": True, "template_id": template_id}
     )
@@ -1117,6 +1145,83 @@ async def delete_execution_guard_template(
     )
 
 
+# --- a2ui_template ---
+
+
+@templates_router.post("/a2ui-templates", response_model=ResponseModel)
+async def create_a2ui_template(
+    body: A2uiTemplateCreateBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _a2ui_template_svc(handler)
+    try:
+        data = await svc.create(body)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    return ResponseModel(code=200, message="success", data=data.model_dump())
+
+
+@templates_router.get("/a2ui-templates", response_model=ResponseModel)
+async def list_a2ui_templates(
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+    query: Annotated[A2uiTemplateListQuery, Query()],
+):
+    svc = _a2ui_template_svc(handler)
+    try:
+        data = await svc.list_templates(query)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    return ResponseModel(code=200, message="success", data=data)
+
+
+@templates_router.get("/a2ui-templates/{template_id}", response_model=ResponseModel)
+async def get_a2ui_template(
+    template_id: TemplateIdPath,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _a2ui_template_svc(handler)
+    try:
+        row = await svc.get(template_id)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if row is None:
+        raise HTTPException(status_code=404, detail="a2ui template not found")
+    return ResponseModel(code=200, message="success", data=row.model_dump())
+
+
+@templates_router.patch("/a2ui-templates/{template_id}", response_model=ResponseModel)
+async def update_a2ui_template(
+    template_id: TemplateIdPath,
+    body: A2uiTemplateUpdateBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _a2ui_template_svc(handler)
+    try:
+        row = await svc.update(template_id, body)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if row is None:
+        raise HTTPException(status_code=404, detail="a2ui template not found")
+    return ResponseModel(code=200, message="success", data=row.model_dump())
+
+
+@templates_router.delete("/a2ui-templates/{template_id}", response_model=ResponseModel)
+async def delete_a2ui_template(
+    template_id: TemplateIdPath,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _a2ui_template_svc(handler)
+    try:
+        ok = await svc.delete(template_id)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if not ok:
+        raise HTTPException(status_code=404, detail="a2ui template not found")
+    return ResponseModel(
+        code=200, message="success", data={"deleted": True, "template_id": template_id}
+    )
+
+
 # --- advanced_config_template ---
 
 
@@ -1271,6 +1376,89 @@ async def delete_mcp_template(
     )
 
 
+# --- source_config_template ---
+
+
+@templates_router.post("/source-config-templates", response_model=ResponseModel)
+async def create_source_config_template(
+    body: SourceConfigTemplateCreateBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _source_config_template_svc(handler)
+    try:
+        data = await svc.create(body)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    return ResponseModel(code=200, message="success", data=data.model_dump())
+
+
+@templates_router.get("/source-config-templates", response_model=ResponseModel)
+async def list_source_config_templates(
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+    query: Annotated[SourceConfigTemplateListQuery, Query()],
+):
+    svc = _source_config_template_svc(handler)
+    try:
+        data = await svc.list_templates(query)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    return ResponseModel(code=200, message="success", data=data)
+
+
+@templates_router.get(
+    "/source-config-templates/{template_id}", response_model=ResponseModel
+)
+async def get_source_config_template(
+    template_id: TemplateIdPath,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _source_config_template_svc(handler)
+    try:
+        row = await svc.get(template_id)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if row is None:
+        raise HTTPException(status_code=404, detail="source config template not found")
+    return ResponseModel(code=200, message="success", data=row.model_dump())
+
+
+@templates_router.patch(
+    "/source-config-templates/{template_id}", response_model=ResponseModel
+)
+async def update_source_config_template(
+    template_id: TemplateIdPath,
+    body: SourceConfigTemplateUpdateBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _source_config_template_svc(handler)
+    try:
+        row = await svc.update(template_id, body)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if row is None:
+        raise HTTPException(status_code=404, detail="source config template not found")
+    return ResponseModel(code=200, message="success", data=row.model_dump())
+
+
+@templates_router.delete(
+    "/source-config-templates/{template_id}", response_model=ResponseModel
+)
+async def delete_source_config_template(
+    template_id: TemplateIdPath,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _source_config_template_svc(handler)
+    try:
+        ok = await svc.delete(template_id)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if not ok:
+        raise HTTPException(status_code=404, detail="source config template not found")
+    return ResponseModel(
+        code=200, message="success", data={"deleted": True, "template_id": template_id}
+    )
+
+
 # --- deployment generated runtime config discovery ---
 
 @templates_router.get("/service-config-templates/agentserver-discovery", response_model=ResponseModel)
@@ -1302,6 +1490,83 @@ async def discover_agentserver_config():
                 data={"found": False, "source": str(path), "error": str(exc)},
             )
     return ResponseModel(code=200, message="not_found", data={"found": False, "configured": bool(candidates)})
+
+
+# --- react_template ---
+
+
+@templates_router.post("/react-templates", response_model=ResponseModel)
+async def create_react_template(
+    body: ReactTemplateCreateBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _react_template_svc(handler)
+    try:
+        data = await svc.create(body)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    return ResponseModel(code=200, message="success", data=data.model_dump())
+
+
+@templates_router.get("/react-templates", response_model=ResponseModel)
+async def list_react_templates(
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+    query: Annotated[ReactTemplateListQuery, Query()],
+):
+    svc = _react_template_svc(handler)
+    try:
+        data = await svc.list_templates(query)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    return ResponseModel(code=200, message="success", data=data)
+
+
+@templates_router.get("/react-templates/{template_id}", response_model=ResponseModel)
+async def get_react_template(
+    template_id: TemplateIdPath,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _react_template_svc(handler)
+    try:
+        row = await svc.get(template_id)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if row is None:
+        raise HTTPException(status_code=404, detail="react template not found")
+    return ResponseModel(code=200, message="success", data=row.model_dump())
+
+
+@templates_router.patch("/react-templates/{template_id}", response_model=ResponseModel)
+async def update_react_template(
+    template_id: TemplateIdPath,
+    body: ReactTemplateUpdateBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _react_template_svc(handler)
+    try:
+        row = await svc.update(template_id, body)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if row is None:
+        raise HTTPException(status_code=404, detail="react template not found")
+    return ResponseModel(code=200, message="success", data=row.model_dump())
+
+
+@templates_router.delete("/react-templates/{template_id}", response_model=ResponseModel)
+async def delete_react_template(
+    template_id: TemplateIdPath,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _react_template_svc(handler)
+    try:
+        ok = await svc.delete(template_id)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    if not ok:
+        raise HTTPException(status_code=404, detail="react template not found")
+    return ResponseModel(
+        code=200, message="success", data={"deleted": True, "template_id": template_id}
+    )
 
 
 # --- service_config_template ---
@@ -1347,6 +1612,18 @@ async def create_service_config_template(
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
     return ResponseModel(code=200, message="success", data=data.model_dump())
+
+
+@templates_router.post("/service-config-templates/import", response_model=ResponseModel)
+async def import_service_config_templates(
+    body: ServiceConfigTemplateImportBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    try:
+        saved = await _service_config_template_svc(handler).import_templates(body.templates)
+    except ValueError as exc:
+        raise _http_from_value_error(exc) from None
+    return ResponseModel(code=200, message="success", data=[item.model_dump() for item in saved])
 
 
 @templates_router.get("/service-config-templates", response_model=ResponseModel)

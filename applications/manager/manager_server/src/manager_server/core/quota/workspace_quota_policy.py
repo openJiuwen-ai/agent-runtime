@@ -18,6 +18,7 @@ from manager_server.infrastructure.match_expr import (
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, utc_now
 from manager_server.manager_config_push import gateway_request
 from manager_server.models.quota_models import WORKSPACE_QUOTA_POLICY_TABLE_DEF
+from manager_server.schemas.common_schemas import QUOTA_MAX_BYTES
 from manager_server.schemas.quota_schemas import WorkspaceQuotaPolicyListQuery
 
 _TABLE = WORKSPACE_QUOTA_POLICY_TABLE_DEF.table_name
@@ -156,6 +157,11 @@ def _gateway_body(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def gateway_upsert_request(row: Any) -> tuple[str, dict[str, Any]]:
+    """Return the Gateway path and upsert payload for a stored policy."""
+    return _GATEWAY_COLLECTION, _gateway_body(_policy_dict(row))
+
+
 def _require_percents(soft_percent: int, hard_percent: int) -> None:
     if not (0 <= soft_percent <= 100 and 0 <= hard_percent <= 100):
         raise ValueError("soft_percent and hard_percent must be between 0 and 100")
@@ -165,9 +171,13 @@ def _require_percents(soft_percent: int, hard_percent: int) -> None:
 
 def _require_limit(limit_bytes: int) -> None:
     # 0：零配额（不分配空间）；-1：无限制；其余须为正整数。
-    if limit_bytes == -1 or limit_bytes >= 0:
+    # TODO(error-code): 长期由后端错误码协议返回可本地化的稳定错误码；
+    # 当前错误文案由前端兜底映射，上限须与 Schema/前端 QUOTA_MAX_BYTES 一致。
+    if limit_bytes == -1 or 0 <= limit_bytes <= QUOTA_MAX_BYTES:
         return
-    raise ValueError("limit_bytes must be >= 0 or -1 (unlimited)")
+    raise ValueError(
+        f"limit_bytes must be -1 or between 0 and {QUOTA_MAX_BYTES}"
+    )
 
 
 def _normalize_policy_name(value: Any) -> str:
@@ -370,7 +380,6 @@ class WorkspaceQuotaPolicyService:
             "source": SOURCE_MANUAL,
             "source_order_num": None,
             "enabled": True,
-            "data": None,
             "created_at": now,
             "created_by": actor_id,
             "updated_at": now,

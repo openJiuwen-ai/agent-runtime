@@ -140,6 +140,35 @@ async def test_build_runtime_config_routes_service_resource():
 
 
 @pytest.mark.asyncio
+async def test_build_runtime_config_projects_unsaved_target_state():
+    """先 sync 再写库：未落库的模板行 / 容器 wire 按 id 顶替 DB 旧值进入下发投影。"""
+    handler = FakeHandler()
+    payload = await build_runtime_config(
+        handler,
+        "jid-1",
+        template_overrides={
+            "svc-1": _template_row(
+                sidecar_container_ids=["c-jiuwenbox"], data={"demo": "target"}
+            )
+        },
+        container_overrides={
+            "c-jiuwenbox": {
+                "container_id": "c-jiuwenbox",
+                "name": "jiuwenbox",
+                "image": "box:v2",
+                "imagePullPolicy": "IfNotPresent",
+                "ports": [{"containerPort": 8321}],
+            }
+        },
+    )
+    by_id = {c["container_id"]: c for c in payload["containers"]}
+    assert by_id["c-jiuwenbox"]["image"] == "box:v2"
+    assert by_id["c-agentserver"]["image"] == "agent:latest"
+    assert payload["templates"][0]["data"] == {"demo": "target"}
+    assert payload["templates"][0]["sidecar_container_ids"] == ["c-jiuwenbox"]
+
+
+@pytest.mark.asyncio
 async def test_service_template_wire_skips_without_container_rows():
     row = _template_row()
     assert await service_template_wire(FakeHandler(containers={}), row) is None

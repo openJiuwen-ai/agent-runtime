@@ -8,8 +8,18 @@
 # not credentials: a ConfigMap keeps it inspectable and avoids Secret semantics.
 render_manager_runtime_defaults() (
   local manifest="$1" source_json="$2" namespace="$3"
-  local tmp_manifest tmp_output checksum bytes
+  local tmp_manifest tmp_output checksum bytes out_file
   [ -f "$manifest" ] || return 0
+  # 交付开关（模板 env MANAGER_RUNTIME_DEFAULTS_ENABLED 经占位符烘焙，true/false
+  # 随 DEPLOY_VARS 自动落值）：false → 模板本就不含 AGENTSERVER_JSON_PATH 与
+  # runtime-defaults 卷，无结构注入，仅清理上次 enabled 渲染的残留 ConfigMap
+  # 清单——运行时模板改由管理台认证接口手动导入。conf/agentserver.json
+  # （runtime 自建沙箱载荷）不受影响
+  if [ "${DEPLOY_VARS["MANAGER_RUNTIME_DEFAULTS_ENABLED"]}" = false ]; then
+    rm -f "${manifest%/*}/manager-runtime-defaults.yaml"
+    info "MANAGER_RUNTIME_DEFAULTS_ENABLED=false：不下发默认运行时模板交付（运行时模板靠管理台手动导入）"
+    return 0
+  fi
   if [ ! -f "$source_json" ]; then
     warning "Manager 默认运行时模板尚未准备：缺少 ${source_json}。先在同一命名空间运行 ./deploy.sh up runtime（或加 --render-only 仅生成配置），再执行 ./deploy.sh up manager。"
     return 0
@@ -54,10 +64,7 @@ render_manager_runtime_defaults() (
   fi
   [ -n "$checksum" ] || error "无法计算 Manager 默认模板校验值"
   umask 077
-  tmp_manifest=$(mktemp "${manifest}.defaults-manifest.XXXXXX") || error "无法创建 Manager 默认模板临时清单"
-  tmp_output=""
-  trap 'rm -f "$tmp_manifest" "$tmp_output"' EXIT
-  tmp_output=$(mktemp "${manifest}.defaults-output.XXXXXX") || error "无法创建 Manager 默认模板输出清单"
+  tmp_manifest=$(mktemp "${manifest}.defaults-mount.XXXXXX") || error "无法创建 Manager 默认模板临时清单"
   MANAGER_DEFAULTS_CHECKSUM="$checksum" yq eval '
     select(.kind != "ConfigMap" or .metadata.name != "jiuwenswarm-manager-runtime-defaults") |
     (. | select(.kind == "Deployment") | .spec.template.metadata.annotations."jiuwenswarm.io/runtime-defaults-sha256") = strenv(MANAGER_DEFAULTS_CHECKSUM) |
@@ -66,27 +73,28 @@ render_manager_runtime_defaults() (
         "name": "manager-runtime-defaults", "configMap": {"name": "jiuwenswarm-manager-runtime-defaults", "defaultMode": 292}
       }]) |
     (. | select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "manager") | .env) |=
-      ((. // [] | map(select(.name != "AGENTSERVER_JSON_PATH" and .name != "MANAGER_RUNTIME_DEFAULTS_ENABLED"))) + [
-        {"name": "AGENTSERVER_JSON_PATH", "value": "/etc/manager/runtime-defaults/agentserver.json"},
-        {"name": "MANAGER_RUNTIME_DEFAULTS_ENABLED", "value": "true"}
+      ((. // [] | map(select(.name != "AGENTSERVER_JSON_PATH"))) + [
+        {"name": "AGENTSERVER_JSON_PATH", "value": "/etc/manager/runtime-defaults/agentserver.json"}
       ]) |
     (. | select(.kind == "Deployment") | .spec.template.spec.containers[] | select(.name == "manager") | .volumeMounts) |=
       ((. // [] | map(select(.name != "manager-runtime-defaults"))) + [{
         "name": "manager-runtime-defaults", "mountPath": "/etc/manager/runtime-defaults", "readOnly": true
       }])
     ' "$manifest" > "$tmp_manifest" || error "Manager 默认模板挂载渲染失败"
-  # ConfigMap is first so it exists before Manager starts. down consumes this
-  # same manifest and removes it along with Manager. The payload is embedded as
-  # a literal YAML block scalar (raw JSON, no base64); indentation is safe as
-  # block scalars are taken literally.
+  mv -f "$tmp_manifest" "$manifest" || error "Manager 默认模板清单保存失败"
+  # 用最终 agentserver.json 重建独立 ConfigMap 清单（覆盖占位模板渲染产物）
+  build_manager_runtime_defaults_configmap "$source_json" "$namespace" "$checksum" \
+    "${manifest%/*}/manager-runtime-defaults.yaml"
+)
+
+# 由渲染产物 agentserver.json 生成运行时默认 ConfigMap 清单（临时文件，
+# apply 后删除；载荷为字面量 YAML 块——原始 JSON，无 base64）。
+build_manager_runtime_defaults_configmap() ( # $1=source_json $2=namespace $3=checksum $4=out_file
+  local source_json="$1" namespace="$2" checksum="$3" out_file="$4"
   {
     printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: jiuwenswarm-manager-runtime-defaults\n  namespace: "%s"\n  annotations:\n    jiuwenswarm.io/runtime-defaults-sha256: "%s"\ndata:\n  agentserver.json: |\n' "$namespace" "$checksum"
     sed 's/^/    /' "$source_json"
-    printf -- '---\n'
-    cat "$tmp_manifest"
-  } > "$tmp_output"
-  mv -f "$tmp_output" "$manifest" || error "Manager 默认模板清单保存失败"
-  info "Manager 默认模板已交付：$source_json → 只读 ConfigMap（启动时自动初始化，不自动绑定集群）"
+  } > "$out_file"
 )
 
 # OpenShift's lightweight apply skips existing resources. Update only the

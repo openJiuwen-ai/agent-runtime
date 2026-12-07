@@ -75,7 +75,7 @@ export function AgentDefinitionsPage() {
   return (
     <>
       <div className="manager-page flex min-w-0 flex-col gap-4">
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
+        <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
           <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
             <div className="page-title truncate" title={t('agentDefinition.title')}>
               {t('agentDefinition.title')}

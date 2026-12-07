@@ -39,7 +39,13 @@
 .runtime-template-disclosure--nested .runtime-template-disclosure__body { display: flex; flex-direction: column; gap: 12px; padding: 12px; }
 .runtime-template-sidecar { display: flex; align-items: flex-start; gap: 10px; }
 .runtime-template-sidecar__selection { flex: 1; min-width: 0; }
+.runtime-template-sidecar > .input { flex: 1; min-width: 0; }
 .runtime-template-sidecar > .btn { min-height: 38px; flex-shrink: 0; }
+.runtime-template-init-mark { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.runtime-template-init-mark .runtime-template-field__hint { margin: 0; }
+.runtime-template-init-order { margin-top: 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+.runtime-template-init-order > .select { width: auto; min-width: 180px; }
+.runtime-template-init-order .runtime-template-field__hint { margin: 0; flex-basis: 100%; }
 .runtime-template-add-sidecar { align-self: flex-start; }
 .runtime-template-form .runtime-template-json { min-height: 128px; font-family: var(--mono); font-size: 12px; line-height: 1.7; resize: vertical; }
 @media (max-width: 620px) {

@@ -16,7 +16,14 @@ export function readBindingDraft(storage: Pick<Storage, 'getItem'>, key: string)
   } catch { /* A damaged or unavailable draft must not block the form. */ }
   return { ...emptyBindingDraft };
 }
-export const emptyClusterBindingDraft = { addAgentId: '', addResourceName: '', addResourceDesc: '', addMatchExpr: '', addExpiresAt: '' };
+export const emptyClusterBindingDraft = {
+  addAgentId: '',
+  addResourceId: '',
+  addResourceName: '',
+  addResourceDesc: '',
+  addMatchExpr: '',
+  addExpiresAt: '',
+};
 export type ClusterBindingDraft = typeof emptyClusterBindingDraft;
 export function clusterBindingDraftKey(userId: string, clusterId: string): string {
   return `manager:cluster-binding-handoff:${JSON.stringify([userId, clusterId])}`;
@@ -24,9 +31,21 @@ export function clusterBindingDraftKey(userId: string, clusterId: string): strin
 export function readClusterBindingHandoff(storage: Pick<Storage, 'getItem'>, key: string): ClusterBindingDraft | null {
   try {
     const value = JSON.parse(storage.getItem(key) || 'null');
-    if (value && Object.keys(emptyClusterBindingDraft).every(field => typeof value[field] === 'string')) {
-      return Object.fromEntries(Object.keys(emptyClusterBindingDraft).map(field => [field, value[field]])) as ClusterBindingDraft;
-    }
+    if (!value || typeof value !== 'object') return null;
+    // addResourceId 为新增可选字段：旧草稿缺省时按空串兼容
+    const required = Object.keys(emptyClusterBindingDraft).filter((field) => field !== 'addResourceId');
+    if (!required.every((field) => typeof (value as Record<string, unknown>)[field] === 'string')) return null;
+    return {
+      ...emptyClusterBindingDraft,
+      ...Object.fromEntries(
+        Object.keys(emptyClusterBindingDraft).map((field) => [
+          field,
+          typeof (value as Record<string, unknown>)[field] === 'string'
+            ? (value as Record<string, string>)[field]
+            : '',
+        ]),
+      ),
+    } as ClusterBindingDraft;
   } catch { /* An unavailable browser draft must not block cluster configuration. */ }
   return null;
 }

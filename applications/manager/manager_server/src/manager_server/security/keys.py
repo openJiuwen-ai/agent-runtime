@@ -42,7 +42,7 @@ class ManagerSigningKey:
 
 @dataclass(frozen=True)
 class GatewayEncPublicKey:
-    jiuwenclaw_id: str
+    cluster_id: str
     public_raw: bytes
     fingerprint: str
 
@@ -112,7 +112,7 @@ async def get_or_create_manager_signing_key(handler: DBHandler) -> ManagerSignin
 
 async def store_instance_enc_pubkey(
     handler: DBHandler,
-    jiuwenclaw_id: str,
+    cluster_id: str,
     public_key_b64: str,
     *,
     enc_alg: str = ENC_ALG,
@@ -122,7 +122,7 @@ async def store_instance_enc_pubkey(
     pub = cp.b64d(public_key_b64)
     fp = fingerprint or cp.fingerprint(pub)
     now = utc_now()
-    existing = await handler.get(_ENC_PUBKEY_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+    existing = await handler.get(_ENC_PUBKEY_TABLE, {"cluster_id": cluster_id})
     data = {
         "enc_alg": enc_alg,
         "public_key": public_key_b64,
@@ -131,32 +131,32 @@ async def store_instance_enc_pubkey(
         "updated_at": now,
     }
     if existing is not None:
-        await handler.update(_ENC_PUBKEY_TABLE, {"jiuwenclaw_id": jiuwenclaw_id}, data)
+        await handler.update(_ENC_PUBKEY_TABLE, {"cluster_id": cluster_id}, data)
     else:
         await handler.create(
             _ENC_PUBKEY_TABLE,
             {
-                "jiuwenclaw_id": jiuwenclaw_id,
+                "cluster_id": cluster_id,
                 "bound_at": now,
                 "data": None,
                 "created_at": now,
                 **data,
             },
         )
-    logger.info("[keys] stored gateway enc pubkey jiuwenclaw_id=%s fp=%s", jiuwenclaw_id, fp[:16])
+    logger.info("[keys] stored gateway enc pubkey cluster_id=%s fp=%s", cluster_id, fp[:16])
 
 
 async def load_instance_enc_pubkey(
-    handler: DBHandler, jiuwenclaw_id: str
+    handler: DBHandler, cluster_id: str
 ) -> GatewayEncPublicKey | None:
     """读取某实例的 Gateway 加密公钥；无则返回 None。"""
-    row = _row_to_dict(await handler.get(_ENC_PUBKEY_TABLE, {"jiuwenclaw_id": jiuwenclaw_id}))
+    row = _row_to_dict(await handler.get(_ENC_PUBKEY_TABLE, {"cluster_id": cluster_id}))
     if not row or not row.get("public_key") or str(row.get("status")) != "bound":
         return None
     pub = cp.b64d(row["public_key"])
-    return GatewayEncPublicKey(jiuwenclaw_id, pub, str(row.get("fingerprint") or cp.fingerprint(pub)))
+    return GatewayEncPublicKey(cluster_id, pub, str(row.get("fingerprint") or cp.fingerprint(pub)))
 
 
-async def delete_instance_enc_pubkey(handler: DBHandler, jiuwenclaw_id: str) -> None:
+async def delete_instance_enc_pubkey(handler: DBHandler, cluster_id: str) -> None:
     """解绑/删除实例时清除其加密公钥。"""
-    await handler.delete(_ENC_PUBKEY_TABLE, {"jiuwenclaw_id": jiuwenclaw_id})
+    await handler.delete(_ENC_PUBKEY_TABLE, {"cluster_id": cluster_id})
