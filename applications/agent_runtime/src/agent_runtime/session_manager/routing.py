@@ -1,7 +1,7 @@
 # coding: utf-8
 """路由匹配纯函数层(scope 重构):routing_rules 表达式解析/scope 定义 + 快照(反)序列化。
 
-匹配语义(权威定义,见 docs/spec/session-manager.md):
+匹配语义(权威定义,见 .agents/agent-docs/specs/agent_runtime/session-manager.md):
 - routing_rules = 布尔表达式**字符串**,条件经 and/or 与括号任意组合:
   ``group_id not in ('g1', 'g2') and (user_id in ('admin') or bot_id in ('b1'))``;
   优先级:条件 > and > or(与 SQL/Python 一致),括号显式分组;

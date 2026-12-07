@@ -9,9 +9,9 @@
 - 两模块共享同一 Redis（前缀 `session_manager:` / `resource_manager:`）与同一
   DB（`service_config_template` / `routing_rule` 表）；跨模块只走 Facade，
   不直读对方 Redis key。
-- 设计文档：`docs/design/`（语义权威 = HLD；冲突以 HLD 为准）。
-- 模块规格（AI 向）：`docs/spec/`（README 索引 / service-core / session-manager / resource-manager；代码在哪、怎么协作、改哪里）。
-- 改动史：`docs/feature/`（每次改动一份文档，见其 README 写作规范）。
+- 设计文档：仓库根 `.agents/agent-docs/designs/`（语义权威 = `designs/archive/Agent-Runtime-HLD.md`；冲突以 HLD 为准）。
+- 模块规格（AI 向）：`.agents/agent-docs/specs/agent_runtime/`（README 速览 / service-core / session-manager / resource-manager；代码在哪、怎么协作、改哪里）。
+- 改动史：`.agents/agent-docs/features/`（每次改动一份文档，见其 README 写作规范；索引由 `sync_documents.py` 自动生成）。
 
 ## 运行
 
@@ -28,7 +28,7 @@ cp agent_runtime.server.env.example .env.production.local
 
 ## 测试
 
-> 全部 e2e 用例(场景/输入/预期输出)逐条说明:`docs/spec/e2e-test-cases.md`。
+> 全部 e2e 用例(场景/输入/预期输出)逐条说明:`.agents/agent-docs/specs/agent_runtime/e2e-test-cases.md`。
 
 ```bash
 cd applications/agent_runtime
@@ -52,7 +52,7 @@ cd applications/agent_runtime
   （`--force-flush` 才放行），务必用独立 DB 编号。
 - 退出码：0 全过 / 1 有失败 / 2 前置自检未过，可直接接入 CI。
 - 经多副本 LB 亦可跑（实测 65/65）。
-  排查实录与 cleanup 空目标的三个坑见 `docs/spec/e2e-test-cases.md` §8.1。
+  排查实录与 cleanup 空目标的三个坑见 `.agents/agent-docs/specs/agent_runtime/e2e-test-cases.md` §8.1。
 
 ## 多副本部署与测试（M7）
 

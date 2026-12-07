@@ -134,3 +134,6 @@ applications/agent_runtime/logs/
 
 # 本地渲染实例（含真实密码）
 applications/agent_runtime/deploy/agent_runtime.env
+
+# AI coding 文档基础设施：转测资料仅本地保存，不入库（见 .agents/skills/jw-testing）
+/.agents/agent-docs/designs/testing/
