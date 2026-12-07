@@ -134,7 +134,7 @@ SERVICE_CONFIG_TEMPLATE_TABLE_DEF = TableDefinition(
             "periodic_refresh_timezone", "string", length=64,
             nullable=False, default="Asia/Shanghai"),
         # enabled 列 2026-09 删除(生命周期=存在性;存量库先发版后 DROP,
-        # 见 docs/feature/2026-09-drop-enabled-fields.md)
+        # 见 .agents/agent-docs/features/2026-09-drop-enabled-fields.md)
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
@@ -154,7 +154,7 @@ ROUTING_SCOPE_TABLE_DEF = TableDefinition(
         ColumnDefinition("routing_rules", "json", nullable=True),
         ColumnDefinition("expires_at", "datetime", nullable=True),
         # enabled 列 2026-09 删除(生命周期=存在性+expires_at;存量库先发版
-        # 后 DROP,见 docs/feature/2026-09-drop-enabled-fields.md)
+        # 后 DROP,见 .agents/agent-docs/features/2026-09-drop-enabled-fields.md)
         ColumnDefinition("data", "json", nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
@@ -214,7 +214,7 @@ def template_from_row(row: Any,
     canonical。任一引用容器行缺失/水合校验失败 → WARNING + None(fail-closed,
     绝不静默丢单个 sidecar——那会隐形改 deploy_ver)。**无 ``main_container_id``
     的 legacy 内联行不再水合**(wire 已三段式独占,此类行 = 未收敛残骸,
-    升级前置检查见 docs/feature/2026-09-unified-container-canonical.md)。
+    升级前置检查见 .agents/agent-docs/features/2026-09-unified-container-canonical.md)。
     """
     main_cid = getattr(row, "main_container_id", None)
     tid = getattr(row, "template_id", "?")
@@ -1110,7 +1110,7 @@ class ConfigStore:
         #      出集 → reconcile ≤30s release 入 idle → reclaim 在排空窗口
         #      （drain_until = 日落 + session_ttl，2026-09-17 优雅排空，此前为
         #      免老化即刻硬切）后回收，闸门等待窗相应从 ~分钟内拉长到
-        #      ≤ session_ttl + tick；见 docs/feature/2026-09-sunset-drain-window.md。
+        #      ≤ session_ttl + tick；见 .agents/agent-docs/features/2026-09-sunset-drain-window.md。
         if self._sunset_pending is not None:
             for scope in scopes:
                 pending = await self._sunset_pending(scope.scope_id)

@@ -7,7 +7,7 @@ route 主循环：幂等回放（handler 层）→ resolve + 亲和持有判定 
 - rebind：绑定已被惰性回收（过期/Pod 注册消失）→ 换 first-fit 结果重试；
 - scope_full：场景 F 快失败——立即 503 SCOPE_FULL + retry_after，不排队不订阅
   （有界等待 2026-09 已整体拆除：redis-py asyncio RedisCluster 无 pubsub 实现，
-  见 docs/feature/2026-09-scope-full-fastfail.md；背压 = gateway 指数退避）；
+  见 .agents/agent-docs/features/2026-09-scope-full-fastfail.md；背压 = gateway 指数退避）；
 - need_acquire：调 rm_facade.acquire 扩 +1 Pod → register_pod 登记候选集 → 重跑。
 
 **scope 亲和保持**（2026-09-scope-affinity-hold，#152）：已有绑定的会话维持绑定
