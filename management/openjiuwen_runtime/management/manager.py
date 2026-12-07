@@ -231,19 +231,26 @@ class DeploymentManager:
             params.limit,
             params.offset,
         )
+        # 租户过滤 fail-closed：租户上下文缺失/为空时拒绝查询，
+        # 绝不能落成"不过滤"而返回所有租户的部署记录
+        user_id = (params.user_id or "").strip()
+        space_id = (params.space_id or "").strip()
+        if not user_id or not space_id:
+            raise ValueError(
+                "list_deployments requires tenant context: "
+                "both user_id and space_id must be provided"
+            )
         filters = {}
         if params.deployment_type:
             filters[DeploymentFields.DEPLOYMENT_TYPE] = params.deployment_type.value
         if params.deployment_status:
             filters[DeploymentFields.DEPLOYMENT_STATUS] = params.deployment_status.value
-        if params.user_id:
-            filters[DeploymentFields.USER_ID] = params.user_id
-        if params.space_id:
-            filters[DeploymentFields.SPACE_ID] = params.space_id
+        filters[DeploymentFields.USER_ID] = user_id
+        filters[DeploymentFields.SPACE_ID] = space_id
 
         records = await self.db_handler.list_records(
             DEPLOYMENT_TABLE_NAME,
-            filters=filters if filters else None,
+            filters=filters,
             limit=params.limit,
             offset=params.offset,
         )
@@ -251,13 +258,20 @@ class DeploymentManager:
         logger.debug("Found %s deployments", len(result))
         return result
 
-    async def get_deployment(self, deployment_id: str) -> Optional[DeploymentInfo]:
-        """获取部署详情"""
+    async def get_deployment(
+            self,
+            deployment_id: str,
+            user_id: Optional[str] = None,
+            space_id: Optional[str] = None,
+    ) -> Optional[DeploymentInfo]:
+        """获取部署详情（提供租户上下文时强制归属条件，防止按 id 跨租户读取）"""
         logger.debug("Getting deployment: deployment_id=%s", deployment_id)
-        record = await self.db_handler.get(
-            DEPLOYMENT_TABLE_NAME, 
-            {DeploymentFields.DEPLOYMENT_ID: deployment_id}
-        )
+        filters = {DeploymentFields.DEPLOYMENT_ID: deployment_id}
+        if user_id:
+            filters[DeploymentFields.USER_ID] = user_id
+        if space_id:
+            filters[DeploymentFields.SPACE_ID] = space_id
+        record = await self.db_handler.get(DEPLOYMENT_TABLE_NAME, filters)
         if not record:
             logger.debug("Deployment not found: deployment_id=%s", deployment_id)
             return None
@@ -265,13 +279,20 @@ class DeploymentManager:
             return DeploymentInfo.model_validate(record.to_dict())
         return DeploymentInfo.model_validate(record)
 
-    async def get_deployment_status(self, deployment_id: str) -> Optional[DeploymentStatus]:
-        """获取部署状态"""
+    async def get_deployment_status(
+            self,
+            deployment_id: str,
+            user_id: Optional[str] = None,
+            space_id: Optional[str] = None,
+    ) -> Optional[DeploymentStatus]:
+        """获取部署状态（提供租户上下文时强制归属条件，防止按 id 跨租户读取）"""
         logger.debug("Getting deployment status: deployment_id=%s", deployment_id)
-        record = await self.db_handler.get(
-            DEPLOYMENT_TABLE_NAME, 
-            {DeploymentFields.DEPLOYMENT_ID: deployment_id}
-        )
+        filters = {DeploymentFields.DEPLOYMENT_ID: deployment_id}
+        if user_id:
+            filters[DeploymentFields.USER_ID] = user_id
+        if space_id:
+            filters[DeploymentFields.SPACE_ID] = space_id
+        record = await self.db_handler.get(DEPLOYMENT_TABLE_NAME, filters)
         if not record:
             return None
         status = record.get(DeploymentFields.DEPLOYMENT_STATUS) \
@@ -302,10 +323,25 @@ class DeploymentManager:
         return result.success
 
     async def delete_deployment(
-            self, deployment_id: str, mode: Optional[DeployMode] = None
+            self,
+            deployment_id: str,
+            mode: Optional[DeployMode] = None,
+            user_id: Optional[str] = None,
+            space_id: Optional[str] = None,
     ) -> bool:
-        """删除部署"""
+        """删除部署（提供租户上下文时强制归属校验，不匹配一律按不存在处理）"""
         logger.info("Deleting deployment: deployment_id=%s", deployment_id)
+        if user_id or space_id:
+            owner_check = await self.get_deployment(
+                deployment_id, user_id=user_id, space_id=space_id,
+            )
+            if owner_check is None:
+                logger.warning(
+                    "Deployment not found or not owned by tenant: deployment_id=%s",
+                    deployment_id,
+                )
+                return False
+
         if mode is None:
             mode = await self._detect_deploy_mode(deployment_id)
 
@@ -315,10 +351,12 @@ class DeploymentManager:
             strategy = self.get_strategy(mode)
             await strategy.delete_record(self.db_handler, deployment_id)
 
-        result = await self.db_handler.delete(
-            DEPLOYMENT_TABLE_NAME, 
-            {DeploymentFields.DEPLOYMENT_ID: deployment_id}
-        )
+        delete_filters = {DeploymentFields.DEPLOYMENT_ID: deployment_id}
+        if user_id:
+            delete_filters[DeploymentFields.USER_ID] = user_id
+        if space_id:
+            delete_filters[DeploymentFields.SPACE_ID] = space_id
+        result = await self.db_handler.delete(DEPLOYMENT_TABLE_NAME, delete_filters)
         if result:
             logger.info("Deployment deleted: deployment_id=%s", deployment_id)
         else:
