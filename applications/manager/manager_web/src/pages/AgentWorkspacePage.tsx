@@ -24,7 +24,7 @@ import { WorkspaceNote } from '../components/WorkspaceNote';
 import { formatTime, truncate } from '../utils/format';
 import { toast } from '../stores/uiStore';
 import { bumpGuideRevision } from '../stores/guideStore';
-import { templateInUseMessage } from '../utils/templateInUse';
+import { agentConfigDeleteBlockedHint, templateInUseMessage } from '../utils/templateInUse';
 import { agentPreparationCluster, agentClusterReturnPath } from '../utils/agentFlowContext';
 
 const catalogPath = '/agent-templates';
@@ -68,6 +68,7 @@ export function AgentWorkspacePage() {
   const [open, setOpen] = useState(false);
   const [saved, setSaved] = useState<AgentTemplate | null>(null);
   const [more, setMore] = useState<AgentTemplate | null>(null);
+  const deleteBlockedHint = more ? agentConfigDeleteBlockedHint(more, t) : undefined;
   const [confirm, setConfirm] = useState<{ row: AgentTemplate; action: 'delete' | 'toggle' } | null>(null);
   const [busy, setBusy] = useState(false);
   const [togglingId, setTogglingId] = useState<string | null>(null);
@@ -175,8 +176,9 @@ export function AgentWorkspacePage() {
     setBusy(true);
     try {
       if (target.action === 'delete') {
-        if ((target.row.reference_count ?? 0) > 0) {
-          toast('danger', t('agentTemplate.deleteBlockedHint', { count: target.row.reference_count }));
+        const blockedHint = agentConfigDeleteBlockedHint(target.row, t);
+        if (blockedHint) {
+          toast('danger', blockedHint);
           return;
         }
         await AgentTemplateApi.remove(target.row.template_id);
@@ -383,7 +385,7 @@ export function AgentWorkspacePage() {
       else if (!editing) setSaved(agent);
     }} />
     <Modal open={!!more} title={`${tr('模板操作', 'Template actions')} · ${more?.template_name || ''}`} onClose={() => { if (!busy) setMore(null); }} footer={<button className="btn" disabled={busy} onClick={() => setMore(null)}>{tr('关闭', 'Close')}</button>}>
-      {more && <div className="flex flex-col gap-4"><p className="text-muted text-sm">{impact.loading ? tr('正在检查集群引用…', 'Checking cluster bindings…') : impact.error || impact.data?.some(row => row.error) ? tr('部分集群引用读取失败，请先打开详情核对。', 'Some cluster bindings could not be checked. Review details first.') : tr(`该模板共有 ${bindingCount} 条集群绑定。`, `This template has ${bindingCount} cluster bindings.`)}</p><div className="flex flex-wrap gap-2"><button className="btn" onClick={() => navigate(detailPath(more.template_id))}>{tr('查看详情与绑定', 'View details and bindings')}</button><ResourceExportButton resourceType="agent-template" resourceIds={[more.template_id]} /><button className="btn" disabled={busy} onClick={() => { setConfirm({ row: more, action: 'toggle' }); setMore(null); }}>{more.enabled ? tr('停用模板', 'Disable template') : tr('启用模板', 'Enable template')}</button><button className="btn danger" disabled={busy || (more.reference_count ?? 0) > 0} title={(more.reference_count ?? 0) > 0 ? t('agentTemplate.deleteBlockedHint', { count: more.reference_count }) : undefined} onClick={() => { setConfirm({ row: more, action: 'delete' }); setMore(null); }}>{tr('删除模板', 'Delete template')}</button></div><p className="text-muted text-sm">{tr('变更模板状态会影响引用它的集群。仍被 Agent 引用的模板不能删除，请先在集群管理中移除这些 Agent。', 'Changing template status affects clusters referencing it. Templates referenced by Agents cannot be deleted. Remove those Agents in cluster management first.')}</p></div>}
+      {more && <div className="flex flex-col gap-4"><p className="text-muted text-sm">{impact.loading ? tr('正在检查集群引用…', 'Checking cluster bindings…') : impact.error || impact.data?.some(row => row.error) ? tr('部分集群引用读取失败，请先打开详情核对。', 'Some cluster bindings could not be checked. Review details first.') : tr(`该模板共有 ${bindingCount} 条集群绑定。`, `This template has ${bindingCount} cluster bindings.`)}</p><div className="flex flex-wrap gap-2"><button className="btn" onClick={() => navigate(detailPath(more.template_id))}>{tr('查看详情与绑定', 'View details and bindings')}</button><ResourceExportButton resourceType="agent-template" resourceIds={[more.template_id]} /><button className="btn" disabled={busy} onClick={() => { setConfirm({ row: more, action: 'toggle' }); setMore(null); }}>{more.enabled ? tr('停用模板', 'Disable template') : tr('启用模板', 'Enable template')}</button><button className="btn danger" disabled={busy || !!deleteBlockedHint} title={deleteBlockedHint} onClick={() => { setConfirm({ row: more, action: 'delete' }); setMore(null); }}>{tr('删除模板', 'Delete template')}</button></div><p className="text-muted text-sm">{tr('变更模板状态会影响引用它的集群。', 'Changing template status affects clusters referencing it.')} {deleteBlockedHint}</p></div>}
     </Modal>
     <Modal open={!!confirm} title={tr('确认模板变更', 'Confirm template change')} onClose={() => { if (!busy) setConfirm(null); }} footer={<><button className="btn" disabled={busy} onClick={() => setConfirm(null)}>{tr('取消', 'Cancel')}</button><button className={confirm?.action === 'delete' || confirm?.row.enabled ? 'btn danger' : 'btn primary'} disabled={busy} onClick={() => { if (confirm) void mutate(confirm); }}>{busy ? tr('正在保存…', 'Saving…') : tr('确认', 'Confirm')}</button></>}>
       <p className="text-sm">{confirm?.action === 'delete' ? t('agentTemplate.deleteConfirm', { name: confirm.row.template_name }) : tr(`确认${confirm?.row.enabled ? '停用' : '启用'}模板「${confirm?.row.template_name || ''}」？已引用此模板的集群配置会随之更新。`, `Change the status of "${confirm?.row.template_name || ''}"? Referencing cluster configurations will be updated.`)}</p><ConfigRefreshCostHint scope="template" />

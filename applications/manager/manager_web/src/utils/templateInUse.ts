@@ -1,4 +1,4 @@
-import { ApiError } from '../services/api';
+import { ApiError, type AgentTemplate } from '../services/api';
 
 type Translate = (key: string, options?: Record<string, unknown>) => string;
 
@@ -15,6 +15,20 @@ function agentTemplatesKey(action: InUseAction): string {
   return action === 'disable'
     ? 'templateInUse.agentTemplatesDisable'
     : 'templateInUse.agentTemplatesDelete';
+}
+
+export function agentConfigDeleteBlockedHint(
+  row: Pick<AgentTemplate, 'reference_count' | 'agent_template_ref_count'>,
+  t: Translate,
+): string | undefined {
+  const reasons: string[] = [];
+  if ((row.reference_count ?? 0) > 0) {
+    reasons.push(t('agentTemplate.deleteBlockedHint', { count: row.reference_count }));
+  }
+  if ((row.agent_template_ref_count ?? 0) > 0) {
+    reasons.push(t('agentTemplate.templateReferenceHint'));
+  }
+  return reasons.join(' ') || undefined;
 }
 
 /** 禁用前检查：仍被 Agent 配置模板引用则返回本地化提示。 */
