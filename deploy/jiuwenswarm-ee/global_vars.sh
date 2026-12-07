@@ -261,6 +261,8 @@ declare -A DEPLOY_VARS=(
     ["GATEWAY_CODE_PATH"]=""             # agent-gateway 仓库路径（挂载到 gateway）
     ["RUNTIME_CODE_PATH"]=""             # agent-runtime 仓库路径（挂载到 runtime/identity/manager-server/manager-web）
     ["CORE_CODE_PATH"]=""                # agent-core 仓库路径（openjiuwen 包挂载到 agentserver/gateway）
+    ["PROTOCOL_CODE_PATH"]=""            # agent-protocol 仓库路径（e2a 包挂载到 agentserver/gateway/web-server）
+    ["COMPUTER_USE_CODE_PATH"]=""        # computer-use 仓库路径（computer_use* 包挂载到 agentserver）
     ["IS_MOUNT_WEB_CODE"]="false"        # dev 模式下 web 是否挂载代码
     ["IS_MOUNT_MANAGER_WEB_CODE"]="false" # dev 模式下 manager-web 是否挂载代码
     ["CURRENT_NODE_NAME"]=""             # 代码所在节点；留空=按本机 hostname/IP 自动识别
@@ -271,4 +273,7 @@ declare -A DEPLOY_VARS=(
     ["RUNTIME_POD_CODE_PATH"]="/app/agent-runtime"
     ["RUNTIME_POD_PKG_PATH"]="/usr/local/lib/python3.11/site-packages/openjiuwen_runtime"
     ["CORE_POD_PKG_PATH"]="/usr/local/lib/python3.11/site-packages/openjiuwen"
+    ["PROTOCOL_POD_PKG_PATH"]="/usr/local/lib/python3.11/site-packages/e2a"
+    # computer-use 是带原生扩展的平台 wheel，uv 按 platlib 安装（实测镜像内 lib64，非 purelib）
+    ["COMPUTER_USE_POD_PKG_PATH"]="/usr/local/lib64/python3.11/site-packages"
 )

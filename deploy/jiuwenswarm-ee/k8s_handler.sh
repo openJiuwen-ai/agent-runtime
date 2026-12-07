@@ -914,6 +914,23 @@ mount_gateway_pkg() { # agent-gateway 的 agent_gateway 包 → site-packages（
   add_code_mount "$1" "gateway-pkg" "${DEPLOY_VARS["GATEWAY_CODE_PATH"]}/agent_gateway" "${DEPLOY_VARS["GATEWAY_POD_PKG_PATH"]}"
 }
 
+mount_protocol_pkg() { # agent-protocol 的 e2a 包 → site-packages（agentserver/gateway 用系统解释器，web-server 用 venv）
+  [ -n "${DEPLOY_VARS["PROTOCOL_CODE_PATH"]:-}" ] || return 0
+  local src="${DEPLOY_VARS["PROTOCOL_CODE_PATH"]}/openjiuwen-e2a/e2a" dst="${2:-${DEPLOY_VARS["PROTOCOL_POD_PKG_PATH"]}}"
+  add_code_mount "$1" "protocol-code" "$src" "$dst"
+}
+
+mount_computer_use_pkg() { # computer-use 的安装包 → site-packages/lib64（仅 agentserver 消费；导入名≠源码目录名，映射见 computer-use setup.py PACKAGE_ROOTS）
+  # 注意：engine 包（源码 computer_use_engine → 导入名 computer_use）不挂载——
+  # 镜像内 computer_use/_resources/ 含原生编译产物（PIL 等 .so），用源码目录覆盖会丢失，
+  # 如需调试 engine 的纯 Python 部分，可先从镜像把 _resources 拷入源码目录后再自行加挂载
+  [ -n "${DEPLOY_VARS["COMPUTER_USE_CODE_PATH"]:-}" ] || return 0
+  local src="${DEPLOY_VARS["COMPUTER_USE_CODE_PATH"]}" dst="${DEPLOY_VARS["COMPUTER_USE_POD_PKG_PATH"]}"
+  add_code_mount "$1" "computer-use-agent" "${src}/computer_use_agent" "${dst}/computer_use_agent"
+  add_code_mount "$1" "computer-use-mcp" "${src}/interface_adapter/mcp" "${dst}/computer_use_mcp"
+  add_code_mount "$1" "computer-use-native-tools" "${src}/scripts" "${dst}/computer_use_native_tools"
+}
+
 mount_web_nginx_template() { # web：仓库 nginx 模板与可选 upstream 脚本盖到镜像 entrypoint 读取路径
   # openshift 版模板已归位 docker/ 原件（原 docker/openshift/ 覆盖副本已合并删除），
   # 挂载机制保留：部署期盖到镜像 entrypoint 读取路径，与镜像构建解耦
@@ -984,16 +1001,20 @@ apply_dev_code_mounts() { # $@=本次渲染的清单文件名
     case "$comp" in
       agentserver)
         mount_runtime_pkg "$CONF_DIR/$f"; mount_core_pkg "$CONF_DIR/$f"; mount_gateway_pkg "$CONF_DIR/$f"
+        mount_protocol_pkg "$CONF_DIR/$f"; mount_computer_use_pkg "$CONF_DIR/$f"
         mount_swarm_code "$CONF_DIR/$f"; mount_swarm_code_sidecar "$CONF_DIR/$f";;
       gateway)
         mount_runtime_pkg "$CONF_DIR/$f"; mount_core_pkg "$CONF_DIR/$f"
-        mount_gateway_code "$CONF_DIR/$f";;
+        mount_gateway_code "$CONF_DIR/$f"; mount_protocol_pkg "$CONF_DIR/$f";;
       web)
         [ "${DEPLOY_VARS["IS_MOUNT_WEB_CODE"]}" = "true" ] || continue
         mount_swarm_code "$CONF_DIR/$f"; mount_web_nginx_template "$CONF_DIR/$f";;
       web-server)
-        [ -n "${DEPLOY_VARS["SWARM_CODE_PATH"]}" ] || continue
+        if [ -z "${DEPLOY_VARS["SWARM_CODE_PATH"]}" ] && [ -z "${DEPLOY_VARS["PROTOCOL_CODE_PATH"]}" ]; then
+          continue
+        fi
         mount_swarm_code "$CONF_DIR/$f"
+        mount_protocol_pkg "$CONF_DIR/$f" "/opt/venv/lib/python3.11/site-packages/e2a"
         if [ "${DEPLOY_VARS[JIUWENSWARM_LINK_MTLS_MODE]}" = enforce ] &&
            [ -n "${DEPLOY_VARS[RUNTIME_CODE_PATH]}" ]; then
           add_code_mount "$CONF_DIR/$f" "foundation-code" \
@@ -1046,14 +1067,15 @@ resolve_dev_mode_vars() {
         agentserver|gateway|web|identity|manager-server|manager-web|runtime)
           error "MODE=dev + --render-only 渲染含 dev 挂载组件（目标: ${TARGETS[*]}），需在 .env.custom 显式配置 CURRENT_NODE_NAME";;
         web-server)
-          [ -z "${DEPLOY_VARS["SWARM_CODE_PATH"]}" ] || error "挂载 web-server 源码时，需在 .env.custom 显式配置 CURRENT_NODE_NAME";;
+          [ -z "${DEPLOY_VARS["SWARM_CODE_PATH"]}" ] && [ -z "${DEPLOY_VARS["PROTOCOL_CODE_PATH"]}" ] ||
+            error "挂载 web-server 源码/e2a 包时，需在 .env.custom 显式配置 CURRENT_NODE_NAME";;
       esac
     done
   fi
 
   [ -n "${DEPLOY_VARS["SWARM_CODE_PATH"]}" ] && require_abs_dir SWARM_CODE_PATH
   local v
-  for v in RUNTIME_CODE_PATH CORE_CODE_PATH GATEWAY_CODE_PATH; do
+  for v in RUNTIME_CODE_PATH CORE_CODE_PATH GATEWAY_CODE_PATH PROTOCOL_CODE_PATH COMPUTER_USE_CODE_PATH; do
     [ -n "${DEPLOY_VARS[$v]}" ] && require_abs_dir "$v"
   done
   return 0
