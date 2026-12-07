@@ -55,6 +55,18 @@ _SUBPROCESS_ENV_ALLOWLIST = (
     "ALLUSERSPROFILE",
     "NUMBER_OF_PROCESSORS",
     "PROCESSOR_ARCHITECTURE",
+    # 代理出网与私有 CA 信任链（代理环境下运行期出网所需）
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    # 小写变体：Linux 常用小写代理变量名，且环境变量名区分大小写
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
 )
 # 运维显式放行的扩展白名单（环境变量提供，逗号分隔变量名）。
 # 名单内变量视为有意下发，豁免敏感名清理；未配置时保持最小环境。
@@ -65,6 +77,14 @@ _SENSITIVE_ENV_NAME_RE = re.compile(
     r"(?i)(PASSWORD|PASSWD|SECRET|TOKEN|CREDENTIAL|API_?KEY|ACCESS_?KEY)"
 )
 _KEY_SUFFIX_RE = re.compile(r"(?i)(^|_)KEYS?$")
+
+# 代理 / CA 变量（大写登记，匹配时对变量名做大写归一，兼容小写 http_proxy 等变体）。
+# 父环境存在但被过滤时记录 warning，避免代理出网环境运行期失败且无提示。
+_PROXY_CA_ENV_VARS = frozenset({
+    "HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY",
+    "SSL_CERT_FILE", "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE",
+})
 
 # 部署参数校验：包名仅允许安全字符，防止构造异常模块名
 _PACKAGE_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -175,13 +195,22 @@ class LocalSubprocessDeployer(Deployer[SubprocessParams]):
             if name.strip()
         }
         env: Dict[str, str] = {}
+        dropped_proxy_ca = []
         for name, value in os.environ.items():
             if name not in _SUBPROCESS_ENV_ALLOWLIST and name not in extra_allowlist:
+                if name.upper() in _PROXY_CA_ENV_VARS:
+                    dropped_proxy_ca.append(name)
                 continue
             if name not in extra_allowlist and _is_sensitive_env_name(name):
                 # 兜底清理：敏感名变量即使被误配进 allowlist 也不下发
                 continue
             env[name] = value
+        for name in dropped_proxy_ca:
+            logger.warning(
+                "Subprocess env dropped proxy/CA variable %r; add it to "
+                "%s if the tenant process needs egress through proxy",
+                name, _SUBPROCESS_ENV_EXTRA_ALLOWLIST_VAR,
+            )
         env["VIRTUAL_ENV"] = str(venv_path)
         # 通过环境变量传递 userdata，避免在 ps/任务管理器中泄露敏感信息
         if userdata:
