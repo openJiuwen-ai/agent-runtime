@@ -1780,6 +1780,8 @@
     "referenceHint": "Remove Agent instance references before deleting this configuration template.",
     "templateReferenceHint": "Remove Agent template references before deleting this configuration template.",
     "deleteBlockedHint": "Still referenced by {{count}} agent(s). Remove them from the cluster first.",
+    "deleteBlockedByTemplatesHint_one": "Still referenced by {{count}} Agent template. Remove the reference in $t(nav.agentDefinitions) first.",
+    "deleteBlockedByTemplatesHint_other": "Still referenced by {{count}} Agent templates. Remove the references in $t(nav.agentDefinitions) first.",
     "fieldRequired": "Please fill in {{field}}",
     "deleteConfirm": "Delete Agent template \"{{name}}\"?",
     "optionalResources": "Optional capabilities",

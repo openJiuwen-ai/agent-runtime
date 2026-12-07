@@ -1781,6 +1781,7 @@
     "referenceHint": "有 Agent 实例引用此配置模板，需先解除引用才能删除。",
     "templateReferenceHint": "有 Agent 模板引用此配置模板，需先解除引用才能删除。",
     "deleteBlockedHint": "仍被 {{count}} 个 Agent 引用，请先在集群管理中移除这些 Agent。",
+    "deleteBlockedByTemplatesHint": "仍被 {{count}} 个 Agent 模板引用，请先在「$t(nav.agentDefinitions)」中解除引用。",
     "fieldRequired": "请填写{{field}}",
     "deleteConfirm": "确认删除 Agent模板「{{name}}」？",
     "optionalResources": "可选能力配置",

@@ -14,7 +14,7 @@ try {
       reference_count: instances, agent_template_ref_count: templates,
     }, t);
     const instanceHint = 'agentTemplate.deleteBlockedHint:1';
-    const templateHint = 'agentTemplate.templateReferenceHint';
+    const templateHint = 'agentTemplate.deleteBlockedByTemplatesHint:2';
     assert.equal(hint(0, 2), templateHint);
     assert.equal(hint(1, 0), instanceHint);
     assert.equal(hint(1, 2), `${instanceHint} ${templateHint}`);

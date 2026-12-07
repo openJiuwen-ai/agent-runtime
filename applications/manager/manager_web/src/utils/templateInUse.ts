@@ -26,7 +26,7 @@ export function agentConfigDeleteBlockedHint(
     reasons.push(t('agentTemplate.deleteBlockedHint', { count: row.reference_count }));
   }
   if ((row.agent_template_ref_count ?? 0) > 0) {
-    reasons.push(t('agentTemplate.templateReferenceHint'));
+    reasons.push(t('agentTemplate.deleteBlockedByTemplatesHint', { count: row.agent_template_ref_count }));
   }
   return reasons.join(' ') || undefined;
 }
