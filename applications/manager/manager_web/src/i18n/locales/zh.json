@@ -995,6 +995,7 @@
       "gateway": "Gateway 日志 (gateway)",
       "channel": "Channel 日志 (channel)",
       "agentServer": "AgentServer 日志 (agent_server)",
+      "harness": "Harness 日志 (harness)",
       "full": "汇总日志 (full)",
       "fullHint": "full.log 汇总输出级别"
     },

@@ -85,6 +85,8 @@ LOGGING_CONFIG_TABLE_DEF = TableDefinition(
         ColumnDefinition("channel", "string", length=16, nullable=True),
         ColumnDefinition("agent_server", "string", length=16, nullable=True),
         ColumnDefinition("full", "string", length=16, nullable=True),
+        # openjiuwen core 根级别。可空，无默认值；空值由 worker 按 INFO 使用。
+        ColumnDefinition("harness", "string", length=16, nullable=True),
         ColumnDefinition("created_at", "datetime", nullable=False),
         ColumnDefinition("updated_at", "datetime", nullable=False),
     ]),
