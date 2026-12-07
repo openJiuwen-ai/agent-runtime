@@ -109,6 +109,8 @@ class ManagerTest(unittest.IsolatedAsyncioTestCase):
                     name="test_simple_agent",
                     version="1.0.0",
                     mode=DeployMode.SUBPROCESS,
+                    user_id="test-user",
+                    space_id="test-space",
                     extras={"package_name": "simple_agent", "whl_path": whl_path},
                 )
             )
@@ -130,10 +132,12 @@ class ManagerTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(process_info)
             self.assertIsNotNone(process_info.pid)
 
-            success = await self.manager.stop_deployment(deployment_info.deployment_id)
+            success = await self.manager.stop_deployment(
+                deployment_info.deployment_id, user_id="test-user", space_id="test-space")
             self.assertTrue(success)
 
-            status = await self.manager.get_deployment_status(deployment_info.deployment_id)
+            status = await self.manager.get_deployment_status(
+                deployment_info.deployment_id, user_id="test-user", space_id="test-space")
             self.assertEqual(status, DeploymentStatus.STOPPED)
 
     # @unittest.skip("skip")
@@ -149,6 +153,8 @@ class ManagerTest(unittest.IsolatedAsyncioTestCase):
                     name="test_simple_agent",
                     version="1.0.0",
                     mode=DeployMode.SUBPROCESS,
+                    user_id="test-user",
+                    space_id="test-space",
                     extras={"package_name": "simple_agent", "whl_path": whl_path},
                 )
             )
@@ -170,10 +176,12 @@ class ManagerTest(unittest.IsolatedAsyncioTestCase):
             self.assertIsNotNone(process_info)
             self.assertIsNotNone(process_info.pid)
 
-            success = await self.manager.stop_deployment(deployment_info.deployment_id)
+            success = await self.manager.stop_deployment(
+                deployment_info.deployment_id, user_id="test-user", space_id="test-space")
             self.assertTrue(success)
 
-            status = await self.manager.get_deployment_status(deployment_info.deployment_id)
+            status = await self.manager.get_deployment_status(
+                deployment_info.deployment_id, user_id="test-user", space_id="test-space")
             self.assertEqual(status, DeploymentStatus.STOPPED)
 
     async def test_deploy_agent_raises_when_strategy_reports_failure(self):
@@ -192,11 +200,14 @@ class ManagerTest(unittest.IsolatedAsyncioTestCase):
                     name="test_failed_agent",
                     version="1.0.0",
                     mode=DeployMode.SUBPROCESS,
+                    user_id="test-user",
+                    space_id="test-space",
                     extras={"deployment_id": deployment_id},
                 )
             )
 
-        deployment = await failing_manager.get_deployment(deployment_id)
+        deployment = await failing_manager.get_deployment(
+            deployment_id, user_id="test-user", space_id="test-space")
         self.assertIsNotNone(deployment)
         self.assertEqual(deployment.deployment_status, DeploymentStatus.FAILED)
 
