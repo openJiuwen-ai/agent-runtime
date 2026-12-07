@@ -1,4 +1,4 @@
-# JiuwenSwarm Enterprise Edition Product Overview
+﻿# JiuwenSwarm Enterprise Edition Product Overview
 
 JiuwenSwarm is a multi-agent collaboration system from the openJiuwen community. It helps users complete complex tasks through task decomposition, specialized roles, and dynamic collaboration. **JiuwenSwarm Enterprise Edition builds on the collaboration capabilities of the Personal Edition to support shared Agent services across departments and users, with resource elasticity, multi-tenant isolation, centralized management, and security auditing.** Organizations can deploy it on their own server clusters, provide Agent capabilities as a shared service, and centrally manage runtime resources and access permissions.
 
@@ -26,7 +26,7 @@ Existing identity systems, business APIs, and skill catalogs can also be integra
 
 The Enterprise Edition provides layered protection across identities, service connections, and execution environments. It verifies user identities and Agent access permissions before granting access. Internal services can use mutual TLS (mTLS) authentication when enabled. Tool guardrails determine which operations are allowed, require confirmation, or must be denied, while the JiuwenBox sandbox provides a controlled environment for tool and code execution.
 
-The platform supports OpenTelemetry-based observability and structured audit event collection, covering key activities such as user access, sessions, files, sandbox operations, and skill authorization. Combined with an organization's collection, storage, and query infrastructure, these records help diagnose execution problems and trace key operations. Audit fields, collection scope, and export pipelines can be configured for business needs. See [Audit Log (Chinese)](../zh/核心功能/统一管理平台/集群管理/集群配置/审计日志.md) and [End-to-End Security (Chinese)](../zh/核心功能/全链路安全.md).
+The platform supports OpenTelemetry-based observability and structured audit event collection, covering key activities such as user access, sessions, files, sandbox operations, and skill authorization. Combined with an organization's collection, storage, and query infrastructure, these records help diagnose execution problems and trace key operations. Audit fields, collection scope, and export pipelines can be configured for business needs. See [Advanced Audit Log (Chinese)](../zh/核心功能/统一管理平台/集群管理/集群配置/高级审计日志.md) and [End-to-End Security (Chinese)](../zh/核心功能/全链路安全.md).
 
 ## Differences from the Personal Edition
 

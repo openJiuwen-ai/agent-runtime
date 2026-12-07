@@ -26,9 +26,9 @@
 
 进入「工作台 → Agent模板」，点击「新建 Agent模板」，填写以下信息后点击「保存」：
 
-![新建 Agent 模板（基本信息）](../../assets/核心功能/统一管理平台/Agent模板/agent-template-02-create.png)
+![新建 Agent 模板（基本信息）](../../../assets/核心功能/统一管理平台/Agent资源/Agent模板/agent-template-02-create.png)
 
-![新建 Agent 模板（槽位与自定义配置）](../../assets/核心功能/统一管理平台/Agent模板/agent-template-03-create-2.png)
+![新建 Agent 模板（槽位与自定义配置）](../../../assets/核心功能/统一管理平台/Agent资源/Agent模板/agent-template-03-create-2.png)
 
 | 字段 | 说明 |
 | ---- | ---- |
@@ -64,7 +64,7 @@
 
 ### 配置到集群
 
-Agent 模板需要配置到集群并授权后，才会下发到运行面供用户使用。具体操作参考[Agent资源](./集群管理/集群配置/Agent资源.md#添加-agent)中的「添加 Agent」章节。
+Agent 模板需要配置到集群并授权后，才会下发到运行面供用户使用。具体操作参考[Agent资源](../集群管理/集群配置/Agent资源.md#添加-agent)中的「添加 Agent」章节。
 
 ## 注意事项
 

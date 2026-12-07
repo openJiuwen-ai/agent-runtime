@@ -1,6 +1,6 @@
-# 企业自建 SkillHub 接入（SPI 扩展）
+﻿# 企业自建 SkillHub 接入（SPI 扩展）
 
-面向需要**写代码**的开发者：当企业技能市场协议与内置 `swarmskillhub` **不兼容**时，通过 **Skill Source SPI** 扩展接入 AgentServer，供技能广场检索/安装与管理面[预置 Skill](../../../核心功能/统一管理平台/Agent资源/预置Skill.md) 的 SPI 安装使用。
+面向需要**写代码**的开发者：当企业技能市场协议与内置 `swarmskillhub` **不兼容**时，通过 **Skill Source SPI** 扩展接入 AgentServer，供技能广场检索/安装与管理面[预置 Skill](../../../核心功能/统一管理平台/Agent资源/技能.md) 的 SPI 安装使用。
 
 | 适用场景 | 接入方式 |
 |----------|----------|
@@ -446,7 +446,7 @@ extensions:
 
 配置语义：出现 `skill_sources` 键（含 `[]`）才会应用；`[]` 清空配置源，仅保留各扩展 `default_source_config()` 的默认源。
 
-预置 Skill 填写：`source_id` + 市场 `skill_id` + `version_id`（不填 URL）。操作见[预置 Skill](../../../核心功能/统一管理平台/Agent资源/预置Skill.md)。
+预置 Skill 填写：`source_id` + 市场 `skill_id` + `version_id`（不填 URL）。操作见[预置 Skill](../../../核心功能/统一管理平台/Agent资源/技能.md)。
 
 
 ## 7. 验收
@@ -482,7 +482,7 @@ extensions:
 - 内置参考：`jiuwenswarm/extensions/swarm_skill_hub/`  
 - 验签实现：`jiuwenswarm/server/runtime/skill/artifact_security.py`  
 - 配置应用：`SkillManager.apply_skill_source_configs` / `install_prebuilt_from_provider`  
-- [预置 Skill](../../../核心功能/统一管理平台/Agent资源/预置Skill.md)、[预置 Skill 设计](../../../开发文档/设计文档/预置Skill设计.md)、[管理面接口文档](../../../开发文档/接口文档/管理面接口文档.md)
+- [预置 Skill](../../../核心功能/统一管理平台/Agent资源/技能.md)、[预置 Skill 设计](../../../开发文档/设计文档/预置Skill设计.md)、[管理面接口文档](../../../开发文档/接口文档/管理面接口文档.md)
 
 
 ---

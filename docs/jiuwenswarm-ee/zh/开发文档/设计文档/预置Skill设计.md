@@ -1,4 +1,4 @@
-# 预置 Skill 设计
+﻿# 预置 Skill 设计
 
 
 ## 1. 需求与边界
@@ -207,5 +207,5 @@ URL / 版本更新后用户侧拿新包：管理员改 `package_url`（或改 `d
 - 产品操作说明：`applications/manager/manager_web/docs/guides/skill_prebuilt.md`
 - [配置下发及生效设计](./配置下发及生效设计.md)
 - [管理面接口文档](../接口文档/管理面接口文档.md)
-- 产品文档：[预置Skill](../../核心功能/统一管理平台/Agent资源/预置Skill.md)
+- 产品文档：[预置Skill](../../核心功能/统一管理平台/Agent资源/技能.md)
 
