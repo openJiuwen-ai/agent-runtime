@@ -488,6 +488,107 @@ reconcile_web_tls() {
   [ "$code" = 200 ] || error "Cannot update user Web Route (HTTP $code)"
 }
 
+# Gateway 的用户面认证配置：经 envFrom 从 ConfigMap jiuwenswarm-gateway-envfile 和共用 Secret
+# jiuwenswarm-secret-configmap 读取，运行中的 Pod 只在重启后才会读到新增的键
+GATEWAY_USER_PLANE_CONFIGMAP_KEYS=(
+  GATEWAY_IDENTITY_CENTER_URL GATEWAY_MANAGER_DB_TYPE GATEWAY_MANAGER_DB_HOST GATEWAY_MANAGER_DB_PORT
+  GATEWAY_MANAGER_DB_NAME GATEWAY_MANAGER_DB_USER GATEWAY_MANAGER_PG_SCHEMA)
+
+_gateway_user_plane_env_name() { # $1=kind → 对象名
+  case "$1" in
+    ConfigMap) echo jiuwenswarm-gateway-envfile;;
+    Secret)    echo jiuwenswarm-secret-configmap;;
+  esac
+}
+
+# Gateway 只在 runtime 模式（部署模式 routing / full）下读取这些配置
+_gateway_uses_user_plane_env() {
+  [ "$(yq -r '.data.GATEWAY_AGENT_CLIENT_MODE' "$CONF_DIR/gateway-env.configmap.yaml")" = runtime ]
+}
+
+# 集群里的对象（$2，API 返回的内容）还没有的用户面认证键 → stdout，每行一个键。
+# 渲染时留空的可选变量（如 GATEWAY_MANAGER_PG_SCHEMA）整行删除，模板里没有的键不补
+_gateway_user_plane_missing_keys() { # $1=kind $2=集群里的对象
+  local key
+  if [ "$1" = ConfigMap ]; then
+    for key in "${GATEWAY_USER_PLANE_CONFIGMAP_KEYS[@]}"; do
+      [ "$(yq ".data[\"$key\"]" "$CONF_DIR/gateway-env.configmap.yaml")" != null ] || continue
+      [ "$(yq ".data[\"$key\"]" "$2")" = null ] || continue
+      echo "$key"
+    done
+  elif [ "$(yq '.data.GATEWAY_MANAGER_DB_PASSWORD' "$2")" = null ]; then
+    echo GATEWAY_MANAGER_DB_PASSWORD
+  fi
+  return 0
+}
+
+# gateway 组件 apply 之前，记录集群里的 ConfigMap / 共用 Secret 还缺哪些用户面认证键
+# （GATEWAY_USER_PLANE_ENV_MISSING，以空格分隔的“kind 键”）。对象不存在即首次部署，不算缺
+gateway_user_plane_env_snapshot() {
+  local kind live
+  GATEWAY_USER_PLANE_ENV_MISSING=
+  _gateway_uses_user_plane_env || return 0
+  for kind in ConfigMap Secret; do
+    live="$(kctl_tmpdir)/gateway-user-plane-$kind-before"
+    [ "$(kctl_http GET "$(kctl_kind_path "$kind" "$KCTL_NS")/$(_gateway_user_plane_env_name "$kind")" "$live")" = 200 ] || continue
+    GATEWAY_USER_PLANE_ENV_MISSING="${GATEWAY_USER_PLANE_ENV_MISSING:+$GATEWAY_USER_PLANE_ENV_MISSING }$(
+      _gateway_user_plane_missing_keys "$kind" "$live" | sed "s/^/$kind /" | tr '\n' ' ')"
+  done
+}
+
+# 给一个对象补上缺失键的 merge patch（$2=缺失键）；没有缺失键时输出为空
+_gateway_user_plane_env_patch() { # $1=kind $2=缺失键 $3=集群里的对象
+  local key value patch="" sep=""
+  for key in $2; do
+    if [ "$1" = ConfigMap ]; then
+      value=$(yq -r ".data[\"$key\"]" "$CONF_DIR/gateway-env.configmap.yaml")
+    else
+      # 与 user-backend 共用同一个只读账号：密码沿用集群里现有的 WEB_SERVER_DB_PASSWORD
+      value=$(yq -r '.data.WEB_SERVER_DB_PASSWORD // ""' "$3")
+      [ -n "$value" ] || value=$(printf '%s' "${DEPLOY_VARS[WEB_SERVER_DB_PASSWORD]}" | base64 -w0)
+    fi
+    # 取不到值时不写空值：留空会让 Gateway 把这一项当成缺少配置
+    [ -n "$value" ] || { warning "取不到 $key 的值，跳过"; continue; }
+    patch="$patch$sep\"$key\":$(GATEWAY_ENV_VALUE="$value" yq -o=json -I=0 -n 'strenv(GATEWAY_ENV_VALUE)')"
+    sep=,
+  done
+  [ -n "$patch" ] && printf '{"data":{%s}}' "$patch"
+  return 0
+}
+
+# openshift 形态的 apply 对已存在的对象直接跳过（kctl_apply_resource），模板里新增的键到不了存量集群；
+# k8s 形态的 apply 会更新对象，但 Pod 不会重新读取 envFrom。这里只补本功能新增且缺失的键，已有的键
+# 不改动；本次运行补齐了配置时滚动重启一次 Gateway。写法与 reconcile_link_mtls / reconcile_web_tls 一致
+reconcile_gateway_user_plane_env() {
+  local kind name path live keys patch code
+  _gateway_uses_user_plane_env || return 0
+  if ! is_k8s_cluster; then
+    for kind in ConfigMap Secret; do
+      name=$(_gateway_user_plane_env_name "$kind")
+      path="$(kctl_kind_path "$kind" "$KCTL_NS")/$name"
+      live="$(kctl_tmpdir)/gateway-user-plane-$kind-live"
+      code=$(kctl_http GET "$path" "$live")
+      case "$code" in
+        200) ;;
+        404) continue;;   # 对象不存在，没有可补的内容
+        *)   error "读取 $kind/$name 失败 → HTTP $code（补齐 Gateway 用户面认证配置）";;
+      esac
+      keys=$(_gateway_user_plane_missing_keys "$kind" "$live" | tr '\n' ' '); keys=${keys% }
+      [ -n "$keys" ] || continue
+      patch=$(_gateway_user_plane_env_patch "$kind" "$keys" "$live")
+      code=$(kctl_patch "$path" "$patch" "$(kctl_tmpdir)/gateway-user-plane-$kind-patch-response")
+      [ "$code" = 200 ] || error "向 $kind/$name 补充 Gateway 用户面认证配置失败 → HTTP $code"
+      success "$kind/$name 补充用户面认证配置: $keys"
+    done
+  fi
+  [ -n "${GATEWAY_USER_PLANE_ENV_MISSING:-}" ] || return 0
+  path="$(kctl_kind_path Deployment "$KCTL_NS")/jiuwenswarm-gateway"
+  patch="{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"kubectl.kubernetes.io/restartedAt\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}}}}}"
+  code=$(kctl_patch_strategic "$path" "$patch" "$(kctl_tmpdir)/gateway-restart-response")
+  [ "$code" = 200 ] || error "重启 Gateway 失败 → HTTP $code（加载用户面认证配置）"
+  info "deployment/jiuwenswarm-gateway 用户面认证配置本次补齐: ${GATEWAY_USER_PLANE_ENV_MISSING% }（PATCH 触发滚动更新）"
+}
+
 # 专用 SA 不会自动继承 default 的镜像拉取凭据；从同 ns default SA 复制 imagePullSecrets。
 sync_manager_server_sa_pull_secrets() {
   local sa_name="${1:-jiuwenswarm-manager-server-sa}"
@@ -505,7 +606,8 @@ sync_manager_server_sa_pull_secrets() {
 
 component_prepare() { # $1=组件
   case "$1" in
-    gateway|runtime|web-server) link_mtls_prepare;;
+    gateway) link_mtls_prepare; gateway_user_plane_env_snapshot;;
+    runtime|web-server) link_mtls_prepare;;
     manager-server) link_mtls_prepare;;
     web) if [ "${DEPLOY_VARS[WEB_TLS_VERIFY]}" = true ]; then prepare_web_tls; fi;;
     nfs)  local p="${DEPLOY_VARS["NFS_HOST_PATH"]}"
@@ -540,6 +642,7 @@ deploy_component() { # $1=组件 $2=序号 $3=总数
     esac
   fi
   case "$comp" in
+    gateway) reconcile_gateway_user_plane_env;;
     manager-server) sync_manager_server_sa_pull_secrets;;
   esac
   ensure_workload "${paths[@]}"
