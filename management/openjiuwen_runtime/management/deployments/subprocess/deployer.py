@@ -187,13 +187,8 @@ class LocalSubprocessDeployer(Deployer[SubprocessParams]):
         RUNTIME_USERDATA；运维可通过 RUNTIME_SUBPROCESS_ENV_ALLOWLIST
         显式放行额外变量（白名单内变量豁免敏感名清理）。
         """
-        extra_allowlist = {
-            name.strip()
-            for name in os.environ.get(
-                _SUBPROCESS_ENV_EXTRA_ALLOWLIST_VAR, ""
-            ).split(",")
-            if name.strip()
-        }
+        raw_extra = os.environ.get(_SUBPROCESS_ENV_EXTRA_ALLOWLIST_VAR, "")
+        extra_allowlist = {name.strip() for name in raw_extra.split(",") if name.strip()}
         env: Dict[str, str] = {}
         dropped_proxy_ca = []
         for name, value in os.environ.items():

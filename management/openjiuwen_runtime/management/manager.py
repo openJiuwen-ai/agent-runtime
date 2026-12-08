@@ -264,8 +264,10 @@ class DeploymentManager:
             user_id: Optional[str] = None,
             space_id: Optional[str] = None,
     ) -> Optional[DeploymentInfo]:
-        """获取部署详情（归属校验 fail-closed：租户上下文缺失直接拒绝，
-        防止按 id 跨租户读取）"""
+        """获取部署详情。
+
+        归属校验 fail-closed：租户上下文缺失直接拒绝，防止按 id 跨租户读取。
+        """
         logger.debug("Getting deployment: deployment_id=%s", deployment_id)
         user_id = (user_id or "").strip()
         space_id = (space_id or "").strip()
@@ -293,8 +295,10 @@ class DeploymentManager:
             user_id: Optional[str] = None,
             space_id: Optional[str] = None,
     ) -> Optional[DeploymentStatus]:
-        """获取部署状态（归属校验 fail-closed：租户上下文缺失直接拒绝，
-        防止按 id 跨租户读取）"""
+        """获取部署状态。
+
+        归属校验 fail-closed：租户上下文缺失直接拒绝，防止按 id 跨租户读取。
+        """
         logger.debug("Getting deployment status: deployment_id=%s", deployment_id)
         user_id = (user_id or "").strip()
         space_id = (space_id or "").strip()
@@ -322,8 +326,10 @@ class DeploymentManager:
             user_id: Optional[str] = None,
             space_id: Optional[str] = None,
     ) -> bool:
-        """停止部署（归属校验 fail-closed：租户上下文缺失直接拒绝，
-        不匹配按不存在处理）"""
+        """停止部署。
+
+        归属校验 fail-closed：租户上下文缺失直接拒绝，不匹配按不存在处理。
+        """
         logger.info("Stopping deployment: deployment_id=%s", deployment_id)
         user_id = (user_id or "").strip()
         space_id = (space_id or "").strip()
@@ -367,8 +373,10 @@ class DeploymentManager:
             user_id: Optional[str] = None,
             space_id: Optional[str] = None,
     ) -> bool:
-        """删除部署（归属校验 fail-closed：租户上下文缺失直接拒绝，
-        不匹配一律按不存在处理）"""
+        """删除部署。
+
+        归属校验 fail-closed：租户上下文缺失直接拒绝，不匹配一律按不存在处理。
+        """
         logger.info("Deleting deployment: deployment_id=%s", deployment_id)
         user_id = (user_id or "").strip()
         space_id = (space_id or "").strip()
