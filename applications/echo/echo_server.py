@@ -17,6 +17,7 @@ from openjiuwen_runtime.service import App, Envelope, SystemContext
 
 
 def make_ctx() -> SystemContext:
+    # 从环境变量组装运行时上下文
     return SystemContext.from_settings()        # 生产：读 OPENJIUWEN_SERVICE_REDIS_URL 等
 
 
