@@ -3,7 +3,7 @@ import { templateReturnPath } from './agentFlowContext';
 export const clusterSetupSections = ['access', 'agent-resources', 'service-resources', 'status'] as const;
 export type ClusterWorkspaceSection = 'cluster-config' | typeof clusterSetupSections[number] | 'other-settings' | 'config' | 'workspace-quota' | 'team-quota' | 'token-quota' | 'cost' | 'audit';
 export type ClusterNavigationGroup = 'cluster-config' | typeof clusterSetupSections[number] | 'other-settings';
-export const clusterSettingSections = ['log-masking', 'content-masking', 'logging', 'audit-log', 'workspace-quota', 'team-quota', 'team-swarmflow', 'other'] as const;
+export const clusterSettingSections = ['log-masking', 'logging', 'audit-log', 'workspace-quota', 'team-quota', 'team-swarmflow', 'other'] as const;
 export type ClusterSettingSection = typeof clusterSettingSections[number];
 const legacySettingSections: Record<string, ClusterSettingSection> = {
   'workspace-quota': 'workspace-quota', 'team-quota': 'team-quota', 'team-swarmflow': 'team-swarmflow',
@@ -49,13 +49,16 @@ export function canonicalClusterPath(instanceId: string, section: string | undef
     const query = new URLSearchParams({ cluster: instanceId, returnTo: clusterPagePath(instanceId, 'agent-resources', context) });
     return `/expert-package-templates?${query}`;
   }
+  // 内容脱敏 UI 暂隐藏：旧书签落到管理面总览首页，不落到日志脱敏
+  if (context.get('setting') === 'content-masking' || context.get('configTab') === 'contentMasking') {
+    return '/overview';
+  }
   const canonical = canonicalClusterSection(section, workspaceEnabled) || 'cluster-config';
   const [pathname, search = ''] = clusterPagePath(instanceId, canonical, context).split('?');
   const query = new URLSearchParams(search);
   if (canonical === 'other-settings') {
     const configTabs: Record<string, ClusterSettingSection> = {
       logMasking: 'log-masking',
-      contentMasking: 'content-masking',
       logging: 'logging',
       auditLog: 'audit-log',
       // 定时任务配额 UI 暂隐藏

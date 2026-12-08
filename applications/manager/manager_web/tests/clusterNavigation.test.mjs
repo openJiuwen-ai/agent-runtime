@@ -30,7 +30,7 @@ try {
   });
   test('legacy policy bookmarks locate the matching section without losing cluster handoff',()=>{
     const mappings = [
-      ['config', 'logMasking', 'log-masking'], ['config', 'contentMasking', 'content-masking'], ['config', 'logging', 'logging'],
+      ['config', 'logMasking', 'log-masking'], ['config', 'logging', 'logging'],
       ['config', 'auditLog', 'audit-log'], ['config', 'cronPolicy', 'log-masking'],
       ['config', 'other', 'other'], ['config', 'advanced', 'other'],
       ['workspace-quota', '', 'workspace-quota'], ['team-quota', '', 'team-quota'],
@@ -50,6 +50,11 @@ try {
     }
     assert.equal(new URL(canonicalClusterPath('id', 'quota', new URLSearchParams(), false), 'http://localhost').searchParams.get('setting'), 'team-quota');
     assert.equal(new URL(canonicalClusterPath('id', 'quota', new URLSearchParams(), true), 'http://localhost').searchParams.get('setting'), 'workspace-quota');
+  });
+  test('hidden content masking bookmarks land on the manager overview home',()=>{
+    const context = new URLSearchParams({ configTab: 'contentMasking', templateId: 'agent/a', returnTo: '/agent-templates?search=a', setup: '1', create: '1' });
+    assert.equal(canonicalClusterPath('cluster/a', 'config', context), '/overview');
+    assert.equal(canonicalClusterPath('id', 'other-settings', new URLSearchParams({ setting: 'content-masking' })), '/overview');
   });
   test('settings refresh retains valid anchors and unrelated pages drop them',()=>{
     const context = new URLSearchParams({ setting: 'logging' });
