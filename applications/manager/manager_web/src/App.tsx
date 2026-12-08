@@ -303,8 +303,13 @@ function RouteView() {
   if (legacyExperts) return <Navigate to={'/manager' + canonicalClusterPath(legacyExperts.id, 'expert-packages', params)} replace />;
   const clusterRoute = matchRoute('/instances/:id/:section', path) || matchRoute('/instances/:id', path);
   if (clusterRoute) {
-    const section = canonicalClusterSection(clusterRoute.section, isWorkspaceQuotaEnabled(user));
-    if (!section || clusterRoute.section !== section) return <Navigate to={'/manager' + canonicalClusterPath(clusterRoute.id, clusterRoute.section, params, isWorkspaceQuotaEnabled(user))} replace />;
+    const workspaceEnabled = isWorkspaceQuotaEnabled(user);
+    const section = canonicalClusterSection(clusterRoute.section, workspaceEnabled);
+    const canonical = canonicalClusterPath(clusterRoute.id, clusterRoute.section, params, workspaceEnabled);
+    // 区段别名，或隐藏配置旧书签（如内容脱敏 → /manager/overview）都走规范化地址
+    if (!section || clusterRoute.section !== section || params.get('setting') === 'content-masking' || params.get('configTab') === 'contentMasking') {
+      return <Navigate to={'/manager' + canonical} replace />;
+    }
     if (section === 'setup') return <ClusterSetupResumePage key={clusterRoute.id} instanceId={clusterRoute.id} />;
     if (section === 'cluster-config') return <ClusterConfigWorkbenchPage key={clusterRoute.id} instanceId={clusterRoute.id} />;
     const tabs: Record<string, InstancePageTab> = {
