@@ -65,9 +65,10 @@ export function SetupJourney({ compact = false, onNavigate }: { compact?: boolea
     { title: tr('技能', 'Skills'), description: tr('配置预置技能与技能源。', 'Configure preset skills and skill sources.'), href: '/skill-prebuilt-templates' },
     { title: tr('连接器', 'Connectors'), description: tr('配置预置连接器。', 'Configure preset connectors.'), href: '/mcp-templates' },
     { title: tr('工具安全策略', 'Tool safety policies'), description: tr('约束工具调用权限与行为。', 'Control tool permissions and behavior.'), href: '/safety-guardrails' },
-    { title: tr('执行护栏', 'Execution guard'), description: tr('配置输出打转重试和工具循环断路。', 'Configure repeat retries and the tool-loop circuit breaker.'), href: '/execution-guard-templates' },
-    { title: tr('高级配置', 'Advanced config'), description: tr('管理渐进式工具、记忆与 KV 亲和等能力开关。', 'Manage progressive tools, memory, and KV affinity switches.'), href: '/advanced-config-templates' },
-    { title: tr('A2UI 配置', 'A2UI config'), description: tr('管理可交互界面开关，供 Agent 配置模板引用。', 'Manage interactive UI switches for Agent templates to reference.'), href: '/a2ui-templates' },
+    // 执行护栏 / 高级配置 / A2UI 暂时隐藏
+    // { title: tr('执行护栏', 'Execution guard'), description: tr('配置输出打转重试和工具循环断路。', 'Configure repeat retries and the tool-loop circuit breaker.'), href: '/execution-guard-templates' },
+    // { title: tr('高级配置', 'Advanced config'), description: tr('管理渐进式工具、记忆与 KV 亲和等能力开关。', 'Manage progressive tools, memory, and KV affinity switches.'), href: '/advanced-config-templates' },
+    // { title: tr('A2UI 配置', 'A2UI config'), description: tr('管理可交互界面开关，供 Agent 配置模板引用。', 'Manage interactive UI switches for Agent templates to reference.'), href: '/a2ui-templates' },
     { title: tr('向量模型', 'Embedding models'), description: tr('为检索提供文本向量能力。', 'Provide embeddings for retrieval.'), href: '/embedding-templates' },
     // A2A 管理页签暂时隐藏
     // { title: tr('A2A管理', 'A2A management'), description: tr('管理外部 Agent 接入与访问策略。', 'Manage external Agents and access policies.'), href: '/a2a-management' },

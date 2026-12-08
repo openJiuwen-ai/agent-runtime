@@ -377,11 +377,12 @@ export function TemplateRefEditor({
     mcp: tr('选择 Agent 可调用的预置连接器，可选择多个。', 'Select one or more preset connectors for this Agent.'),
     source_config: tr('选择技能源等 SPI 源配置，可选择多个。已绑定的连接器源仅保留显示。', 'Select skill SPI source configs; multiple allowed. Bound connector sources stay visible only.'),
     permissions: tr('设置 Agent 调用工具时遵循的安全策略。', 'Set the safety policy for Agent tool calls.'),
-    execution_guard: tr('设置模型输出打转、瞬时失败重试和工具循环断路。', 'Set repeat detection, transient retries, and the tool-loop circuit breaker.'),
-    advanced_config: tr('启用渐进式工具、A4P、KV 亲和等运行时高级能力。', 'Enable progressive tools, A4P, KV affinity, and other advanced runtime options.'),
-    a2ui: tr('选择一份 A2UI 配方，决定这个 Agent 是否向用户展示可交互界面。', 'Choose an A2UI recipe that decides whether this Agent shows an interactive UI.'),
-    react: tr('选择 Agent 使用的 React 运行策略模板（主 Agent、子 Agent、上下文引擎等）。', 'Choose the React runtime policy template (main agent, sub-agents, context engine, etc.) for this Agent.'),
-    a2a_access_policy: tr('限制此 Agent 可访问的外部 Agent 范围。', 'Limit the external Agents this Agent can access.'),
+    // 执行护栏 / 高级配置 / A2UI / React / A2A 暂时隐藏
+    // execution_guard: tr('设置模型输出打转、瞬时失败重试和工具循环断路。', 'Set repeat detection, transient retries, and the tool-loop circuit breaker.'),
+    // advanced_config: tr('启用渐进式工具、A4P、KV 亲和等运行时高级能力。', 'Enable progressive tools, A4P, KV affinity, and other advanced runtime options.'),
+    // a2ui: tr('选择一份 A2UI 配方，决定这个 Agent 是否向用户展示可交互界面。', 'Choose an A2UI recipe that decides whether this Agent shows an interactive UI.'),
+    // react: tr('选择 Agent 使用的 React 运行策略模板（主 Agent、子 Agent、上下文引擎等）。', 'Choose the React runtime policy template (main agent, sub-agents, context engine, etc.) for this Agent.'),
+    // a2a_access_policy: tr('限制此 Agent 可访问的外部 Agent 范围。', 'Limit the external Agents this Agent can access.'),
     expert_package: tr('选择随 Agent 一起发布的专家与专家团组合。', 'Choose the experts and groups published with this Agent.'),
   };
   const renderSlot = (slot: TemplateRefEditorSlot) => {

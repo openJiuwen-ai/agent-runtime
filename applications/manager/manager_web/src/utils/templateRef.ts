@@ -33,11 +33,12 @@ export const TEMPLATE_REF_EDITOR_SLOTS = [
   'mcp',
   'source_config',
   'permissions',
-  'execution_guard',
-  'advanced_config',
-  'a2ui',
-  'react',
-  'a2a_access_policy',
+  // 执行护栏 / 高级配置 / A2UI / React / A2A 暂时隐藏（仍保留在 TEMPLATE_REF_SLOTS，既有引用经 extra 透传）
+  // 'execution_guard',
+  // 'advanced_config',
+  // 'a2ui',
+  // 'react',
+  // 'a2a_access_policy',
   'expert_package',
 ] as const;
 
