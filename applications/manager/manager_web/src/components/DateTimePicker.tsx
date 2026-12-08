@@ -43,6 +43,7 @@ interface DateTimePickerProps {
   className?: string;
   /** Empty-state text inside the trigger; defaults to i18n format hint. */
   placeholder?: string;
+  disabled?: boolean;
   'aria-label'?: string;
 }
 
@@ -72,6 +73,7 @@ export function DateTimePicker({
   onChange,
   className = '',
   placeholder,
+  disabled = false,
   'aria-label': ariaLabel,
 }: DateTimePickerProps) {
   const { t } = useTranslation();
@@ -266,206 +268,209 @@ export function DateTimePicker({
           role="dialog"
           aria-label={label}
         >
-          {panelView === 'year' ? (
-            <div className="flex min-h-0 flex-1 flex-col p-3">
-              <div className="mb-3 flex items-center justify-between">
-                <button
-                  type="button"
-                  title={t('dateTimePicker.prevYear')}
-                  aria-label={t('dateTimePicker.prevYear')}
-                  onClick={() => setYearPageStart((y) => y - 12)}
-                  className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
-                >
-                  <NavChevronLeft />
-                </button>
-                <span className="text-sm font-medium text-text">
-                  {yearPageStart} – {yearPageStart + 11}
-                </span>
-                <button
-                  type="button"
-                  title={t('dateTimePicker.nextYear')}
-                  aria-label={t('dateTimePicker.nextYear')}
-                  onClick={() => setYearPageStart((y) => y + 12)}
-                  className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
-                >
-                  <NavChevronRight />
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {Array.from({ length: 12 }, (_, i) => yearPageStart + i).map((y) => (
+          {/* flex-auto (basis auto) sizes to month/year content; shrinks with scroll if maxHeight binds. Footer stays pinned. */}
+          <div className="min-h-0 flex-auto overflow-y-auto">
+            {panelView === 'year' ? (
+              <div className="p-3">
+                <div className="mb-3 flex items-center justify-between">
                   <button
-                    key={y}
                     type="button"
-                    onClick={() => pickYear(y)}
-                    className={`rounded-sm py-2 text-sm transition-colors ${
-                      y === cursor.year
-                        ? 'bg-accent text-white'
-                        : 'text-text hover:bg-bg-hover'
-                    }`}
+                    title={t('dateTimePicker.prevYear')}
+                    aria-label={t('dateTimePicker.prevYear')}
+                    onClick={() => setYearPageStart((y) => y - 12)}
+                    className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
                   >
-                    {y}
+                    <NavChevronLeft />
                   </button>
-                ))}
-              </div>
-            </div>
-          ) : panelView === 'month' ? (
-            <div className="flex min-h-0 flex-1 flex-col p-3">
-              <div className="mb-3 flex items-center justify-between">
-                <button
-                  type="button"
-                  title={t('dateTimePicker.prevYear')}
-                  aria-label={t('dateTimePicker.prevYear')}
-                  onClick={() => shiftYear(-1)}
-                  className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
-                >
-                  <NavChevronLeft />
-                </button>
-                <button
-                  type="button"
-                  className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-sm font-medium text-text hover:bg-bg-hover"
-                  onClick={openYearView}
-                >
-                  {cursor.year}
-                  <CaretDown />
-                </button>
-                <button
-                  type="button"
-                  title={t('dateTimePicker.nextYear')}
-                  aria-label={t('dateTimePicker.nextYear')}
-                  onClick={() => shiftYear(1)}
-                  className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
-                >
-                  <NavChevronRight />
-                </button>
-              </div>
-              <div className="grid grid-cols-3 gap-2">
-                {MONTH_KEYS.map((key, monthIndex) => (
+                  <span className="text-sm font-medium text-text">
+                    {yearPageStart} – {yearPageStart + 11}
+                  </span>
                   <button
-                    key={key}
                     type="button"
-                    onClick={() => pickMonth(monthIndex)}
-                    className={`rounded-sm py-2 text-sm transition-colors ${
-                      monthIndex === cursor.month
-                        ? 'bg-accent text-white'
-                        : 'text-text hover:bg-bg-hover'
-                    }`}
+                    title={t('dateTimePicker.nextYear')}
+                    aria-label={t('dateTimePicker.nextYear')}
+                    onClick={() => setYearPageStart((y) => y + 12)}
+                    className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
                   >
-                    {t(`dateTimePicker.month.${key}`)}
+                    <NavChevronRight />
                   </button>
-                ))}
+                </div>
+                <div className="grid grid-cols-3 gap-2">
+                  {Array.from({ length: 12 }, (_, i) => yearPageStart + i).map((y) => (
+                    <button
+                      key={y}
+                      type="button"
+                      onClick={() => pickYear(y)}
+                      className={`rounded-sm py-2 text-sm transition-colors ${
+                        y === cursor.year
+                          ? 'bg-accent text-white'
+                          : 'text-text hover:bg-bg-hover'
+                      }`}
+                    >
+                      {y}
+                    </button>
+                  ))}
+                </div>
               </div>
-            </div>
-          ) : (
-            /* Height follows the calendar; time columns are pinned to that height and scroll. */
-            <div className="relative flex">
-              <div className="min-w-0 flex-1 p-3 pb-2">
-                <div className="mb-2 flex items-center justify-between gap-2">
+            ) : panelView === 'month' ? (
+              <div className="p-3">
+                <div className="mb-3 flex items-center justify-between">
+                  <button
+                    type="button"
+                    title={t('dateTimePicker.prevYear')}
+                    aria-label={t('dateTimePicker.prevYear')}
+                    onClick={() => shiftYear(-1)}
+                    className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
+                  >
+                    <NavChevronLeft />
+                  </button>
                   <button
                     type="button"
                     className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-sm font-medium text-text hover:bg-bg-hover"
-                    onClick={openMonthView}
+                    onClick={openYearView}
                   >
-                    {t('dateTimePicker.yearMonthHeader', {
-                      year: cursor.year,
-                      month: cursor.month + 1,
-                    })}
+                    {cursor.year}
                     <CaretDown />
                   </button>
-                  <div className="flex items-center gap-0.5">
-                    <button
-                      type="button"
-                      title={t('dateTimePicker.prevMonth')}
-                      aria-label={t('dateTimePicker.prevMonth')}
-                      onClick={() => shiftMonth(-1)}
-                      className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
-                    >
-                      <NavChevronUp />
-                    </button>
-                    <button
-                      type="button"
-                      title={t('dateTimePicker.nextMonth')}
-                      aria-label={t('dateTimePicker.nextMonth')}
-                      onClick={() => shiftMonth(1)}
-                      className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
-                    >
-                      <NavChevronDown />
-                    </button>
-                  </div>
+                  <button
+                    type="button"
+                    title={t('dateTimePicker.nextYear')}
+                    aria-label={t('dateTimePicker.nextYear')}
+                    onClick={() => shiftYear(1)}
+                    className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
+                  >
+                    <NavChevronRight />
+                  </button>
                 </div>
-                <div className="mb-1 grid grid-cols-7 text-center text-xs text-muted">
-                  {WEEKDAY_KEYS.map((key) => (
-                    <span key={key} className="py-1">
-                      {t(`dateTimePicker.weekday.${key}`)}
-                    </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {MONTH_KEYS.map((key, monthIndex) => (
+                    <button
+                      key={key}
+                      type="button"
+                      onClick={() => pickMonth(monthIndex)}
+                      className={`rounded-sm py-2 text-sm transition-colors ${
+                        monthIndex === cursor.month
+                          ? 'bg-accent text-white'
+                          : 'text-text hover:bg-bg-hover'
+                      }`}
+                    >
+                      {t(`dateTimePicker.month.${key}`)}
+                    </button>
                   ))}
                 </div>
-                <div className="grid grid-cols-7">
-                  {cells.map((cell) => {
-                    const cellDate = formatCellDate(cell.year, cell.month, cell.day);
-                    const isSelected = selectedDate === cellDate;
-                    const isToday = cellDate === todayStr;
-                    return (
+              </div>
+            ) : (
+              /* Height follows the calendar; time columns are pinned to that height and scroll. */
+              <div className="relative flex">
+                <div className="min-w-0 flex-1 p-3 pb-2">
+                  <div className="mb-2 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      className="inline-flex items-center gap-0.5 rounded px-1 py-0.5 text-sm font-medium text-text hover:bg-bg-hover"
+                      onClick={openMonthView}
+                    >
+                      {t('dateTimePicker.yearMonthHeader', {
+                        year: cursor.year,
+                        month: cursor.month + 1,
+                      })}
+                      <CaretDown />
+                    </button>
+                    <div className="flex items-center gap-0.5">
                       <button
-                        key={cellDate}
                         type="button"
-                        onClick={() => pickCell(cell)}
-                        className={`mx-auto my-0.5 flex h-6 w-6 items-center justify-center rounded-sm text-sm transition-colors ${dayCellClassName(
-                          isSelected,
-                          isToday,
-                          cell.inMonth,
-                        )}`}
+                        title={t('dateTimePicker.prevMonth')}
+                        aria-label={t('dateTimePicker.prevMonth')}
+                        onClick={() => shiftMonth(-1)}
+                        className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
                       >
-                        {cell.day}
+                        <NavChevronUp />
                       </button>
-                    );
-                  })}
+                      <button
+                        type="button"
+                        title={t('dateTimePicker.nextMonth')}
+                        aria-label={t('dateTimePicker.nextMonth')}
+                        onClick={() => shiftMonth(1)}
+                        className="rounded p-1 text-muted hover:bg-bg-hover hover:text-text"
+                      >
+                        <NavChevronDown />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="mb-1 grid grid-cols-7 text-center text-xs text-muted">
+                    {WEEKDAY_KEYS.map((key) => (
+                      <span key={key} className="py-1">
+                        {t(`dateTimePicker.weekday.${key}`)}
+                      </span>
+                    ))}
+                  </div>
+                  <div className="grid grid-cols-7">
+                    {cells.map((cell) => {
+                      const cellDate = formatCellDate(cell.year, cell.month, cell.day);
+                      const isSelected = selectedDate === cellDate;
+                      const isToday = cellDate === todayStr;
+                      return (
+                        <button
+                          key={cellDate}
+                          type="button"
+                          onClick={() => pickCell(cell)}
+                          className={`mx-auto my-0.5 flex h-6 w-6 items-center justify-center rounded-sm text-sm transition-colors ${dayCellClassName(
+                            isSelected,
+                            isToday,
+                            cell.inMonth,
+                          )}`}
+                        >
+                          {cell.day}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="w-[112px] shrink-0" aria-hidden />
+                <div className="absolute inset-y-0 right-0 flex w-[112px] border-l border-border">
+                  <div className="min-h-0 flex-1 overflow-y-auto">
+                    {HOURS.map((hh) => {
+                      const selected = hh === hour;
+                      return (
+                        <button
+                          key={hh}
+                          ref={selected ? hourBtnRef : undefined}
+                          type="button"
+                          onClick={() => pickHour(hh)}
+                          className={`block w-full py-1 text-center text-sm ${
+                            selected
+                              ? 'bg-accent text-white'
+                              : 'text-text hover:bg-bg-hover'
+                          }`}
+                        >
+                          {hh}
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="min-h-0 flex-1 overflow-y-auto border-l border-border">
+                    {MINUTES.map((mm) => {
+                      const selected = mm === minute;
+                      return (
+                        <button
+                          key={mm}
+                          ref={selected ? minuteBtnRef : undefined}
+                          type="button"
+                          onClick={() => pickMinute(mm)}
+                          className={`block w-full py-1 text-center text-sm ${
+                            selected
+                              ? 'bg-accent text-white'
+                              : 'text-text hover:bg-bg-hover'
+                          }`}
+                        >
+                          {mm}
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </div>
-              <div className="w-[112px] shrink-0" aria-hidden />
-              <div className="absolute inset-y-0 right-0 flex w-[112px] border-l border-border">
-                <div className="min-h-0 flex-1 overflow-y-auto">
-                  {HOURS.map((hh) => {
-                    const selected = hh === hour;
-                    return (
-                      <button
-                        key={hh}
-                        ref={selected ? hourBtnRef : undefined}
-                        type="button"
-                        onClick={() => pickHour(hh)}
-                        className={`block w-full py-1 text-center text-sm ${
-                          selected
-                            ? 'bg-accent text-white'
-                            : 'text-text hover:bg-bg-hover'
-                        }`}
-                      >
-                        {hh}
-                      </button>
-                    );
-                  })}
-                </div>
-                <div className="min-h-0 flex-1 overflow-y-auto border-l border-border">
-                  {MINUTES.map((mm) => {
-                    const selected = mm === minute;
-                    return (
-                      <button
-                        key={mm}
-                        ref={selected ? minuteBtnRef : undefined}
-                        type="button"
-                        onClick={() => pickMinute(mm)}
-                        className={`block w-full py-1 text-center text-sm ${
-                          selected
-                            ? 'bg-accent text-white'
-                            : 'text-text hover:bg-bg-hover'
-                        }`}
-                      >
-                        {mm}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-          )}
+            )}
+          </div>
           <div className="flex shrink-0 items-center justify-between border-t border-border px-3 py-1.5">
             <button
               ref={clearBtnRef}
@@ -493,11 +498,15 @@ export function DateTimePicker({
       <button
         ref={triggerRef}
         type="button"
-        className="input mt-0 flex w-full cursor-pointer items-center gap-1.5 text-left"
+        className={`input mt-0 flex w-full items-center gap-1.5 text-left ${
+          disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'
+        }`}
         aria-label={label}
         aria-haspopup="dialog"
         aria-expanded={open}
+        disabled={disabled}
         onClick={() => {
+          if (disabled) return;
           if (open) closePanel();
           else setOpen(true);
         }}

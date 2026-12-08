@@ -1,7 +1,7 @@
 /**
  * 运行时模板新建/编辑弹窗：基本信息、容器绑定与可折叠的高级参数。
- * 新建时可读取部署文件预览；保存后端才创建模板及所需容器副本。
- * 普通编辑保留现有绑定与元数据，容器配置在容器模板目录维护。
+ * 保存时后端创建或更新模板；容器配置在容器模板目录维护。
+ * 普通编辑保留现有绑定与元数据。
  */
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
@@ -9,7 +9,7 @@ import { LimitedTextInput } from '../../components/LimitedTextInput';
 import { Modal, ModalCancelButton, ReadOnlyEditorActions } from '../../components/Modal';
 import { EditorPresentationProvider, useEditorPresentation, useInlineEditor } from '../../components/InlineEditorContext';
 import { useFormDirty } from '../../hooks/useFormDirty';
-import { ContainerTemplateApi, ServiceConfigTemplateApi, ApiError, type DeploymentDefaultsPreview, type DeploymentDefaultPreviewItem } from '../../services/api';
+import { ContainerTemplateApi, ServiceConfigTemplateApi, ApiError } from '../../services/api';
 import { toast } from '../../stores/uiStore';
 import { bumpGuideRevision } from '../../stores/guideStore';
 import { ContainerTemplateModal } from './ContainerTemplateModal';
@@ -179,17 +179,9 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
   const [form, setForm] = useState<FormState>(() => runtimeTemplateForm());
   const [saving, setSaving] = useState(false);
   const [templateData, setTemplateData] = useState<Record<string, unknown>>();
-  const [loadingDefaults, setLoadingDefaults] = useState(false);
-  const [defaultsError, setDefaultsError] = useState('');
-  const [defaultsPreview, setDefaultsPreview] = useState<DeploymentDefaultsPreview | null>(null);
-  const [defaultSelection, setDefaultSelection] = useState('');
-  const [loadedDefault, setLoadedDefault] = useState<{ fingerprint: string; source_template_id: string } | null>(null);
-  const [pendingDefault, setPendingDefault] = useState<{ item: DeploymentDefaultPreviewItem; fingerprint: string } | null>(null);
-  const requestVersion = useRef(0);
   /** 容器模板目录（绑定选择器数据源） */
   const [catalogContainers, setCatalogContainers] = useState<ContainerTemplate[]>([]);
-  const [defaultContainers, setDefaultContainers] = useState<ServiceConfigContainerBrief[]>([]);
-  const containerOptions = [...defaultContainers, ...catalogContainers.filter(item => !defaultContainers.some(draft => draft.container_id === item.container_id))];
+  const containerOptions = catalogContainers;
   const [containerModalOpen, setContainerModalOpen] = useState(false);
   const [containerSource, setContainerSource] = useState<ContainerTemplate | null>(null);
   const [containerMode, setContainerMode] = useState<'create' | 'view' | 'copy'>('create');
@@ -237,14 +229,6 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
   }, [open]);
 
   useEffect(() => {
-    requestVersion.current += 1;
-    setLoadingDefaults(false);
-    setDefaultsError('');
-    setDefaultsPreview(null);
-    setDefaultSelection('');
-    setLoadedDefault(null);
-    setDefaultContainers([]);
-    setPendingDefault(null);
     setAttempted(false);
     if (!open) return;
     const sourceTemplate = template ?? copyFrom;
@@ -253,62 +237,7 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
     setForm(next);
     setTemplateData(runtimeTemplateData(sourceTemplate?.data));
     markClean(next);
-    return () => { requestVersion.current += 1; };
   }, [open, template, copyFrom, markClean]);
-
-  const applyDefault = (item: DeploymentDefaultPreviewItem, fingerprint: string) => {
-    setForm(runtimeTemplateForm(item.template));
-    setTemplateData(runtimeTemplateData(item.template.data));
-    setDefaultContainers(item.containers);
-    setLoadedDefault({ fingerprint, source_template_id: item.source_template_id });
-    setDefaultSelection(item.source_template_id);
-    setPendingDefault(null);
-  };
-
-  const chooseDefault = (item: DeploymentDefaultPreviewItem, fingerprint: string) => {
-    if (isDirty(form) || loadedDefault) setPendingDefault({ item, fingerprint });
-    else applyDefault(item, fingerprint);
-  };
-
-  const readDefaults = async () => {
-    const version = ++requestVersion.current;
-    setLoadingDefaults(true);
-    setDefaultsPreview(null);
-    setDefaultsError('');
-    setPendingDefault(null);
-    try {
-      const preview = await ServiceConfigTemplateApi.previewDeploymentDefaults();
-      if (requestVersion.current !== version) return;
-      setDefaultsPreview(preview);
-      if (!preview.fingerprint || !preview.templates.length) {
-        setDefaultsError(preview.message || t('serviceConfigTemplate.defaultsUnavailable'));
-        return;
-      }
-      setDefaultSelection(preview.templates[0].source_template_id);
-      if (preview.templates.length === 1) chooseDefault(preview.templates[0], preview.fingerprint);
-    } catch (error) {
-      if (requestVersion.current === version) setDefaultsError(error instanceof ApiError ? error.detail : (error as Error).message);
-    } finally {
-      if (requestVersion.current === version) setLoadingDefaults(false);
-    }
-  };
-
-  const defaultTemplatePicker = !template && <section className="runtime-template-defaults" aria-label={t('serviceConfigTemplate.defaultsSectionAria')}>
-    <div className="runtime-template-defaults__header">
-      <div><h3>{t('serviceConfigTemplate.startFromDefault')}</h3><p>{t('serviceConfigTemplate.startFromDefaultHint')}</p></div>
-      <button type="button" className="btn" disabled={saving || loadingDefaults} onClick={() => void readDefaults()}>{loadingDefaults ? t('serviceConfigTemplate.reading') : t('serviceConfigTemplate.readDefaultTemplate')}</button>
-    </div>
-    {defaultsPreview && defaultsPreview.templates.length > 1 && <div className="runtime-template-defaults__selection">
-      <select className="select" aria-label={t('serviceConfigTemplate.selectDefaultTemplate')} value={defaultSelection} disabled={loadingDefaults || saving} onChange={event => setDefaultSelection(event.target.value)}>{defaultsPreview.templates.map(item => <option key={item.source_template_id} value={item.source_template_id}>{item.template.template_name}</option>)}</select>
-      <button type="button" className="btn" disabled={loadingDefaults || saving} onClick={() => {
-        const item = defaultsPreview.templates.find(value => value.source_template_id === defaultSelection);
-        if (item && defaultsPreview.fingerprint) chooseDefault(item, defaultsPreview.fingerprint);
-      }}>{t('serviceConfigTemplate.fillForm')}</button>
-    </div>}
-    {defaultsError && <p className="runtime-template-defaults__message text-danger" role="alert">{defaultsError}</p>}
-    {pendingDefault && <div className="runtime-template-defaults__confirm" role="group" aria-label={t('serviceConfigTemplate.replaceConfirmAria')}><p>{t('serviceConfigTemplate.replaceConfirm')}</p><div className="runtime-template-defaults__actions"><button type="button" className="btn sm" onClick={() => setPendingDefault(null)}>{t('serviceConfigTemplate.keepCurrent')}</button><button type="button" className="btn primary sm" onClick={() => applyDefault(pendingDefault.item, pendingDefault.fingerprint)}>{t('serviceConfigTemplate.replaceCurrent')}</button></div></div>}
-    {loadedDefault && !pendingDefault && <p className="runtime-template-defaults__message" role="status">{t('serviceConfigTemplate.defaultsLoaded')}</p>}
-  </section>;
 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((current) => ({ ...current, [key]: value }));
@@ -498,9 +427,7 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
     try {
       const saved = template
         ? await ServiceConfigTemplateApi.update(template.template_id, body)
-        : loadedDefault
-          ? await ServiceConfigTemplateApi.restoreDeploymentDefaults({ ...loadedDefault, template: body })
-          : await ServiceConfigTemplateApi.create(body);
+        : await ServiceConfigTemplateApi.create(body);
       toast('success', t('success.saved'));
       onSaved(saved);
     } catch (e) {
@@ -526,21 +453,19 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
         open={open && !containerModalOpen}
         title={template ? t('serviceConfigTemplate.edit') : t('serviceConfigTemplate.new')}
         onClose={onClose}
-        dirty={isDirty(form) || !!loadedDefault}
+        dirty={isDirty(form)}
         size="lg"
         footer={
           <>
             <ModalCancelButton />
-            <button className="btn primary" onClick={() => void submit()} disabled={saving || loadingDefaults || !!pendingDefault}>
+            <button className="btn primary" onClick={() => void submit()} disabled={saving}>
               {saving ? t('common.loading') : t('common.save')}
             </button>
           </>
         }
       >
         <div className="runtime-template-form">
-          {/* TODO: 暂时隐藏新建时「读取默认配置」区域，恢复时改回 {defaultTemplatePicker} */}
-          {false && defaultTemplatePicker}
-          <fieldset ref={fieldsRef} className="runtime-template-form__fields" disabled={saving || loadingDefaults}>
+          <fieldset ref={fieldsRef} className="runtime-template-form__fields" disabled={saving}>
             <section className="runtime-template-section">
               <GroupLabel>{t('serviceConfigTemplate.basicInfo')}</GroupLabel>
               <div className="runtime-template-grid">

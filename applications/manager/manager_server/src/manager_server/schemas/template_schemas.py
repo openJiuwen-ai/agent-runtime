@@ -1343,14 +1343,6 @@ class ServiceConfigContainerUpdateBody(SafeTextMixin):
     data: dict[str, Any] | None = None
 
 
-class ContainerDeploymentDefaultsRestoreBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
-    source_container_id: str = Field(min_length=1, max_length=512)
-    template: ServiceConfigContainerCreateBody
-
-
 class ServiceConfigContainerListQuery(BaseModel):
     page: int = Field(1, ge=1)
     page_size: int = Field(20, ge=1, le=200)
@@ -1456,14 +1448,6 @@ class ServiceConfigTemplateCreateBody(SafeTextMixin):
 
 class ServiceConfigTemplateImportBody(BaseModel):
     templates: list[ServiceConfigTemplateCreateBody] = Field(min_length=1)
-
-
-class DeploymentDefaultsRestoreBody(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    fingerprint: str = Field(pattern=r"^[a-f0-9]{64}$")
-    source_template_id: str = Field(min_length=1, max_length=512)
-    template: ServiceConfigTemplateCreateBody
 
 
 class ServiceConfigTemplateUpdateBody(SafeTextMixin):

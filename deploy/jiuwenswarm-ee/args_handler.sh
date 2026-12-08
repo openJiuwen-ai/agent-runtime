@@ -3,32 +3,56 @@
 _DEPLOY_ARGS_HANDLER_SH=1
 
 # args_handler.sh —— 命令行解析
-# 解析结果写入全局：CMD(up|down)、SCOPE(""|manager)、TARGETS
+# 解析结果写入全局：CMD(up|down|init)、SCOPE(""|manager)、TARGETS
+# INIT_FROM / INIT_DRY_RUN / INIT_MANAGER_NS 仅 init 使用
 
 CMD=""
 SCOPE=""
 TARGETS=()
 TARGETS_EXPLICIT=0   # 1=命令行显式指定组件（默认目标按模式派生，显式目标按模式校验矛盾）
+INIT_FROM=""
+INIT_DRY_RUN=0
+INIT_MANAGER_NS=""   # -mn；空=与运行面 -n / NAMESPACE 相同
 
 parse_args() {
   while [ $# -gt 0 ]; do
     case "$1" in
-      up|down)   [ -z "$CMD" ] || error "命令重复: $CMD 与 $1"
+      up|down|init)
+                 [ -z "$CMD" ] || error "命令重复: $CMD 与 $1"
                  CMD="$1";;
       manager)   [ -z "$SCOPE" ] || error "组重复: manager"
                  SCOPE=manager;;
       -n)        [ $# -ge 2 ] || error "-n 需要参数"
                  DEPLOY_VARS["NAMESPACE"]="$2"; shift;;
+      -mn)       [ $# -ge 2 ] || error "-mn 需要参数"
+                 INIT_MANAGER_NS="$2"; shift;;
+      --from)    [ $# -ge 2 ] || error "--from 需要参数"
+                 INIT_FROM="$2"; shift;;
+      --dry-run) INIT_DRY_RUN=1;;
       --render-only) DEPLOY_VARS["RENDER_ONLY"]="true";;
       -y|--yes)  ;;   # 兼容保留参数，无实际作用（卸载无需确认）
       -h|--help) usage; exit 0;;
-      *)         component_managed "$1" || error "不支持的参数: $1（可用：[manager] up|down，组件名，-n，--render-only，-y，-h）"
+      *)         component_managed "$1" || error "不支持的参数: $1（可用：[manager] up|down|init，组件名，-n，-mn，--from，--dry-run，--render-only，-y，-h）"
                  in_array "$1" "${TARGETS[@]}" || TARGETS+=("$1");;   # 显式指定组件
     esac
     shift
   done
 
-  [ -n "$CMD" ] || error "缺少命令 up|down（用法见 -h）"
+  [ -n "$CMD" ] || error "缺少命令 up|down|init（用法见 -h）"
+
+  if [ "$CMD" = "init" ]; then
+    [ -z "$SCOPE" ] || error "init 不支持 manager 组前缀"
+    [ ${#TARGETS[@]} -eq 0 ] || error "init 不接受组件名参数（用 -n 指定运行面命名空间，-mn 指定管理面命名空间，--from 指定 agentserver.json）"
+    [ "${DEPLOY_VARS["RENDER_ONLY"]}" != "true" ] || error "init 不支持 --render-only"
+    TARGETS=()
+    TARGETS_EXPLICIT=1
+    [ -n "$INIT_FROM" ] || INIT_FROM="$CONF_DIR/agentserver.json"
+    return 0
+  fi
+
+  [ -z "$INIT_FROM" ] || error "--from 仅用于 init"
+  [ "$INIT_DRY_RUN" = 0 ] || error "--dry-run 仅用于 init"
+  [ -z "$INIT_MANAGER_NS" ] || error "-mn 仅用于 init"
 
   # down 直接消费 conf/ 现有清单（按部署时资源名卸载），不支持重渲染：
   # 清单缺失时按 main 里的提示先 up --render-only 补齐
@@ -60,6 +84,7 @@ parse_args() {
 usage() {
   cat <<'EOF'
 用法: deploy.sh [manager] [组件...] <up|down> [-n NAMESPACE] [--render-only] [-y]
+      deploy.sh init -n <运行面ns> [-mn <管理面ns>] [--from PATH] [--dry-run]
   up                拉起产品组件（按 AGENT_RUNTIME_DEPLOY_MODE 派生，见 .env.example）:
                     off:     secret → redis → agentserver → gateway
                     routing: 同上 + runtime（会话粘性路由，零 K8s 权限）
@@ -79,7 +104,15 @@ usage() {
   down [组件...]    卸载目标（倒序删除；共享依赖 secret/redis 仍被存活组件依赖时保留，
                     卸载后依赖方清零则自动回收）。默认 down 与 up 目标对称；
                     模式切换（routing→off）后遗留的 runtime 用 `down runtime` 清理
-  -n NAMESPACE      指定 namespace（默认取 .env.custom 的 NAMESPACE）
+  init              将 agentserver.json 中的容器/运行时模板直连写入管理面 DB（幂等）：
+                    -n 运行面命名空间（写入模板的 namespace，默认取 .env.custom 的 NAMESPACE）；
+                    -mn 管理面命名空间（选 manager_<ns> 库 / PG schema；省略则与 -n 相同）；
+                    默认读取 conf/agentserver.json（须已渲染、无 <<VAR>> 占位符）；
+                    不经 Manager HTTP，不依赖 Manager Pod；表须已由 manager up 初始化
+  -n NAMESPACE      指定 namespace（默认取 .env.custom 的 NAMESPACE；init 时表示运行面）
+  -mn NAMESPACE     init：管理面命名空间（省略则与 -n 相同）
+  --from PATH       init：agentserver.json 路径（默认 conf/agentserver.json）
+  --dry-run         init：只校验并预览将写入的行，不落库
   --render-only     只渲染本次目标组件的清单到 conf/，不连接集群（核对/交付 yaml 用；仅 up）
   -y                兼容保留参数，无实际作用（卸载不再需要确认）
 前置条件: 基础服务已拉起（./deploy.sh up mariadb minio，见 README）
@@ -87,5 +120,8 @@ usage() {
 示例: ./deploy.sh up && ./deploy.sh manager up
       ./deploy.sh up mariadb --render-only   # 只渲染 mariadb 清单
       ./deploy.sh -n other-ns up --render-only
+      ./deploy.sh init -n runtime-ns
+      ./deploy.sh init -n runtime-ns -mn manager-ns
+      ./deploy.sh init -n runtime-ns --dry-run
 EOF
 }

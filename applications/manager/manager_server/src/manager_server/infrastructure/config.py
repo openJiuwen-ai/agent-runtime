@@ -178,13 +178,8 @@ class Settings(BaseSettings):
         default=180, validation_alias="MANAGER_DEPLOY_HEARTBEAT_STALE_SECONDS"
     )
 
-    # 管理面「导入默认配置」读取的本地文件路径：deploy 把渲染完成的 agentserver.json
-    # 注入 ConfigMap（jiuwenswarm-manager-runtime-defaults）并挂载到该路径；留空=未配置。
-    # 与「运行时模板发现」端点共用同一 env（agentserver-discovery 直读 os.environ）
-    agentserver_json_path: str = Field(
-        default="",
-        validation_alias="AGENTSERVER_JSON_PATH",
-    )
+    # 部署注入的本集群命名空间（新建集群向导用于预填提示）
+    namespace: str = Field(default="", validation_alias="NAMESPACE")
 
     @property
     def host(self) -> str:

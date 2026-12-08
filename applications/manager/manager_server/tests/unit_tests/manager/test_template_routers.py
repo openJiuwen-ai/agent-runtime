@@ -17,8 +17,6 @@ from demo_payloads import (
     expert_package_templates,
     skill_prebuilt_templates,
 )
-from manager_server.infrastructure import config as config_mod
-
 pytestmark = pytest.mark.unit
 
 _TEMPLATE_CASES = [
@@ -414,49 +412,6 @@ def _demo_container_wire(container_id: str) -> dict:
         "image": "jiuwenclaw/jiuwenbox:latest",
         "imagePullPolicy": "IfNotPresent",
     }
-
-
-@pytest.mark.asyncio
-async def test_service_config_default_rawdata(
-    manager_api: ManagerApiHarness,
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path,
-):
-    """default-rawdata：未配置/文件缺失 404；挂载文件存在则原样返回 JSON。"""
-    import json
-
-    from httpx import codes
-
-    h = manager_api
-    url = h.templates_url("/service-config-templates/default-rawdata")
-
-    # 未配置挂载路径（runtime 未部署）→ 404
-    monkeypatch.setattr(config_mod.settings, "agentserver_json_path", "")
-    resp = await h.http.get(url)
-    assert resp.status_code == codes.NOT_FOUND
-
-    # 已配置但文件缺失（ConfigMap 未注入数据）→ 404
-    monkeypatch.setattr(
-        config_mod.settings,
-        "agentserver_json_path",
-        str(tmp_path / "agentserver.json"),
-    )
-    resp = await h.http.get(url)
-    assert resp.status_code == codes.NOT_FOUND
-
-    payload = {
-        "type": "config_sync",
-        "rawdata": {
-            "containers": [{"container_id": "c-agentserver"}],
-            "templates": [{"template_id": "default", "template_name": "default"}],
-            "scopes": [],
-        },
-    }
-    conf_file = tmp_path / "agentserver.json"
-    conf_file.write_text(json.dumps(payload), encoding="utf-8")
-
-    data = await h.get_json("/service-config-templates/default-rawdata")
-    assert data == payload
 
 
 @pytest.mark.parametrize(

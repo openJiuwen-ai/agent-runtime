@@ -136,7 +136,7 @@ export function ContainerTemplateFields({ form, update }: Props) {
     <Disclosure title={tr('就绪探针', 'Readiness probe')} hint={form.probe_enabled ? tr('已配置', 'Configured') : optional}>
       <div className="runtime-template-field runtime-template-field--wide">
         <label className="container-template-check" htmlFor={`${id}-probe`}><input id={`${id}-probe`} type="checkbox" checked={form.probe_enabled} onChange={event => update('probe_enabled', event.target.checked)} />{tr('配置就绪探针', 'Configure a readiness probe')}</label>
-        <p className="runtime-template-field__hint">{tr('用于判断容器能否接收请求；默认配置中的探针会完整保留。', 'Determines when the container can accept requests. Probes from default configurations are retained.')}</p>
+        <p className="runtime-template-field__hint">{tr('用于判断容器能否接收请求；已配置的探针会完整保留。', 'Determines when the container can accept requests. Existing probes are retained.')}</p>
       </div>
       {form.probe_enabled && <>
         <Field label={label('probeType')}>

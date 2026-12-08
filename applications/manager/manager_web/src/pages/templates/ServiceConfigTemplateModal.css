@@ -56,20 +56,3 @@
   .runtime-template-disclosure__body { padding: 14px; }
   .runtime-template-disclosure__meta { font-size: 11px; }
 }
-.runtime-template-defaults { padding: 16px 18px; border: 1px solid var(--border-accent); border-radius: 10px; background: var(--accent-subtle); }
-.runtime-template-defaults__header { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
-.runtime-template-defaults__header > div { min-width: 0; }
-.runtime-template-defaults__header h3 { margin: 0; color: var(--text-strong); font-size: 14px; font-weight: 600; }
-.runtime-template-defaults__header p { margin: 5px 0 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
-.runtime-template-defaults__header > .btn { flex-shrink: 0; border-color: var(--accent); color: var(--accent); background: var(--card); }
-.runtime-template-defaults__selection { display: flex; align-items: center; gap: 10px; margin-top: 14px; }
-.runtime-template-defaults__selection > .select { flex: 1; }
-.runtime-template-defaults__selection > .btn { flex-shrink: 0; }
-.runtime-template-defaults__message { margin: 12px 0 0; font-size: 12px; line-height: 1.6; }
-.runtime-template-defaults__confirm { padding-top: 12px; margin-top: 12px; border-top: 1px solid var(--border-accent); font-size: 12px; line-height: 1.6; }
-.runtime-template-defaults__actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
-@media (max-width: 620px) {
-  .runtime-template-defaults { padding: 14px; }
-  .runtime-template-defaults__header { align-items: flex-start; flex-direction: column; gap: 12px; }
-  .runtime-template-defaults__selection { align-items: stretch; flex-direction: column; }
-}

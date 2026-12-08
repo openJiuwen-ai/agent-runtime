@@ -40,6 +40,17 @@ def _svc(handler: DBHandler) -> DeploymentService:
     return DeploymentService(handler)
 
 
+@deployment_router.get("/manager-namespace", response_model=ResponseModel)
+async def get_manager_namespace():
+    """本 Manager 部署命名空间（来自环境变量 NAMESPACE；供新建集群向导预填提示）。"""
+    namespace = str(settings.namespace or "").strip()
+    return ResponseModel(
+        code=200,
+        message="success",
+        data={"namespace": namespace or None},
+    )
+
+
 @deployment_router.get("/defaults", response_model=ResponseModel)
 async def get_deployment_defaults(
     handler: Annotated[DBHandler, Depends(get_db_handler)],

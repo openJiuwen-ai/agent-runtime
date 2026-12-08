@@ -503,22 +503,10 @@ sync_manager_server_sa_pull_secrets() {
   [ "$code" = 200 ] || info "manager-server SA imagePullSecrets 同步跳过 (HTTP $code)"
 }
 
-# manager Deployment apply 前：应用运行时默认 ConfigMap（渲染阶段已生成
-# conf/manager-runtime-defaults.yaml，内容 = agentserver.json 最终载荷）。
-# 幂等：kctl_apply_resource 内容不变则无更新；先于 manager Deployment 存在。
-# MANAGER_RUNTIME_DEFAULTS_ENABLED=false 时渲染阶段即不产出该清单（缺文件告警
-# 也不会出现），此处按开关直接跳过
-apply_manager_runtime_defaults() {
-  [ "${DEPLOY_VARS["MANAGER_RUNTIME_DEFAULTS_ENABLED"]}" = true ] || return 0
-  local cm="$CONF_DIR/manager-runtime-defaults.yaml"
-  [ -f "$cm" ] || { warning "缺少 $cm（先渲染 manager-server），跳过运行时默认 ConfigMap"; return 0; }
-  kctl_apply_resource "$cm"
-}
-
 component_prepare() { # $1=组件
   case "$1" in
     gateway|runtime|web-server) link_mtls_prepare;;
-    manager-server) link_mtls_prepare; apply_manager_runtime_defaults;;
+    manager-server) link_mtls_prepare;;
     web) if [ "${DEPLOY_VARS[WEB_TLS_VERIFY]}" = true ]; then prepare_web_tls; fi;;
     nfs)  local p="${DEPLOY_VARS["NFS_HOST_PATH"]}"
           mkdir -p "$p" || error "NFS 导出根目录创建失败: $p（检查部署节点本地权限）"
@@ -660,15 +648,11 @@ teardown_web_tls() {
 }
 
 # manager-server：
-# - ConfigMap jiuwenswarm-manager-runtime-defaults：conf/ 渲染产物随 agentserver.json
-#   存在与否浮动（缺清单不阻断卸载），故不进卸载清单，按名回收
 # - 部署凭证 Secret（k8s: MANAGER_DEPLOY_KUBECONFIG_SECRET / openshift: token Secret）：
 #   仅回收带 auto-created 注解的（本工具自动创建）；手工预建的保留
 teardown_manager_server() {
   local resp secret code
   resp="$(kctl_tmpdir)/teardown-manager-server"
-  kctl_delete_named ConfigMap "$KCTL_NS" jiuwenswarm-manager-runtime-defaults "$resp" \
-    || warning "configmap/jiuwenswarm-manager-runtime-defaults 回收失败（人工检查: kubectl -n $KCTL_NS get configmap jiuwenswarm-manager-runtime-defaults）"
   if is_k8s_cluster; then
     secret="${DEPLOY_VARS["MANAGER_DEPLOY_KUBECONFIG_SECRET"]}"
   else

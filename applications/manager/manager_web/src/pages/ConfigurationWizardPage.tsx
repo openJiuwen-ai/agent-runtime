@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../auth/AuthContext';
 import { useAsync } from '../hooks/useAsync';
 import { useNavigationGuard, useRouter } from '../router';
-import { AgentTemplateApi, ApiError, InstanceApi, ServiceConfigTemplateApi } from '../services/api';
+import { AgentTemplateApi, ApiError, DeploymentApi, InstanceApi } from '../services/api';
 import { toast } from '../stores/uiStore';
 import { bumpGuideRevision } from '../stores/guideStore';
 import { templateReturnPath } from '../utils/agentFlowContext';
@@ -73,8 +73,8 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
     return () => window.removeEventListener('beforeunload', preventLoss);
   }, []);
   const templateState = useAsync(() => template ? AgentTemplateApi.get(template) : Promise.resolve(null), [template]);
-  const deploymentDefaults = useAsync(() => ServiceConfigTemplateApi.deploymentDefaults(), []);
-  const deployedNamespace = deploymentDefaults.data?.namespaces?.length === 1 ? deploymentDefaults.data.namespaces[0] : '';
+  const managerNamespace = useAsync(() => DeploymentApi.getManagerNamespace(), []);
+  const deployedNamespace = (managerNamespace.data?.namespace || '').trim();
   const hosts = useMemo(() => resolveClusterCreationHosts(draft), [draft]);
   const update = (patch: Partial<ClusterCreationDraft>) => { setError(''); setDraft(value => ({ ...value, ...patch })); };
   const updateEndpoint = (key: keyof typeof hosts, value: string) => {
@@ -85,6 +85,20 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
     setError('');
     setDraft(value => updateClusterCreationNamespace(value, namespace));
   };
+
+  // 空草稿时用管理面 NAMESPACE 预填集群名称与服务部署命名空间（并带出标准 URL）。
+  useEffect(() => {
+    if (!deployedNamespace) return;
+    setDraft(value => {
+      const nameEmpty = !value.name.trim();
+      const nsEmpty = !value.namespace.trim();
+      if (!nameEmpty && !nsEmpty) return value;
+      let next = value;
+      if (nsEmpty) next = updateClusterCreationNamespace(next, deployedNamespace);
+      if (nameEmpty) next = { ...next, name: deployedNamespace };
+      return next;
+    });
+  }, [deployedNamespace]);
 
   useEffect(() => {
     try { saveClusterCreationDraft(sessionStorage, draftKey, draft); } catch { /* Storage availability does not affect Manager CRUD. */ }
@@ -229,7 +243,22 @@ function ClusterCreationForm({ draftKey, template, returnTo }: { draftKey: strin
                 <input id="cluster-create-namespace" className="input mono" required maxLength={63} value={draft.namespace} onChange={event => updateNamespace(event.target.value)} placeholder={t('clusterWizard.create.namespacePlaceholder')} aria-describedby="cluster-namespace-help" autoCapitalize="none" autoCorrect="off" spellCheck={false} />
               </label>
               <p id="cluster-namespace-help" className="wizard-field-help">{t('clusterWizard.create.namespaceHelp')}</p>
-              {deployedNamespace && <div className="wizard-namespace-suggestion"><span>{t('clusterWizard.create.managerNamespaceBefore')} <code>{deployedNamespace}</code>{t('clusterWizard.create.managerNamespaceAfter')}</span><button type="button" className="btn sm" onClick={() => updateNamespace(deployedNamespace)}>{t('clusterWizard.create.useNamespace')} {deployedNamespace}</button></div>}
+              {deployedNamespace && draft.namespace.trim() !== deployedNamespace && (
+                <div className="wizard-namespace-suggestion">
+                  <span>
+                    {t('clusterWizard.create.managerNamespaceBefore')}{' '}
+                    <code>{deployedNamespace}</code>
+                    {t('clusterWizard.create.managerNamespaceAfter')}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn sm"
+                    onClick={() => updateNamespace(deployedNamespace)}
+                  >
+                    {t('clusterWizard.create.useNamespace')} {deployedNamespace}
+                  </button>
+                </div>
+              )}
               <details className="wizard-namespace-help"><summary>{t('clusterWizard.create.whereIsNamespace')}</summary><p>{t('clusterWizard.create.namespaceExampleIntro')}</p><code>./deploy.sh up -n team-a</code><p>{t('clusterWizard.create.namespaceKubectlHint')}</p></details>
             </div>
             <div className="wizard-endpoints-heading"><div><h3>{t('clusterWizard.create.serviceEndpoints')}</h3><p className="wizard-field-help">{t('clusterWizard.create.serviceEndpointsHelp')}</p></div><button type="button" className="btn ghost sm" disabled={!draft.namespace.trim()} onClick={() => update({ ...clusterCreationHosts(draft.namespace), hostMode: 'manual' })}>{t('clusterWizard.create.resetStandardUrls')}</button></div>

@@ -5,7 +5,6 @@
 - Getting Started
   - [Quick Start](Getting%20Started/Quick%20Start.md)
   - [Cluster Deployment Guide](Getting%20Started/Cluster%20Deployment%20Guide.md)
-  - [Local Deployment Guide](Getting%20Started/Local%20Deployment%20Guide.md)
 - Core Features
   - Unified Management Platform
     - Agent Resources
@@ -59,6 +58,3 @@
     - [Enterprise Authentication Service Integration](Developer%20Guide/API%20Reference/Enterprise%20Authentication%20Service%20Integration.md)
     - [Enterprise Self-Hosted SkillHub Integration](Developer%20Guide/API%20Reference/Enterprise%20Self-Hosted%20SkillHub%20Integration.md)
     - [Enterprise Self-Hosted Connector Marketplace Integration](Developer%20Guide/API%20Reference/Enterprise%20Self-Hosted%20Connector%20Marketplace%20Integration.md)
-    - [Enterprise Self-Hosted AgenticHub Service Integration](Developer%20Guide/API%20Reference/Enterprise%20Self-Hosted%20AgenticHub%20Service%20Integration.md)
-- Advanced Deployment
-  - [High Availability and Disaster Recovery Deployment](Advanced%20Deployment/High%20Availability%20and%20Disaster%20Recovery%20Deployment.md)

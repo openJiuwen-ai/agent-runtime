@@ -6,11 +6,7 @@ agent_template、service_config_container（容器模板，供运行时模板绑
 
 from __future__ import annotations
 
-import asyncio
-import json
-import os
-from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from openjiuwen_runtime.foundation.db.handler import DBHandler
@@ -65,20 +61,9 @@ from manager_server.core.template.service_config_container import (
 from manager_server.core.template.service_config_template import (
     ServiceConfigTemplateService,
 )
-from manager_server.core.template.deployment_defaults import (
-    DeploymentDefaultsChanged,
-    DefaultContainerConflict,
-    deployment_defaults_status,
-    initialize_deployment_defaults,
-    preview_deployment_defaults,
-    restore_deployment_defaults,
-    preview_default_containers,
-    restore_default_container,
-)
 from manager_server.core.template.skill_prebuilt_template import (
     SkillPrebuiltTemplateService,
 )
-from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.db import get_db_handler
 from manager_server.infrastructure.errors import AppError, ErrorCodes
 from manager_server.integrations.keycloak.agent_clients import RegistrationError
@@ -132,12 +117,10 @@ from manager_server.schemas.template_schemas import (
     ReactTemplateListQuery,
     ReactTemplateUpdateBody,
     ServiceConfigContainerCreateBody,
-    ContainerDeploymentDefaultsRestoreBody,
     ServiceConfigContainerListQuery,
     ServiceConfigContainerUpdateBody,
     ServiceConfigTemplateCreateBody,
     ServiceConfigTemplateImportBody,
-    DeploymentDefaultsRestoreBody,
     ServiceConfigTemplateListQuery,
     ServiceConfigTemplateUpdateBody,
     SkillPrebuiltTemplateCreateBody,
@@ -1459,39 +1442,6 @@ async def delete_source_config_template(
     )
 
 
-# --- deployment generated runtime config discovery ---
-
-@templates_router.get("/service-config-templates/agentserver-discovery", response_model=ResponseModel)
-async def discover_agentserver_config():
-    """Read deployment-generated agentserver.json on the Manager host.
-
-    The path is explicit through AGENTSERVER_JSON_PATH or MANAGER_DEPLOY_TOOL_DIR;
-    the browser never needs access to the server filesystem.
-    """
-    candidates = []
-    configured = os.getenv("AGENTSERVER_JSON_PATH")
-    tool_dir = os.getenv("MANAGER_DEPLOY_TOOL_DIR")
-    if configured:
-        candidates.append(Path(configured))
-    if tool_dir:
-        candidates.append(Path(tool_dir) / "conf" / "agentserver.json")
-    for path in candidates:
-        try:
-            if path.is_file():
-                return ResponseModel(
-                    code=200,
-                    message="success",
-                    data={"found": True, "source": str(path), "config": json.loads(path.read_text(encoding="utf-8"))},
-                )
-        except (OSError, json.JSONDecodeError) as exc:
-            return ResponseModel(
-                code=200,
-                message="config_error",
-                data={"found": False, "source": str(path), "error": str(exc)},
-            )
-    return ResponseModel(code=200, message="not_found", data={"found": False, "configured": bool(candidates)})
-
-
 # --- react_template ---
 
 
@@ -1572,35 +1522,6 @@ async def delete_react_template(
 # --- service_config_template ---
 
 
-@templates_router.get("/service-config-templates/deployment-defaults", response_model=ResponseModel)
-async def get_deployment_defaults(handler: Annotated[DBHandler, Depends(get_db_handler)]):
-    return ResponseModel(code=200, message="success", data=await deployment_defaults_status(handler))
-
-
-@templates_router.post("/service-config-templates/deployment-defaults/initialize", response_model=ResponseModel)
-async def prepare_deployment_defaults(handler: Annotated[DBHandler, Depends(get_db_handler)]):
-    return ResponseModel(code=200, message="success", data=await initialize_deployment_defaults(handler))
-
-
-@templates_router.get("/service-config-templates/deployment-defaults/preview", response_model=ResponseModel)
-async def get_deployment_defaults_preview():
-    return ResponseModel(code=200, message="success", data=preview_deployment_defaults())
-
-
-@templates_router.post("/service-config-templates/deployment-defaults/restore", response_model=ResponseModel)
-async def save_deployment_defaults_copy(
-    body: DeploymentDefaultsRestoreBody,
-    handler: Annotated[DBHandler, Depends(get_db_handler)],
-):
-    try:
-        saved = await restore_deployment_defaults(handler, body)
-    except DeploymentDefaultsChanged as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return ResponseModel(code=200, message="success", data=saved.model_dump())
-
-
 @templates_router.post("/service-config-templates", response_model=ResponseModel)
 async def create_service_config_template(
     body: ServiceConfigTemplateCreateBody,
@@ -1637,45 +1558,6 @@ async def list_service_config_templates(
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
     return ResponseModel(code=200, message="success", data=data)
-
-
-@templates_router.get(
-    "/service-config-templates/default-rawdata",
-    response_model=ResponseModel,
-)
-async def get_service_config_default_rawdata() -> ResponseModel:
-    """读取 ConfigMap 挂载的默认 agentserver.json（字面路径须先于 /{template_id}）。
-
-    deploy 把渲染完成的 agentserver.json 注入 ConfigMap（jiuwenswarm-manager-runtime-defaults）
-    并挂载到 ``AGENTSERVER_JSON_PATH``；runtime 未部署或未注入时文件缺失 → 404。
-    """
-    conf_file = str(settings.agentserver_json_path or "").strip()
-    if not conf_file:
-        raise HTTPException(
-            status_code=404,
-            detail="default agentserver config is not mounted",
-        )
-    try:
-        payload = await asyncio.to_thread(Path(conf_file).read_bytes)
-    except FileNotFoundError as exc:
-        raise HTTPException(
-            status_code=404,
-            detail="default agentserver config not found",
-        ) from exc
-    except OSError as exc:
-        raise HTTPException(
-            status_code=503,
-            detail=f"default agentserver config is not readable: {exc}",
-        ) from exc
-
-    try:
-        raw: Any = json.loads(payload.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-        raise HTTPException(
-            status_code=500,
-            detail=f"default agentserver config is not valid JSON: {exc}",
-        ) from exc
-    return ResponseModel(code=200, message="success", data=raw)
 
 
 @templates_router.get("/service-config-templates/{template_id}", response_model=ResponseModel)
@@ -1737,25 +1619,6 @@ async def delete_service_config_template(
 
 
 # --- service_config_container（容器模板）---
-
-
-@templates_router.get("/container-templates/deployment-defaults/preview", response_model=ResponseModel)
-async def get_default_container_preview():
-    return ResponseModel(code=200, message="success", data=preview_default_containers())
-
-
-@templates_router.post("/container-templates/deployment-defaults/restore", response_model=ResponseModel)
-async def save_default_container_copy(
-    body: ContainerDeploymentDefaultsRestoreBody,
-    handler: Annotated[DBHandler, Depends(get_db_handler)],
-):
-    try:
-        saved = await restore_default_container(handler, body)
-    except (DeploymentDefaultsChanged, DefaultContainerConflict) as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
-    return ResponseModel(code=200, message="success", data=saved.model_dump())
 
 
 @templates_router.post("/container-templates", response_model=ResponseModel)
