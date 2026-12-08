@@ -38,6 +38,9 @@ import type {
 
 const DEFAULTS = runtimeTemplateForm();
 
+/** 临时隐藏「定期重建 AgentServer」配置项；恢复时改为 true。表单/保存逻辑保留。 */
+const SHOW_PERIODIC_REFRESH_UI = false;
+
 /** Integer fields of the capacity section: [form key, label i18n key, lower bound]. */
 const INT_FIELDS = [
   ['min_idle_pods', 'minIdlePods', 0],
@@ -798,6 +801,7 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
                   </button>
                 </div>
 
+                {SHOW_PERIODIC_REFRESH_UI && (
                 <div className="runtime-template-field runtime-template-field--wide" data-field="periodic_refresh">
                   <label className="label runtime-template-checkbox">
                     <input
@@ -869,6 +873,7 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
                     </div>
                   </fieldset>
                 </div>
+                )}
               </div>
             </details>
           </fieldset>
