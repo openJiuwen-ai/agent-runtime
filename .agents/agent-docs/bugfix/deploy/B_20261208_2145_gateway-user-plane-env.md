@@ -10,6 +10,7 @@ files:
   - deploy/jiuwenswarm-ee/templates/configmap-secret.template.yaml
   - deploy/jiuwenswarm-ee/.env.example
   - deploy/jiuwenswarm-ee/deploy_handler.sh
+  - docs/jiuwenswarm-ee/zh/快速开始/集群部署指南.md
 designs: []
 design_note: 部署侧补齐配置，没有独立设计；行为来自 agent-gateway 仓库的设计 D-20261205-1646-enterprise-user-plane-auth（企业版用户面认证与准入收进 Gateway）。
 ---
@@ -78,7 +79,7 @@ agent-gateway 的 develop 自 2026-12-08 起包含“企业版用户面认证与
 
 ## 防错模式与资料同步
 
-本次不新增规则文件。值得复用的做法：Gateway 新增启动必需的环境变量时，除了检查 `deploy/jiuwenswarm-ee/templates/` 下对应的 ConfigMap 和 Secret 模板，还要确认存量集群能拿到新增的键（openshift 形态的 apply 会跳过已存在的对象，Pod 不会重新读取 `envFrom`）。已更新 `.env.example` 的注释。
+本次不新增规则文件。值得复用的做法：Gateway 新增启动必需的环境变量时，除了检查 `deploy/jiuwenswarm-ee/templates/` 下对应的 ConfigMap 和 Secret 模板，还要确认存量集群能拿到新增的键（openshift 形态的 apply 会跳过已存在的对象，Pod 不会重新读取 `envFrom`）。已更新 `.env.example` 的注释和《集群部署指南》“行为说明”里关于 Gateway 环境变量补齐的一条。
 
 ## 遗留与后续
 
