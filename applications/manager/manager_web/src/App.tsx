@@ -37,7 +37,6 @@ import { SafetyGuardrailsPage } from './pages/templates/SafetyGuardrailsPage';
 import { ExecutionGuardrailsPage } from './pages/templates/ExecutionGuardrailsPage';
 import { AdvancedConfigPage } from './pages/templates/AdvancedConfigPage';
 import { A2uiConfigPage } from './pages/templates/A2uiConfigPage';
-import { RecommendationConfigPage } from './pages/templates/RecommendationConfigPage';
 import { ReactTemplatesPage } from './pages/templates/ReactTemplatesPage';
 import { matchRoute, RouterProvider, useRouter } from './router';
 import { AuthProvider, useAuth } from './auth/AuthContext';
@@ -209,8 +208,9 @@ function RouteView() {
   if (path === '/a2ui-templates') {
     return <ResourceWorkspaceFrame><A2uiConfigPage /></ResourceWorkspaceFrame>;
   }
+  // 推荐配置（主动推荐）暂时隐藏：旧书签与残留入口显式回到总览
   if (path === '/recommendation-templates') {
-    return <ResourceWorkspaceFrame><RecommendationConfigPage /></ResourceWorkspaceFrame>;
+    return <Navigate to="/manager/overview" replace />;
   }
   if (path === '/react-templates') {
     return <ResourceWorkspaceFrame><ReactTemplatesPage /></ResourceWorkspaceFrame>;
