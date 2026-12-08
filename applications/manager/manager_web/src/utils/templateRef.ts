@@ -20,26 +20,26 @@ export const TEMPLATE_REF_SLOTS = [
   'expert_package',
 ] as const;
 
-/** 模板引用编辑器展示的槽位。 */
+/** 模板引用编辑器展示的槽位（顺序对齐管理面左侧 Agent 资源菜单）。 */
 export const TEMPLATE_REF_EDITOR_SLOTS = [
   'default_model',
   'video_model',
   'audio_model',
   'vision_model',
   'image_gen_model',
-  'embedding_model',
   'skill_prebuilt',
-  'extension_config',
   'mcp',
   'source_config',
   'permissions',
+  'embedding_model',
+  'expert_package',
+  'extension_config',
   // 执行护栏 / 高级配置 / A2UI / React / A2A 暂时隐藏（仍保留在 TEMPLATE_REF_SLOTS，既有引用经 extra 透传）
   // 'execution_guard',
   // 'advanced_config',
   // 'a2ui',
   // 'react',
   // 'a2a_access_policy',
-  'expert_package',
 ] as const;
 
 export const MULTI_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
