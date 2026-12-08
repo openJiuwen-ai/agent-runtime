@@ -556,31 +556,30 @@ _gateway_user_plane_env_patch() { # $1=kind $2=缺失键 $3=集群里的对象
   return 0
 }
 
-# openshift 形态的 apply 对已存在的对象直接跳过（kctl_apply_resource），模板里新增的键到不了存量集群；
-# k8s 形态的 apply 会更新对象，但 Pod 不会重新读取 envFrom。这里只补本功能新增且缺失的键，已有的键
-# 不改动；本次运行补齐了配置时滚动重启一次 Gateway。写法与 reconcile_link_mtls / reconcile_web_tls 一致
+# 存量集群拿不到模板里新增的键：openshift 形态的 apply 对已存在的对象直接跳过（kctl_apply_resource）；
+# k8s 形态的 apply 只更新本次目标组件的清单，单独执行 up gateway 时共用的 Secret 不会被重新 apply。
+# 两种形态都在这里只补本功能新增且缺失的键，已有的键不改动。Pod 不会重新读取 envFrom，所以本次运行
+# 补齐了配置时滚动重启一次 Gateway。写法与 reconcile_link_mtls / reconcile_web_tls 一致
 reconcile_gateway_user_plane_env() {
   local kind name path live keys patch code
   _gateway_uses_user_plane_env || return 0
-  if ! is_k8s_cluster; then
-    for kind in ConfigMap Secret; do
-      name=$(_gateway_user_plane_env_name "$kind")
-      path="$(kctl_kind_path "$kind" "$KCTL_NS")/$name"
-      live="$(kctl_tmpdir)/gateway-user-plane-$kind-live"
-      code=$(kctl_http GET "$path" "$live")
-      case "$code" in
-        200) ;;
-        404) continue;;   # 对象不存在，没有可补的内容
-        *)   error "读取 $kind/$name 失败 → HTTP $code（补齐 Gateway 用户面认证配置）";;
-      esac
-      keys=$(_gateway_user_plane_missing_keys "$kind" "$live" | tr '\n' ' '); keys=${keys% }
-      [ -n "$keys" ] || continue
-      patch=$(_gateway_user_plane_env_patch "$kind" "$keys" "$live")
-      code=$(kctl_patch "$path" "$patch" "$(kctl_tmpdir)/gateway-user-plane-$kind-patch-response")
-      [ "$code" = 200 ] || error "向 $kind/$name 补充 Gateway 用户面认证配置失败 → HTTP $code"
-      success "$kind/$name 补充用户面认证配置: $keys"
-    done
-  fi
+  for kind in ConfigMap Secret; do
+    name=$(_gateway_user_plane_env_name "$kind")
+    path="$(kctl_kind_path "$kind" "$KCTL_NS")/$name"
+    live="$(kctl_tmpdir)/gateway-user-plane-$kind-live"
+    code=$(kctl_http GET "$path" "$live")
+    case "$code" in
+      200) ;;
+      404) continue;;   # 对象不存在，没有可补的内容
+      *)   error "读取 $kind/$name 失败 → HTTP $code（补齐 Gateway 用户面认证配置）";;
+    esac
+    keys=$(_gateway_user_plane_missing_keys "$kind" "$live" | tr '\n' ' '); keys=${keys% }
+    [ -n "$keys" ] || continue
+    patch=$(_gateway_user_plane_env_patch "$kind" "$keys" "$live")
+    code=$(kctl_patch "$path" "$patch" "$(kctl_tmpdir)/gateway-user-plane-$kind-patch-response")
+    [ "$code" = 200 ] || error "向 $kind/$name 补充 Gateway 用户面认证配置失败 → HTTP $code"
+    success "$kind/$name 补充用户面认证配置: $keys"
+  done
   [ -n "${GATEWAY_USER_PLANE_ENV_MISSING:-}" ] || return 0
   path="$(kctl_kind_path Deployment "$KCTL_NS")/jiuwenswarm-gateway"
   patch="{\"spec\":{\"template\":{\"metadata\":{\"annotations\":{\"kubectl.kubernetes.io/restartedAt\":\"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}}}}}"

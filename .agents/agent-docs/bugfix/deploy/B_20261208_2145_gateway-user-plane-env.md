@@ -38,7 +38,8 @@ agent-gateway 的 develop 自 2026-12-08 起包含“企业版用户面认证与
 只改模板还不够：存量集群升级时，新增的变量到不了正在运行的 Gateway。
 
 - openshift 形态：`kctl_apply_resource` 对已存在的对象直接跳过（打印“已存在，更新用 replace”），`jiuwenswarm-gateway-envfile` 和 `jiuwenswarm-secret-configmap` 里新增的键不会写入集群。
-- k8s 形态：`kubectl apply` 会更新 ConfigMap 和 Secret，但 Pod 只在启动时读取 `envFrom`；Gateway 镜像不变时（例如先升级了镜像、之后再补模板），Pod 不会重建，仍然读不到新增的变量。
+- k8s 形态：`kubectl apply` 会更新本次目标组件的 ConfigMap 和 Secret，但 Pod 只在启动时读取 `envFrom`；Gateway 镜像不变时（例如先升级了镜像、之后再补模板），Pod 不会重建，仍然读不到新增的变量。
+- k8s 形态单独执行 `./deploy.sh up gateway`：共用的 Secret 属于 `secret` 组件，集群里已经有这个 Secret 时它不会再被 apply，`GATEWAY_MANAGER_DB_PASSWORD` 仍然缺失。
 
 **修复**
 
@@ -46,7 +47,7 @@ agent-gateway 的 develop 自 2026-12-08 起包含“企业版用户面认证与
 - `configmap-secret.template.yaml` 增加 `GATEWAY_MANAGER_DB_PASSWORD`，取值与 `WEB_SERVER_DB_PASSWORD` 相同。密码放在 Secret 里，与其他密码的做法一致。
 - `.env.example` 的注释写明这个账号现在由 user-backend 和 Gateway 共用。
 - `deploy_handler.sh` 在部署 gateway 组件时补齐存量集群（`reconcile_gateway_user_plane_env`，写法与 `reconcile_link_mtls`、`reconcile_web_tls` 一致）：
-  - openshift 形态下，只补本次新增且集群里缺失的键，已有键的取值不改动。`GATEWAY_MANAGER_DB_PASSWORD` 沿用集群里现有的 `WEB_SERVER_DB_PASSWORD`；集群里没有这一项时取部署变量的值。
+  - 两种集群形态下，都只补本次新增且集群里缺失的键，已有键的取值不改动。`GATEWAY_MANAGER_DB_PASSWORD` 沿用集群里现有的 `WEB_SERVER_DB_PASSWORD`；集群里没有这一项时取部署变量的值。
   - 部署 gateway 组件之前先记录集群里缺了哪些键（`gateway_user_plane_env_snapshot`）。本次运行补齐了配置时，给 Gateway 的 Deployment 打上 `kubectl.kubernetes.io/restartedAt` 注解触发一次滚动更新，两种集群形态都适用。
   - Gateway 不处于 runtime 模式（部署模式为 `off`）时不做这两步。
   - 首次部署时集群里还没有这两个对象，不属于“补齐”，不会多一次重启。重复执行 `up` 时键已齐全，也不会重启。
@@ -64,11 +65,11 @@ agent-gateway 的 develop 自 2026-12-08 起包含“企业版用户面认证与
 - 候选版本为本分支（基于 develop `a3c80728`）加上本次变更。验证环境为 macOS，Python 3.11，bash 3.2。
 - 按部署脚本替换占位符的规则（`<<变量>>` 替换为部署变量的值），用一组示例取值渲染 `gateway-env.configmap.template.yaml` 和 `configmap-secret.template.yaml`。渲染后的两个文件没有残留的占位符。
 - 把渲染得到的 ConfigMap 和 Secret 的条目作为环境变量，交给 agent-gateway（develop `170fbe5d9`）的配置类 `UserPlaneSettings` 读取。`missing_configuration()` 返回空列表，说明变量名与 Gateway 读取的名称一致，必填项齐全；读到的数据库账号正是 user-backend 的账号。
-- `reconcile_gateway_user_plane_env` 用模拟的集群对象验证：把 `deploy_handler.sh` 里的函数放到 bash 3.2 下执行，`kctl_http`、`kctl_patch`、`kctl_patch_strategic`、`kctl_run` 和 `yq` 换成按同样接口实现的替身，集群对象存成 JSON 文件。14 个场景全部符合预期：
+- `reconcile_gateway_user_plane_env` 用模拟的集群对象验证：把 `deploy_handler.sh` 里的函数放到 bash 3.2 下执行，`kctl_http`、`kctl_patch`、`kctl_patch_strategic`、`kctl_run` 和 `yq` 换成按同样接口实现的替身，集群对象存成 JSON 文件。17 个场景全部符合预期：
   - openshift 形态，存量集群：缺失的键被补上，已有的键（包括运维手工添加的键和取值不同的键）不变，密码等于集群里的 `WEB_SERVER_DB_PASSWORD`，Gateway 重启一次。
   - openshift 形态，可选变量 `MANAGER_PG_SCHEMA` 留空：不补这个键。
   - openshift 形态和 k8s 形态，第二次执行、首次部署、`off` 模式：不补键，不重启。
-  - k8s 形态，存量集群且镜像不变：重启一次。
+  - k8s 形态，存量集群且镜像不变：重启一次。单独执行 `up gateway`（共用 Secret 没有被重新 apply）时，Secret 里缺少的键由补齐逻辑加上；完整执行 `up`（`secret` 组件已先更新 Secret）时不重复补键。
   - 集群里的 Secret 没有 `WEB_SERVER_DB_PASSWORD`：密码取部署变量的值。
   - 补键或重启的请求失败：部署中止，报错信息带上对象名。
   - 取值里带引号和反斜杠：写入的值与渲染结果一致。
