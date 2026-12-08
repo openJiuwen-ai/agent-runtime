@@ -1,5 +1,5 @@
 # coding: utf-8
-"""mounts 共享模块测试:四类挂载规范形/校验拒绝矩阵/指纹不变式/冲突检测。"""
+"""mounts 共享模块测试:七类挂载规范形/校验拒绝矩阵/指纹不变式/冲突检测。"""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ import pytest
 from agent_runtime.errors import InvalidParams
 from agent_runtime.mounts import (
     canonical_configmap_mounts,
+    canonical_csi_mounts,
     canonical_host_path_mounts,
     canonical_nfs_mounts,
     canonical_pvc_mounts,
@@ -66,6 +67,24 @@ def test_nfs_canonical_form():
                      "mount_path": "/data", "read_only": False}]
 
 
+def test_csi_canonical_form():
+    """CSI 挂载规范形:driver 必填、volume_attributes 键排序、read_only 缺省 False。"""
+    out = canonical_csi_mounts(
+        [{"driver": "csi.spiffe.io",
+          "mount_path": "/run/secrets/workload-api",
+          "volume_attributes": {"b": "2", "a": "1"}}],
+        "agent_csi_mounts")
+    assert out == [{"driver": "csi.spiffe.io",
+                    "volume_attributes": {"a": "1", "b": "2"},
+                    "mount_path": "/run/secrets/workload-api",
+                    "read_only": False}]
+    out2 = canonical_csi_mounts(
+        [{"driver": "csi.spiffe.io", "mount_path": "/x", "read_only": True}],
+        "w")
+    assert out2 == [{"driver": "csi.spiffe.io", "volume_attributes": None,
+                     "mount_path": "/x", "read_only": True}]
+
+
 def test_mounts_sorted_by_mount_path():
     """列表按下发顺序无关(按 mount_path 升序)——挂载顺序无语义。"""
     out = canonical_pvc_mounts(
@@ -106,12 +125,21 @@ def test_explicit_defaults_equal_omitted():
     ("nfs_mounts", {"server": "s", "path": 1, "mount_path": "/m"}, "path"),
     ("nfs_mounts", {"server": "s", "mount_path": "rel"}, "absolute mount_path"),
     ("nfs_mounts", {"server": "s", "mount_path": "/m", "extra": 1}, "unknown keys"),
+    ("csi_mounts", {"mount_path": "/m"}, "driver"),
+    ("csi_mounts", {"driver": "", "mount_path": "/m"}, "driver"),
+    ("csi_mounts", {"driver": "csi.spiffe.io", "mount_path": "rel"},
+     "absolute mount_path"),
+    ("csi_mounts", {"driver": "csi.spiffe.io", "mount_path": "/m", "ro": True},
+     "unknown keys"),
+    ("csi_mounts", {"driver": "csi.spiffe.io", "mount_path": "/m",
+                    "volume_attributes": {"a": 1}}, "volume_attributes"),
 ])
 def test_mount_rejections(kind, item, match):
     fn = {"host_path_mounts": canonical_host_path_mounts,
           "configmap_mounts": canonical_configmap_mounts,
           "pvc_mounts": canonical_pvc_mounts,
-          "nfs_mounts": canonical_nfs_mounts}[kind]
+          "nfs_mounts": canonical_nfs_mounts,
+          "csi_mounts": canonical_csi_mounts}[kind]
     with pytest.raises(InvalidParams, match=match):
         fn([item], f"agent_{kind}")
 
@@ -163,6 +191,7 @@ def test_validate_agent_mounts_strict_and_none():
     ("host_path_mounts", None), ("host_path_mounts", []),
     ("configmap_mounts", "garbage"), ("pvc_mounts", [{}]),
     ("pvc_mounts", [{"claim_name": "p", "mount_path": "/v"}, "bad"]),
+    ("csi_mounts", "garbage"), ("csi_mounts", [{}]),
 ])
 def test_normalize_mounts_tolerant(kind, value):
     out = normalize_mounts(value, kind)
@@ -177,7 +206,7 @@ def test_agent_mounts_fingerprint_stability():
     base = {"name": "agent", "image": "i:1"}
     empty = Template(template_id="t", main_container={
         **base, "host_path_mounts": [], "configmap_mounts": [],
-        "pvc_mounts": []})
+        "pvc_mounts": [], "csi_mounts": []})
     assert (empty.deploy_ver()
             == Template(template_id="t", main_container=dict(base)).deploy_ver())
 
@@ -199,3 +228,8 @@ def test_agent_mounts_fingerprint_stability():
         **base, "configmap_mounts": [{"config_map_name": "cm2",
                                       "mount_path": "/cfg"}]})
     assert changed.deploy_ver() != ordered.deploy_ver()
+    # CSI 挂载族:非空参与指纹(空列表经投影省略,与上线前存量 hash 对齐)
+    with_csi = Template(template_id="t", main_container={
+        **base, "csi_mounts": [{"driver": "csi.spiffe.io",
+                                "mount_path": "/run/secrets/workload-api"}]})
+    assert with_csi.deploy_ver() != ordered.deploy_ver()

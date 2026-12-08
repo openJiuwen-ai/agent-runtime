@@ -19,6 +19,7 @@ generated: true
 | [deploy](#module-deploy) |
 | [evaluation](#module-evaluation) |
 | [foundation/openjiuwen_runtime](#module-foundation-openjiuwen_runtime) |
+| [foundation/openjiuwen_runtime/foundation/config_contract](#module-foundation-openjiuwen_runtime-foundation-config_contract) |
 | [resource_manager](#module-resource_manager) |
 | [service/openjiuwen_runtime](#module-service-openjiuwen_runtime) |
 | [session_manager](#module-session_manager) |
@@ -50,6 +51,7 @@ generated: true
 | [2026-11-scope-index-no-scan](features/2026-11-scope-index-no-scan.md) | F | RM scope 枚举去全库 SCAN(索引集合)+ tick 租约/开火判据修正 | wangmingqi | 无独立 D：现网事故修复；方案记录在本文，无独立设计 |
 | [2026-11-subprocess-deploy-mode](features/2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
 | [2026-12-runtime-template-init-container](features/2026-12-runtime-template-init-container.md) | F | 运行时模板 initContainer 装配模式 + 容器模板 restartPolicy | taoliankuan123 | 无独立 D：依据外部 spiffe 方案 v2（非本仓 D 资产）；两级分工、指纹兼容与被否方案记录在本文，无独立设计 |
+| [F_20261208_1144_csi-volume-source](features/F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
 | [README](specs/agent_runtime/README.md) | S | agent_runtime 模块规格（spec）索引与架构速览 | wangmingqi | — |
 | [config-plane-api](specs/agent_runtime/config-plane-api.md) | S | agent-runtime 配置面接口文档 | wangmingqi | — |
 | [link-mtls](specs/agent_runtime/link-mtls.md) | S | HTTP/SSE 链路 mTLS 实现规格 | u010240195 | — |
@@ -68,6 +70,7 @@ generated: true
 | [2026-09-drop-legacy-inline-template-columns](features/2026-09-drop-legacy-inline-template-columns.md) | F | 删除 service_config_template legacy 内联容器列 | programmegirl | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
 | [2026-09-http-sse-link-mtls](features/2026-09-http-sse-link-mtls.md) | F | HTTP/SSE 内部链路 mTLS | u010240195 | [http-sse-link-mtls-design](designs/archive/http-sse-link-mtls-design.md) |
 | [2026-12-runtime-template-init-container](features/2026-12-runtime-template-init-container.md) | F | 运行时模板 initContainer 装配模式 + 容器模板 restartPolicy | taoliankuan123 | 无独立 D：依据外部 spiffe 方案 v2（非本仓 D 资产）；两级分工、指纹兼容与被否方案记录在本文，无独立设计 |
+| [F_20261208_1144_csi-volume-source](features/F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
 
 <a id="module-deploy"></a>
 
@@ -105,6 +108,14 @@ generated: true
 | [2026-08-production-observability](features/2026-08-production-observability.md) | F | 生产可观测性:日志体系完善 + /visualization 诊断端点 | wangmingqi | 无独立 D：可观测性补齐，无独立设计 |
 | [2026-09-http-sse-link-mtls](features/2026-09-http-sse-link-mtls.md) | F | HTTP/SSE 内部链路 mTLS | u010240195 | [http-sse-link-mtls-design](designs/archive/http-sse-link-mtls-design.md) |
 | [2026-12-runtime-template-init-container](features/2026-12-runtime-template-init-container.md) | F | 运行时模板 initContainer 装配模式 + 容器模板 restartPolicy | taoliankuan123 | 无独立 D：依据外部 spiffe 方案 v2（非本仓 D 资产）；两级分工、指纹兼容与被否方案记录在本文，无独立设计 |
+
+<a id="module-foundation-openjiuwen_runtime-foundation-config_contract"></a>
+
+## foundation/openjiuwen_runtime/foundation/config_contract
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261208_1144_csi-volume-source](features/F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
 
 <a id="module-resource_manager"></a>
 

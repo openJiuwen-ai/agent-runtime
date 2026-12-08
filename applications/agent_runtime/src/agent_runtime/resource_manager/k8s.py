@@ -64,7 +64,8 @@ _HOSTPATH_NAME_RE = re.compile(r"[^a-z0-9-]+")
 def _scoped_volume_name(prefix: str, name: str, idx: int, mount_idx: int) -> str:
     """容器挂载卷名:{prefix} 前缀 + 容器名净化 + 双索引后缀,防同 Pod 多容器
     多挂载撞名(沿老 SDK K8sServiceHandler 约定);DNS-1123,整体 ≤63。
-    前缀:hp-(hostPath)/cm-(ConfigMap)/sec-(Secret)/pvc-(PVC)/nfs-(NFS 共享卷)。"""
+    前缀:hp-(hostPath)/cm-(ConfigMap)/sec-(Secret)/pvc-(PVC)/nfs-(NFS 共享卷)/
+    csi-(CSI 共享卷)。"""
     sanitized = _HOSTPATH_NAME_RE.sub("-", (name or "").lower()).strip("-") or f"c{idx}"
     suffix = f"-{idx}-{mount_idx}"
     return f"{prefix}-{sanitized[:63 - len(prefix) - 1 - len(suffix)]}{suffix}"
@@ -83,12 +84,14 @@ def _render_volume_mounts(
         pvc: list[dict[str, Any]] | None = None,
         nfs: list[dict[str, Any]] | None = None,
         empty_dir: list[dict[str, Any]] | None = None,
+        csi: list[dict[str, Any]] | None = None,
         hp_seen: dict[tuple[str, Any], str] | None = None,
         cm_seen: dict[tuple, str] | None = None,
         secret_seen: dict[tuple, str] | None = None,
         pvc_seen: dict[str, str] | None = None,
         nfs_seen: dict[tuple[str, str], str] | None = None,
         ed_seen: dict[str, str] | None = None,
+        csi_seen: dict[tuple, str] | None = None,
 ) -> tuple[list[Any], list[Any]]:
     """规范形挂载列表 → (Pod 级 volumes, 容器 volume_mounts)。
 
@@ -104,12 +107,16 @@ def _render_volume_mounts(
     None=不做去重(兼容单容器调用)。
     cm_seen: 同款登记簿,键 = (config_map_name, items 键值对元组)——items
     属于卷定义(决定卷内容),同名不同 items 不共享。
+    csi_seen: 同款登记簿,键 = (driver, volumeAttributes 键值对元组)——
+    同一 CSI 卷源(如 SPIRE workload API 套接字卷)跨容器只建一个卷;
+    mount 级 read_only 是挂载侧属性,不影响共享(卷级取首现容器,同 PVC)。
     """
     volumes: list[Any] = []
     mounts: list[Any] = []
     for prefix, mlist in (("hp", host_path), ("cm", config_map),
                           ("sec", secret),
-                          ("pvc", pvc), ("nfs", nfs), ("ed", empty_dir)):
+                          ("pvc", pvc), ("nfs", nfs), ("ed", empty_dir),
+                          ("csi", csi)):
         for mi, m in enumerate(mlist or []):
             volume_name = _scoped_volume_name(prefix, owner, idx, mi)
             if prefix == "hp":
@@ -204,6 +211,29 @@ def _render_volume_mounts(
                     ))
                     if pvc_seen is not None:
                         pvc_seen[claim] = volume_name
+                mounts.append(c.V1VolumeMount(
+                    name=volume_name, mount_path=m["mount_path"],
+                    read_only=m["read_only"],
+                ))
+            elif prefix == "csi":
+                # 同 (driver, volumeAttributes) CSI 卷源跨容器只建一个卷,
+                # main+sidecar 复挂同一共享源(如 SPIRE workload API 套接字卷);
+                # mount 级 read_only 是挂载侧属性不影响共享,卷级 read_only
+                # 取首现容器(同 PVC 语义,卷源只读发布取首个挂载的值)
+                share = (m["driver"],
+                         tuple(sorted((m["volume_attributes"] or {}).items())))
+                if csi_seen is not None and share in csi_seen:
+                    volume_name = csi_seen[share]
+                else:
+                    volumes.append(c.V1Volume(
+                        name=volume_name,
+                        csi=c.V1CSIVolumeSource(
+                            driver=m["driver"],
+                            read_only=m["read_only"],
+                            volume_attributes=m["volume_attributes"] or None),
+                    ))
+                    if csi_seen is not None:
+                        csi_seen[share] = volume_name
                 mounts.append(c.V1VolumeMount(
                     name=volume_name, mount_path=m["mount_path"],
                     read_only=m["read_only"],
@@ -473,17 +503,18 @@ class RealK8sPodClient(K8sPodClient):
             pvc_seen: dict[str, str] | None = None,
             nfs_seen: dict[tuple[str, str], str] | None = None,
             ed_seen: dict[str, str] | None = None,
+            csi_seen: dict[tuple, str] | None = None,
     ) -> tuple[Any, list[Any], dict[str, str]]:
         """单个容器(canonical,见 containers.py)→ (V1Container, 挂载卷, Pod annotation)。
 
         主/sidecar 统一渲染器;role 差异收敛为两处:ports 有名(sse/http)vs
         无名纯声明、探针恒 httpGet 打 sse 端口且无 timeout vs 可选 tcp/http/
-        exec 带 timeout。securityContext/command/args/挂载四族/env/envFrom/
+        exec 带 timeout。securityContext/command/args/挂载族/env/envFrom/
         resources 主/sidecar 一致渲染(apparmor 走 Pod annotation,role 无关;
-        security_context 全默认时传 None = 走镜像默认)。挂载四族
-        (hp/cm/pvc/nfs)主/sidecar 一致(_render_volume_mounts),pvc_seen/
-        nfs_seen 跨容器共享同 claim/同 server+path 的卷(防 kubelet 挂第二
-        个同源卷死锁)。
+        security_context 全默认时传 None = 走镜像默认)。挂载各族
+        (hp/cm/sec/pvc/nfs/ed/csi)主/sidecar 一致(_render_volume_mounts),
+        pvc_seen/nfs_seen/csi_seen 跨容器共享同 claim/同 server+path/
+        同 driver+attributes 的卷(防 kubelet 挂第二个同源卷死锁)。
 
         ``restart_policy``:k8s per-container restartPolicy 只有 init 容器
         支持,且唯一合法值是 ``Always``——仅 init 形态装配的调用方传值,
@@ -503,12 +534,14 @@ class RealK8sPodClient(K8sPodClient):
             nfs=normalize_mounts(cont.get("nfs_mounts"), "nfs_mounts"),
             empty_dir=normalize_mounts(cont.get("empty_dir_mounts"),
                                        "empty_dir_mounts"),
+            csi=normalize_mounts(cont.get("csi_mounts"), "csi_mounts"),
             hp_seen=hp_seen,
             cm_seen=cm_seen,
             secret_seen=secret_seen,
             pvc_seen=pvc_seen,
             nfs_seen=nfs_seen,
             ed_seen=ed_seen,
+            csi_seen=csi_seen,
         )
 
         resources = None
@@ -670,11 +703,12 @@ class RealK8sPodClient(K8sPodClient):
         pvc_seen: dict[str, str] = {}  # 同 claim 的 PVC
         nfs_seen: dict[tuple[str, str], str] = {}  # 同 server+path 的 NFS
         ed_seen: dict[str, str] = {}  # 同模板卷名的 emptyDir
+        csi_seen: dict[tuple, str] = {}  # 同 (driver, attributes) 的 CSI
         container, volumes, annotations = self._build_container(
             c, main, role=MAIN_ROLE, idx=0, pod_id=pod_id, hp_seen=hp_seen,
             cm_seen=cm_seen, pvc_seen=pvc_seen, nfs_seen=nfs_seen,
             secret_seen=secret_seen,
-            ed_seen=ed_seen)
+            ed_seen=ed_seen, csi_seen=csi_seen)
         # ---- sidecar 容器(通用机制,canonical 见 containers.py;无 sidecars
         # 时零改动:annotations=None、containers=[main] 与历史逐字节一致)
         containers: list[Any] = [container]
@@ -684,7 +718,8 @@ class RealK8sPodClient(K8sPodClient):
                                       pod_id=pod_id, hp_seen=hp_seen,
                                       cm_seen=cm_seen, secret_seen=secret_seen,
                                       pvc_seen=pvc_seen,
-                                      nfs_seen=nfs_seen, ed_seen=ed_seen))
+                                      nfs_seen=nfs_seen, ed_seen=ed_seen,
+                                      csi_seen=csi_seen))
             containers.append(sc_container)
             volumes.extend(sc_volumes)
             annotations.update(sc_annotations)
@@ -711,7 +746,8 @@ class RealK8sPodClient(K8sPodClient):
                                       hp_seen=hp_seen,
                                       cm_seen=cm_seen, secret_seen=secret_seen,
                                       pvc_seen=pvc_seen,
-                                      nfs_seen=nfs_seen, ed_seen=ed_seen))
+                                      nfs_seen=nfs_seen, ed_seen=ed_seen,
+                                      csi_seen=csi_seen))
             init_containers.append(sc_container)
             volumes.extend(sc_volumes)
             annotations.update(sc_annotations)

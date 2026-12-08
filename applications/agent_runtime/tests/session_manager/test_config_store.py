@@ -877,7 +877,7 @@ _SIDECAR_CANONICAL = {
                           "mount_path": "/sys/fs/cgroup",
                           "read_only": False, "host_path_type": None}],
     "configmap_mounts": [], "pvc_mounts": [], "nfs_mounts": [],
-    "empty_dir_mounts": [], "secret_mounts": [],
+    "empty_dir_mounts": [], "secret_mounts": [], "csi_mounts": [],
     "readiness_probe": {"probe_type": "tcp", "path": "/health",
                         "initial_delay": 5, "period": 10, "timeout": 3,
                         "command": None},

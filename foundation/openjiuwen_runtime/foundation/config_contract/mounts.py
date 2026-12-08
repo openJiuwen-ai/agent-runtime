@@ -1,11 +1,11 @@
 # coding: utf-8
-"""容器卷挂载(hostPath / ConfigMap / Secret / PVC / NFS)——SM 校验/归一 + RM 渲染共享。
+"""容器卷挂载(hostPath / ConfigMap / Secret / PVC / NFS / CSI)——SM 校验/归一 + RM 渲染共享。
 
 校验实现放在 foundation,Manager 保存前预检与 Runtime config_sync 使用同一套
 规则(issue #203)。
 
 主 agent 容器与 sidecar 容器的 hostPath、ConfigMap、Secret、PVC、NFS、
-emptyDir 挂载共用同一套规范形与校验;SM、RM 与 Manager 共用本模块,不引入
+emptyDir、CSI 挂载共用同一套规范形与校验;SM、RM 与 Manager 共用本模块,不引入
 SM↔RM 相互 import(与 spec_fields/sidecars 同款顶层共享先例)。
 
 指纹不变式(★,同 sidecars.py):规范形填满全部默认键 + 列表按 mount_path 升序;
@@ -39,6 +39,8 @@ _MOUNT_KEYS_BY_TYPE = {
     "pvc_mounts": frozenset({"claim_name", "mount_path", "read_only"}),
     "nfs_mounts": frozenset({"server", "path", "mount_path", "read_only"}),
     "empty_dir_mounts": frozenset({"volume_name", "mount_path", "read_only"}),
+    "csi_mounts": frozenset(
+        {"driver", "volume_attributes", "mount_path", "read_only"}),
 }
 
 
@@ -313,6 +315,48 @@ def canonical_empty_dir_mounts(value: Any, where: str) -> list[dict[str, Any]]:
     return _sorted_mounts(mounts)
 
 
+# -------------------------------------------------------------- CSI
+
+def canonical_csi_mounts(value: Any, where: str) -> list[dict[str, Any]]:
+    """CSI 挂载 → 规范形(driver 必填;volumeAttributes 键值均为字符串)。
+
+    卷源级 csi.readOnly 已在 fuse_mounts 落定为 mount 级 read_only 缺省,
+    规范形只承载布尔(非法 raise InvalidParams)。volumeAttributes 键排序
+    存储,JSON 列形态确定。
+    """
+    if not isinstance(value, list):
+        raise fail(f"{where} must be a list, got {value!r}")
+    mounts: list[dict[str, Any]] = []
+    for j, item in enumerate(value):
+        mount_where = f"{where}[{j}]"
+        if not isinstance(item, dict):
+            raise fail(f"{mount_where} must be an object, got {item!r}")
+        _unknown_keys(item, "csi_mounts", mount_where)
+        driver = item.get("driver")
+        if not isinstance(driver, str) or not driver or len(driver) > 256:
+            raise fail(
+                f"{mount_where}.driver must be a non-empty string of at most "
+                f"256 chars, got {driver!r}")
+        attributes = item.get("volume_attributes")
+        if attributes is not None:
+            if (not isinstance(attributes, dict) or any(
+                    not isinstance(k, str) or not k
+                    or not isinstance(v, str)
+                    for k, v in attributes.items())):
+                raise fail(
+                    f"{mount_where}.volume_attributes must be an object with "
+                    f"string keys and values, got {attributes!r}")
+            attributes = dict(sorted(attributes.items()))
+        mounts.append({
+            "driver": driver,
+            "volume_attributes": attributes,
+            "mount_path": _check_mount_path(item.get("mount_path"), mount_where),
+            "read_only": _check_bool(item.get("read_only"), mount_where,
+                                     "read_only", False),
+        })
+    return _sorted_mounts(mounts)
+
+
 def normalize_mounts(
         value: Any, kind: str,
 ) -> Optional[list[dict[str, Any]]]:
@@ -326,6 +370,7 @@ def normalize_mounts(
         "pvc_mounts": canonical_pvc_mounts,
         "nfs_mounts": canonical_nfs_mounts,
         "empty_dir_mounts": canonical_empty_dir_mounts,
+        "csi_mounts": canonical_csi_mounts,
     }[kind]
     if not isinstance(value, list):
         return None

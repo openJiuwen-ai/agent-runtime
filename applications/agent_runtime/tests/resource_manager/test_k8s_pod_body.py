@@ -91,6 +91,7 @@ def _fake_client_module() -> SimpleNamespace:
         "V1PersistentVolumeClaimVolumeSource",
         "V1SecretVolumeSource",
         "V1EmptyDirVolumeSource",
+        "V1CSIVolumeSource",
         "V1EnvFromSource",
         "V1SecretEnvSource",
         "V1ConfigMapEnvSource",
@@ -591,6 +592,71 @@ def test_build_pod_body_pvc_shared_claim_read_only_first_wins(client):
     }
     assert main_mounts["/data"]["read_only"] is True
     assert box_mounts["/var/lib/box"]["read_only"] is False  # mount 级原样
+
+
+# -------------------------------------------------------------- CSI 卷渲染
+
+
+def _spec_with_csi(client, main_csi, sc_csi):
+    """主容器 + jiuwenbox sidecar 各带 csi_mounts 的 spec(canonical 形)。"""
+    main = _main(csi_mounts=main_csi)
+    sc = dict(JIUWENBOX, csi_mounts=sc_csi)
+    return _base_spec(main_container=main, sidecars=[sc])
+
+
+def test_build_pod_body_csi_volume(client):
+    """CSI 卷:V1CSIVolumeSource 逐字段透传,卷名 csi 前缀、挂载只读透传。"""
+    spec = _spec_with_csi(
+        client,
+        [{"driver": "csi.spiffe.io", "volume_attributes": None,
+          "mount_path": "/run/secrets/workload-api", "read_only": True}],
+        [],
+    )
+    ps = client.build("pod-1", spec).kwargs["spec"].kwargs
+    csi_vols = [v for v in ps["volumes"] if "csi" in v.kwargs]
+    assert len(csi_vols) == 1
+    assert csi_vols[0].kwargs["name"] == "csi-agent-0-0"
+    assert csi_vols[0].kwargs["csi"].kwargs == {
+        "driver": "csi.spiffe.io",
+        "read_only": True,
+        "volume_attributes": None,
+    }
+    main_mounts = {m.kwargs["mount_path"]: m.kwargs
+                   for m in ps["containers"][0].kwargs["volume_mounts"]}
+    assert main_mounts["/run/secrets/workload-api"]["name"] == "csi-agent-0-0"
+    assert main_mounts["/run/secrets/workload-api"]["read_only"] is True
+
+
+def test_build_pod_body_csi_shared_across_containers(client):
+    """同 (driver, volumeAttributes) CSI 卷跨主/sidecar:只建一个共享卷,
+    sidecar 复用主容器卷名(SPIRE workload API 套接字卷形态)。
+    """
+    mount = {"driver": "csi.spiffe.io", "volume_attributes": None,
+             "mount_path": "/run/secrets/workload-api", "read_only": True}
+    spec = _spec_with_csi(client, [mount], [dict(mount, mount_path="/box/spire")])
+    ps = client.build("pod-1", spec).kwargs["spec"].kwargs
+    csi_vols = [v for v in ps["volumes"] if "csi" in v.kwargs]
+    assert len(csi_vols) == 1  # 去重:同 driver+attributes 一卷
+    assert csi_vols[0].kwargs["name"] == "csi-agent-0-0"  # 首现=主容器(idx 0)
+    assert "csi-jiuwenbox-0-0" not in [v.kwargs["name"] for v in ps["volumes"]]
+    box_mounts = {m.kwargs["mount_path"]: m.kwargs
+                  for m in ps["containers"][1].kwargs["volume_mounts"]}
+    assert box_mounts["/box/spire"]["name"] == "csi-agent-0-0"
+
+
+def test_build_pod_body_csi_different_attributes_not_deduped(client):
+    """异 driver/attributes 不误伤:各建各卷、各引用各卷名。"""
+    mount = {"driver": "csi.spiffe.io", "volume_attributes": None,
+             "mount_path": "/run/secrets/workload-api", "read_only": True}
+    spec = _spec_with_csi(
+        client, [mount],
+        [{"driver": "csi.spiffe.io", "volume_attributes": {"audience": "box"},
+          "mount_path": "/box/spire", "read_only": True}])
+    ps = client.build("pod-1", spec).kwargs["spec"].kwargs
+    vols = {v.kwargs["name"]: v.kwargs for v in ps["volumes"]}
+    assert set(vols) >= {"csi-agent-0-0", "csi-jiuwenbox-0-0"}
+    assert vols["csi-jiuwenbox-0-0"]["csi"].kwargs["volume_attributes"] == {
+        "audience": "box"}
 
 
 # -------------------------------------------------------------- envFrom 渲染

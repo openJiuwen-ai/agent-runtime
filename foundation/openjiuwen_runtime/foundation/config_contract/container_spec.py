@@ -113,7 +113,7 @@ _SECCTX_WIRE_KEYS = frozenset({
 
 # 模板级 volumes:K8s 卷源键 → 内部 kind
 _VOLUME_WIRE_SOURCES = ("hostPath", "configMap", "secret",
-                       "persistentVolumeClaim", "nfs", "emptyDir")
+                       "persistentVolumeClaim", "nfs", "emptyDir", "csi")
 
 
 def _int(value: Any, where: str, key: str, *, minimum: int,
@@ -696,6 +696,37 @@ def canonical_volumes(value: Any, where: str) -> dict[str, dict[str, Any]]:
                           source.get("claimName"),
                           f"{entry_where}.persistentVolumeClaim", "claimName",
                           max_len=253)}
+        elif source_key == "csi":
+            unknown = set(source) - {"driver", "readOnly", "volumeAttributes"}
+            if unknown:
+                raise fail(
+                    f"{entry_where}.csi unknown keys {sorted(unknown)}")
+            volume = {"kind": "csi",
+                      "csi_driver": _nonempty_str(
+                          source.get("driver"), f"{entry_where}.csi",
+                          "driver", max_len=256)}
+            csi_read_only = source.get("readOnly")
+            if csi_read_only is not None and not isinstance(csi_read_only, bool):
+                raise fail(
+                    f"{entry_where}.csi.readOnly must be a boolean or null, "
+                    f"got {csi_read_only!r}")
+            # 卷源 readOnly = 该卷挂载的 read_only 缺省(fuse 落定,k8s 实际
+            # 生效面是 volumeMount.readOnly);显式 false 与省略同形,规范形幂等
+            volume["csi_read_only"] = bool(csi_read_only)
+            attributes = source.get("volumeAttributes")
+            if attributes is None:
+                volume["csi_attributes"] = None
+            else:
+                if (not isinstance(attributes, dict) or any(
+                        not isinstance(k, str) or not k
+                        or not isinstance(v, str)
+                        for k, v in attributes.items())):
+                    raise fail(
+                        f"{entry_where}.csi.volumeAttributes must be an "
+                        "object with string keys and values, "
+                        f"got {attributes!r}")
+                # 键排序:JSON 列存储形态确定(同值必同形态)
+                volume["csi_attributes"] = dict(sorted(attributes.items()))
         elif source_key == "emptyDir":
             # 卷源无参数(固定 {}):Pod 生命周期内的临时空目录,按模板卷名引用
             if source:
@@ -732,11 +763,11 @@ def fuse_mounts(spec: dict[str, Any], volumes: dict[str, dict[str, Any]],
     """volumeMounts × volumes join → 原始 fused 挂载。
 
     返回 {host_path_mounts, configmap_mounts, secret_mounts, pvc_mounts,
-    nfs_mounts, empty_dir_mounts};
-    六者是 mounts.py 规范形函数的**输入**(raw 条目,调用方决定过
+    nfs_mounts, empty_dir_mounts, csi_mounts};
+    七者是 mounts.py 规范形函数的**输入**(raw 条目,调用方决定过
     canonical_* 还是直接交 validate_*)。源类型相关规则在此落定:subPath
     支持 configMap/Secret/emptyDir；readOnly 缺省按源类型
-    (cm/secret→true、hp/pvc/nfs/ed→false)。
+    (cm/secret→true、hp/pvc/nfs/ed→false、csi→卷源 readOnly 布尔)。
     NFS 与 PVC 同构:卷源(server/path)属模板级 volumes(pod 级),主/
     sidecar 容器一律按名引用挂载,条数/挂载点不限(K8s 语义,不加限制)。
     """
@@ -746,6 +777,7 @@ def fuse_mounts(spec: dict[str, Any], volumes: dict[str, dict[str, Any]],
     ed: list[dict] = []
     pvc: list[dict] = []
     nfs: list[dict] = []
+    csi: list[dict] = []
     for i, mount in enumerate(spec.get("volume_mounts") or []):
         mount_where = f"{where}.volumeMounts[{i}]"
         volume = volumes.get(mount["name"])
@@ -787,6 +819,14 @@ def fuse_mounts(spec: dict[str, Any], volumes: dict[str, dict[str, Any]],
             ed.append({"volume_name": mount["name"],
                        "mount_path": mount["mount_path"],
                        "read_only": False if read_only is None else read_only})
+        elif kind == "csi":
+            # 卷源 csi.readOnly = 该卷挂载的 read_only 缺省,mount 级显式
+            # readOnly 覆盖(k8s 实际生效面是 volumeMount.readOnly)
+            csi.append({"driver": volume["csi_driver"],
+                        "volume_attributes": volume["csi_attributes"],
+                        "mount_path": mount["mount_path"],
+                        "read_only": (volume["csi_read_only"]
+                                      if read_only is None else read_only)})
         else:  # nfs
             nfs.append({"server": volume["nfs_server"],
                         "path": volume["nfs_path"],
@@ -795,7 +835,7 @@ def fuse_mounts(spec: dict[str, Any], volumes: dict[str, dict[str, Any]],
     return {"host_path_mounts": host, "configmap_mounts": cm,
             "secret_mounts": secret,
             "pvc_mounts": pvc, "nfs_mounts": nfs,
-            "empty_dir_mounts": ed}
+            "empty_dir_mounts": ed, "csi_mounts": csi}
 
 
 # -------------------------------------------------------------- 投影:内部规范形 → canonical/旧形
@@ -805,7 +845,7 @@ def build_canonical(spec: dict[str, Any],
                     where: str, *, role: str) -> dict[str, Any]:
     """容器内部规范形(unfused)+ 模板 volumes → canonical。
 
-    fuse_mounts(join 卷,六挂载族)组装 canonical 输入,交
+    fuse_mounts(join 卷,七挂载族)组装 canonical 输入,交
     containers.canonical_container 幂等收口(默认填满/挂载排序/校验)。
     产物 = Template.main_container / sidecars 元素 / pod_spec 容器段
     (同一直径,指纹/传输/渲染三处同形)。
@@ -827,6 +867,7 @@ def build_canonical(spec: dict[str, Any],
         "pvc_mounts": fused["pvc_mounts"],
         "nfs_mounts": fused["nfs_mounts"],
         "empty_dir_mounts": fused["empty_dir_mounts"],
+        "csi_mounts": fused["csi_mounts"],
         "security_context": spec["security_context"],
         "readiness_probe": spec["readiness_probe"],
         "restart_policy": spec.get("restart_policy"),

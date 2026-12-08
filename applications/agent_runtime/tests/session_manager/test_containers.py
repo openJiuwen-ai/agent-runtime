@@ -67,6 +67,7 @@ MAIN_FULL = {
                     "read_only": False}],
     "nfs_mounts": [{"server": "10.0.0.1", "path": "/export",
                     "mount_path": "/mnt/nfs", "read_only": False}],
+    "csi_mounts": [],
     "security_context": {"run_as_user": 1000, "run_as_group": 1000,
                          "privileged": False, "capabilities_add": [],
                          "capabilities_drop": [],

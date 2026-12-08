@@ -421,9 +421,13 @@ def test_secret_items_rejects_falsy_non_lists(items):
 @pytest.mark.parametrize("volumes,mounts,where_role,match", [
     # 悬挂引用
     ([], [{"name": "ghost", "mountPath": "/g"}], MAIN_ROLE, r"not defined"),
-    # subPath 只许 configMap
+    # subPath 只许 configMap/secret/emptyDir(csi 卷同拒)
     ([{"name": "hp", "hostPath": {"path": "/h"}}],
      [{"name": "hp", "mountPath": "/h", "subPath": "s"}], MAIN_ROLE,
+     r"only supported on configMap"),
+    ([{"name": "spire", "csi": {"driver": "csi.spiffe.io"}}],
+     [{"name": "spire", "mountPath": "/run/secrets/workload-api",
+       "subPath": "s"}], MAIN_ROLE,
      r"only supported on configMap"),
 ])
 def test_volume_join_rules_rejected(volumes, mounts, where_role, match):
@@ -468,6 +472,50 @@ def test_volume_join_nfs_same_as_pvc():
         {"server": "10.0.0.1", "path": "/export", "mount_path": "/box/n1",
          "read_only": False}]
 
+
+def test_volume_join_csi_mounts():
+    """CSI join:卷源 readOnly 落定为挂载 read_only 缺省,mount 级显式值覆盖;
+    volumeAttributes 键排序进规范形(SPIRE workload API 形态)。
+    """
+    volumes = canonical_volumes([
+        {"name": "spire", "csi": {"driver": "csi.spiffe.io",
+                                  "readOnly": True}},
+        {"name": "ss", "csi": {"driver": "secrets.csi.k8s.io",
+                               "volumeAttributes": {"b": "2", "a": "1"}}},
+    ], "volumes")
+    assert volumes["spire"] == {"kind": "csi", "csi_driver": "csi.spiffe.io",
+                                "csi_read_only": True,
+                                "csi_attributes": None,
+                                "name": "spire"}
+    assert volumes["ss"]["csi_attributes"] == {"a": "1", "b": "2"}  # 键排序
+    spec = parse_container_spec(
+        {"container_id": "c", "name": "agent", "image": "i:1",
+         "ports": [{"name": "sse", "containerPort": 8086}],
+         "volumeMounts": [
+             {"name": "spire", "mountPath": "/run/secrets/workload-api"},
+             {"name": "ss", "mountPath": "/mnt/ss", "readOnly": True},
+         ]}, "c", role=MAIN_ROLE)
+    cont = build_canonical(spec, volumes, "c", role=MAIN_ROLE)
+    assert cont["csi_mounts"] == [   # 规范形按 mount_path 升序
+        {"driver": "secrets.csi.k8s.io", "volume_attributes": {"a": "1", "b": "2"},
+         "mount_path": "/mnt/ss",
+         "read_only": True},   # mount 级显式 readOnly 覆盖卷源缺省(False)
+        {"driver": "csi.spiffe.io", "volume_attributes": None,
+         "mount_path": "/run/secrets/workload-api",
+         "read_only": True},   # 卷源 readOnly:true → 挂载缺省只读
+    ]
+    # sidecar 同卷缺省 readOnly:true(卷源缺省跟随,同 NFS/PVC 语义)
+    sc_spec = parse_container_spec(
+        {"container_id": "c2", "name": "box", "image": "i:1",
+         "volumeMounts": [{"name": "spire",
+                           "mountPath": "/box/run/secrets/workload-api"}]},
+        "c2", role=SIDECAR_ROLE)
+    sc = build_canonical(sc_spec, volumes, "c2", role=SIDECAR_ROLE)
+    assert sc["csi_mounts"] == [
+        {"driver": "csi.spiffe.io", "volume_attributes": None,
+         "mount_path": "/box/run/secrets/workload-api",
+         "read_only": True}]
+
 @pytest.mark.parametrize("volumes,match", [
     ([{"hostPath": {"path": "/h"}}], r"DNS-1123"),   # 缺 name
     ([{"name": "hp", "hostPath": {"path": "/h"}, "nfs": {"server": "s"}}],
@@ -477,6 +525,19 @@ def test_volume_join_nfs_same_as_pvc():
       {"name": "hp", "hostPath": {"path": "/h2"}}], r"duplicates"),
     ([{"name": "hp", "hostPath": {}}], r"non-empty string"),
     ([{"name": "n", "nfs": {}}], r"non-empty string"),
+    ([{"name": "spire", "csi": {}}], r"non-empty string"),        # 缺 driver
+    ([{"name": "spire", "csi": {"driver": ""}}], r"non-empty string"),
+    ([{"name": "spire", "csi": {"driver": "csi.spiffe.io",
+                                "nodePublishSecretRef": {"name": "s"}}}],
+     r"unknown keys"),
+    ([{"name": "spire", "csi": {"driver": "csi.spiffe.io",
+                                "readOnly": "yes"}}], r"readOnly must be a boolean"),
+    ([{"name": "spire", "csi": {"driver": "csi.spiffe.io",
+                                "volumeAttributes": {"k": 1}}}],
+     r"volumeAttributes"),
+    ([{"name": "spire", "csi": {"driver": "csi.spiffe.io",
+                                "volumeAttributes": {1: "v"}}}],
+     r"volumeAttributes"),
 ])
 def test_canonical_volumes_rejected(volumes, match):
     with pytest.raises(InvalidParams, match=match):
@@ -550,6 +611,7 @@ def test_build_canonical_main_golden():
         "nfs_mounts": [{"server": "10.0.0.1", "path": "/export",
                         "mount_path": "/mnt/nfs", "read_only": False}],
         "empty_dir_mounts": [],
+        "csi_mounts": [],
         "security_context": {"run_as_user": 1000, "run_as_group": 1000,
                              "privileged": False, "capabilities_add": [],
                              "capabilities_drop": [],
