@@ -44,7 +44,7 @@ export function SourceConfigTemplatesPage({
   const { navigate, params } = useRouter();
   const kindFromQuery = (params.get('kind') || '').trim().toLowerCase();
   const activeKind: SourceConfigKind | '' = fixedKind
-    || (kindFromQuery === 'skill' || kindFromQuery === 'connector' || kindFromQuery === 'plugin'
+    || (kindFromQuery === 'skill' || kindFromQuery === 'plugin'
       ? kindFromQuery
       : '');
   const workbookType = activeKind ? `${activeKind}-source` : 'source-config';
@@ -98,7 +98,9 @@ export function SourceConfigTemplatesPage({
 
   useEffect(() => setPage(1), [searchQuery, activeKind]);
   useEffect(() => {
-    if (data?.items) setItems(data.items);
+    if (data?.items) {
+      setItems(data.items.filter((item) => item.kind !== 'connector'));
+    }
   }, [data]);
 
   const setKindTab = (kind: SourceConfigKind | '') => {
@@ -151,7 +153,7 @@ export function SourceConfigTemplatesPage({
 
   const kindTabs = !fixedKind && !embedded ? (
     <div className="tabs-bar max-w-full overflow-x-auto" role="tablist" aria-label={t('sourceConfigTemplate.title')}>
-      {(['', 'skill', 'connector', 'plugin'] as const).map((kind) => (
+      {(['', 'skill', 'plugin'] as const).map((kind) => (
         <button
           key={kind || 'all'}
           type="button"
@@ -344,7 +346,7 @@ export function SourceConfigTemplatesPage({
       <SourceConfigTemplateModal
         open={modalOpen}
         template={editing}
-        defaultKind={(fixedKind || activeKind || 'connector') as SourceConfigKind}
+        defaultKind={(fixedKind || activeKind || 'skill') as SourceConfigKind}
         lockKind={Boolean(fixedKind)}
         onClose={() => setModalOpen(false)}
         onSaved={() => {

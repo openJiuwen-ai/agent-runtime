@@ -63,7 +63,7 @@ export function SetupJourney({ compact = false, onNavigate }: { compact?: boolea
   ];
   const optional: GuideTask[] = [
     { title: tr('技能', 'Skills'), description: tr('配置预置技能与技能源。', 'Configure preset skills and skill sources.'), href: '/skill-prebuilt-templates' },
-    { title: tr('连接器', 'Connectors'), description: tr('配置预置连接器与连接器源。', 'Configure preset connectors and connector sources.'), href: '/mcp-templates' },
+    { title: tr('连接器', 'Connectors'), description: tr('配置预置连接器。', 'Configure preset connectors.'), href: '/mcp-templates' },
     { title: tr('工具安全策略', 'Tool safety policies'), description: tr('约束工具调用权限与行为。', 'Control tool permissions and behavior.'), href: '/safety-guardrails' },
     { title: tr('执行护栏', 'Execution guard'), description: tr('配置输出打转重试和工具循环断路。', 'Configure repeat retries and the tool-loop circuit breaker.'), href: '/execution-guard-templates' },
     { title: tr('高级配置', 'Advanced config'), description: tr('管理渐进式工具、记忆与 KV 亲和等能力开关。', 'Manage progressive tools, memory, and KV affinity switches.'), href: '/advanced-config-templates' },
