@@ -467,8 +467,8 @@ class AgentTemplateAdapter(CatalogAdapter):
                 values.append(_row_dict(row, DEF_BY_TABLE[table]))
             rows[table] = values
 
-        # react 模板的 data body 引用模型模板；补充收集这些被引用的 model_template 行。
-        react_model_ids: set[str] = set()
+        # react / recommendation 会再引用 model_template；补收这些二层模型行。
+        extra_model_ids: set[str] = set()
         for react_row in rows.get("react_template", []):
             data = react_row.get("data")
             if not isinstance(data, dict):
@@ -478,11 +478,15 @@ class AgentTemplateAdapter(CatalogAdapter):
                     react_row.get("template_id"),
                 )
                 continue
-            react_model_ids.update(extract_react_model_template_ids(data))
-        if react_model_ids:
+            extra_model_ids.update(extract_react_model_template_ids(data))
+        for rec_row in rows.get("recommendation_template", []):
+            model_id = str(rec_row.get("model") or "").strip()
+            if model_id:
+                extra_model_ids.add(model_id)
+        if extra_model_ids:
             model_rows = rows.setdefault("model_template", [])
             existing = {str(r.get("template_id") or "") for r in model_rows}
-            for model_id in sorted(react_model_ids - existing):
+            for model_id in sorted(extra_model_ids - existing):
                 row = await context.handler.get("model_template", {"template_id": model_id})
                 if row is not None:
                     model_rows.append(_row_dict(row, DEF_BY_TABLE["model_template"]))

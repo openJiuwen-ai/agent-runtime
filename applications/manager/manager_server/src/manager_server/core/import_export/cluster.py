@@ -699,9 +699,9 @@ async def _collect_rows(handler: DBHandler, cluster_id: str) -> dict[str, list[d
                 collected.append(_row_dict(row, table_def))
         rows[table] = collected
 
-    # react 模板的 data body 通过 model_template_id 引用模型模板；补充收集这些被引用的
-    # model_template 行，避免导出工作簿缺失仅被 react 引用的模型（如专用压缩器模型）。
-    react_model_ids: set[str] = set()
+    # react / recommendation 会再引用 model_template；补收这些二层模型行，
+    # 避免导出工作簿缺失仅被它们引用的模型。
+    extra_model_ids: set[str] = set()
     for react_row in rows.get("react_template", []):
         data = react_row.get("data")
         if not isinstance(data, dict):
@@ -711,11 +711,15 @@ async def _collect_rows(handler: DBHandler, cluster_id: str) -> dict[str, list[d
                 react_row.get("template_id"),
             )
             continue
-        react_model_ids.update(extract_react_model_template_ids(data))
-    if react_model_ids:
+        extra_model_ids.update(extract_react_model_template_ids(data))
+    for rec_row in rows.get("recommendation_template", []):
+        model_id = str(rec_row.get("model") or "").strip()
+        if model_id:
+            extra_model_ids.add(model_id)
+    if extra_model_ids:
         model_rows = rows.setdefault("model_template", [])
         existing = {str(r.get("template_id") or "") for r in model_rows}
-        for model_id in sorted(react_model_ids - existing):
+        for model_id in sorted(extra_model_ids - existing):
             row = await handler.get("model_template", {"template_id": model_id})
             if row is not None:
                 model_rows.append(_row_dict(row, DEF_BY_TABLE["model_template"]))
@@ -1862,6 +1866,15 @@ async def _dependency_actions(
         if isinstance(data, dict):
             for model_id in extract_react_model_template_ids(data):
                 await require("model_template", "template_id", model_id, "react_template")
+    for item in rows.get("recommendation_template", []):
+        model_id = str(item.get("model") or "").strip()
+        if model_id:
+            await require(
+                "model_template",
+                "template_id",
+                model_id,
+                "recommendation_template",
+            )
     for item in rows.get("service_config_template", []):
         await require(
             "service_config_container",

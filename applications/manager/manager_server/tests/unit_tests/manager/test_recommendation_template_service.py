@@ -13,6 +13,7 @@ from manager_server.core.template import recommendation_template as recommendati
 from manager_server.core.template.recommendation_template import (
     RecommendationTemplateService,
     _escape_like,
+    _matches_search,
     row_to_out,
 )
 from manager_server.core.template.push_template_to_gateway import (
@@ -72,11 +73,36 @@ class _MemoryHandler:
         offset: int = 0,
         order_by=None,
     ) -> list[SimpleNamespace]:
+        del table
         filters = filters or {}
-        rows = self.rows
+        rows = list(self.rows)
         if "enabled" in filters:
-            rows = [row for row in rows if bool(row.enabled) is bool(filters["enabled"])]
-        return rows[offset:offset + limit]
+            rows = [
+                row for row in rows if bool(row.enabled) is bool(filters["enabled"])
+            ]
+        # 与服务侧 / SQLite LIKE 对齐：可按下推的 search 或精确字段过滤。
+        search = filters.get("search")
+        if isinstance(search, str) and search.strip():
+            rows = [row for row in rows if _matches_search(row, search)]
+        for key in ("template_id", "template_name", "description"):
+            if key not in filters:
+                continue
+            expected = filters[key]
+            rows = [
+                row
+                for row in rows
+                if str(getattr(row, key, "") or "") == str(expected or "")
+            ]
+        if order_by:
+            for field, is_desc in reversed(list(order_by)):
+                rows.sort(
+                    key=lambda row, f=field: (
+                        getattr(row, f, None) is None,
+                        getattr(row, f, None),
+                    ),
+                    reverse=bool(is_desc),
+                )
+        return rows[offset : offset + limit]
 
     async def count_records(self, table: str, filters: dict | None = None) -> int:
         return len(await self.list_records(table, filters, limit=10_000, offset=0))

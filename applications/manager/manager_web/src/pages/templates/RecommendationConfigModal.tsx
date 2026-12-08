@@ -71,7 +71,7 @@ export function RecommendationConfigModal({ open, template, copyFrom, onClose, o
     setDescription(nextDesc);
     setModel(nextModel);
     setSwitches(nextSwitches);
-    markClean({ templateName, description, model: nextModel, switches: nextSwitches });
+    markClean({ templateName: nextName, description: nextDesc, model: nextModel, switches: nextSwitches });
   }, [open, template, copyFrom, markClean]);
 
   const updateSwitch = (key: RecommendationSwitchField, value: boolean) => {
