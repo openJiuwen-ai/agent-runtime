@@ -7,11 +7,11 @@ export function McpConnectorsPage() {
 
   const header = (
     <div className="min-w-[12rem] max-w-[32rem] shrink-0">
-      <div className="page-title truncate" title={t('mcpConnectors.title')}>
-        {t('mcpConnectors.title')}
+      <div className="page-title truncate" title={t('mcpTemplate.title')}>
+        {t('mcpTemplate.title')}
       </div>
-      <div className="page-subtitle truncate" title={t('mcpConnectors.subtitle')}>
-        {t('mcpConnectors.subtitle')}
+      <div className="page-subtitle truncate" title={t('mcpTemplate.subtitle')}>
+        {t('mcpTemplate.subtitle')}
       </div>
     </div>
   );
