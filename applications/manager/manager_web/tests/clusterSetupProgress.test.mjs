@@ -18,10 +18,10 @@ try {
   test('re-entry selects the first missing saved configuration in dependency order', () => {
     assert.equal(deriveClusterSetupProgress(input, now).nextSection, 'access');
     const admitted = { ...input, users: [allow] };
-    assert.equal(deriveClusterSetupProgress(admitted, now).nextSection, 'service-resources');
-    const runtime = { ...admitted, runtimes: [binding] };
-    assert.equal(deriveClusterSetupProgress(runtime, now).nextSection, 'agent-resources');
-    const complete = deriveClusterSetupProgress({ ...runtime, agents: [binding] }, now);
+    assert.equal(deriveClusterSetupProgress(admitted, now).nextSection, 'agent-resources');
+    const agentsOnly = { ...admitted, agents: [binding] };
+    assert.equal(deriveClusterSetupProgress(agentsOnly, now).nextSection, 'service-resources');
+    const complete = deriveClusterSetupProgress({ ...agentsOnly, runtimes: [binding] }, now);
     assert.equal(complete.nextSection, 'status');
     assert.equal(complete.completedConfigurations, 3);
     assert.equal(complete.configurationComplete, true);
@@ -36,7 +36,7 @@ try {
     assert.equal(activeAdmissionRules([allow, { ...allow, login_policy: 'deny', enabled: false }], now).length, 1);
     const progress = deriveClusterSetupProgress({ ...input, orgs: [{ ...allow, subject_type: 'org' }] }, now);
     assert.equal(progress.admission.total, 1);
-    assert.equal(progress.nextSection, 'service-resources');
+    assert.equal(progress.nextSection, 'agent-resources');
   });
 
   test('resource expiry checks UTC timestamps and ignore disabled bindings', () => {
@@ -46,6 +46,8 @@ try {
     const progress = deriveClusterSetupProgress({ ...input, users: [allow], agents: [binding], runtimes: [{ ...binding, enabled: false }] }, now);
     assert.equal(progress.nextSection, 'service-resources');
     assert.equal(progress.configurationComplete, false);
+    const waitingAgents = deriveClusterSetupProgress({ ...input, users: [allow], runtimes: [binding] }, now);
+    assert.equal(waitingAgents.nextSection, 'agent-resources');
   });
 
   const savedInstance = { ...instance, cluster_name: 'Saved cluster', namespace: 'team-a', gateway_host: 'http://gateway:19000', runtime_host: 'http://runtime:8091', gateway_status: 'online', runtime_status: 'online' };
@@ -63,7 +65,8 @@ try {
       assert.equal(progress.configurationComplete, false);
       assert.equal(completedClusterSetupStages(progress)[5], false);
     }
-    assert.equal(verifyClusterSetupProgress({ ...configured, definitions: [] }, now).nextSection, 'agent-resources');
+    // 已有 Agent 与运行资源但缺少配对时，回到运行资源步骤补齐组合，而不是退回 Agent 步骤
+    assert.equal(verifyClusterSetupProgress({ ...configured, definitions: [] }, now).nextSection, 'service-resources');
     const complete = verifyClusterSetupProgress(configured, now);
     assert.equal(complete.pairCount, 1);
     assert.deepEqual(completedClusterSetupStages(complete), { 1: true, 2: true, 3: true, 4: true, 5: true });

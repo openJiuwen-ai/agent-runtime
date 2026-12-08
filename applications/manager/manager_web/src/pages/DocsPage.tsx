@@ -1,72 +1,16 @@
 import { Fragment, ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { LanguageSwitcher } from '../components/LanguageSwitcher';
+import {
+  DocsTocNode,
+  getDocMarkdown,
+  getDocsToc,
+  listDocLeaves,
+  resolveDocImage,
+  resolveDocsLang,
+} from '../docs/eeSources';
 import { useRouter } from '../router';
 import { getProductName } from '../utils/env';
-
-// 文档源文件与图片资源：?raw 内联 md 文本，import.meta.glob 把 docs/assets 的图片转成构建产物 URL
-import gettingStartedMd from '../../docs/getting-started.md?raw';
-import overviewMd from '../../docs/overview.md?raw';
-import agentManagerMd from '../../docs/guides/agent_manager.md?raw';
-import agentPoolManagerMd from '../../docs/guides/agent_pool_manager.md?raw';
-import clusterManagerMd from '../../docs/guides/cluster_manager.md?raw';
-import expertPackageMd from '../../docs/guides/expert_package.md?raw';
-import skillPrebuiltMd from '../../docs/guides/skill_prebuilt.md?raw';
-
-const docImages = import.meta.glob<string>('../../docs/assets/*.png', {
-  eager: true,
-  query: '?url',
-  import: 'default',
-});
-
-type DocKey =
-  | 'getting-started'
-  | 'overview'
-  | 'guide-agent'
-  | 'guide-pool'
-  | 'guide-cluster'
-  | 'guide-expert-package'
-  | 'guide-skill-prebuilt';
-
-type TocEntry = {
-  key: DocKey;
-  labelKey: string;
-  fallbackZh: string;
-  /** 功能指南组：渲染为组标题下的缩进子项 */
-  group?: 'guides';
-};
-
-/** 左侧目录：顶级两项 + 「功能指南」组（组标题不可点击，子项各对应 guides 下一个 md） */
-const TOC: TocEntry[] = [
-  { key: 'getting-started', labelKey: 'docs.toc.getting-started', fallbackZh: '快速开局' },
-  { key: 'overview', labelKey: 'docs.toc.overview', fallbackZh: '产品总览' },
-  { key: 'guide-agent', labelKey: 'docs.toc.guideAgent', fallbackZh: 'Agent配置模板管理', group: 'guides' },
-  { key: 'guide-pool', labelKey: 'docs.toc.guidePool', fallbackZh: '运行时模板管理', group: 'guides' },
-  { key: 'guide-cluster', labelKey: 'docs.toc.guideCluster', fallbackZh: '集群管理', group: 'guides' },
-  { key: 'guide-expert-package', labelKey: 'docs.toc.guideExpertPackage', fallbackZh: '专家包配置', group: 'guides' },
-  {
-    key: 'guide-skill-prebuilt',
-    labelKey: 'docs.toc.guideSkillPrebuilt',
-    fallbackZh: '预置Skill',
-    group: 'guides',
-  },
-];
-
-const DOC_SOURCES: Record<DocKey, string> = {
-  'getting-started': gettingStartedMd,
-  overview: overviewMd,
-  'guide-agent': agentManagerMd,
-  'guide-pool': agentPoolManagerMd,
-  'guide-cluster': clusterManagerMd,
-  'guide-expert-package': expertPackageMd,
-  'guide-skill-prebuilt': skillPrebuiltMd,
-};
-
-/** 图片路径映射：md 里的 `.\assets\xxx.png` → 构建产物 URL */
-function resolveImage(src: string): string | null {
-  const name = src.split(/[\\/]/).pop();
-  if (!name) return null;
-  return docImages[`../../docs/assets/${name}`] ?? null;
-}
 
 /* ---------------- 轻量 Markdown → React 渲染 ----------------
  * 零依赖，覆盖本项目文档用到的语法：标题、段落、无序列表、围栏代码块、
@@ -74,7 +18,6 @@ function resolveImage(src: string): string | null {
  * innerHTML，无 XSS 面；样式统一由 index.css 的 .docs-body 提供。
  * ---------------------------------------------------------- */
 
-/** 标题锚点 id：与 md 内部目录共用一份生成逻辑，保证跳转对得上 */
 function headingAnchor(index: number): string {
   return `h-${index}`;
 }
@@ -85,8 +28,51 @@ interface HeadingInfo {
   anchor: string;
 }
 
-function renderInline(text: string, keyPrefix: string): ReactNode[] {
-  // 行内语法依出现位置切分：`code`、**bold**、[text](url)、<placeholder>
+type HeadingNode = HeadingInfo & { children: HeadingNode[] };
+
+/** 将扁平标题列表按 level 嵌套为树，便于本页目录折叠 */
+function nestHeadings(flat: HeadingInfo[]): HeadingNode[] {
+  const roots: HeadingNode[] = [];
+  const stack: HeadingNode[] = [];
+  for (const h of flat) {
+    const node: HeadingNode = { ...h, children: [] };
+    while (stack.length && stack[stack.length - 1].level >= h.level) stack.pop();
+    if (stack.length === 0) roots.push(node);
+    else stack[stack.length - 1].children.push(node);
+    stack.push(node);
+  }
+  return roots;
+}
+
+function collectHeadingAncestors(nodes: HeadingNode[], target: string, trail: string[] = []): string[] | null {
+  for (const node of nodes) {
+    const next = [...trail, node.anchor];
+    if (node.anchor === target) return trail;
+    const hit = collectHeadingAncestors(node.children, target, next);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+function allParentAnchors(nodes: HeadingNode[]): string[] {
+  const out: string[] = [];
+  const walk = (list: HeadingNode[]) => {
+    for (const n of list) {
+      if (n.children.length) {
+        out.push(n.anchor);
+        walk(n.children);
+      }
+    }
+  };
+  walk(nodes);
+  return out;
+}
+
+function renderInline(
+  text: string,
+  keyPrefix: string,
+  onInternalDoc?: (docPath: string) => void,
+): ReactNode[] {
   const pattern = /(`[^`]+`|\*\*[^*]+\*\*|\[[^\]]+\]\([^)]+\)|<[^<>\s]+>)/g;
   const nodes: ReactNode[] = [];
   let last = 0;
@@ -103,16 +89,33 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
     } else if (token.startsWith('[')) {
       const linkMatch = token.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
       if (linkMatch) {
-        nodes.push(
-          <a key={key} href={linkMatch[2]} target="_blank" rel="noreferrer">
-            {linkMatch[1]}
-          </a>,
-        );
+        const href = linkMatch[2];
+        const isMd = /\.md(?:#.*)?$/i.test(href) && !/^(https?:|mailto:)/i.test(href);
+        if (isMd && onInternalDoc) {
+          const docPath = decodeURIComponent(href.replace(/#.*$/, '').replace(/^\.\//, ''));
+          nodes.push(
+            <a
+              key={key}
+              href={`#${docPath}`}
+              onClick={(e) => {
+                e.preventDefault();
+                onInternalDoc(docPath);
+              }}
+            >
+              {linkMatch[1]}
+            </a>,
+          );
+        } else {
+          nodes.push(
+            <a key={key} href={href} target="_blank" rel="noreferrer">
+              {linkMatch[1]}
+            </a>,
+          );
+        }
       } else {
         nodes.push(token);
       }
     } else {
-      // <download_url> 之类的占位符
       nodes.push(<code key={key}>{token}</code>);
     }
     last = m.index + token.length;
@@ -121,20 +124,33 @@ function renderInline(text: string, keyPrefix: string): ReactNode[] {
   return nodes;
 }
 
-function MarkdownView({ source, onHeadings }: { source: string; onHeadings?: (headings: HeadingInfo[]) => void }) {
-  const blocks = useMemo(() => {
-    const lines = source.replace(/\r\n/g, '\n').split('\n');
+function MarkdownView({
+  source,
+  lang,
+  docPath,
+  onHeadings,
+  onInternalDoc,
+}: {
+  source: string;
+  lang: 'zh' | 'en';
+  docPath: string;
+  onHeadings?: (headings: HeadingInfo[]) => void;
+  onInternalDoc?: (docPath: string) => void;
+}) {
+  const { blocks, headings } = useMemo(() => {
+    // 去掉 UTF-8 BOM（部分文档首行带 \uFEFF，会导致 # 标题匹配失败）
+    const lines = source.replace(/^\uFEFF/, '').replace(/\r\n/g, '\n').split('\n');
     const out: ReactNode[] = [];
-    const headings: HeadingInfo[] = [];
+    const nextHeadings: HeadingInfo[] = [];
     let i = 0;
     let k = 0;
     let headingIndex = 0;
     const nextKey = () => `b${k++}`;
+    const inline = (text: string, prefix: string) => renderInline(text, prefix, onInternalDoc);
 
     while (i < lines.length) {
       const line = lines[i];
 
-      // 围栏代码块
       if (line.trimStart().startsWith('```')) {
         const buf: string[] = [];
         i += 1;
@@ -142,7 +158,7 @@ function MarkdownView({ source, onHeadings }: { source: string; onHeadings?: (he
           buf.push(lines[i]);
           i += 1;
         }
-        i += 1; // 跳过收尾 ```
+        i += 1;
         out.push(
           <pre key={nextKey()}>
             <code>{buf.join('\n')}</code>
@@ -151,7 +167,6 @@ function MarkdownView({ source, onHeadings }: { source: string; onHeadings?: (he
         continue;
       }
 
-      // 表格：| a | b | 表头 + |---|---| 分隔行
       if (/^\s*\|.*\|\s*$/.test(line) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
         const parseRow = (row: string) =>
           row.trim().replace(/^\|/, '').replace(/\|$/, '').split('|').map((c) => c.trim());
@@ -167,7 +182,7 @@ function MarkdownView({ source, onHeadings }: { source: string; onHeadings?: (he
             <thead>
               <tr>
                 {header.map((cell, ci) => (
-                  <th key={ci}>{renderInline(cell, `th${ci}`)}</th>
+                  <th key={ci}>{inline(cell, `th${ci}`)}</th>
                 ))}
               </tr>
             </thead>
@@ -175,7 +190,7 @@ function MarkdownView({ source, onHeadings }: { source: string; onHeadings?: (he
               {rows.map((row, ri) => (
                 <tr key={ri}>
                   {row.map((cell, ci) => (
-                    <td key={ci}>{renderInline(cell, `td${ri}-${ci}`)}</td>
+                    <td key={ci}>{inline(cell, `td${ri}-${ci}`)}</td>
                   ))}
                 </tr>
               ))}
@@ -185,22 +200,21 @@ function MarkdownView({ source, onHeadings }: { source: string; onHeadings?: (he
         continue;
       }
 
-      // 图片（含 Windows 风格相对路径 .\assets\xxx.png）
-      const imgMatch = line.match(/^!\[([^\]]*)\]\(([^)]+)\)\s*$/);
+      // 允许行首缩进（编号步骤下的截图常见 1～2 个空格）
+      const imgMatch = line.match(/^\s*!\[([^\]]*)\]\(([^)]+)\)\s*$/);
       if (imgMatch) {
-        const url = resolveImage(imgMatch[2]);
+        const url = resolveDocImage(lang, docPath, imgMatch[2]);
         if (url) out.push(<img key={nextKey()} src={url} alt={imgMatch[1]} />);
         i += 1;
         continue;
       }
 
-      // 标题
       const headMatch = line.match(/^(#{1,4})\s+(.*)$/);
       if (headMatch) {
         const level = headMatch[1].length;
-        const content = renderInline(headMatch[2].trim(), `hd${i}`);
+        const content = inline(headMatch[2].trim(), `hd${i}`);
         const anchor = headingAnchor(headingIndex);
-        if (level >= 2) headings.push({ level, text: headMatch[2].trim(), anchor });
+        if (level >= 2) nextHeadings.push({ level, text: headMatch[2].trim(), anchor });
         headingIndex += 1;
         out.push(
           level === 1 ? (
@@ -217,12 +231,18 @@ function MarkdownView({ source, onHeadings }: { source: string; onHeadings?: (he
         continue;
       }
 
-      // 无序列表（含跨行连续项）
+      // 水平分割线：--- / *** / ___（至少 3 个）
+      if (/^\s*(-{3,}|\*{3,}|_{3,})\s*$/.test(line)) {
+        out.push(<hr key={nextKey()} />);
+        i += 1;
+        continue;
+      }
+
       if (/^\s*-\s+/.test(line)) {
         const items: ReactNode[] = [];
         while (i < lines.length && /^\s*-\s+/.test(lines[i])) {
           items.push(
-            <li key={`li${i}`}>{renderInline(lines[i].replace(/^\s*-\s+/, ''), `li${i}`)}</li>,
+            <li key={`li${i}`}>{inline(lines[i].replace(/^\s*-\s+/, ''), `li${i}`)}</li>,
           );
           i += 1;
         }
@@ -230,22 +250,223 @@ function MarkdownView({ source, onHeadings }: { source: string; onHeadings?: (he
         continue;
       }
 
-      // 空行
       if (!line.trim()) {
         i += 1;
         continue;
       }
 
-      // 普通段落
-      out.push(<p key={nextKey()}>{renderInline(line.trim(), `p${i}`)}</p>);
+      out.push(<p key={nextKey()}>{inline(line.trim(), `p${i}`)}</p>);
       i += 1;
     }
 
+    return { blocks: out, headings: nextHeadings };
+  }, [source, lang, docPath, onInternalDoc]);
+
+  useEffect(() => {
     onHeadings?.(headings);
-    return out;
-  }, [source, onHeadings]);
+  }, [headings, onHeadings]);
 
   return <>{blocks}</>;
+}
+
+function groupContainsPath(node: DocsTocNode, path: string): boolean {
+  if (node.type === 'doc') return node.path === path;
+  return node.children.some((child) => groupContainsPath(child, path));
+}
+
+function collectExpandedKeys(nodes: DocsTocNode[], activePath: string, prefix = ''): Set<string> {
+  const keys = new Set<string>();
+  nodes.forEach((node, idx) => {
+    if (node.type !== 'group') return;
+    const key = `${prefix}${idx}:${node.title}`;
+    if (groupContainsPath(node, activePath)) {
+      keys.add(key);
+      collectExpandedKeys(node.children, activePath, `${key}/`).forEach((k) => keys.add(k));
+    }
+  });
+  return keys;
+}
+
+function IconChevron({ expanded }: { expanded: boolean }) {
+  return (
+    <span className={`docs-toc-arrow ${expanded ? 'expanded' : ''}`} aria-hidden>
+      <svg viewBox="0 0 24 24" fill="currentColor">
+        <path d="M8 5l8 7-8 7V5z" />
+      </svg>
+    </span>
+  );
+}
+
+function IconFolder({ open }: { open: boolean }) {
+  return open ? (
+    <svg className="docs-toc-icon" viewBox="0 0 48 48" fill="none" aria-hidden>
+      <path d="M4 9V41L9 21H39.5V15C39.5 13.8954 38.6046 13 37.5 13H24L19 7H6C4.89543 7 4 7.89543 4 9Z" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+      <path d="M40 41L44 21H8.8125L4 41H40Z" stroke="currentColor" strokeWidth="4" strokeLinecap="round" strokeLinejoin="round" />
+    </svg>
+  ) : (
+    <svg className="docs-toc-icon" viewBox="0 0 48 48" fill="none" aria-hidden>
+      <path d="M5 8C5 6.89543 5.89543 6 7 6H19L24 12H41C42.1046 12 43 12.8954 43 14V40C43 41.1046 42.1046 42 41 42H7C5.89543 42 5 41.1046 5 40V8Z" stroke="currentColor" strokeWidth="4" strokeLinejoin="round" />
+      <path d="M43 22H5" stroke="currentColor" strokeWidth="4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function IconBook() {
+  return (
+    <svg className="docs-toc-icon docs-toc-icon--book" viewBox="0 0 48 48" fill="none" aria-hidden>
+      <path d="M5 7H16C20.4183 7 24 10.5817 24 15V42C24 38.6863 21.3137 36 18 36H5V7Z" stroke="currentColor" strokeWidth="4" strokeLinejoin="round" />
+      <path d="M43 7H32C27.5817 7 24 10.5817 24 15V42C24 38.6863 26.6863 36 30 36H43V7Z" stroke="currentColor" strokeWidth="4" strokeLinejoin="round" />
+    </svg>
+  );
+}
+
+function TocTree({
+  nodes,
+  depth,
+  activePath,
+  onSelect,
+  expanded,
+  onToggle,
+  keyPrefix = '',
+}: {
+  nodes: DocsTocNode[];
+  depth: number;
+  activePath: string;
+  onSelect: (path: string) => void;
+  expanded: Set<string>;
+  onToggle: (key: string) => void;
+  keyPrefix?: string;
+}) {
+  return (
+    <>
+      {nodes.map((node, idx) => {
+        if (node.type === 'group') {
+          const key = `${keyPrefix}${idx}:${node.title}`;
+          const isOpen = expanded.has(key);
+          return (
+            <Fragment key={key}>
+              <button
+                type="button"
+                className="docs-toc-item docs-toc-item--dir"
+                style={{ paddingLeft: `${depth * 0.85}rem` }}
+                onClick={() => onToggle(key)}
+                aria-expanded={isOpen}
+                title={node.title}
+              >
+                <IconChevron expanded={isOpen} />
+                <IconFolder open={isOpen} />
+                <span className="docs-toc-title">{node.title}</span>
+              </button>
+              {isOpen && (
+                <TocTree
+                  nodes={node.children}
+                  depth={depth + 1}
+                  activePath={activePath}
+                  onSelect={onSelect}
+                  expanded={expanded}
+                  onToggle={onToggle}
+                  keyPrefix={`${key}/`}
+                />
+              )}
+            </Fragment>
+          );
+        }
+
+        const active = activePath === node.path;
+        return (
+          <button
+            key={`d-${node.path}`}
+            type="button"
+            onClick={() => onSelect(node.path)}
+            className={`docs-toc-item docs-toc-item--file ${active ? 'active' : ''}`}
+            style={{ paddingLeft: `${depth * 0.85}rem` }}
+            title={node.title}
+          >
+            <span className="docs-toc-file-indent" aria-hidden />
+            <IconBook />
+            <span className="docs-toc-title">{node.title}</span>
+          </button>
+        );
+      })}
+    </>
+  );
+}
+
+function PageHeadingTree({
+  nodes,
+  activeAnchor,
+  expanded,
+  onToggle,
+  onSelect,
+}: {
+  nodes: HeadingNode[];
+  activeAnchor: string;
+  expanded: Set<string>;
+  onToggle: (anchor: string) => void;
+  onSelect: (anchor: string) => void;
+}) {
+  return (
+    <>
+      {nodes.map((node) => {
+        const hasChildren = node.children.length > 0;
+        const isOpen = hasChildren && expanded.has(node.anchor);
+        const levelClass =
+          node.level === 2
+            ? 'docs-heading-item--l2'
+            : node.level === 3
+              ? 'docs-heading-item--l3'
+              : 'docs-heading-item--l4';
+        return (
+          <Fragment key={node.anchor}>
+            <div
+              className={`docs-heading-item ${levelClass} ${activeAnchor === node.anchor ? 'active' : ''}`}
+              role="button"
+              tabIndex={0}
+              title={node.text}
+              onClick={() => onSelect(node.anchor)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onSelect(node.anchor);
+                }
+              }}
+            >
+              {hasChildren ? (
+                <button
+                  type="button"
+                  className={`docs-heading-toggle ${isOpen ? 'expanded' : ''}`}
+                  aria-label={isOpen ? '收起' : '展开'}
+                  aria-expanded={isOpen}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onToggle(node.anchor);
+                  }}
+                >
+                  <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <polyline points="6 9 12 15 18 9" />
+                  </svg>
+                </button>
+              ) : node.level >= 3 ? (
+                <span className="docs-heading-bullet" aria-hidden>•</span>
+              ) : (
+                <span className="docs-heading-spacer" aria-hidden />
+              )}
+              <span className="docs-heading-text">{node.text}</span>
+            </div>
+            {hasChildren && isOpen && (
+              <PageHeadingTree
+                nodes={node.children}
+                activeAnchor={activeAnchor}
+                expanded={expanded}
+                onToggle={onToggle}
+                onSelect={onSelect}
+              />
+            )}
+          </Fragment>
+        );
+      })}
+    </>
+  );
 }
 
 /* ---------------- 文档页 ---------------- */
@@ -254,23 +475,109 @@ export function DocsPage() {
   const { t, i18n } = useTranslation();
   const { params, navigate } = useRouter();
   const productName = getProductName();
+  // 文档语言跟随管理面 i18n（中文→zh，其它→en）
+  const lang = resolveDocsLang(i18n.language);
 
-  const requested = params.get('doc');
-  const docKey: DocKey = TOC.some((d) => d.key === requested) ? (requested as DocKey) : 'getting-started';
-  const isZh = i18n.language.startsWith('zh');
+  const toc = useMemo(() => getDocsToc(lang), [lang]);
+  const leaves = useMemo(() => listDocLeaves(toc), [toc]);
+  const requestedRaw = params.get('doc');
+  const requested = requestedRaw ? decodeURIComponent(requestedRaw) : null;
+  const docPath =
+    (requested && leaves.some((d) => d.path === requested) && requested) ||
+    leaves[0]?.path ||
+    '';
 
-  /** 右侧 md 内部目录：渲染时从正文提取，跳转用 scrollIntoView */
+  const markdown = docPath ? getDocMarkdown(lang, docPath) : null;
+
   const [headings, setHeadings] = useState<HeadingInfo[]>([]);
   const [activeAnchor, setActiveAnchor] = useState('');
+  const [expanded, setExpanded] = useState<Set<string>>(() => collectExpandedKeys(toc, docPath));
+  const [headingExpanded, setHeadingExpanded] = useState<Set<string>>(new Set());
   const articleRef = useRef<HTMLElement | null>(null);
   const headingSpyRef = useRef<IntersectionObserver | null>(null);
+  const headingTree = useMemo(() => nestHeadings(headings), [headings]);
 
-  const handleHeadings = (next: HeadingInfo[]) => {
-    // 仅在提取结果变化时 setState，避免渲染循环
-    setHeadings((prev) => (prev.length === next.length && prev.every((h, idx) => h.anchor === next[idx].anchor && h.text === next[idx].text) ? prev : next));
+  // 切换文档/语言时，自动展开通往当前文档的目录链
+  useEffect(() => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      collectExpandedKeys(toc, docPath).forEach((k) => next.add(k));
+      return next;
+    });
+  }, [toc, docPath]);
+
+  // 文档缺失时 MarkdownView 不会挂载，需主动清空本页目录，避免残留上一篇标题
+  useEffect(() => {
+    if (markdown != null) return;
+    setHeadings([]);
+    setActiveAnchor('');
+  }, [markdown, docPath, lang]);
+
+  // 本页目录：新文档默认展开全部父级
+  useEffect(() => {
+    setHeadingExpanded(new Set(allParentAnchors(headingTree)));
+  }, [headingTree]);
+
+  // 滚动到某标题时，确保其父级展开
+  useEffect(() => {
+    if (!activeAnchor) return;
+    const ancestors = collectHeadingAncestors(headingTree, activeAnchor);
+    if (!ancestors?.length) return;
+    setHeadingExpanded((prev) => {
+      const next = new Set(prev);
+      let changed = false;
+      for (const a of ancestors) {
+        if (!next.has(a)) {
+          next.add(a);
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [activeAnchor, headingTree]);
+
+  const toggleExpanded = (key: string) => {
+    setExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   };
 
-  // 文档切换后重建滚动监听
+  const toggleHeadingExpanded = (anchor: string) => {
+    setHeadingExpanded((prev) => {
+      const next = new Set(prev);
+      if (next.has(anchor)) next.delete(anchor);
+      else next.add(anchor);
+      return next;
+    });
+  };
+
+  const handleHeadings = (next: HeadingInfo[]) => {
+    setHeadings((prev) =>
+      prev.length === next.length &&
+      prev.every((h, idx) => h.anchor === next[idx].anchor && h.text === next[idx].text)
+        ? prev
+        : next,
+    );
+  };
+
+  const openDoc = (path: string) => {
+    navigate(`/docs?lang=${lang}&doc=${encodeURIComponent(path)}`);
+  };
+
+  // URL 与当前语言/文档对齐；切换界面语言时跳到对应语言文档首页
+  const urlLang = params.get('lang');
+  useEffect(() => {
+    if (leaves.length === 0) return;
+    const docOk = Boolean(requested && leaves.some((d) => d.path === requested));
+    if (urlLang === lang && docOk) return;
+    // 语言已变或 doc 非法：回退到该语言目录第一篇
+    const nextDoc = urlLang === lang && docOk ? requested! : leaves[0].path;
+    navigate(`/docs?lang=${lang}&doc=${encodeURIComponent(nextDoc)}`, { replace: true });
+  }, [lang, leaves, navigate, requested, urlLang]);
+
   useEffect(() => {
     setActiveAnchor('');
     const root = articleRef.current;
@@ -278,7 +585,6 @@ export function DocsPage() {
     headingSpyRef.current?.disconnect();
     const observer = new IntersectionObserver(
       (entries) => {
-        // 取视口最上方可见的标题作为当前项
         const visible = entries
           .filter((e) => e.isIntersecting)
           .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top)[0];
@@ -292,7 +598,7 @@ export function DocsPage() {
     }
     headingSpyRef.current = observer;
     return () => observer.disconnect();
-  }, [headings, docKey]);
+  }, [headings, docPath, lang]);
 
   const scrollToHeading = (anchor: string) => {
     articleRef.current?.querySelector(`#${CSS.escape(anchor)}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -301,7 +607,6 @@ export function DocsPage() {
 
   return (
     <div className="docs-shell min-h-screen flex flex-col bg-[var(--bg)]">
-      {/* 顶栏：与管理面 Shell 同款品牌区，sticky 固定在视口顶部，滚动时不随页面滚走 */}
       <header className="topbar">
         <div className="brand">
           <img src="/logo.svg" alt={productName} className="brand-logo-img" />
@@ -310,86 +615,92 @@ export function DocsPage() {
             <span className="brand-sub">Manager</span>
           </div>
         </div>
-        <button type="button" className="btn sm" onClick={() => navigate('/manager')}>
-          {t('docs.backToConsole')}
-        </button>
+        <div className="flex items-center gap-3">
+          <LanguageSwitcher />
+          <button type="button" className="btn sm" onClick={() => navigate('/manager')}>
+            {t('docs.backToConsole')}
+          </button>
+        </div>
       </header>
 
-      <main className="flex-1 w-full max-w-[1600px] mx-auto px-8 py-8 flex gap-8 items-start">
-        <div className="flex-1 flex gap-8 items-start min-h-0">
-          {/* 左侧目录：文档标题与版本号置于目录上方（侧栏内，不占整行） */}
-          <nav className="w-52 shrink-0 sticky top-[calc(var(--shell-topbar-height)_+_1.5rem)] flex flex-col gap-1">
-            <div className="flex items-baseline gap-2 flex-wrap mb-3">
+      <main className="flex-1 w-full max-w-[1760px] mx-auto px-6 py-8 flex gap-6 items-start">
+        <div className="flex-1 flex gap-6 items-start min-h-0">
+          <nav className="docs-toc-nav w-64 shrink-0 sticky top-[calc(var(--shell-topbar-height)_+_1.5rem)] flex flex-col max-h-[calc(100vh_-_var(--shell-topbar-height)_-_3rem)]">
+            <div className="docs-toc-nav__header flex items-baseline gap-2 flex-wrap mb-2 px-1">
               <h1 className="text-base font-bold leading-snug text-[var(--text-strong)] m-0">
                 {t('docs.title', { productName })}
               </h1>
-              <span className="docs-version-pill text-xs mono px-2 py-0.5 rounded-full">
-                v1.0
-              </span>
             </div>
-            {TOC.map((d) =>
-              d.group === 'guides' ? (
-                <button
-                  key={d.key}
-                  type="button"
-                  onClick={() => navigate(`/docs?doc=${d.key}`)}
-                  className={`docs-toc-item docs-toc-item--nested ${docKey === d.key ? 'active' : ''}`}
-                >
-                  {isZh ? d.fallbackZh : t(d.labelKey)}
-                </button>
-              ) : (
-                <Fragment key={d.key}>
-                  <button
-                    type="button"
-                    onClick={() => navigate(`/docs?doc=${d.key}`)}
-                    className={`docs-toc-item ${docKey === d.key ? 'active' : ''}`}
-                  >
-                    {isZh ? d.fallbackZh : t(d.labelKey)}
-                  </button>
-                  {/* 「功能指南」组标题插在产品总览之后 */}
-                  {d.key === 'overview' && (
-                    <div className="docs-toc-group">{t('docs.toc.guides')}</div>
-                  )}
-                </Fragment>
-              ),
-            )}
+            <div className="docs-toc-tree">
+              <TocTree
+                nodes={toc}
+                depth={0}
+                activePath={docPath}
+                onSelect={openDoc}
+                expanded={expanded}
+                onToggle={toggleExpanded}
+              />
+            </div>
           </nav>
 
-          {/* 中间正文 */}
           <article ref={articleRef} className="docs-body docs-article flex-1 min-w-0 card p-8 lg:p-10">
-            <MarkdownView source={DOC_SOURCES[docKey]} onHeadings={handleHeadings} />
+            {markdown != null ? (
+              <MarkdownView
+                key={`${lang}:${docPath}`}
+                source={markdown}
+                lang={lang}
+                docPath={docPath}
+                onHeadings={handleHeadings}
+                onInternalDoc={(rel) => {
+                  const resolved = resolveInternalDocPath(docPath, rel);
+                  if (leaves.some((d) => d.path === resolved)) openDoc(resolved);
+                }}
+              />
+            ) : (
+              <p className="text-[var(--muted)]">{lang === 'zh' ? '未找到文档内容。' : 'Document not found.'}</p>
+            )}
           </article>
 
-          {/* 右侧 md 内部目录：按 md 标题层级缩进，点击跳到对应标题 */}
-          <nav className="w-64 shrink-0 sticky top-[calc(var(--shell-topbar-height)_+_1.5rem)] hidden xl:flex flex-col">
+          <aside className="docs-page-toc hidden xl:flex flex-col shrink-0 sticky top-[calc(var(--shell-topbar-height)_+_1.5rem)] max-h-[calc(100vh_-_var(--shell-topbar-height)_-_3rem)]">
             {headings.length > 0 && (
-              <div className="docs-toc-group !border-t-0 !mt-0 !pt-0">{t('docs.onThisPage')}</div>
+              <div className="docs-page-toc__header">
+                <span className="docs-page-toc__title">{t('docs.onThisPage')}</span>
+              </div>
             )}
-            <div className="docs-headings">
-              {headings.map((h) => {
-                // Tailwind 按字面量裁剪 @layer components 规则，层级类必须写全名，不能用模板拼接
-                const levelClass =
-                  h.level === 2
-                    ? 'docs-heading-item--l2'
-                    : h.level === 3
-                      ? 'docs-heading-item--l3'
-                      : 'docs-heading-item--l4';
-                return (
-                  <button
-                    key={h.anchor}
-                    type="button"
-                    onClick={() => scrollToHeading(h.anchor)}
-                    className={`docs-heading-item ${levelClass} ${activeAnchor === h.anchor ? 'active' : ''}`}
-                    title={h.text}
-                  >
-                    {h.text}
-                  </button>
-                );
-              })}
-            </div>
-          </nav>
+            <nav className="docs-page-toc__nav">
+              <div className="docs-headings">
+                <PageHeadingTree
+                  nodes={headingTree}
+                  activeAnchor={activeAnchor}
+                  expanded={headingExpanded}
+                  onToggle={toggleHeadingExpanded}
+                  onSelect={scrollToHeading}
+                />
+              </div>
+            </nav>
+          </aside>
         </div>
       </main>
     </div>
   );
+}
+
+function resolveInternalDocPath(fromDoc: string, rel: string): string {
+  const cleaned = rel.replace(/\\/g, '/').replace(/^\.\//, '');
+  if (!cleaned.includes('/')) {
+    const dir = fromDoc.includes('/') ? fromDoc.slice(0, fromDoc.lastIndexOf('/')) : '';
+    return dir ? `${dir}/${cleaned}` : cleaned;
+  }
+  const dir = fromDoc.includes('/') ? fromDoc.slice(0, fromDoc.lastIndexOf('/')) : '';
+  const parts = (dir ? dir.split('/') : []).concat(cleaned.split('/'));
+  const out: string[] = [];
+  for (const part of parts) {
+    if (!part || part === '.') continue;
+    if (part === '..') {
+      out.pop();
+      continue;
+    }
+    out.push(part);
+  }
+  return out.join('/');
 }

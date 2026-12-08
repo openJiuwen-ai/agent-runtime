@@ -10,6 +10,8 @@ export default defineConfig(() => {
   const gatewayWsTarget =
     process.env.MANAGER_WEB_GATEWAY_WS_TARGET || 'http://127.0.0.1:19000'
 
+  const eeDocsRoot = path.resolve(__dirname, '../../../docs/jiuwenswarm-ee')
+
   return {
     envDir,
     // SSR tests create configFile:false servers using Vite's default cache.
@@ -24,6 +26,10 @@ export default defineConfig(() => {
     server: {
       port: 5273,
       strictPort: true,
+      // 允许开发态读取仓库根 docs/jiuwenswarm-ee（位于 manager_web 之外）
+      fs: {
+        allow: [path.resolve(__dirname), eeDocsRoot],
+      },
       // Both management and identity requests go through Manager Server.
       // /chat、/ws、/gateway-api 等用户面路由由独立 User Web 提供，管理面开发代理不再转发。
       // proxy target 统一读 MANAGER_WEB_*（与生产 manager-web 入口同一套 env）

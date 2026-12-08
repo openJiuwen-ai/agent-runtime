@@ -313,7 +313,7 @@ export function DeploymentTaskForm({
             <p className="text-xs text-muted mt-1">{t('deployments.form.instanceNameHint')}</p>
           </label>
           {action === 'up' && (
-            <label className="label" htmlFor="deploy-create-cluster-id">{t('deployments.form.clusterId')} <span className="text-muted">{t('deployments.form.optional')}</span>
+            <label className="label" htmlFor="deploy-create-cluster-id">{t('deployments.form.clusterId')}
               <LimitedTextInput
                 id="deploy-create-cluster-id"
                 ariaLabel={t('deployments.form.clusterId')}

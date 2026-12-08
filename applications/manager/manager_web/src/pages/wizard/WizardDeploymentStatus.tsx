@@ -46,8 +46,7 @@ const INITIAL_PROGRESS: ProgressState = {
 
 /** The task can finish before registration does. Advance only after reading both service statuses. */
 export function WizardDeploymentStatus({ deploymentId, onContinue, onLeave }: Props) {
-  const { t, i18n } = useTranslation();
-  const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
+  const { t } = useTranslation();
   const taskHref = useHref(`/manager/deployments/${encodeURIComponent(deploymentId)}`);
   const [state, setState] = useState(INITIAL_PROGRESS);
   const [revision, setRevision] = useState(0);
@@ -166,42 +165,41 @@ export function WizardDeploymentStatus({ deploymentId, onContinue, onLeave }: Pr
     if (mounted.current) onContinue(instanceId);
   }
 
-  let summary = tr('部署任务已提交，正在等待执行。', 'The deployment task was submitted and is waiting to run.');
-  if (status === 'running') summary = tr('正在部署服务，进度会在当前页面自动更新。', 'Services are being deployed. Progress updates automatically on this page.');
-  if (failed) summary = tr('部署未完成，请查看错误与任务日志。离开页面后可从部署管理重新打开此任务。', 'Deployment did not finish. Review the error and task logs. You can reopen this task from Deployment management.');
-  if (status === 'success' && !deployed) summary = tr('该任务已完成卸载，请创建部署任务后继续集群配置。', 'This task finished removing services. Create a deployment task to continue cluster setup.');
+  let summary = t('clusterWizard.deployment.summaryPending');
+  if (status === 'running') summary = t('clusterWizard.deployment.summaryRunning');
+  if (failed) summary = t('clusterWizard.deployment.summaryFailed');
+  if (status === 'success' && !deployed) summary = t('clusterWizard.deployment.summaryDown');
   if (deployed) {
     summary = ready
-      ? tr('部署已完成，Gateway 和 Runtime 均已连通，可以继续配置集群准入。', 'Deployment finished and Gateway and Runtime are connected. Continue with cluster admission.')
+      ? t('clusterWizard.deployment.summaryReady')
       : detail?.instance_jid
-        ? tr('集群已登记，正在等待 Gateway 和 Runtime 连通。', 'The cluster is registered. Waiting for Gateway and Runtime connectivity.')
-        : tr('部署已完成，正在等待集群自动登记。', 'Deployment finished. Waiting for automatic cluster registration.');
-    if (detail?.progress?.auto_register && !detail.instance_jid) summary = tr('部署已完成，但集群未能自动登记。请查看任务提示。', 'Deployment finished, but the cluster could not be registered automatically. Review the task message.');
+        ? t('clusterWizard.deployment.summaryWaitingHealth')
+        : t('clusterWizard.deployment.summaryWaitingRegistration');
+    if (detail?.progress?.auto_register && !detail.instance_jid) summary = t('clusterWizard.deployment.summaryRegistrationFailed');
   }
 
   return <>
     <WizardStepHeading
-      step={tr('第 1 步 · 部署新集群', 'Step 1 · Deploy new cluster')}
       title={t('deployments.progress.title')}
-      actions={<a className="btn sm" href={taskHref} target="_blank" rel="noopener noreferrer">{tr('查看任务与日志', 'View task and logs')} ↗</a>}
+      actions={<a className="btn sm" href={taskHref} target="_blank" rel="noopener noreferrer">{t('clusterWizard.deployment.viewTaskLogs')} ↗</a>}
     />
     <section className="card wizard-card wizard-deployment-status">
       <div className="wizard-deployment-status__summary">
         <div>
-          <h3>{detail?.cluster_name || tr('新集群部署任务', 'New cluster deployment')}</h3>
+          <h3>{detail?.cluster_name || t('clusterWizard.deployment.newClusterTask')}</h3>
           <p className="mono">{detail?.namespace ? `${detail.namespace} · ` : ''}{deploymentId}</p>
         </div>
         {detail && <DeploymentStatusBadge status={status} spinning={status === 'running'} />}
       </div>
-      {!taskError && <p className="wizard-deployment-status__message" role="status">{state.checking ? tr('正在读取部署状态…', 'Loading deployment status…') : summary}</p>}
-      {taskError && <p className="text-sm text-danger" role="alert">{tr('读取部署状态失败：', 'Could not load deployment status: ')}{taskError}</p>}
+      {!taskError && <p className="wizard-deployment-status__message" role="status">{state.checking ? t('clusterWizard.deployment.loading') : summary}</p>}
+      {taskError && <p className="text-sm text-danger" role="alert">{t('clusterWizard.deployment.loadFailedPrefix')}{taskError}</p>}
       {detail && <ol className="wizard-deployment-status__phases" aria-label={t('deployments.progress.title')}>
         {PHASE_ORDER.map(phase => {
           const phaseState = detail.progress?.phases?.[phase] || '';
           return <li key={phase} className={`wizard-deployment-status__phase ${phaseState ? `is-${phaseState}` : ''}`}>
             <span aria-hidden>{phaseState === 'ok' ? '✓' : phaseState === 'fail' ? '!' : phaseState === 'start' ? '…' : '○'}</span>
             <strong>{t(`deployments.phase.${phase}`)}</strong>
-            <small>{phaseState === 'ok' ? tr('已完成', 'Done') : phaseState === 'fail' ? tr('失败', 'Failed') : phaseState === 'start' ? tr('进行中', 'In progress') : tr('等待中', 'Waiting')}</small>
+            <small>{phaseState === 'ok' ? t('clusterWizard.deployment.phaseDone') : phaseState === 'fail' ? t('clusterWizard.deployment.phaseFailed') : phaseState === 'start' ? t('clusterWizard.deployment.phaseInProgress') : t('clusterWizard.deployment.phaseWaiting')}</small>
           </li>;
         })}
       </ol>}
@@ -220,31 +218,31 @@ export function WizardDeploymentStatus({ deploymentId, onContinue, onLeave }: Pr
       {detail?.progress?.auto_register && <p className="text-sm text-muted mt-4 break-words">{detail.progress.auto_register}</p>}
       {deployed && detail?.instance_jid && <div className="wizard-deployment-status__health">
         <div className="wizard-deployment-status__health-title">
-          <h4>{tr('组件连接检查', 'Component connectivity')}</h4>
+          <h4>{t('clusterWizard.deployment.healthTitle')}</h4>
           <button type="button" className="btn sm" disabled={probing || state.checking || saving} onClick={() => void probe()}>
-            {probing ? tr('检查中…', 'Checking…') : tr('重新检查连接', 'Check connections again')}
+            {probing ? t('clusterWizard.common.checking') : t('clusterWizard.common.checkConnectionsAgain')}
           </button>
         </div>
         <div className="wizard-deployment-status__health-items">
           <span>Gateway<StatusBadge status={instance?.gateway_status || 'pending'} /></span>
           <span>Runtime<StatusBadge status={instance?.runtime_status || 'pending'} /></span>
         </div>
-        {healthError && <p role="alert" className="text-danger">{tr('读取组件状态失败：', 'Could not load component status: ')}{healthError}</p>}
-        {probeError && <p role="alert" className="text-danger">{tr('连接检查失败：', 'Connectivity check failed: ')}{probeError}</p>}
+        {healthError && <p role="alert" className="text-danger">{t('clusterWizard.deployment.loadComponentFailedPrefix')}{healthError}</p>}
+        {probeError && <p role="alert" className="text-danger">{t('clusterWizard.deployment.probeFailedPrefix')}{probeError}</p>}
       </div>}
       {waitingTooLong && <p role="status" className="wizard-deployment-status__notice">
         {waitingTooLong === 'registration'
-          ? tr('尚未确认集群登记，请刷新状态或查看任务日志。', 'Cluster registration is not confirmed yet. Refresh the status or review the task logs.')
-          : tr('组件尚未全部连通，请查看任务日志并检查连接。', 'The components are not all connected yet. Review the task logs and check connectivity.')}
+          ? t('clusterWizard.deployment.registrationWait')
+          : t('clusterWizard.deployment.healthWait')}
       </p>}
-      {saveError && <p className="mt-4 text-sm text-danger break-words" role="alert">{tr('保存连接确认失败：', 'Could not confirm the connection: ')}{saveError}</p>}
+      {saveError && <p className="mt-4 text-sm text-danger break-words" role="alert">{t('clusterWizard.deployment.saveConfirmFailedPrefix')}{saveError}</p>}
       <div className="wizard-actions">
         <div className="flex flex-wrap gap-2">
-          <button type="button" className="btn" disabled={saving} onClick={onLeave}>{tr('暂时离开', 'Leave for now')}</button>
+          <button type="button" className="btn" disabled={saving} onClick={onLeave}>{t('clusterWizard.deployment.leaveForNow')}</button>
           <button type="button" className="btn" disabled={state.checking || probing || saving} onClick={refresh}>{t('common.refresh')}</button>
         </div>
         <button type="button" className="btn primary" disabled={!ready || saving} onClick={() => void continueToAdmission()}>
-          {saving ? tr('正在保存连接确认…', 'Saving connection confirmation…') : `${tr('继续配置集群准入', 'Continue with cluster admission')} →`}
+          {saving ? t('clusterWizard.deployment.savingConfirm') : `${t('clusterWizard.common.continueClusterAdmissionPlain')} →`}
         </button>
       </div>
     </section>

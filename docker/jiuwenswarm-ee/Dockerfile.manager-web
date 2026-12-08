@@ -17,6 +17,8 @@ COPY applications/manager/manager_web/package.json \
 RUN npm install
 
 COPY applications/manager/manager_web/ ./
+# 文档页引用仓库 docs/jiuwenswarm-ee（中/英），需在构建前放入与源码相同的相对路径
+COPY docs/jiuwenswarm-ee /build/docs/jiuwenswarm-ee
 RUN npm run build
 
 # ---------- 阶段2:nginx 运行 ----------

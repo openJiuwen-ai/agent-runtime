@@ -10,7 +10,7 @@ export function guidedClusterStage(value: string | null): GuidedClusterStage | n
 
 /** Resume at the first incomplete saved configuration within the five-step flow. */
 export function guidedClusterResumeStage(section: ClusterSetupSection): GuidedClusterStage {
-  return section === 'access' ? 2 : section === 'service-resources' ? 3 : section === 'agent-resources' ? 4 : 5;
+  return section === 'access' ? 2 : section === 'agent-resources' ? 3 : section === 'service-resources' ? 4 : 5;
 }
 
 /** Explicit stage distinguishes the guided flow from legacy four-step bookmarks. */

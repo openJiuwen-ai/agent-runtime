@@ -73,8 +73,8 @@ export function ClusterWorkspaceNavigation({ instanceId, name, section, onRefres
   const main: { key: ClusterWorkspaceSection; label: string }[] = [
     { key: 'cluster-config', label: t('redesign.navWorkbench') },
     { key: 'access', label: t('redesign.navAccess') },
-    { key: 'service-resources', label: t('redesign.navRuntime') },
     { key: 'agent-resources', label: t('redesign.navAgents') },
+    { key: 'service-resources', label: t('redesign.navRuntime') },
     { key: 'other-settings', label: t('redesign.navOther') },
     { key: 'status', label: t('redesign.navStatus') },
   ];

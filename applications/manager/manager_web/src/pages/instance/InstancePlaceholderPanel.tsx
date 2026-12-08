@@ -80,11 +80,11 @@ export function InstancePlaceholderPanel({
             <button type="button" className="btn w-full justify-between" onClick={() => go('access')} disabled={!instanceId}>
               {t('instanceDetail.placeholder.configureAdmission')} <span>→</span>
             </button>
-            <button type="button" className="btn w-full justify-between" onClick={() => go('service-resources')} disabled={!instanceId}>
-              {t('instanceDetail.placeholder.configureRuntime')} <span>→</span>
-            </button>
             <button type="button" className="btn w-full justify-between" onClick={() => go('agent-resources')} disabled={!instanceId}>
               {t('instanceDetail.placeholder.bindAgent')} <span>→</span>
+            </button>
+            <button type="button" className="btn w-full justify-between" onClick={() => go('service-resources')} disabled={!instanceId}>
+              {t('instanceDetail.placeholder.configureRuntime')} <span>→</span>
             </button>
           </div>
         </aside>

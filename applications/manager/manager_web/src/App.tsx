@@ -13,6 +13,7 @@ import { LanguageSwitcher } from './components/LanguageSwitcher';
 import { ConfigGuideMenu } from './components/ConfigGuideMenu';
 import { UserMenu } from './components/UserMenu';
 import { ApprovalTodoButton } from './components/ApprovalTodoButton';
+import { getDocsEntryPath } from './docs/eeSources';
 import { OverviewPage } from './pages/OverviewPage';
 import { DocsPage } from './pages/DocsPage';
 import { InstanceListPage } from './pages/instance/InstanceListPage';
@@ -326,7 +327,7 @@ function RouteView() {
 }
 
 function Shell() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   return (
     <div className="shell manager-workspace">
       <header className="topbar">
@@ -342,16 +343,15 @@ function Shell() {
           <ConfigGuideMenu />
         </div>
         <div className="flex items-center gap-3">
-          {/* TODO: 暂时隐藏右上角文档入口，恢复时取消注释即可 */}
-          {/* <button
+          <button
             type="button"
             className="btn ghost sm"
             onClick={() => {
-              window.location.href = '/docs';
+              window.location.href = getDocsEntryPath(i18n.language);
             }}
           >
             {t('docs.entry')}
-          </button> */}
+          </button>
           <ApprovalTodoButton />
           <LanguageSwitcher />
           <ThemeToggle />
