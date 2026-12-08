@@ -102,7 +102,7 @@ class _MemoryHandler:
                     ),
                     reverse=bool(is_desc),
                 )
-        return rows[offset : offset + limit]
+        return rows[offset:offset + limit]
 
     async def count_records(self, table: str, filters: dict | None = None) -> int:
         return len(await self.list_records(table, filters, limit=10_000, offset=0))
