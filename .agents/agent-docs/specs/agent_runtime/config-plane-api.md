@@ -138,7 +138,7 @@ Envelope 外层见 §0.2;`rawdata` 为三段式配置快照:
 | `env` | list[{name, value}] | 否 | K8s 列表形态;name 重复或 value 非 str → 400 |
 | `envFrom` | list | 否 | envFrom 引用注入:每项 `{prefix?, secretRef:{name, optional?}}` 或 `{prefix?, configMapRef:{name, optional?}}`(恰一 ref)。**密钥以引用名下发,值不落模板/快照/pod_spec** |
 | `resources` | object | 否 | `{requests?: {cpu?, memory?}, limits?: {cpu?, memory?}}`,量纲字符串(如 `"500m"`/`"1Gi"`) |
-| `volumeMounts` | list | 否 | `[{name, mountPath, subPath?, readOnly?}]`,按名引用模板 `volumes`;悬挂引用(卷未定义)→ 400;`subPath` 仅 configMap 卷;`readOnly` 缺省按源类型(configMap→true、hostPath/PVC→false) |
+| `volumeMounts` | list | 否 | `[{name, mountPath, subPath?, readOnly?}]`,按名引用模板 `volumes`;悬挂引用(卷未定义)→ 400;`subPath` 仅 configMap/secret/emptyDir 卷;`readOnly` 缺省按源类型(configMap/secret→true、hostPath/PVC/nfs/emptyDir→false、csi→卷源 `csi.readOnly` 布尔,mount 级显式值可覆盖) |
 | `securityContext` | object | 否 | **主/sidecar 同一白名单**(决策 B,2026-09-11):`runAsUser`/`runAsGroup`(int ≥0,`null`=走镜像默认;注意不改变卷文件属主)、`privileged`(bool)、`capabilities:{add:[], drop:[]}`、`seccompProfile:{type}`、`appArmorProfile:{type}`(type ∈ {`Unconfined`, `RuntimeDefault`}) |
 | `readinessProbe` | object | 否 | **主容器恒 `httpGet{path, port}`** + `initialDelaySeconds`/`periodSeconds`(缺省 5/5);`tcpSocket`/`timeoutSeconds` → 400;probe port 若给必须等于 sse 端口。sidecar 为 `tcpSocket{port}`/`httpGet{path, port}` 二选一(可整体缺省,默认 5/10/3),`timeoutSeconds` 1..300 |
 
@@ -152,7 +152,7 @@ Envelope 外层见 §0.2;`rawdata` 为三段式配置快照:
 | `template_name` / `description` | str | 否 | `""` | 元信息 |
 | `main_container_id` | str | 是 | — | 主容器引用,必须在本批 `containers` 内 |
 | `sidecar_container_ids` | list[str] | 否 | 无 | sidecar 引用列表(≤8,本批内,不得与主容器同 id、不得重复) |
-| `volumes` | list[object] | 否 | 无 | **Pod 级卷定义**(K8s `spec.volumes` 同构):`[{name(DNS-1123,模板内唯一), 恰一源}]`;源 = `hostPath{path, type?}` / `configMap{name, items?}` / `persistentVolumeClaim{claimName}` / `nfs{server, path?}`(NFS 仅主容器、至多一个挂载)。**未被任何容器挂载的卷 → 400** |
+| `volumes` | list[object] | 否 | 无 | **Pod 级卷定义**(K8s `spec.volumes` 同构):`[{name(DNS-1123,模板内唯一), 恰一源}]`;源 = `hostPath{path, type?}` / `configMap{name, items?}` / `persistentVolumeClaim{claimName}` / `nfs{server, path?}` / `emptyDir{}` / `csi{driver(必), readOnly?, volumeAttributes?}`(CSI 卷源如 `csi.spiffe.io` SPIRE workload API 套接字卷;`csi.readOnly` 是该卷挂载的只读缺省,实际生效面是 volumeMount 的 readOnly)。**未被任何容器挂载的卷 → 400** |
 | `namespace` | str | 否 | `"default"` | K8s 命名空间(Pod 级) |
 | `nodeName` | str? | 否 | `null` | 节点绑定(A 类,渲染 `V1PodSpec.nodeName` 绕过调度器点名上机);空串同 `null`;按 hostname 形态 ≤253 校验 |
 | `pod_name` | str | 否 | `"agentserver"` | Pod 名前缀(pod_id = 前缀-随机后缀) |

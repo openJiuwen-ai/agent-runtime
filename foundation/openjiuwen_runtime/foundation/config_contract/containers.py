@@ -14,7 +14,7 @@ canonical 容器字段::
 
     name image image_pull_policy command args ports env env_from resources
     host_path_mounts configmap_mounts secret_mounts pvc_mounts nfs_mounts
-    empty_dir_mounts security_context readiness_probe restart_policy
+    empty_dir_mounts csi_mounts security_context readiness_probe restart_policy
 
 - ``ports``:``[{name: str|None, container_port: int}] | None``。main 恰一个
   ``name="sse"``(gateway 直连契约)+ 至多一个 ``name="http"``,固定序
@@ -52,6 +52,7 @@ from typing import Any, Optional
 from .errors import fail, is_contract_error
 from .mounts import (
     canonical_configmap_mounts,
+    canonical_csi_mounts,
     canonical_empty_dir_mounts,
     canonical_host_path_mounts,
     canonical_nfs_mounts,
@@ -106,7 +107,8 @@ _CONTAINER_KEYS = frozenset({
     "name", "image", "image_pull_policy", "command", "args", "ports", "env",
     "env_from", "resources", "host_path_mounts", "configmap_mounts",
     "secret_mounts",
-    "pvc_mounts", "nfs_mounts", "empty_dir_mounts", "security_context",
+    "pvc_mounts", "nfs_mounts", "empty_dir_mounts", "csi_mounts",
+    "security_context",
     "readiness_probe", "restart_policy",
 })
 
@@ -519,6 +521,8 @@ def canonical_container(item: Any, where: str, *, role: str) -> dict[str, Any]:
             item.get("nfs_mounts") or [], f"{where}.nfs_mounts"),
         "empty_dir_mounts": canonical_empty_dir_mounts(
             item.get("empty_dir_mounts") or [], f"{where}.empty_dir_mounts"),
+        "csi_mounts": canonical_csi_mounts(
+            item.get("csi_mounts") or [], f"{where}.csi_mounts"),
         "security_context": _canonical_secctx(
             item.get("security_context"), where),
         "readiness_probe": probe,
@@ -547,6 +551,7 @@ def default_main_container() -> dict[str, Any]:
         "pvc_mounts": [],
         "nfs_mounts": [],
         "empty_dir_mounts": [],
+        "csi_mounts": [],
         "security_context": dict(SECCTX_DEFAULT),
         "readiness_probe": dict(MAIN_PROBE_DEFAULT),
         "restart_policy": None,
@@ -653,7 +658,7 @@ def validate_pod_containers(
     """
     canonical_main = canonical_container(main, f"{where}.main_container",
                                          role=MAIN_ROLE)
-    # main 四类挂载 mount_path 互斥(K8s 会拒,这里 fail-fast)
+    # main 全部挂载族 mount_path 互斥(K8s 会拒,这里 fail-fast)
     mount_conflict = find_mount_path_conflicts([
         (f"{where}.main_container.host_path_mounts",
          canonical_main["host_path_mounts"]),
@@ -665,6 +670,8 @@ def validate_pod_containers(
          canonical_main["pvc_mounts"]),
         (f"{where}.main_container.nfs_mounts",
          canonical_main["nfs_mounts"]),
+        (f"{where}.main_container.csi_mounts",
+         canonical_main["csi_mounts"]),
     ])
     if mount_conflict:
         raise fail(f"{where}.main_container: {mount_conflict}")
@@ -706,6 +713,7 @@ def validate_pod_containers(
              sc["secret_mounts"]),
             (f"{where}.sidecars[{i}].pvc_mounts", sc["pvc_mounts"]),
             (f"{where}.sidecars[{i}].nfs_mounts", sc["nfs_mounts"]),
+            (f"{where}.sidecars[{i}].csi_mounts", sc["csi_mounts"]),
         ])
         if mount_conflict:
             raise fail(f"{where}.sidecars[{i}]: {mount_conflict}")
@@ -802,7 +810,7 @@ def _fill_defaults(item: dict[str, Any], role: str) -> Optional[dict[str, Any]]:
     out["resources"] = {
         key: resources.get(key) for key in _RESOURCE_KEYS}
     for key in ("host_path_mounts", "configmap_mounts", "secret_mounts", "pvc_mounts",
-                "nfs_mounts", "empty_dir_mounts"):
+                "nfs_mounts", "empty_dir_mounts", "csi_mounts"):
         if not isinstance(out.get(key), list):
             out[key] = []
     secctx = out.get("security_context")

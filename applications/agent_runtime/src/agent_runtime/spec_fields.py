@@ -67,6 +67,8 @@ def deploy_fingerprint(spec: dict[str, Any]) -> str:
     ``command`` 为 None（未配置）时投影省略——fingerprint 只滤顶层 None，
     嵌套 None 会进入序列化，必须显式弹出才能与新增字段前的存量 hash 相等；
     实际配置了值（init 形态重启策略 / exec 探针命令）则指纹变化并触发日落。
+    同理（2026-12 CSI 挂载族）：空 ``csi_mounts`` 投影省略——该挂载族晚于
+    存量 Pod 上线，normalize_pod_spec 补的 ``[]`` 缺省不得改变旧配置 hash。
     原始配置和渲染规范形保留字段，调用方的字典不会被修改。
     """
     normalized = normalize_pod_spec(spec)
@@ -78,6 +80,8 @@ def deploy_fingerprint(spec: dict[str, Any]) -> str:
             continue
         if container.get("secret_mounts") == []:
             container.pop("secret_mounts")
+        if container.get("csi_mounts") == []:
+            container.pop("csi_mounts")
         if container.get("restart_policy") is None:
             container.pop("restart_policy", None)
         probe = container.get("readiness_probe")

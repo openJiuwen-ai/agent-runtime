@@ -47,6 +47,26 @@ def test_preflight_template_binding_accepts_valid_combination():
     rcs.preflight_template_binding(row, [_container_wire()])
 
 
+def test_preflight_template_binding_accepts_csi_volume():
+    """CSI 卷源(csi.spiffe.io SPIRE workload API 形态)过 foundation 预检。"""
+    row = _template_row(volumes=[{
+        "name": "spire-workload-api",
+        "csi": {"driver": "csi.spiffe.io", "readOnly": True},
+    }])
+    rcs.preflight_template_binding(
+        row, [_container_wire() | {"volumeMounts": [
+            {"name": "spire-workload-api",
+             "mountPath": "/run/secrets/workload-api"}]}])
+
+
+def test_preflight_template_binding_rejects_csi_missing_driver():
+    """CSI 卷缺 driver → foundation 契约错误原样透出,保存被拒。"""
+    row = _template_row(volumes=[{"name": "spire", "csi": {}}])
+    with pytest.raises(ValueError) as exc:
+        rcs.preflight_template_binding(row, [_container_wire()])
+    assert "driver" in str(exc.value)
+
+
 def test_preflight_skips_disabled_template():
     """已停用模板不在下发投影里，不参与预检。"""
     rcs.preflight_template_binding(

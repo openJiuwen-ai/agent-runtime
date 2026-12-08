@@ -57,6 +57,8 @@ def test_no_secret_preserves_pre_upgrade_pod_hash(sidecars):
         # (deploy_fingerprint 投影弹出 None 与之对齐,新增字段零误日落)
         container.pop("restart_policy", None)
         container.get("readiness_probe", {}).pop("command", None)
+        # 2026-12 CSI 挂载族同理:上线前存量 pod_spec_json 不携带 csi_mounts
+        container.pop("csi_mounts", None)
     if legacy.get("pod_labels") == {}:
         legacy["pod_labels"] = None  # pod_labels 上线前存量的投影口径
     persisted_hash = fingerprint({k: legacy[k] for k in DEPLOY_VER_FIELDS})
