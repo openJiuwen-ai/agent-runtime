@@ -15,6 +15,7 @@ from openjiuwen_runtime.management import (
     DeployAgentParams,
     DeploymentManager,
     DeployMode,
+    ListDeploymentsParams,
 )
 from openjiuwen_runtime.management.deployments.base.models import DeployResult
 from openjiuwen_runtime.management.models.enums import DeploymentStatus
@@ -109,6 +110,8 @@ class ManagerTest(unittest.IsolatedAsyncioTestCase):
                     name="test_simple_agent",
                     version="1.0.0",
                     mode=DeployMode.SUBPROCESS,
+                    user_id="test-user",
+                    space_id="test-space",
                     extras={"package_name": "simple_agent", "whl_path": whl_path},
                 )
             )
@@ -126,20 +129,23 @@ class ManagerTest(unittest.IsolatedAsyncioTestCase):
                     data = await resp.json()
                     self.assertEqual(data.get("status"), "healthy")
 
-            process_info = await self.manager.get_process_info(deployment_info.deployment_id)
+            process_info = await self.manager.get_process_info(
+                deployment_info.deployment_id, user_id="test-user", space_id="test-space")
             self.assertIsNotNone(process_info)
             self.assertIsNotNone(process_info.pid)
 
-            success = await self.manager.stop_deployment(deployment_info.deployment_id)
+            success = await self.manager.stop_deployment(
+                deployment_info.deployment_id, user_id="test-user", space_id="test-space")
             self.assertTrue(success)
 
-            status = await self.manager.get_deployment_status(deployment_info.deployment_id)
+            status = await self.manager.get_deployment_status(
+                deployment_info.deployment_id, user_id="test-user", space_id="test-space")
             self.assertEqual(status, DeploymentStatus.STOPPED)
 
     # @unittest.skip("skip")
     async def test_deploy_simple_agent_whl(self):
         """测试部署 simple_agent"""
-        with tempfile.TemporaryDirectory(prefix="whl_build_") as build_dir:
+        with tempfile.TemporaryDirectory(prefix="whl_build_"):
             project_root = Path(__file__).parent.parent
             whl_path = str(
                 project_root / "resources" / "examples" / "simple_agent" / "openjiuwen_agent-1.0.0-py3-none-any.whl")
@@ -149,6 +155,8 @@ class ManagerTest(unittest.IsolatedAsyncioTestCase):
                     name="test_simple_agent",
                     version="1.0.0",
                     mode=DeployMode.SUBPROCESS,
+                    user_id="test-user",
+                    space_id="test-space",
                     extras={"package_name": "simple_agent", "whl_path": whl_path},
                 )
             )
@@ -166,14 +174,17 @@ class ManagerTest(unittest.IsolatedAsyncioTestCase):
                     data = await resp.json()
                     self.assertEqual(data.get("status"), "healthy")
 
-            process_info = await self.manager.get_process_info(deployment_info.deployment_id)
+            process_info = await self.manager.get_process_info(
+                deployment_info.deployment_id, user_id="test-user", space_id="test-space")
             self.assertIsNotNone(process_info)
             self.assertIsNotNone(process_info.pid)
 
-            success = await self.manager.stop_deployment(deployment_info.deployment_id)
+            success = await self.manager.stop_deployment(
+                deployment_info.deployment_id, user_id="test-user", space_id="test-space")
             self.assertTrue(success)
 
-            status = await self.manager.get_deployment_status(deployment_info.deployment_id)
+            status = await self.manager.get_deployment_status(
+                deployment_info.deployment_id, user_id="test-user", space_id="test-space")
             self.assertEqual(status, DeploymentStatus.STOPPED)
 
     async def test_deploy_agent_raises_when_strategy_reports_failure(self):
@@ -192,13 +203,81 @@ class ManagerTest(unittest.IsolatedAsyncioTestCase):
                     name="test_failed_agent",
                     version="1.0.0",
                     mode=DeployMode.SUBPROCESS,
+                    user_id="test-user",
+                    space_id="test-space",
                     extras={"deployment_id": deployment_id},
                 )
             )
 
-        deployment = await failing_manager.get_deployment(deployment_id)
+        deployment = await failing_manager.get_deployment(
+            deployment_id, user_id="test-user", space_id="test-space")
         self.assertIsNotNone(deployment)
         self.assertEqual(deployment.deployment_status, DeploymentStatus.FAILED)
+
+    async def test_deploy_requires_tenant_context(self):
+        """写路径 fail-closed：缺租户上下文的部署必须被拒绝"""
+        with self.assertRaisesRegex(ValueError, "tenant context"):
+            await self.manager.deploy_agent(
+                DeployAgentParams(
+                    name="test_no_tenant",
+                    version="1.0.0",
+                    mode=DeployMode.SUBPROCESS,
+                    extras={"deployment_id": "no-tenant-deploy"},
+                )
+            )
+
+    async def test_cross_tenant_and_missing_tenant_are_denied(self):
+        """读/改路径 fail-closed：跨租户一律按不存在处理，缺租户直接拒绝"""
+        deployment_id = "tenant-isolation-test"
+        failing_manager = DeploymentManager(
+            db_handler=self.db_handler,
+            strategies={DeployMode.SUBPROCESS: FailingStrategy()},
+        )
+        await self.db_handler.init_table(
+            failing_manager.get_strategy(DeployMode.SUBPROCESS).get_table_definition()
+        )
+        with self.assertRaisesRegex(RuntimeError, "simulated deploy failure"):
+            await failing_manager.deploy_agent(
+                DeployAgentParams(
+                    name="test_tenant_a",
+                    version="1.0.0",
+                    mode=DeployMode.SUBPROCESS,
+                    user_id="tenant-a",
+                    space_id="space-a",
+                    extras={"deployment_id": deployment_id},
+                )
+            )
+
+        # 归属租户可见
+        deployment = await failing_manager.get_deployment(
+            deployment_id, user_id="tenant-a", space_id="space-a")
+        self.assertIsNotNone(deployment)
+
+        # 跨租户读/改一律按不存在处理
+        self.assertIsNone(await failing_manager.get_deployment(
+            deployment_id, user_id="tenant-b", space_id="space-b"))
+        self.assertIsNone(await failing_manager.get_deployment_status(
+            deployment_id, user_id="tenant-b", space_id="space-b"))
+        self.assertFalse(await failing_manager.stop_deployment(
+            deployment_id, user_id="tenant-b", space_id="space-b"))
+        self.assertFalse(await failing_manager.delete_deployment(
+            deployment_id, user_id="tenant-b", space_id="space-b"))
+        self.assertIsNone(await failing_manager.get_process_info(
+            deployment_id, user_id="tenant-b", space_id="space-b"))
+
+        # 缺失租户上下文直接拒绝（fail closed）
+        with self.assertRaisesRegex(ValueError, "tenant context"):
+            await failing_manager.get_deployment(deployment_id)
+        with self.assertRaisesRegex(ValueError, "tenant context"):
+            await failing_manager.get_deployment_status(deployment_id)
+        with self.assertRaisesRegex(ValueError, "tenant context"):
+            await failing_manager.stop_deployment(deployment_id)
+        with self.assertRaisesRegex(ValueError, "tenant context"):
+            await failing_manager.delete_deployment(deployment_id)
+        with self.assertRaisesRegex(ValueError, "tenant context"):
+            await failing_manager.list_deployments(ListDeploymentsParams())
+        with self.assertRaisesRegex(ValueError, "tenant context"):
+            await failing_manager.get_process_info(deployment_id)
 
 
 if __name__ == '__main__':

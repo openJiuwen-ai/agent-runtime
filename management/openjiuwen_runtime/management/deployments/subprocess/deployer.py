@@ -12,11 +12,12 @@
 
 import asyncio
 import os
+import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict
+from typing import Dict, Optional
 
 from openjiuwen_runtime.foundation.config import settings
 from openjiuwen_runtime.foundation.log import get_logger
@@ -29,6 +30,64 @@ from ..base.models import DeployContext, DeployResult
 from .models import SubprocessParams
 
 logger = get_logger(__name__)
+
+# 子进程最小环境 allowlist（fix: F-017）：
+# 租户 agent 子进程只继承运行所需的非敏感变量，
+# 防止控制面凭据（DB/Redis/OBS/LLM API Key/加密密钥等）经环境泄露给租户进程。
+_SUBPROCESS_ENV_ALLOWLIST = (
+    "PATH",
+    "PYTHONPATH",
+    "LANG",
+    "LC_ALL",
+    "HOME",
+    "TMPDIR",
+    "TEMP",
+    "TMP",
+    # Windows Python 初始化与系统工具所需
+    "SYSTEMROOT",
+    "SYSTEMDRIVE",
+    "COMSPEC",
+    "PATHEXT",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "PROGRAMDATA",
+    "ALLUSERSPROFILE",
+    "NUMBER_OF_PROCESSORS",
+    "PROCESSOR_ARCHITECTURE",
+    # 代理出网与私有 CA 信任链（代理环境下运行期出网所需）
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    # 小写变体：Linux 常用小写代理变量名，且环境变量名区分大小写
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "CURL_CA_BUNDLE",
+)
+# 运维显式放行的扩展白名单（环境变量提供，逗号分隔变量名）。
+# 名单内变量视为有意下发，豁免敏感名清理；未配置时保持最小环境。
+_SUBPROCESS_ENV_EXTRA_ALLOWLIST_VAR = "RUNTIME_SUBPROCESS_ENV_ALLOWLIST"
+
+# 敏感变量名兜底模式：即使被误配进 allowlist 也不下发
+_SENSITIVE_ENV_NAME_RE = re.compile(
+    r"(?i)(PASSWORD|PASSWD|SECRET|TOKEN|CREDENTIAL|API_?KEY|ACCESS_?KEY)"
+)
+_KEY_SUFFIX_RE = re.compile(r"(?i)(^|_)KEYS?$")
+
+# 部署参数校验：包名仅允许安全字符，防止构造异常模块名。
+# 使用 fullmatch 严格匹配整个字符串（"$" 锚点可被尾随换行绕过）
+_PACKAGE_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+def _is_sensitive_env_name(name: str) -> bool:
+    upper = name.upper()
+    if _SENSITIVE_ENV_NAME_RE.search(upper):
+        return True
+    return bool(_KEY_SUFFIX_RE.search(upper))
 
 
 def _windows_system32_exe(filename: str) -> str:
@@ -111,6 +170,32 @@ class LocalSubprocessDeployer(Deployer[SubprocessParams]):
             return os.path.join(venv_path, "Scripts", "pip.exe")
         return os.path.join(venv_path, "bin", "pip")
 
+    @staticmethod
+    def _build_subprocess_env(
+            venv_path: str, userdata: Optional[str],
+    ) -> Dict[str, str]:
+        """构造子进程最小环境（fix: F-017）
+
+        仅从父进程环境复制 allowlist 变量，再叠加 VIRTUAL_ENV 与可选
+        RUNTIME_USERDATA；运维可通过 RUNTIME_SUBPROCESS_ENV_ALLOWLIST
+        显式放行额外变量（白名单内变量豁免敏感名清理）。
+        """
+        raw_extra = os.environ.get(_SUBPROCESS_ENV_EXTRA_ALLOWLIST_VAR, "")
+        extra_allowlist = {name.strip() for name in raw_extra.split(",") if name.strip()}
+        env: Dict[str, str] = {}
+        for name, value in os.environ.items():
+            if name not in _SUBPROCESS_ENV_ALLOWLIST and name not in extra_allowlist:
+                continue
+            if name not in extra_allowlist and _is_sensitive_env_name(name):
+                # 兜底清理：敏感名变量即使被误配进 allowlist 也不下发
+                continue
+            env[name] = value
+        env["VIRTUAL_ENV"] = str(venv_path)
+        # 通过环境变量传递 userdata，避免在 ps/任务管理器中泄露敏感信息
+        if userdata:
+            env["RUNTIME_USERDATA"] = userdata
+        return env
+
     async def deploy(self, ctx: DeployContext[SubprocessParams]) -> DeployResult:
         """使用WHL包部署应用
 
@@ -136,6 +221,12 @@ class LocalSubprocessDeployer(Deployer[SubprocessParams]):
                 package_name = 'openjiuwen_runtime.examples.lowcode_agent'
             else:
                 package_name = subprocess_params.package_name
+
+            # 部署参数校验：包名仅允许安全字符，防止构造异常模块名
+            if package_name and not _PACKAGE_NAME_RE.fullmatch(package_name):
+                raise RuntimeError(
+                    f"Invalid package_name for subprocess deployment: {package_name!r}"
+                )
 
             # 创建虚拟环境
             venv_path = self.venv_manager.create_venv(deployment_id)
@@ -184,11 +275,8 @@ class LocalSubprocessDeployer(Deployer[SubprocessParams]):
             if sys.platform == "win32":
                 creation_flags = subprocess.CREATE_NEW_PROCESS_GROUP
 
-            env = os.environ.copy()
-            env["VIRTUAL_ENV"] = str(venv_path)
-            # 通过环境变量传递 userdata，避免在 ps/任务管理器中泄露敏感信息
+            env = self._build_subprocess_env(venv_path, userdata)
             if userdata:
-                env["RUNTIME_USERDATA"] = userdata
                 logger.info("Using userdata: %s", mask_userdata(userdata))
 
             # 创建日志目录，将 stdout/stderr 重定向到日志文件
