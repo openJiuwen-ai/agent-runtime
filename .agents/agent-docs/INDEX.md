@@ -17,6 +17,7 @@ generated: true
 | [applications/agent_runtime](#module-applications-agent_runtime) |
 | [applications/manager](#module-applications-manager) |
 | [deploy](#module-deploy) |
+| [deploy/jiuwenswarm-ee](#module-deploy-jiuwenswarm-ee) |
 | [evaluation](#module-evaluation) |
 | [foundation/openjiuwen_runtime](#module-foundation-openjiuwen_runtime) |
 | [foundation/openjiuwen_runtime/foundation/config_contract](#module-foundation-openjiuwen_runtime-foundation-config_contract) |
@@ -87,6 +88,14 @@ generated: true
 | [2026-10-health-probe-timeout-config](features/2026-10-health-probe-timeout-config.md) | F | 健康探测超时可配(AGENT_RUNTIME_HEALTH_PROBE_TIMEOUT) | wangmingqi | 无独立 D：硬编码超时参数化，无独立设计 |
 | [2026-10-routing-deploy-mode](features/2026-10-routing-deploy-mode.md) | F | routing 供给模式:外部预建 Pod 只分配不建删(零 K8s 权限) | wangmingqi | [routing-deploy-mode-design](designs/archive/routing-deploy-mode-design.md) |
 | [2026-11-subprocess-deploy-mode](features/2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
+
+<a id="module-deploy-jiuwenswarm-ee"></a>
+
+## deploy/jiuwenswarm-ee
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [B_20261208_2145_gateway-user-plane-env](bugfix/deploy/B_20261208_2145_gateway-user-plane-env.md) | B | 部署模板缺少 Gateway 企业版用户面认证所需的环境变量 | yechenzhen | 无独立 D：部署侧补齐配置，没有独立设计；行为来自 agent-gateway 仓库的设计 D-20261205-1646-enterprise-user-plane-auth（企业版用户面认证与准入收进 Gateway）。 |
 
 <a id="module-evaluation"></a>
 
