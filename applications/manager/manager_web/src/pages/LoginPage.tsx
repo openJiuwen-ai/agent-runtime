@@ -3,12 +3,13 @@ import { useTranslation } from 'react-i18next';
 import { useAuth } from '../auth/AuthContext';
 import { LanguageSwitcher } from '../components/LanguageSwitcher';
 import { ApiError, AuthApi, FederationConnection } from '../services/api';
+import { getDocsEntryPath } from '../docs/eeSources';
 import { getProductName } from '../utils/env';
 import { beginBrowserLogin } from '../auth/federation/client';
 import './LoginPage.css';
 
 export function LoginPage({ denied = false }: { denied?: boolean }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { completeFederatedLogin, login } = useAuth();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -138,12 +139,11 @@ export function LoginPage({ denied = false }: { denied?: boolean }) {
           </div>
         )}
 
-        {/* TODO: 暂时隐藏登录页文档入口，恢复时取消注释即可 */}
-        {/* <div className="mt-4" style={{ textAlign: 'center' }}>
-          <button type="button" className="btn ghost sm" onClick={() => { window.location.href = '/docs'; }}>
+        <div className="mt-4" style={{ textAlign: 'center' }}>
+          <button type="button" className="btn ghost sm" onClick={() => { window.location.href = getDocsEntryPath(i18n.language); }}>
             {t('docs.entry')}
           </button>
-        </div> */}
+        </div>
       </form>
     </div>
   );

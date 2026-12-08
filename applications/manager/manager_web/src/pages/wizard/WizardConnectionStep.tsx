@@ -13,8 +13,7 @@ const fields = ['cluster_name', 'description', 'namespace', 'gateway_host', 'run
 const values = (instance: InstanceDetail) => Object.fromEntries(fields.map(key => [key, instance[key] || ''])) as Record<typeof fields[number], string>;
 
 export function WizardConnectionStep({ instance, onSaved, onBusyChange }: { instance: InstanceDetail; onSaved: () => void; onBusyChange: (value: boolean) => void }) {
-  const { i18n } = useTranslation();
-  const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
+  const { t } = useTranslation();
   const [baseline, setBaseline] = useState(() => values(instance));
   const [draft, setDraft] = useState(baseline);
   const [saving, setSaving] = useState(false);
@@ -25,25 +24,34 @@ export function WizardConnectionStep({ instance, onSaved, onBusyChange }: { inst
   const locked = savedLock || entry.locked;
   const dirty = !locked && fields.some(key => baseline[key] !== draft[key]);
   useEffect(() => { onBusyChange(dirty || saving); }, [dirty, saving, onBusyChange]);
-  const labels = [tr('集群名称', 'Cluster name'), tr('集群描述', 'Description'), tr('服务部署命名空间', 'Deployment namespace'), tr('Gateway 管理地址', 'Gateway management URL'), tr('Runtime 管理地址', 'Runtime management URL')];
-  let description = tr('核对已登记的连接信息。', 'Review the registered connection settings.');
+  const labels = [
+    t('clusterWizard.connection.fields.clusterName'),
+    t('clusterWizard.connection.fields.description'),
+    t('clusterWizard.connection.fields.namespace'),
+    t('clusterWizard.connection.fields.gatewayUrl'),
+    t('clusterWizard.connection.fields.runtimeUrl'),
+  ];
+  let description = t('clusterWizard.connection.descRegistered');
   if (entry.needsVerification) {
     description = locked
-      ? tr('接入方式已锁定。请重新检查连接后继续。', 'The connection method is locked. Check connectivity again to continue.')
-      : tr('核对已保存的连接信息，检查通过后接入方式将锁定。', 'Review the saved connection settings. This method locks once connectivity checks pass.');
+      ? t('clusterWizard.connection.descLockedRecheck')
+      : t('clusterWizard.connection.descReviewLock');
   } else if (locked) {
-    description = tr('接入方式已锁定，可继续配置集群准入。', 'The connection method is locked. Continue with cluster admission.');
+    description = t('clusterWizard.connection.descLockedContinue');
   }
   async function save(event: FormEvent) {
     event.preventDefault();
     if (requestPending.current) return;
     if (entry.verified || savedLock) { onSaved(); return; }
     setError('');
-    if (!draft.cluster_name.trim() || !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(draft.namespace) || draft.namespace.length > 63) { setError(tr('请填写集群名称和有效的部署命名空间。', 'Enter a cluster name and valid deployment namespace.')); return; }
+    if (!draft.cluster_name.trim() || !/^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(draft.namespace) || draft.namespace.length > 63) {
+      setError(t('clusterWizard.connection.errorClusterNamespace'));
+      return;
+    }
     const unsafe = findUnsafeTextField([{ label: labels[0], value: draft.cluster_name }, { label: labels[1], value: draft.description }]);
-    if (unsafe) { setError(tr('请移除不安全的文本：', 'Remove unsafe text: ') + unsafe); return; }
+    if (unsafe) { setError(t('clusterWizard.connection.errorUnsafePrefix') + unsafe); return; }
     for (const key of fields.slice(3)) {
-      if (!isValidHttpUrl(draft[key])) { setError(tr('请填写有效的服务地址：', 'Enter a valid service URL: ') + labels[fields.indexOf(key)]); return; }
+      if (!isValidHttpUrl(draft[key])) { setError(t('clusterWizard.connection.errorInvalidUrlPrefix') + labels[fields.indexOf(key)]); return; }
     }
     requestPending.current = true;
     setSaving(true);
@@ -59,11 +67,11 @@ export function WizardConnectionStep({ instance, onSaved, onBusyChange }: { inst
     finally { requestPending.current = false; setSaving(false); }
   }
   return <>
-    <WizardStepHeading step={tr('第 1 步 · 接入服务', 'Step 1 · Connect services')} title={entry.method === 'deploy' ? tr('部署新集群', 'Deploy a new cluster') : tr('连接已有服务', 'Connect existing services')} description={description} />
+    <WizardStepHeading title={entry.method === 'deploy' ? t('clusterWizard.connection.deployNew') : t('clusterWizard.connection.connectExisting')} description={description} />
     <form className="card wizard-card" onSubmit={event => void save(event)}>
-    <fieldset disabled={saving || locked} className="m-0 min-w-0 border-0 p-0"><div className="wizard-form-grid">{fields.map((key, index) => <label className={'label ' + (index > 2 ? 'wizard-form-wide' : '')} key={key}>{labels[index]}{index !== 1 && ' *'}<input className={'input ' + (index > 1 ? 'mono' : '')} maxLength={index === 0 ? 128 : index === 1 ? 4096 : index === 2 ? 63 : 512} required={index !== 1} value={draft[key]} onChange={event => setDraft(value => ({ ...value, [key]: event.target.value }))} />{index === 2 && !locked && <span className="wizard-field-help">{tr('例如 ./deploy.sh up -n team-a 中的 team-a。修改命名空间不会改写你已经确认过的服务地址。', 'For example, team-a in ./deploy.sh up -n team-a. Changing this field keeps the endpoints you have confirmed.')}</span>}</label>)}</div></fieldset>
+    <fieldset disabled={saving || locked} className="m-0 min-w-0 border-0 p-0"><div className="wizard-form-grid">{fields.map((key, index) => <label className={'label ' + (index > 2 ? 'wizard-form-wide' : '')} key={key}>{labels[index]}{index !== 1 && ' *'}<input className={'input ' + (index > 1 ? 'mono' : '')} maxLength={index === 0 ? 128 : index === 1 ? 4096 : index === 2 ? 63 : 512} required={index !== 1} value={draft[key]} onChange={event => setDraft(value => ({ ...value, [key]: event.target.value }))} />{index === 2 && !locked && <span className="wizard-field-help">{t('clusterWizard.connection.namespaceHelp')}</span>}</label>)}</div></fieldset>
     {error && <p role="alert" className="text-danger mt-4">{error}</p>}
-    <div className="wizard-actions"><span className="text-sm text-muted">{locked ? tr('连接信息仅供查看。', 'Connection settings are read-only.') : tr('更新现有实例，不会重复创建。', 'Updates this instance without creating another.')}</span><button className="btn primary" disabled={saving}>{saving ? tr('保存中…', 'Saving…') : locked ? tr('继续配置集群准入 →', 'Continue with cluster admission →') : entry.needsVerification ? tr('保存并检查连接 →', 'Save and check connections →') : tr('保存并继续 →', 'Save and continue →')}</button></div>
+    <div className="wizard-actions"><span className="text-sm text-muted">{locked ? t('clusterWizard.connection.readOnlyHint') : t('clusterWizard.connection.updateHint')}</span><button className="btn primary" disabled={saving}>{saving ? t('clusterWizard.common.savingShort') : locked ? t('clusterWizard.common.continueClusterAdmission') : entry.needsVerification ? t('clusterWizard.connection.saveAndCheck') : t('clusterWizard.connection.saveAndContinue')}</button></div>
     </form>
   </>;
 }

@@ -16,9 +16,8 @@ import { WizardConnectionStep } from './WizardConnectionStep';
 import './GuidedClusterSetup.css';
 
 export function GuidedClusterSetup({ instanceId, stage }: { instanceId: string; stage: GuidedClusterStage }) {
-  const { i18n } = useTranslation();
+  const { t } = useTranslation();
   const { navigate, params } = useRouter();
-  const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
   const instance = useAsync(() => InstanceApi.get(instanceId), [instanceId]);
   const [lastInstance, setLastInstance] = useState<InstanceDetail | null>(null);
   const [visited, setVisited] = useState<Set<number>>(() => new Set([stage]));
@@ -55,7 +54,7 @@ export function GuidedClusterSetup({ instanceId, stage }: { instanceId: string; 
     const url = new URL(target, window.location.origin);
     if (url.pathname === '/configuration-wizard' && url.searchParams.get('instance') === instanceId) return true;
     if (!Object.values(pendingRef.current).some(Boolean)) return true;
-    return window.confirm(tr('离开将结束本次编辑。已保存的用户、组织、模板和集群配置会保留，未保存的身份编辑将丢弃。确认离开？', 'Leave this editing session? Saved identities, templates and cluster settings remain. Unsaved identity edits will be discarded.'));
+    return window.confirm(t('clusterWizard.guided.leaveConfirm'));
   });
 
   useEffect(() => { setVisited(value => new Set([...value, stage])); }, [stage]);
@@ -93,11 +92,11 @@ export function GuidedClusterSetup({ instanceId, stage }: { instanceId: string; 
     navigate('/instances');
   }
   const steps = [
-    [tr('接入服务', 'Connect services'), tr('确认命名空间与服务地址', 'Namespace and service endpoints')],
-    [tr('集群准入', 'Cluster admission'), tr('配置用户、组织与进入权限', 'Users, organizations and entry access')],
-    [tr('运行资源', 'Runtime resources'), tr('选择或定制运行时模板', 'Select or customize a runtime template')],
-    [tr('Agent 绑定', 'Agent bindings'), tr('配置能力并绑定使用范围', 'Capabilities and access scope')],
-    [tr('检查并验证', 'Check and verify'), tr('连接、权限与真实对话', 'Connectivity, access and a real conversation')],
+    [t('clusterWizard.guided.steps.connect.title'), t('clusterWizard.guided.steps.connect.description')],
+    [t('clusterWizard.guided.steps.admission.title'), t('clusterWizard.guided.steps.admission.description')],
+    [t('clusterWizard.guided.steps.agent.title'), t('clusterWizard.guided.steps.agent.description')],
+    [t('clusterWizard.guided.steps.runtime.title'), t('clusterWizard.guided.steps.runtime.description')],
+    [t('clusterWizard.guided.steps.verification.title'), t('clusterWizard.guided.steps.verification.description')],
   ];
 
   return <div className="wizard-workspace guided-cluster">
@@ -108,36 +107,35 @@ export function GuidedClusterSetup({ instanceId, stage }: { instanceId: string; 
             type="button"
             className="btn ghost sm shrink-0"
             onClick={returnToClusters}
-            aria-label={tr('返回集群管理', 'Return to clusters')}
-            title={tr('返回集群管理', 'Return to clusters')}
+            aria-label={t('clusterWizard.common.returnToClusters')}
+            title={t('clusterWizard.common.returnToClusters')}
           >
             ←
           </button>
           <h1 className="page-title min-w-0">
-            {tr('配置集群', 'Configure cluster')} · {currentInstance?.cluster_name || instanceId}
+            {t('clusterWizard.guided.configureCluster')} · {currentInstance?.cluster_name || instanceId}
           </h1>
         </div>
       </div>
-      <span className="tag">{tr(`第 ${stage} / 5 步`, `Step ${stage} of 5`)}</span>
+      <span className="tag">{t('clusterWizard.guided.stepOf', { stage })}</span>
     </header>
     <div className="wizard-layout">
       <aside className="card wizard-steps">
-        <h2 className="text-sm font-semibold">{tr('集群配置流程', 'Cluster setup flow')}</h2>
-        <ol className="mt-3 flex flex-col gap-1" aria-label={tr('集群配置流程', 'Cluster setup flow')}>{steps.map(([title, description], index) => {
+        <h2 className="text-sm font-semibold">{t('clusterWizard.guided.setupFlow')}</h2>
+        <ol className="mt-3 flex flex-col gap-1" aria-label={t('clusterWizard.guided.setupFlow')}>{steps.map(([title, description], index) => {
           const step = (index + 1) as GuidedClusterStage;
           const complete = Boolean(!waitingForConnection && (completed?.[step] || (step === 1 && entry?.verified)) && !pending[step] && (step !== 5 || !Object.values(pending).some(Boolean)));
-          return <li key={step}><button type="button" className={'wizard-step ' + (stage === step ? 'current ' : '') + (complete ? 'is-complete' : '')} aria-current={stage === step ? 'step' : undefined} disabled={step > 1 && waitingForConnection} onClick={() => go(step)}><span className="wizard-step__num" aria-label={complete ? tr(step === 5 ? '配置与连接检查通过' : '配置已保存', step === 5 ? 'Configuration and connectivity checks passed' : 'Configuration saved') : String(step)}>{complete ? '✓' : step}</span><span><strong>{title}</strong><small>{description}</small>{pending[step] && <small className="text-accent">{tr('有未保存配置', 'Unsaved settings')}</small>}</span></button></li>;
+          return <li key={step}><button type="button" className={'wizard-step ' + (stage === step ? 'current ' : '') + (complete ? 'is-complete' : '')} aria-current={stage === step ? 'step' : undefined} disabled={step > 1 && waitingForConnection} onClick={() => go(step)}><span className="wizard-step__num" aria-label={complete ? (step === 5 ? t('clusterWizard.guided.configAndChecksPassed') : t('clusterWizard.guided.configSaved')) : String(step)}>{complete ? '✓' : step}</span><span><strong>{title}</strong><small>{description}</small>{pending[step] && <small className="text-accent">{t('clusterWizard.common.unsavedSettings')}</small>}</span></button></li>;
         })}</ol>
       </aside>
       <main className="wizard-main">
-        {(instance.loading && !currentInstance) || deploymentId || (waitingForConnection && stage !== 1) ? <section className="card wizard-card" role="status">{tr('正在读取集群接入状态…', 'Loading cluster connection status…')}</section> : !currentInstance ? <section className="card wizard-card"><p role="alert" className="text-danger">{instance.error || tr('集群不存在或无权访问。', 'Cluster unavailable.')}</p><button className="btn mt-3" onClick={() => void instance.reload()}>{tr('重试', 'Retry')}</button></section> : <>
-          {instance.error && <div className="card mb-4" role="alert"><p className="text-danger">{tr('刷新集群信息失败，当前编辑草稿已保留：', 'Failed to refresh the cluster; your editing draft is retained: ')}{instance.error}</p><button type="button" className="btn sm mt-2" onClick={() => void instance.reload()}>{tr('重新读取', 'Retry')}</button></div>}
+        {(instance.loading && !currentInstance) || deploymentId || (waitingForConnection && stage !== 1) ? <section className="card wizard-card" role="status">{t('clusterWizard.guided.loadingConnectionStatus')}</section> : !currentInstance ? <section className="card wizard-card"><p role="alert" className="text-danger">{instance.error || t('clusterWizard.guided.clusterUnavailable')}</p><button className="btn mt-3" onClick={() => void instance.reload()}>{t('clusterWizard.common.retry')}</button></section> : <>
+          {instance.error && <div className="card mb-4" role="alert"><p className="text-danger">{t('clusterWizard.guided.refreshFailedPrefix')}{instance.error}</p><button type="button" className="btn sm mt-2" onClick={() => void instance.reload()}>{t('clusterWizard.common.retry')}</button></div>}
           {visited.has(1) && <div hidden={stage !== 1}><WizardConnectionStep instance={currentInstance} onSaved={() => saved(1, 2)} onBusyChange={pending1} /></div>}
-          {visited.has(2) && <div hidden={stage !== 2}><WizardAdmissionStep instanceId={instanceId} active={stage === 2} revision={revision} onSaved={() => saved(2, 3)} onDeferred={() => go(3)} onBusyChange={pending2} /></div>}
-          {visited.has(3) && <div hidden={stage !== 3}><WizardRuntimeStep instanceId={instanceId} active={stage === 3} revision={revision} onSaved={() => saved(3, 4)} onBusyChange={pending3} /></div>}
-          {visited.has(4) && <div hidden={stage !== 4}><WizardAgentStep instanceId={instanceId} active={stage === 4} revision={revision} initialTemplateId={params.get('template') || params.get('templateId') || undefined} onSaved={() => saved(4, 5)} onBusyChange={pending4} /></div>}
-          {stage === 5 && <WizardVerificationStep check={progress} onStage={go} onFinish={leave} />}
-          {stage > 1 && <div className="guided-cluster__back"><button type="button" className="btn ghost sm" onClick={() => go(stage - 1 as GuidedClusterStage)}>← {tr('上一步', 'Previous step')}</button><span>{tr('可切换步骤继续编辑，完成后再保存。', 'Switch steps to edit, then save your changes.')}</span></div>}
+          {visited.has(2) && <div hidden={stage !== 2}><WizardAdmissionStep instanceId={instanceId} active={stage === 2} revision={revision} onSaved={() => saved(2, 3)} onBack={() => go(1)} onDeferred={() => go(3)} onBusyChange={pending2} /></div>}
+          {visited.has(3) && <div hidden={stage !== 3}><WizardAgentStep instanceId={instanceId} active={stage === 3} revision={revision} initialTemplateId={params.get('template') || params.get('templateId') || undefined} onSaved={() => saved(3, 4)} onBack={() => go(2)} onBusyChange={pending3} /></div>}
+          {visited.has(4) && <div hidden={stage !== 4}><WizardRuntimeStep instanceId={instanceId} active={stage === 4} revision={revision} onSaved={() => saved(4, 5)} onBack={() => go(3)} onBusyChange={pending4} /></div>}
+          {stage === 5 && <WizardVerificationStep check={progress} onStage={go} onBack={() => go(4)} onFinish={leave} />}
         </>}
       </main>
     </div>

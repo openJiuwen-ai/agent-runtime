@@ -2,8 +2,6 @@
 .guided-cluster .wizard-main { min-width: 0; }
 .guided-cluster .wizard-steps { position: sticky; top: 16px; }
 .guided-cluster .wizard-step.is-complete .wizard-step__num { color: var(--ok); background: color-mix(in srgb, var(--ok) 14%, var(--card)); font-weight: 700; }
-.guided-cluster__back { display: flex; align-items: center; gap: 14px; margin-top: 16px; }
-.guided-cluster__back > span { color: var(--muted); font-size: 12px; }
 .wizard-verification__checks { display: grid; gap: 12px; margin-top: 24px; }
 .wizard-verification__check {
   display: flex;
@@ -26,7 +24,7 @@
 .wizard-verification__components { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 10px; }
 .wizard-verification__components > span { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
 .wizard-verification__notice { padding: 14px 16px; margin-top: 18px; background: var(--accent-subtle); border-radius: 9px; font-size: 13px; line-height: 1.7; }
-@media(max-width: 760px) { .guided-cluster .wizard-steps { position: static; } .guided-cluster__back { align-items: flex-start; flex-direction: column; gap: 6px; } .wizard-verification__check { flex-wrap: wrap; } .wizard-verification__check > .btn { margin-left: 38px; } }
+@media(max-width: 760px) { .guided-cluster .wizard-steps { position: static; } .wizard-verification__check { flex-wrap: wrap; } .wizard-verification__check > .btn { margin-left: 38px; } }
 @media(max-width: 760px) {
   .shell:has(.wizard-workspace) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "topbar" "content"; }
   .shell:has(.wizard-workspace) > .manager-nav { display: none; }

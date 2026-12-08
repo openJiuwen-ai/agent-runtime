@@ -40,7 +40,7 @@ export function InstanceDetailPage({ instanceId, tab = 'access' }: Props) {
   const tabContext: Record<string, { title: string; body: string }> = {
     access: {
       title: zh ? '先决定谁能进入这个集群' : 'Start with who can enter this cluster',
-      body: zh ? '选择可以进入当前集群的用户或组织，两者至少配置一种。保存后先配置运行资源，再绑定 Agent；已保存配置可随时重新查看和修改。' : 'Allow users or organizations into this cluster, then configure runtime resources and Agent bindings. Saved settings can be reviewed at any time.',
+      body: zh ? '选择可以进入当前集群的用户或组织，两者至少配置一种。保存后先配置 Agent资源，再配置运行资源；已保存配置可随时重新查看和修改。' : 'Allow users or organizations into this cluster, then configure Agent resources and runtime resources. Saved settings can be reviewed at any time.',
     },
     status: {
       title: zh ? '确认连接状态，再验证配置是否可用' : 'Confirm connectivity before validating configuration',

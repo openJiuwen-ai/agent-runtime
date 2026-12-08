@@ -1,6 +1,6 @@
 import { templateReturnPath } from './agentFlowContext';
 
-export const clusterSetupSections = ['access', 'service-resources', 'agent-resources', 'status'] as const;
+export const clusterSetupSections = ['access', 'agent-resources', 'service-resources', 'status'] as const;
 export type ClusterWorkspaceSection = 'cluster-config' | typeof clusterSetupSections[number] | 'other-settings' | 'config' | 'workspace-quota' | 'team-quota' | 'token-quota' | 'cost' | 'audit';
 export type ClusterNavigationGroup = 'cluster-config' | typeof clusterSetupSections[number] | 'other-settings';
 export const clusterSettingSections = ['log-masking', 'content-masking', 'logging', 'audit-log', 'workspace-quota', 'team-quota', 'team-swarmflow', 'other'] as const;

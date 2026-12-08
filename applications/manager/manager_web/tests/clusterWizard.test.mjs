@@ -9,11 +9,17 @@ const server = await createServer({ cacheDir, optimizeDeps: { noDiscovery: true,
 try {
   const { clusterWizardStep, clusterWizardPath, clusterSetupPath, legacyClusterWizardPath, carryClusterWizard, guidedClusterWizardPath, guidedClusterStage, guidedClusterResumeStage } = await server.ssrLoadModule('/src/utils/clusterWizard.ts');
   test('continue setup resumes the correct stage of the five-step wizard', () => {
-    const sections = ['access', 'service-resources', 'agent-resources', 'status'];
-    sections.forEach((section, index) => {
+    // 向导顺序：准入 → Agent资源 → 运行资源 → 检查
+    const expected = [
+      ['access', 2],
+      ['agent-resources', 3],
+      ['service-resources', 4],
+      ['status', 5],
+    ];
+    expected.forEach(([section, stage]) => {
       const query = new URLSearchParams(guidedClusterWizardPath('saved-cluster', guidedClusterResumeStage(section)).split('?')[1]);
       assert.equal(query.get('instance'), 'saved-cluster');
-      assert.equal(query.get('stage'), String(index + 2));
+      assert.equal(query.get('stage'), String(stage));
       assert.equal(legacyClusterWizardPath(query), null);
     });
   });

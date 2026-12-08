@@ -53,9 +53,10 @@ export function deriveClusterSetupProgress<T extends InstanceSummary>(input: Clu
   const runtimes = input.runtimes.filter(row => isActiveConfiguration(row, now));
   const admission = { users, orgs, total: users + orgs };
   const completedConfigurations = [admission.total, runtimes.length, agents.length].filter(Boolean).length;
+  // 向导顺序：准入 → Agent资源 → 运行资源 → 检查
   const nextSection: ClusterSetupSection = !admission.total ? 'access'
-    : !runtimes.length ? 'service-resources'
-      : !agents.length ? 'agent-resources'
+    : !agents.length ? 'agent-resources'
+      : !runtimes.length ? 'service-resources'
         : 'status';
   return {
     instance: input.instance,
@@ -83,13 +84,20 @@ export function verifyClusterSetupProgress<T extends InstanceSummary>(input: Clu
   const activeRuntimeIds = new Set(runtimes.map(row => row.ref_template_id));
   const pairCount = input.definitions.filter(row => activeAgentIds.has(row.agent_config_template_id) && activeRuntimeIds.has(row.runtime_template_id)).length;
   const progress = deriveClusterSetupProgress({ ...input, agents, runtimes }, now);
-  const agentComplete = agents.length > 0 && pairCount > 0;
+  // 步骤顺序：准入 → Agent → 运行资源；配对在保存运行资源后完成，不能阻塞「进入运行资源」
+  const agentsReady = agents.length > 0;
+  const runtimesReady = runtimes.length > 0;
+  const pairsReady = pairCount > 0;
+  const nextSection: ClusterSetupSection = !progress.admission.total ? 'access'
+    : !agentsReady ? 'agent-resources'
+      : !runtimesReady || !pairsReady ? 'service-resources'
+        : 'status';
   return {
     ...progress,
     pairCount,
-    configurationComplete: progress.configurationComplete && agentComplete,
-    completedConfigurations: [progress.admission.total > 0, runtimes.length > 0, agentComplete].filter(Boolean).length,
-    nextSection: progress.nextSection === 'status' && !agentComplete ? 'agent-resources' : progress.nextSection,
+    configurationComplete: progress.configurationComplete && pairsReady,
+    completedConfigurations: [progress.admission.total > 0, agentsReady, runtimesReady && pairsReady].filter(Boolean).length,
+    nextSection,
   };
 }
 
@@ -99,12 +107,13 @@ export function completedClusterSetupStages(progress: ClusterSetupProgress<Insta
   const connectedServices = Boolean(instance.cluster_id && instance.cluster_name.trim()
     && /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(instance.namespace) && instance.namespace.length <= 63
     && isValidHttpUrl(instance.gateway_host) && isValidHttpUrl(instance.runtime_host));
-  const agentConfigured = progress.agents.total > 0 && (progress.pairCount === undefined || progress.pairCount > 0);
+  const runtimeConfigured = progress.runtime.total > 0
+    && (progress.pairCount === undefined || progress.pairCount > 0);
   return {
     1: connectedServices,
     2: progress.admission.total > 0,
-    3: progress.runtime.total > 0,
-    4: agentConfigured,
+    3: progress.agents.total > 0,
+    4: runtimeConfigured,
     5: connectedServices && progress.configurationComplete && progress.connected,
   };
 }
