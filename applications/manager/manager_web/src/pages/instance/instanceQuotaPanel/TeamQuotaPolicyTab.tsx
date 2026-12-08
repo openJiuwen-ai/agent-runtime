@@ -226,8 +226,8 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
                     <th>{t('instanceDetail.teamQuota.matchExpr')}</th>
                     <th>{t('instanceDetail.teamQuota.priority')}</th>
                     <th>{t('instanceDetail.teamQuota.maxTeams')}</th>
-                    <th>{t('instanceDetail.teamQuota.maxTeamsPerOrg')}</th>
                     <th>{t('instanceDetail.teamQuota.maxTeammates')}</th>
+                    <th>{t('instanceDetail.teamQuota.maxTeamsPerOrg')}</th>
                     <th>{t('common.enabled')}</th>
                     <th>{t('instanceDetail.teamQuota.updatedAt')}</th>
                     <th>{t('common.actions')}</th>
@@ -260,8 +260,8 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
                         </td>
                         <td>{row.priority}</td>
                         <td>{row.max_teams_per_user}</td>
-                        <td>{row.max_teams_per_org ?? 0}</td>
                         <td>{row.max_teammates_per_team}</td>
+                        <td>{row.max_teams_per_org ?? 0}</td>
                         <td>
                           <Switch
                             checked={row.enabled}
