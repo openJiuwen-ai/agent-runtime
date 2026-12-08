@@ -1547,7 +1547,7 @@
         "embedding_model": "Embedding 模型",
         "skill_prebuilt": "预置 Skill",
         "extension_config": "扩展配置",
-        "mcp": "MCP配置",
+        "mcp": "预置 Connector",
         "permissions": "安全护栏",
         "execution_guard": "执行护栏",
         "advanced_config": "高级配置",

@@ -1547,7 +1547,7 @@
         "embedding_model": "Embedding model",
         "skill_prebuilt": "Preset Skills",
         "extension_config": "Extension config",
-        "mcp": "MCP config",
+        "mcp": "Preset connectors",
         "permissions": "Safety guardrails",
         "execution_guard": "Execution guard",
         "advanced_config": "Advanced config",
