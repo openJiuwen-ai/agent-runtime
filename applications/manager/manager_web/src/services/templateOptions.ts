@@ -62,8 +62,12 @@ export async function loadTemplateOptions(): Promise<Record<string, TemplateOpti
   bySlot.extension_config = extensions.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.mcp = mcps.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.source_config = sourceConfigs.map((t) => ({
-    ...toOpt(t.template_id, `${t.template_name} · ${t.kind}`),
-    ...(t.kind === 'connector' ? { readOnly: true } : {}),
+    ...toOpt(
+      t.template_id,
+      t.kind === 'skill' ? t.template_name : `${t.template_name} · ${t.kind}`,
+    ),
+    // 本卡片只新选技能源。已绑定的连接器源、插件源仍在列表中，保存时不会被丢掉。
+    ...(t.kind === 'skill' ? {} : { readOnly: true }),
   }));
   bySlot.permissions = permissions.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.execution_guard = executionGuards.map((t) => toOpt(t.template_id, t.template_name));

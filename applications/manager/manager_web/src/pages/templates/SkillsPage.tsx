@@ -11,13 +11,15 @@ export function SkillsPage() {
   const setTab = (next: 'presets' | 'sources') =>
     navigate(`/skill-prebuilt-templates${next === 'sources' ? '?tab=sources' : ''}`);
 
+  const pageTitle = tab === 'presets' ? t('skillWhitelistTemplate.title') : t('skillsHub.title');
+  const pageSubtitle = tab === 'presets' ? t('skillWhitelistTemplate.subtitle') : t('skillsHub.subtitle');
   const header = (
     <div className="min-w-[12rem] max-w-[32rem] shrink-0">
-      <div className="page-title truncate" title={t('skillsHub.title')}>
-        {t('skillsHub.title')}
+      <div className="page-title truncate" title={pageTitle}>
+        {pageTitle}
       </div>
-      <div className="page-subtitle truncate" title={t('skillsHub.subtitle')}>
-        {t('skillsHub.subtitle')}
+      <div className="page-subtitle truncate" title={pageSubtitle}>
+        {pageSubtitle}
       </div>
     </div>
   );
