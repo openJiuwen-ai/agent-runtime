@@ -65,7 +65,7 @@ agent-gateway 的 develop 自 2026-12-08 起包含“企业版用户面认证与
 - 候选版本为本分支（基于 develop `a3c80728`）加上本次变更。验证环境为 macOS，Python 3.11，bash 3.2。
 - 按部署脚本替换占位符的规则（`<<变量>>` 替换为部署变量的值），用一组示例取值渲染 `gateway-env.configmap.template.yaml` 和 `configmap-secret.template.yaml`。渲染后的两个文件没有残留的占位符。
 - 把渲染得到的 ConfigMap 和 Secret 的条目作为环境变量，交给 agent-gateway（develop `170fbe5d9`）的配置类 `UserPlaneSettings` 读取。`missing_configuration()` 返回空列表，说明变量名与 Gateway 读取的名称一致，必填项齐全；读到的数据库账号正是 user-backend 的账号。
-- `reconcile_gateway_user_plane_env` 用模拟的集群对象验证：把 `deploy_handler.sh` 里的函数放到 bash 3.2 下执行，`kctl_http`、`kctl_patch`、`kctl_patch_strategic`、`kctl_run` 和 `yq` 换成按同样接口实现的替身，集群对象存成 JSON 文件。17 个场景全部符合预期：
+- `reconcile_gateway_user_plane_env` 用模拟的集群对象验证：把 `deploy_handler.sh` 里的函数放到 bash 3.2 下执行，`kctl_http`、`kctl_patch`、`kctl_patch_strategic`、`kctl_run` 和 `yq` 换成按同样接口实现的替身，集群对象存成 JSON 文件。18 个场景全部符合预期：
   - openshift 形态，存量集群：缺失的键被补上，已有的键（包括运维手工添加的键和取值不同的键）不变，密码等于集群里的 `WEB_SERVER_DB_PASSWORD`，Gateway 重启一次。
   - openshift 形态，可选变量 `MANAGER_PG_SCHEMA` 留空：不补这个键。
   - openshift 形态和 k8s 形态，第二次执行、首次部署、`off` 模式：不补键，不重启。
@@ -73,6 +73,7 @@ agent-gateway 的 develop 自 2026-12-08 起包含“企业版用户面认证与
   - 集群里的 Secret 没有 `WEB_SERVER_DB_PASSWORD`：密码取部署变量的值。
   - 补键或重启的请求失败：部署中止，报错信息带上对象名。
   - 取值里带引号和反斜杠：写入的值与渲染结果一致。
+  - 渲染结果里某个键的值为空：这个键不补，提示写到标准错误，不影响其余键的补齐请求。
 - 没有验证的部分：
   - 在真实集群上用部署脚本完整部署一次。上面的替身只实现了本功能用到的调用，真实的 `yq`、`kubectl` 和 curl 通道没有在本地执行到这段逻辑。
   - user-backend 的只读账号对视图 `user_access_instance_grant` 的读取权限。user-backend 目前用同一个账号读取这个视图，按理具备，没有在真实的数据库上确认。
@@ -89,3 +90,5 @@ agent-gateway 的 develop 自 2026-12-08 起包含“企业版用户面认证与
 | Gateway 与 user-backend 共用同一个数据库只读账号 | 有意取舍：先复用现有的账号 | 两个组件持有同一份凭据 | 需要更严格的隔离时，为 Gateway 另建只有该视图读取权限的账号，并同步修改部署脚本 |
 | 上线顺序 | 部署流程，不在本次范围 | 包含上述改动的 Gateway 必须先于停止校验的 user-backend（jiuwenswarm !11828）上线，否则两边都不校验 | 上线时先更新 Gateway，再更新 user-backend |
 | 补齐只针对本次新增的键 | 有意取舍：与 `reconcile_link_mtls` 一样只处理本功能的字段，不改变其他对象“已存在则跳过”的规则 | 此前其他改动给这两个对象新增、但在存量 openshift 集群上被跳过的键，本次不会补 | 需要统一处理时，把补齐规则扩展到渲染出的全部键，并逐个确认新增键对存量集群的影响 |
+| 单独执行 `up gateway` 时不检查 `WEB_SERVER_DB_USER` 是否为专用账号 | 有意取舍：不改动现有的校验规则（`check_web_server_vars` 只在部署 web-server 或 manager-server 时检查） | Gateway 现在也使用这个账号。只读账号由部署工具在部署管理面组件时创建，同一个集群上部署这些组件时校验会生效 | 希望单独部署 gateway 时也拦截时，把 `gateway` 加进 `check_web_server_vars` 的目标判断 |
+| 是否重启只看本次运行开始时集群里缺不缺键 | 有意取舍：不引入额外的标记 | 补键成功但重启请求失败后，再次执行时键已齐全，不会再次重启。Gateway 镜像随升级变化时，Pod 仍会因镜像更新而重建；镜像不变且 Pod 因为缺少配置起不来时，就绪等待会失败，需要删除 Gateway 的 Pod | 需要覆盖这种情况时，在 Gateway 的 Pod 模板上加一个标记，补齐后没有标记就重启 |

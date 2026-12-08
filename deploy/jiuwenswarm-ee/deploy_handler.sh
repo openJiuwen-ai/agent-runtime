@@ -547,8 +547,9 @@ _gateway_user_plane_env_patch() { # $1=kind $2=缺失键 $3=集群里的对象
       value=$(yq -r '.data.WEB_SERVER_DB_PASSWORD // ""' "$3")
       [ -n "$value" ] || value=$(printf '%s' "${DEPLOY_VARS[WEB_SERVER_DB_PASSWORD]}" | base64 -w0)
     fi
-    # 取不到值时不写空值：留空会让 Gateway 把这一项当成缺少配置
-    [ -n "$value" ] || { warning "取不到 $key 的值，跳过"; continue; }
+    # 取不到值时不写空值：留空会让 Gateway 把这一项当成缺少配置。
+    # 本函数的输出是 patch 的内容，提示必须写到标准错误
+    [ -n "$value" ] || { warning "取不到 $key 的值，跳过" >&2; continue; }
     patch="$patch$sep\"$key\":$(GATEWAY_ENV_VALUE="$value" yq -o=json -I=0 -n 'strenv(GATEWAY_ENV_VALUE)')"
     sep=,
   done
