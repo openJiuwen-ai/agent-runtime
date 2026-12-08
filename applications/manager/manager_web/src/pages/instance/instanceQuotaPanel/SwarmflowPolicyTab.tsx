@@ -423,7 +423,7 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
           </div>
           <div>
             <FieldLabel required>{t('instanceDetail.teamSwarmflow.matchExpr')}</FieldLabel>
-            <MatchExprEditor value={form.matchExpr} onChange={(value) => update('matchExpr', value)} />
+            <MatchExprEditor agentResourceInstanceId={instanceId} value={form.matchExpr} onChange={(value) => update('matchExpr', value)} />
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>

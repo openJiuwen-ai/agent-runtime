@@ -372,7 +372,7 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
           </div>
           <div>
             <FieldLabel required>{t('instanceDetail.teamQuota.matchExpr')}</FieldLabel>
-            <MatchExprEditor value={form.matchExpr} onChange={(value) => update('matchExpr', value)} />
+            <MatchExprEditor agentResourceInstanceId={instanceId} value={form.matchExpr} onChange={(value) => update('matchExpr', value)} />
           </div>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div>

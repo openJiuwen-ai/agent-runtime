@@ -775,7 +775,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
             <div className="flex items-center gap-1">
               <FieldLabel required>{t('instanceDetail.workspaceQuota.matchExpr')}</FieldLabel>
             </div>
-            <MatchExprEditor value={form.matchExpr} onChange={(value) => update('matchExpr', value)} />
+            <MatchExprEditor agentResourceInstanceId={instanceId} value={form.matchExpr} onChange={(value) => update('matchExpr', value)} />
           </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
