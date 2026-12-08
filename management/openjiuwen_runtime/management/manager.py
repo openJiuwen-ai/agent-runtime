@@ -418,21 +418,60 @@ class DeploymentManager:
             logger.error("Failed to delete deployment: deployment_id=%s", deployment_id)
         return result
 
-    async def get_process_info(self, deployment_id: str) -> Optional[ProcessInfo]:
-        """获取进程部署详情"""
+    async def get_process_info(
+            self,
+            deployment_id: str,
+            user_id: Optional[str] = None,
+            space_id: Optional[str] = None,
+    ) -> Optional[ProcessInfo]:
+        """获取进程部署详情。
+
+        归属校验 fail-closed：租户上下文缺失直接拒绝，防止按 id 跨租户读取。
+        """
         logger.debug("Getting process info: deployment_id=%s", deployment_id)
+        owned = await self.get_deployment(
+            deployment_id, user_id=user_id, space_id=space_id,
+        )
+        if owned is None:
+            return None
         strategy = self.get_strategy(DeployMode.SUBPROCESS)
         return await strategy.get_info(self.db_handler, deployment_id)
 
-    async def get_docker_info(self, deployment_id: str) -> Optional[DockerInfo]:
-        """获取Docker部署详情"""
+    async def get_docker_info(
+            self,
+            deployment_id: str,
+            user_id: Optional[str] = None,
+            space_id: Optional[str] = None,
+    ) -> Optional[DockerInfo]:
+        """获取Docker部署详情。
+
+        归属校验 fail-closed：租户上下文缺失直接拒绝，防止按 id 跨租户读取。
+        """
         logger.debug("Getting docker info: deployment_id=%s", deployment_id)
+        owned = await self.get_deployment(
+            deployment_id, user_id=user_id, space_id=space_id,
+        )
+        if owned is None:
+            return None
         strategy = self.get_strategy(DeployMode.DOCKER)
         return await strategy.get_info(self.db_handler, deployment_id)
 
-    async def get_k8s_info(self, deployment_id: str) -> Optional[K8sInfo]:
-        """获取K8S部署详情"""
+    async def get_k8s_info(
+            self,
+            deployment_id: str,
+            user_id: Optional[str] = None,
+            space_id: Optional[str] = None,
+    ) -> Optional[K8sInfo]:
+        """获取K8S部署详情。
+
+        归属校验 fail-closed：租户上下文缺失直接拒绝，防止按 id 跨租户读取。
+        """
         logger.debug("Getting k8s info: deployment_id=%s", deployment_id)
+        owned = await self.get_deployment(
+            deployment_id, user_id=user_id, space_id=space_id,
+        )
+        if owned is None:
+            return None
         strategy = self.get_strategy(DeployMode.K8S)
         return await strategy.get_info(self.db_handler, deployment_id)
 
@@ -499,7 +538,7 @@ class DeploymentManager:
                 {DeploymentFields.DEPLOYMENT_ID: deployment_id},
             )
             deployment = None
-            if record is not None:
+            if record:
                 deployment = DeploymentInfo.model_validate(
                     record.to_dict() if hasattr(record, "to_dict") else record
                 )
@@ -525,6 +564,15 @@ class DeploymentManager:
 
     async def _deploy(self, params: _DeployExecutionParams) -> DeploymentInfo:
         """内部部署方法"""
+        # 写路径同样 fail-closed：无租户上下文的部署记录在新读路径下
+        # 查不到、停不掉、删不掉，必须与读侧保持一致的非空校验
+        user_id = (params.user_id or "").strip()
+        space_id = (params.space_id or "").strip()
+        if not user_id or not space_id:
+            raise ValueError(
+                "deploy requires tenant context: "
+                "both user_id and space_id must be provided"
+            )
         extras = dict(params.extras)
         deployment_id = extras.pop("deployment_id", None) or self._generate_deployment_id()
         now = datetime.utcnow()
