@@ -903,7 +903,7 @@
       "unsetPlaceholder": "Empty = engine default",
       "updatedAt": "Updated at",
       "invalidPriority": "Priority must be an integer",
-      "invalidPayload": "Caps must be integers within range; optional fields may be left empty for engine defaults",
+      "invalidField": "{{field}} must be an integer between {{min}} and {{max}}; optional fields may be left empty for engine defaults",
       "fieldRequired": "Please fill in {{field}}",
       "deleteTitle": "Delete policy",
       "deleteMessage": "After deletion, subjects matching this policy fall through to the next matching rule or engine defaults. Delete?"

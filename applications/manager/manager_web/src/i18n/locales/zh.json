@@ -903,7 +903,7 @@
       "unsetPlaceholder": "留空=沿用引擎默认",
       "updatedAt": "更新时间",
       "invalidPriority": "优先级须为整数",
-      "invalidPayload": "上限须为整数，且在允许范围内；可选字段留空表示沿用引擎默认",
+      "invalidField": "{{field}}须为 {{min}}–{{max}} 之间的整数；可选字段留空表示沿用引擎默认",
       "fieldRequired": "请填写{{field}}",
       "deleteTitle": "删除策略",
       "deleteMessage": "删除后，原本命中这条策略的主体会改走下一条命中规则或引擎默认。确定删除？"
