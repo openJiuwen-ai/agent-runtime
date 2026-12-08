@@ -48,11 +48,13 @@ function resourceKind(slot: TemplateRefEditorSlot): Resource['kind'] {
     case 'expert_package': return 'expert';
     case 'extension_config': return 'extension';
     case 'mcp': return 'mcp';
-    case 'execution_guard': return 'execution';
-    case 'advanced_config': return 'advanced';
-    case 'a2ui': return 'a2ui';
+    // 执行护栏 / 高级配置 / A2UI 暂时从编辑器槽位隐藏
+    // case 'execution_guard': return 'execution';
+    // case 'advanced_config': return 'advanced';
+    // case 'a2ui': return 'a2ui';
     case 'permissions': return 'permissions';
-    case 'a2a_access_policy': return 'a2a';
+    // A2A 暂时从编辑器槽位隐藏
+    // case 'a2a_access_policy': return 'a2a';
     default: return 'model';
   }
 }
