@@ -239,13 +239,15 @@ function CheckboxSelect({
   }, [open, close, positionPopover, popoverEl]);
 
   const toggle = (id: string) => {
+    if (options.some((option) => option.template_id === id && option.readOnly)) return;
     onChange(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   };
 
   const display = selected.length
     ? selected.map((id) => labelById.get(id) ?? id).join(', ')
     : options.length ? t('policies.templateRef.none') : emptyMessage;
-  const items = [...orphanIds.map((id) => ({ template_id: id, label: id })), ...options];
+  const selectable = options.filter((option) => !option.readOnly || selected.includes(option.template_id));
+  const items = [...orphanIds.map((id) => ({ template_id: id, label: id, readOnly: false })), ...selectable];
 
   return (
     <div className="relative w-full min-w-0 max-w-full">
@@ -276,6 +278,7 @@ function CheckboxSelect({
                 type="checkbox"
                 className="shrink-0"
                 checked={selected.includes(opt.template_id)}
+                disabled={opt.readOnly}
                 onChange={() => toggle(opt.template_id)}
               />
               <span className="min-w-0 flex-1 overflow-hidden text-ellipsis whitespace-nowrap" title={opt.label}>{opt.label}</span>
@@ -372,7 +375,7 @@ export function TemplateRefEditor({
     skill_prebuilt: tr('选择 Agent 可使用的预置技能，可选择多个。', 'Select one or more prebuilt skills for this Agent.'),
     extension_config: tr('组合可复用的扩展配置，可选择多个。', 'Combine one or more reusable extension configurations.'),
     mcp: tr('选择 Agent 可调用的预置连接器，可选择多个。', 'Select one or more preset connectors for this Agent.'),
-    source_config: tr('选择技能源、连接器源等 SPI 源配置，可选择多个。', 'Select skill/connector SPI source configs; multiple allowed.'),
+    source_config: tr('选择技能源等 SPI 源配置，可选择多个。已绑定的连接器源仅保留显示。', 'Select skill SPI source configs; multiple allowed. Bound connector sources stay visible only.'),
     permissions: tr('设置 Agent 调用工具时遵循的安全策略。', 'Set the safety policy for Agent tool calls.'),
     execution_guard: tr('设置模型输出打转、瞬时失败重试和工具循环断路。', 'Set repeat detection, transient retries, and the tool-loop circuit breaker.'),
     advanced_config: tr('启用渐进式工具、A4P、KV 亲和等运行时高级能力。', 'Enable progressive tools, A4P, KV affinity, and other advanced runtime options.'),

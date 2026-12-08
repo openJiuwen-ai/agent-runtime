@@ -17,6 +17,8 @@ import {
 export interface TemplateOption {
   template_id: string;
   label: string;
+  /** Already-bound connector sources stay visible but cannot be newly selected. */
+  readOnly?: boolean;
 }
 
 export async function loadTemplateOptions(): Promise<Record<string, TemplateOption[]>> {
@@ -59,9 +61,10 @@ export async function loadTemplateOptions(): Promise<Record<string, TemplateOpti
   bySlot.skill_prebuilt = skills.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.extension_config = extensions.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.mcp = mcps.map((t) => toOpt(t.template_id, t.template_name));
-  bySlot.source_config = sourceConfigs.map((t) =>
-    toOpt(t.template_id, `${t.template_name} · ${t.kind}`),
-  );
+  bySlot.source_config = sourceConfigs.map((t) => ({
+    ...toOpt(t.template_id, `${t.template_name} · ${t.kind}`),
+    ...(t.kind === 'connector' ? { readOnly: true } : {}),
+  }));
   bySlot.permissions = permissions.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.execution_guard = executionGuards.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.advanced_config = advancedConfigs.map((t) => toOpt(t.template_id, t.template_name));

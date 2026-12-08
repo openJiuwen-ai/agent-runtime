@@ -2459,7 +2459,7 @@
   },
   "mcpConnectors": {
     "title": "Connectors",
-    "subtitle": "Configure preset connectors and connector sources",
+    "subtitle": "Configure preset connectors",
     "tabServices": "Preset connectors",
     "tabSources": "Connector sources",
     "sourcesHint": "Connector sources live in source_config_template (kind=connector). Reference them from the Agent template source_config slot.",
@@ -2473,7 +2473,7 @@
   },
   "sourceConfigTemplate": {
     "title": "Source configs",
-    "subtitle": "Manage skill, connector, and other SPI catalogue sources by kind",
+    "subtitle": "Manage skill and other SPI catalogue sources by kind",
     "new": "New source config",
     "edit": "Edit source config",
     "new_skill": "New skill source",

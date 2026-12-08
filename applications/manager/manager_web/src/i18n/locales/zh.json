@@ -2460,7 +2460,7 @@
   },
   "mcpConnectors": {
     "title": "连接器",
-    "subtitle": "配置预置连接器与连接器源",
+    "subtitle": "配置预置连接器",
     "tabServices": "预置连接器",
     "tabSources": "连接器源",
     "sourcesHint": "连接器源保存在源配置表（kind=connector）；请在 Agent 模板引用 source_config 槽位。",
@@ -2474,7 +2474,7 @@
   },
   "sourceConfigTemplate": {
     "title": "源配置",
-    "subtitle": "统一管理技能源、连接器源等 SPI 目录源；按类型分开展示",
+    "subtitle": "统一管理技能源等 SPI 目录源；按类型分开展示",
     "new": "新建源配置",
     "edit": "编辑源配置",
     "new_skill": "新建技能源",
