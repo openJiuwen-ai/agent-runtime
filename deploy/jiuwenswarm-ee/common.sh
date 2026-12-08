@@ -37,6 +37,8 @@ progress_json() { # $1=event（phase|component|summary）；其余参数 key=val
 info() { echo -e "\033[36m=== $@ ===\033[0m"; }
 success() { echo -e "\033[32m✅ $@\033[0m"; }
 warning() { echo -e "\033[33m⚠️  $@\033[0m"; }
+# 高亮提示（粗体亮黄）：部署后下一步操作等需用户留意的文案
+notice() { echo -e "\033[1;93m>>> $@ <<<\033[0m"; }
 # error() 是主流程唯一失败出口（exit 1）：先发结构化 fail 事件（组件级优先，其次阶段级）
 # 与 summary=failed 终态行，再输出人读错误。注意命令替换子 shell 内的 error() 输出会被
 # 捕获吞掉，由外层调用点的 || error 兜底重发

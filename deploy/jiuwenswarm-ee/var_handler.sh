@@ -575,15 +575,6 @@ check_manager_deploy_switch() {
     || error "MANAGER_DEPLOY_ENABLED 非法（仅支持 true | false）: ${DEPLOY_VARS["MANAGER_DEPLOY_ENABLED"]}"
 }
 
-# 管理面默认运行时模板交付开关校验：渲染（manager_defaults_handler `= false`）与
-# 下发（apply_manager_runtime_defaults `= true`）两侧均按字面量判定，值不规范会出现
-# "注入 runtime-defaults 挂载但不建 ConfigMap"的组合——Pod 卡 ContainerCreating，
-# 故在 check_vars 统一归一为 true/false，非法值 fail-fast
-check_manager_runtime_defaults_switch() {
-  [[ "${DEPLOY_VARS["MANAGER_RUNTIME_DEFAULTS_ENABLED"]}" =~ ^(true|false)$ ]] \
-    || error "MANAGER_RUNTIME_DEFAULTS_ENABLED 非法（仅支持 true | false）: ${DEPLOY_VARS["MANAGER_RUNTIME_DEFAULTS_ENABLED"]}"
-}
-
 check_nfs_component_vars() {
   # down 只消费 conf/ 现有清单卸载，不做渲染前置校验与解析，静默跳过
   [ "${CMD:-}" = down ] && return 0
@@ -653,6 +644,71 @@ resolve_web_tls_mode() {
   esac
 }
 
+# .env.example 同行注释（KEY=   # comment）会被读成非空值；去注释并 trim，空则回落默认
+_normalize_env_db_value() { # $1=var名 → 规范化 DEPLOY_VARS[$1]；stdout 无输出
+  local var="$1" raw trimmed
+  raw="${DEPLOY_VARS[$var]:-}"
+  trimmed="${raw%%#*}"
+  trimmed="${trimmed#"${trimmed%%[![:space:]]*}"}"
+  trimmed="${trimmed%"${trimmed##*[![:space:]]}"}"
+  DEPLOY_VARS[$var]="$trimmed"
+}
+
+# init 精简校验：只派生选库与 DB 凭证，不碰 NFS/镜像/副本等部署项
+# -n / NAMESPACE = 运行面；-mn / INIT_MANAGER_NS = 管理面（空则与运行面相同）
+check_vars_init() {
+  local var
+  check_cluster_type_var
+  check_namespace_var
+  # 管理面 ns：-mn 优先，否则与运行面相同
+  if [ -z "${INIT_MANAGER_NS:-}" ]; then
+    INIT_MANAGER_NS="${DEPLOY_VARS["NAMESPACE"]}"
+  fi
+  [[ "$INIT_MANAGER_NS" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] \
+    || error "-mn 非法（须为 DNS label：小写字母数字与 -）: $INIT_MANAGER_NS"
+  resolve_base_svc_ns
+  # openshift 内置库通常落在管理面 ns；与运行面分离时改指向管理面，便于定位 DB Pod
+  if ! is_k8s_cluster && [ "$INIT_MANAGER_NS" != "${DEPLOY_VARS["NAMESPACE"]}" ]; then
+    DEPLOY_VARS["BASE_SVC_NS"]="$INIT_MANAGER_NS"
+  fi
+  # dry-run 不连集群；正式落库需要 API server（探测 NodePort / exec）
+  if [ "${INIT_DRY_RUN:-0}" != 1 ]; then
+    resolve_api_server_var
+  fi
+  # 先清掉同行注释污染，再派生（空值才会走 manager_<管理面ns> / 继承密码规则）
+  for var in MANAGER_DB_NAME MANAGER_DB_USER MANAGER_DB_PASSWORD MANAGER_PG_SCHEMA \
+             DB_HOST DB_PORT DB_USER DB_PASSWORD; do
+    _normalize_env_db_value "$var"
+  done
+  # resolve_module_db_vars 会按运行面 NAMESPACE 填默认值；此处先记下用户是否显式配置，
+  # 避免 init 按 -mn 派生时静默覆盖 .env.custom 中的 MANAGER_DB_NAME / MANAGER_PG_SCHEMA。
+  local user_manager_db_name="${DEPLOY_VARS["MANAGER_DB_NAME"]:-}"
+  local user_manager_pg_schema="${DEPLOY_VARS["MANAGER_PG_SCHEMA"]:-}"
+  resolve_db_vars
+  for var in MANAGER_DB_NAME MANAGER_DB_USER MANAGER_DB_PASSWORD MANAGER_PG_SCHEMA; do
+    _normalize_env_db_value "$var"
+  done
+  # 未显式配置时，按 -mn 派生管理面库名 / PG schema（覆盖按运行面 NAMESPACE 的默认值）
+  if [ "${DEPLOY_VARS["DB_TYPE"]}" = "postgresql" ]; then
+    [ -n "${DEPLOY_VARS["MANAGER_DB_NAME"]:-}" ] || DEPLOY_VARS["MANAGER_DB_NAME"]="manager"
+    if [ -n "$user_manager_pg_schema" ]; then
+      DEPLOY_VARS["MANAGER_PG_SCHEMA"]="$user_manager_pg_schema"
+    else
+      DEPLOY_VARS["MANAGER_PG_SCHEMA"]="$INIT_MANAGER_NS"
+    fi
+  else
+    if [ -n "$user_manager_db_name" ]; then
+      DEPLOY_VARS["MANAGER_DB_NAME"]="$user_manager_db_name"
+    else
+      DEPLOY_VARS["MANAGER_DB_NAME"]="manager_${INIT_MANAGER_NS}"
+    fi
+  fi
+  [ -n "${DEPLOY_VARS["MANAGER_DB_USER"]:-}" ] \
+    || DEPLOY_VARS["MANAGER_DB_USER"]="${DEPLOY_VARS["DB_USER"]}"
+  [ -n "${DEPLOY_VARS["MANAGER_DB_PASSWORD"]:-}" ] \
+    || DEPLOY_VARS["MANAGER_DB_PASSWORD"]="${DEPLOY_VARS["DB_ROOT_PASSWORD"]}"
+}
+
 check_vars() {
   resolve_web_tls_mode
   check_cluster_type_var
@@ -673,7 +729,6 @@ check_vars() {
   resolve_deploy_mode_vars         # 三模式派生：gateway 条件 env + off 单副本校验
   resolve_sandbox_type_vars        # 沙箱类型：未设置按 CLUSTER_TYPE 派生（k8s→jiuwenbox、openshift→off）；显式设置走枚举校验
   check_manager_deploy_switch
-  check_manager_runtime_defaults_switch
   check_storage_class_vars
   check_optional_vars
   check_identity_sso_vars          # 企业 SSO 三元组"全空或全配"校验（up + identity 时生效，门禁在函数内）
