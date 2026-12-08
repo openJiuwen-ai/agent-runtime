@@ -176,12 +176,6 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
     update(key, raw === '' ? null : Number(raw));
   };
 
-  const optionalInvalid = (value: number | null, key: keyof typeof SWARMFLOW_BOUNDS) => {
-    const bound = SWARMFLOW_BOUNDS[key];
-    if (value == null) return false;
-    return !Number.isInteger(value) || value < bound.min || value > bound.max;
-  };
-
   const save = async () => {
     const name = form.policyName.trim();
     if (!name) {
@@ -194,15 +188,42 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
       toast('warn', t('instanceDetail.teamSwarmflow.invalidPriority'));
       return;
     }
-    if (
-      !Number.isInteger(form.maxWorkflows)
-      || form.maxWorkflows < SWARMFLOW_BOUNDS.max_workflows.min
-      || form.maxWorkflows > SWARMFLOW_BOUNDS.max_workflows.max
-      || optionalInvalid(form.agentsPerRun, 'agents_per_run')
-      || optionalInvalid(form.maxAgentsTotal, 'max_agents_total')
-      || optionalInvalid(form.swarmflowBudget, 'swarmflow_budget')
-    ) {
-      toast('warn', t('instanceDetail.teamSwarmflow.invalidPayload'));
+    // 逐字段定位非法项，提示具体配置项与取值范围；可选字段留空（null）视为沿用引擎默认
+    const numericChecks = [
+      {
+        label: t('instanceDetail.teamSwarmflow.maxWorkflows'),
+        value: form.maxWorkflows,
+        min: SWARMFLOW_BOUNDS.max_workflows.min,
+        max: SWARMFLOW_BOUNDS.max_workflows.max,
+      },
+      {
+        label: t('instanceDetail.teamSwarmflow.agentsPerRun'),
+        value: form.agentsPerRun,
+        min: SWARMFLOW_BOUNDS.agents_per_run.min,
+        max: SWARMFLOW_BOUNDS.agents_per_run.max,
+      },
+      {
+        label: t('instanceDetail.teamSwarmflow.maxAgentsTotal'),
+        value: form.maxAgentsTotal,
+        min: SWARMFLOW_BOUNDS.max_agents_total.min,
+        max: SWARMFLOW_BOUNDS.max_agents_total.max,
+      },
+      {
+        label: t('instanceDetail.teamSwarmflow.swarmflowBudget'),
+        value: form.swarmflowBudget,
+        min: SWARMFLOW_BOUNDS.swarmflow_budget.min,
+        max: SWARMFLOW_BOUNDS.swarmflow_budget.max,
+      },
+    ];
+    const invalidNumeric = numericChecks.find(
+      ({ value, min, max }) => value != null && (!Number.isInteger(value) || value < min || value > max),
+    );
+    if (invalidNumeric) {
+      toast('warn', t('instanceDetail.teamSwarmflow.invalidField', {
+        field: invalidNumeric.label,
+        min: invalidNumeric.min,
+        max: invalidNumeric.max,
+      }));
       return;
     }
     setSaving(true);
