@@ -48,8 +48,7 @@ const FIELD_MAX_LENGTH = {
 const TRANSPORT_OPTIONS: Array<'streamable-http' | 'sse'> = ['streamable-http', 'sse'];
 const DEFAULT_TRANSPORT: 'streamable-http' | 'sse' = 'streamable-http';
 
-const JSON_PASTE_PLACEHOLDER = `// 示例:
-// {
+const JSON_PASTE_PLACEHOLDER = `// {
 //   "mcpServers": {
 //     "example-server": {
 //       "type": "streamable-http",
