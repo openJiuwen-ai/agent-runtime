@@ -1268,6 +1268,8 @@ Manager REST 写
 
 ## 18. 团队配额（`/api/v1/team-quota`）
 
+本章为 Manager 向目标部署集群 Gateway 下发配置及查询占用的接口。策略与集群的关联由管理面 `PUT /api/v1/instances/{cluster_id}/team-quota/policy` 完成；Gateway 无额外绑定接口，也不提供策略列表接口。管理面列表、删除和用量接口见[管理面接口文档第24章：团队配额](./管理面接口文档.md#team-quota)。
+
 
 
 ### 18.1 Upsert 团队配额策略
@@ -1320,7 +1322,19 @@ Manager REST 写
 - **请求方法**：`GET`
 - **请求路径**：`/api/v1/team-quota/usage`
 - **请求参数**：无
-- **返回参数**：`data` 为本集群团队占用（含按组织汇总的 `orgs`）；依赖不可用时 **503**
+- **返回参数**：`data` 为本集群团队占用；依赖不可用时 **503**。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `items` | array | 按 `user_id + group_id + bot_id` 汇总的用户占用 |
+| `items[].user_id` / `group_id` / `bot_id` | string | 占用归属身份 |
+| `items[].used` / `limit` / `default` | int | 已用团队数、上限、默认值 |
+| `items[].teams` | array | 团队明细：`team_id`、`used`（成员占用，含 Leader）、`limit` |
+| `count` | int | 用户占用行数 |
+| `orgs` | array | 组织汇总，每项为 `group_id`、`used`、`limit`；组织上限 0 表示不限制 |
+
+- **请求示例**：`GET /api/v1/team-quota/usage`
+- **返回示例**：`{"code":200,"message":"success","data":{"items":[],"count":0,"orgs":[]}}`
 
 
 ---
