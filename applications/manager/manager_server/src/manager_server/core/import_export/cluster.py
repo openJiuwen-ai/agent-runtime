@@ -72,6 +72,7 @@ from manager_server.models.template_models import (
     A2A_OUTBOUND_TEMPLATE_TABLE_DEF,
     ADVANCED_CONFIG_TEMPLATE_TABLE_DEF,
     A2UI_TEMPLATE_TABLE_DEF,
+    RECOMMENDATION_TEMPLATE_TABLE_DEF,
     AGENT_TEMPLATE_TABLE_DEF,
     EMBEDDING_TEMPLATE_TABLE_DEF,
     EXECUTION_GUARD_TEMPLATE_TABLE_DEF,
@@ -92,6 +93,10 @@ from manager_server.schemas.a2ui_fields import (
     normalize_a2ui_protocol_version,
     validate_a2ui_data,
 )
+from manager_server.schemas.recommendation_fields import (
+    normalize_recommendation_model,
+    validate_recommendation_data,
+)
 from manager_server.schemas.advanced_config_fields import validate_advanced_config_data
 from manager_server.schemas.agent_definition_schemas import AgentDefinitionCreateBody
 from manager_server.schemas.execution_guard_body import validate_execution_guard_body
@@ -103,6 +108,7 @@ from manager_server.schemas.quota_schemas import (
 from manager_server.schemas.template_schemas import (
     A2AAccessPolicyTemplateCreateBody,
     A2uiTemplateCreateBody,
+    RecommendationTemplateCreateBody,
     AdvancedConfigTemplateCreateBody,
     AgentTemplateCreateBody,
     EmbeddingTemplateCreateBody,
@@ -239,6 +245,7 @@ TABLE_SPECS: tuple[TableSpec, ...] = (
     TableSpec("24_AdvancedConfigs", ADVANCED_CONFIG_TEMPLATE_TABLE_DEF, ("template_id",)),
     TableSpec("25_SourceConfigs", SOURCE_CONFIG_TEMPLATE_TABLE_DEF, ("template_id",)),
     TableSpec("27_A2uiConfigs", A2UI_TEMPLATE_TABLE_DEF, ("template_id",)),
+    TableSpec("28_RecommendationConfigs", RECOMMENDATION_TEMPLATE_TABLE_DEF, ("template_id",)),
     TableSpec(
         "26_AgentDefinitions",
         AGENT_DEFINITION_TABLE_DEF,
@@ -283,6 +290,7 @@ _OPTIONAL_CLUSTER_TABLES = {
     "advanced_config_template",
     "source_config_template",
     "a2ui_template",
+    "recommendation_template",
     "agent_definition",
     "workspace_quota_policy",
     "team_quota_policy",
@@ -308,6 +316,7 @@ _SLOT_TABLE = {
     "advanced_config": "advanced_config_template",
     "source_config": "source_config_template",
     "a2ui": "a2ui_template",
+    "recommendation": "recommendation_template",
     "react": "react_template",
     "a2a_access_policy": "a2a_access_policy_template",
 }
@@ -325,6 +334,7 @@ _IMPORT_ORDER = (
     "advanced_config_template",
     "source_config_template",
     "a2ui_template",
+    "recommendation_template",
     "react_template",
     "a2a_outbound_template",
     "a2a_access_policy_template",
@@ -386,6 +396,7 @@ _SHEET_ORDER = (
     "25_SourceConfigs",
     "26_AgentDefinitions",
     "27_A2uiConfigs",
+    "28_RecommendationConfigs",
     "29_ExpertPackageTemplates",
     "30_RuntimeTemplates",
     "31_RuntimeContainerBindings",
@@ -421,6 +432,7 @@ _CREATE_SCHEMAS: dict[str, Any] = {
     "advanced_config_template": AdvancedConfigTemplateCreateBody,
     "source_config_template": SourceConfigTemplateCreateBody,
     "a2ui_template": A2uiTemplateCreateBody,
+    "recommendation_template": RecommendationTemplateCreateBody,
     "react_template": ReactTemplateCreateBody,
     "a2a_access_policy_template": A2AAccessPolicyTemplateCreateBody,
     "agent_template": AgentTemplateCreateBody,
@@ -687,9 +699,9 @@ async def _collect_rows(handler: DBHandler, cluster_id: str) -> dict[str, list[d
                 collected.append(_row_dict(row, table_def))
         rows[table] = collected
 
-    # react 模板的 data body 通过 model_template_id 引用模型模板；补充收集这些被引用的
-    # model_template 行，避免导出工作簿缺失仅被 react 引用的模型（如专用压缩器模型）。
-    react_model_ids: set[str] = set()
+    # react / recommendation 会再引用 model_template；补收这些二层模型行，
+    # 避免导出工作簿缺失仅被它们引用的模型。
+    extra_model_ids: set[str] = set()
     for react_row in rows.get("react_template", []):
         data = react_row.get("data")
         if not isinstance(data, dict):
@@ -699,11 +711,15 @@ async def _collect_rows(handler: DBHandler, cluster_id: str) -> dict[str, list[d
                 react_row.get("template_id"),
             )
             continue
-        react_model_ids.update(extract_react_model_template_ids(data))
-    if react_model_ids:
+        extra_model_ids.update(extract_react_model_template_ids(data))
+    for rec_row in rows.get("recommendation_template", []):
+        model_id = str(rec_row.get("model") or "").strip()
+        if model_id:
+            extra_model_ids.add(model_id)
+    if extra_model_ids:
         model_rows = rows.setdefault("model_template", [])
         existing = {str(r.get("template_id") or "") for r in model_rows}
-        for model_id in sorted(react_model_ids - existing):
+        for model_id in sorted(extra_model_ids - existing):
             row = await handler.get("model_template", {"template_id": model_id})
             if row is not None:
                 model_rows.append(_row_dict(row, DEF_BY_TABLE["model_template"]))
@@ -1424,6 +1440,11 @@ def _validate_import_rows(rows: dict[str, list[dict[str, Any]]]) -> list[dict[st
                         normalized["protocol_version"] = normalize_a2ui_protocol_version(
                             normalized["protocol_version"]
                         )
+                    elif table == "recommendation_template":
+                        normalized["data"] = validate_recommendation_data(normalized["data"])
+                        normalized["model"] = normalize_recommendation_model(
+                            normalized.get("model")
+                        )
                     elif table == "agent_definition":
                         identity = try_build_agent_identity(
                             normalized["runtime_template_id"], normalized["agent_config_template_id"]
@@ -1845,6 +1866,15 @@ async def _dependency_actions(
         if isinstance(data, dict):
             for model_id in extract_react_model_template_ids(data):
                 await require("model_template", "template_id", model_id, "react_template")
+    for item in rows.get("recommendation_template", []):
+        model_id = str(item.get("model") or "").strip()
+        if model_id:
+            await require(
+                "model_template",
+                "template_id",
+                model_id,
+                "recommendation_template",
+            )
     for item in rows.get("service_config_template", []):
         await require(
             "service_config_container",

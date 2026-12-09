@@ -208,6 +208,10 @@ function RouteView() {
   if (path === '/a2ui-templates') {
     return <ResourceWorkspaceFrame><A2uiConfigPage /></ResourceWorkspaceFrame>;
   }
+  // 推荐配置（主动推荐）暂时隐藏：旧书签与残留入口显式回到总览
+  if (path === '/recommendation-templates') {
+    return <Navigate to="/manager/overview" replace />;
+  }
   if (path === '/react-templates') {
     return <ResourceWorkspaceFrame><ReactTemplatesPage /></ResourceWorkspaceFrame>;
   }

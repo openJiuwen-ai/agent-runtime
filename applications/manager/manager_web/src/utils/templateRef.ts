@@ -15,6 +15,7 @@ export const TEMPLATE_REF_SLOTS = [
   'execution_guard',
   'advanced_config',
   'a2ui',
+  'recommendation',
   'react',
   'a2a_access_policy',
   'expert_package',
@@ -34,10 +35,11 @@ export const TEMPLATE_REF_EDITOR_SLOTS = [
   'embedding_model',
   'expert_package',
   'extension_config',
-  // 执行护栏 / 高级配置 / A2UI / React / A2A 暂时隐藏（仍保留在 TEMPLATE_REF_SLOTS，既有引用经 extra 透传）
+  // 执行护栏 / 高级配置 / A2UI / 推荐配置 / React / A2A 暂时隐藏（仍保留在 TEMPLATE_REF_SLOTS，既有引用经 extra 透传）
   // 'execution_guard',
   // 'advanced_config',
   // 'a2ui',
+  // 'recommendation',
   // 'react',
   // 'a2a_access_policy',
 ] as const;
@@ -50,7 +52,7 @@ export const MULTI_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
   'source_config',
 ]);
 
-/** 各槽位至多一条引用：视频/音频/视觉/生图/Embedding 模型、安全护栏、执行护栏、高级配置、A2UI、React、专家包。 */
+/** 各槽位至多一条引用：视频/音频/视觉/生图/Embedding 模型、安全护栏、执行护栏、高级配置、A2UI、推荐、React、专家包。 */
 export const SINGLE_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
   'video_model',
   'audio_model',
@@ -61,6 +63,7 @@ export const SINGLE_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
   'execution_guard',
   'advanced_config',
   'a2ui',
+  'recommendation',
   'react',
   'a2a_access_policy',
   'expert_package',

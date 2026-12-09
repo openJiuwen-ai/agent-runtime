@@ -8,12 +8,14 @@ import {
   PermissionsTemplateApi, A2AAccessPolicyTemplateApi, ExecutionGuardTemplateApi,
   AdvancedConfigTemplateApi,
   A2uiTemplateApi,
+  RecommendationTemplateApi,
 } from '../services/api';
 import type {
   ModelTemplate, EmbeddingTemplate, SkillPrebuiltTemplate, ExpertPackageTemplate,
   ExtensionConfigTemplate, McpTemplate, PermissionsTemplate, A2AAccessPolicyTemplate, ExecutionGuardTemplate,
   AdvancedConfigTemplate,
   A2uiTemplate,
+  RecommendationTemplate,
 } from '../types';
 import type { TemplateRefEditorSlot } from '../utils/templateRef';
 import { ModelTemplateModal } from '../pages/templates/ModelTemplateModal';
@@ -25,6 +27,7 @@ import { McpTemplateModal } from '../pages/templates/McpTemplateModal';
 import { ExecutionGuardrailsModal } from '../pages/templates/ExecutionGuardrailsModal';
 import { AdvancedConfigModal } from '../pages/templates/AdvancedConfigModal';
 import { A2uiConfigModal } from '../pages/templates/A2uiConfigModal';
+import { RecommendationConfigModal } from '../pages/templates/RecommendationConfigModal';
 import { SafetyGuardrailsModal } from '../pages/templates/SafetyGuardrailsModal';
 import { A2AAccessPolicyModal } from '../pages/templates/A2AAccessPolicyModal';
 
@@ -38,6 +41,7 @@ type Resource =
   | { kind: 'execution'; value: ExecutionGuardTemplate }
   | { kind: 'advanced'; value: AdvancedConfigTemplate }
   | { kind: 'a2ui'; value: A2uiTemplate }
+  | { kind: 'recommendation'; value: RecommendationTemplate }
   | { kind: 'permissions'; value: PermissionsTemplate }
   | { kind: 'a2a'; value: A2AAccessPolicyTemplate };
 
@@ -48,10 +52,11 @@ function resourceKind(slot: TemplateRefEditorSlot): Resource['kind'] {
     case 'expert_package': return 'expert';
     case 'extension_config': return 'extension';
     case 'mcp': return 'mcp';
-    // 执行护栏 / 高级配置 / A2UI 暂时从编辑器槽位隐藏
+    // 执行护栏 / 高级配置 / A2UI / 推荐配置暂时从编辑器槽位隐藏
     // case 'execution_guard': return 'execution';
     // case 'advanced_config': return 'advanced';
     // case 'a2ui': return 'a2ui';
+    // case 'recommendation': return 'recommendation';
     case 'permissions': return 'permissions';
     // A2A 暂时从编辑器槽位隐藏
     // case 'a2a_access_policy': return 'a2a';
@@ -70,6 +75,7 @@ async function loadResource(kind: Resource['kind'], id: string): Promise<Resourc
     case 'execution': return { kind, value: await ExecutionGuardTemplateApi.get(id) };
     case 'advanced': return { kind, value: await AdvancedConfigTemplateApi.get(id) };
     case 'a2ui': return { kind, value: await A2uiTemplateApi.get(id) };
+    case 'recommendation': return { kind, value: await RecommendationTemplateApi.get(id) };
     case 'permissions': return { kind, value: await PermissionsTemplateApi.get(id) };
     case 'a2a': return { kind, value: await A2AAccessPolicyTemplateApi.get(id) };
   }
@@ -163,6 +169,11 @@ export function TemplateResourceEditor({ slot, templateId, onClose, onSaved }: {
     case 'a2ui': {
       const source = resource?.kind === kind ? resource.value : null;
       editor = <A2uiConfigModal {...props} template={mode === 'view' ? source : null} copyFrom={mode === 'copy' ? source ?? undefined : undefined} />;
+      break;
+    }
+    case 'recommendation': {
+      const source = resource?.kind === kind ? resource.value : null;
+      editor = <RecommendationConfigModal {...props} template={mode === 'view' ? source : null} copyFrom={mode === 'copy' ? source ?? undefined : undefined} />;
       break;
     }
     case 'permissions': {
