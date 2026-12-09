@@ -6,6 +6,8 @@ yarn-error.log*
 pnpm-debug.log*
 
 # Build outputs
+deploy/jiuwenswarm-ee-daily-test/runs/
+deploy/jiuwenswarm-ee-daily-test/conf/model-api-key
 dist/
 build/
 .next/
