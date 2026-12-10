@@ -5,7 +5,7 @@
 
 本包**不依赖任何具体 harness**，也不依赖任何一家 agent 框架。
 
-设计说明见同目录 ``DESIGN.md``。
+设计说明见同目录 ``ARCHITECTURE.md``。
 """
 
 from __future__ import annotations
