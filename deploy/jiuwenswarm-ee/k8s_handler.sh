@@ -742,7 +742,10 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
   # 在 Bash 侧选好规格，再按本文件已有的写法把 JSON 字面量拼进 yq 表达式。
   if [ "$is_lite" -eq 1 ]; then
     sc='{"runAsNonRoot":true,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}'
-    vm='[{"name":"agentserver-data","mountPath":"/home/app/.jiuwenswarm/profile"}]'
+    # Lite 非 root：必须额外挂 jiuwenswarm-home(emptyDir) 到 .jiuwenswarm 父目录。
+    # 否则 PVC 挂载缺失的父目录会被 kubelet 建成 root:root 0755，
+    # 写 .jiuwenswarm/{config,logs} 会 Permission denied（见 agentserver 模板同款注释）。
+    vm='[{"name":"agentserver-data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"jiuwenswarm-home","mountPath":"/home/app/.jiuwenswarm"}]'
   else
     sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SYS_ADMIN","NET_ADMIN"]},"seccompProfile":{"type":"Unconfined"}}'
     vm='[{"name":"agentserver-data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"hp-cgroup","mountPath":"/sys/fs/cgroup"}]'
@@ -802,7 +805,8 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
   [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox-lite ] && is_lite=1
   if [ "$is_lite" -eq 1 ]; then
     sc='{"runAsNonRoot":true,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}'
-    vm='[{"name":"data","mountPath":"/home/app/.jiuwenswarm/profile"}]'
+    # Lite 非 root：同 YAML 侧，补挂模板已有的 jiuwenswarm-home(emptyDir)
+    vm='[{"name":"data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"jiuwenswarm-home","mountPath":"/home/app/.jiuwenswarm"}]'
     va='[]'
   else
     sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SYS_ADMIN","NET_ADMIN"]},"seccompProfile":{"type":"Unconfined"},"appArmorProfile":{"type":"Unconfined"}}'
