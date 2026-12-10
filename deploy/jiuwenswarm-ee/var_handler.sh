@@ -97,13 +97,20 @@ resolve_sandbox_type_vars() {
       # 派生策略文件名（受控常量，非客户自由输入）；k8s_handler 读此变量注入 sidecar
       if [ "$is_lite" -eq 1 ]; then
         DEPLOY_VARS["JIUWENBOX_POLICY_FILE"]="lite-policy.yaml"
-        # 镜像内容检查只在正式 up 做；--render-only 离线渲染不拉镜像。
-        # 检查对象是 sandbox 镜像（策略文件所在镜像），缺失则中止，避免
-        # PolicyReader 缺文件静默回退默认 process 策略。
-        if [ "${DEPLOY_VARS["RENDER_ONLY"]}" != "true" ]; then
-          docker run --rm --entrypoint sh "$img" -c \
-            "test -f /app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml" \
-            || error "镜像 $img 缺少 configs/lite-policy.yaml；请先用含该文件的新 tag 重建 sandbox 镜像并更新 JIUWENBOX_IMAGE"
+        # 镜像内容检查：仅正式 up 且非 --render-only 时执行。
+        # down 由 check_vars 无条件调用，卸载不得被部署守卫拦截（见本文件
+        # check_nfs_component_vars 的同类约定）；OCP 部署机依赖清单只有
+        # curl/yq/jq、通常无 docker，故 docker 不可用时只 warning 提示人工确认，
+        # 不阻断部署。docker 可用时按 link_mtls_handler 的既有写法加安全参数。
+        if [ "${CMD:-}" = up ] && [ "${DEPLOY_VARS["RENDER_ONLY"]}" != "true" ]; then
+          if command -v docker >/dev/null 2>&1; then
+            docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
+              --security-opt=no-new-privileges --entrypoint sh "$img" -c \
+              "test -f /app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml" \
+              || error "镜像 $img 缺少 configs/lite-policy.yaml；请先用含该文件的新 tag 重建 sandbox 镜像并更新 JIUWENBOX_IMAGE"
+          else
+            warning "部署机无 docker，跳过镜像内 lite-policy.yaml 存在性检查；请确认 $img 内含该文件，否则 Lite 将静默回退默认 process 策略"
+          fi
         fi
       else
         DEPLOY_VARS["JIUWENBOX_POLICY_FILE"]="enterprise-policy.yaml"
