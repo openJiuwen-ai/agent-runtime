@@ -5,6 +5,7 @@ import { useRouter } from '../../router';
 import { hasPermission, isPlatformAdmin, isWorkspaceQuotaEnabled } from '../../services/api';
 import { clusterSettingSections, type ClusterSettingSection } from '../../utils/clusterNavigation';
 import { LogMaskingTab } from './instanceConfigPanel/LogMaskingTab';
+import { ContentMaskingTab } from './instanceConfigPanel/ContentMaskingTab';
 import { LoggingTab } from './instanceConfigPanel/LoggingTab';
 import { AuditLogTab } from './instanceConfigPanel/AuditLogTab';
 import { OtherConfigTab } from './instanceConfigPanel/OtherConfigTab';
@@ -132,7 +133,7 @@ export function ClusterOtherSettingsPanel({ instanceId }: { instanceId: string }
   const groups: SettingGroup[] = [
     { id: 'logs', title: tr('日志配置', 'Logging'), description: tr('管理敏感信息处理、日志详细程度和结构化审计字段。', 'Manage masking, verbosity and structured audit fields.'), items: [
       { id: 'log-masking', title: tr('日志脱敏', 'Log masking'), description: tr('通过匹配规则隐藏日志中的敏感信息，可设置替换内容、指纹和优先级。', 'Mask sensitive data using matching rules, replacements, fingerprints and priorities.'), unavailable: adminOnly, content: admin && <LogMaskingTab instanceId={instanceId} /> },
-      // 内容脱敏 UI 暂隐藏：后端 content-masking 仍保留，恢复时加回 content-masking + ContentMaskingTab
+      { id: 'content-masking', title: tr('内容脱敏', 'Content masking'), description: tr('配置网页端展示内容的脱敏规则，仅影响用户看到的副本，不改历史文件和模型上下文。', 'Mask content shown in the web console without changing history files or model context.'), unavailable: adminOnly, content: admin && <ContentMaskingTab instanceId={instanceId} /> },
       { id: 'logging', title: tr('日志级别', 'Log levels'), description: tr('分别设置默认、控制台和各组件日志级别，按需调整排障信息量。', 'Set default, console and component log levels for troubleshooting.'), unavailable: adminOnly, content: admin && <LoggingTab instanceId={instanceId} /> },
       { id: 'audit-log', title: tr('高级审计日志', 'Advanced audit logging'), description: tr('配置结构化安全审计日志的字段与运行标识。', 'Configure structured security audit fields and runtime identifiers.'), unavailable: adminOnly, content: admin && <AuditLogTab instanceId={instanceId} /> },
     ] },

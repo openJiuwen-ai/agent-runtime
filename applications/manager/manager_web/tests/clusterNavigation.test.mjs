@@ -51,10 +51,16 @@ try {
     assert.equal(new URL(canonicalClusterPath('id', 'quota', new URLSearchParams(), false), 'http://localhost').searchParams.get('setting'), 'team-quota');
     assert.equal(new URL(canonicalClusterPath('id', 'quota', new URLSearchParams(), true), 'http://localhost').searchParams.get('setting'), 'workspace-quota');
   });
-  test('hidden content masking bookmarks land on the manager overview home',()=>{
+  test('content masking bookmarks open the settings section',()=>{
+    assert.equal(canonicalClusterPath('id', 'other-settings', new URLSearchParams({ setting: 'content-masking' })), '/instances/id/other-settings?setting=content-masking');
     const context = new URLSearchParams({ configTab: 'contentMasking', templateId: 'agent/a', returnTo: '/agent-templates?search=a', setup: '1', create: '1' });
-    assert.equal(canonicalClusterPath('cluster/a', 'config', context), '/overview');
-    assert.equal(canonicalClusterPath('id', 'other-settings', new URLSearchParams({ setting: 'content-masking' })), '/overview');
+    const url = new URL(canonicalClusterPath('cluster/a', 'config', context), 'http://localhost');
+    assert.equal(url.pathname, '/instances/cluster%2Fa/other-settings');
+    assert.equal(url.searchParams.get('setting'), 'content-masking');
+    assert.equal(url.searchParams.get('template'), 'agent/a');
+    assert.equal(url.searchParams.get('returnTo'), '/agent-templates?search=a');
+    assert.equal(url.searchParams.get('setup'), '1');
+    assert.equal(url.searchParams.has('configTab'), false);
   });
   test('settings refresh retains valid anchors and unrelated pages drop them',()=>{
     const context = new URLSearchParams({ setting: 'logging' });
