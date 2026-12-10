@@ -182,7 +182,7 @@ function TopUsageBars({
 export function WorkspaceQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanceId: string; refreshKey?: number }) {
   const { t } = useTranslation();
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(5);
   const [statusFilter, setStatusFilter] = useState('');
   const { searchInput, setSearchInput, searchQuery } = useListSearch();
 
@@ -261,7 +261,7 @@ export function WorkspaceQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanc
         />
       </div>
 
-      <div className="grid grid-cols-1 gap-3 lg:grid-cols-2">
+      <div className="quota-section__spaced grid grid-cols-1 gap-3 lg:grid-cols-2">
         <div className="card">
           <div className="mb-2 text-sm font-medium text-text-strong">
             {t('instanceDetail.workspaceQuota.usage.statusChart')}
@@ -289,7 +289,7 @@ export function WorkspaceQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanc
         </div>
       </div>
 
-      <div className="card manager-page-table !p-0">
+      <div className="quota-section__table">
         {loading ? (
           <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
         ) : error ? (
@@ -365,18 +365,20 @@ export function WorkspaceQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanc
         )}
       </div>
 
-      {data && (
-        <Pagination
-          page={page}
-          pageSize={pageSize}
-          total={data.total ?? rows.length}
-          loading={loading}
-          error={error}
-          onChange={(nextPage, nextPageSize) => {
-            setPage(nextPage);
-            setPageSize(nextPageSize);
-          }}
-        />
+      {data && (data.total ?? rows.length) > 0 && (
+        <div className="quota-section__footer">
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={data.total ?? rows.length}
+            loading={loading}
+            error={error}
+            onChange={(nextPage, nextPageSize) => {
+              setPage(nextPage);
+              setPageSize(nextPageSize);
+            }}
+          />
+        </div>
       )}
     </div>
   );

@@ -9,6 +9,7 @@ import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { ConfigRefreshCostHint } from '../../../components/ConfigRefreshCostHint';
 import { Modal, ModalCancelButton } from '../../../components/Modal';
 import { LimitedTextInput } from '../../../components/LimitedTextInput';
+import { Pagination } from '../../../components/Pagination';
 import { Switch } from '../../../components/Switch';
 import { useFormDirty } from '../../../hooks/useFormDirty';
 import { TableColumnFilter } from '../../../components/TableColumnFilter';
@@ -78,6 +79,8 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
   const [sourceFilter, setSourceFilter] = useState('');
   const [sortBy, setSortBy] = useState<LogMaskingSortField>('priority');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<LogMaskingRule | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
@@ -104,6 +107,7 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
       setSortBy(field);
       setSortOrder(value);
     }
+    setPage(1);
   };
 
   const { data, loading, error, reload } = useAsync(
@@ -123,6 +127,17 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
       setItems(data.items);
     }
   }, [data]);
+
+  useEffect(() => {
+    setPage(1);
+  }, [searchQuery, enabledFilter, sourceFilter, sortBy, sortOrder]);
+
+  const paged = useMemo(() => {
+    const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const offset = (safePage - 1) * pageSize;
+    return items.slice(offset, offset + pageSize);
+  }, [items, page, pageSize]);
 
   useEffect(() => {
     if (!modalOpen) return;
@@ -211,13 +226,12 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
 
   return (
     <>
-      <div className="flex min-w-0 flex-col gap-4">
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2">
+      <div className="cluster-setting-list">
+        <div className="cluster-setting-list__toolbar">
           <ListSearchInput
             value={searchInput}
             onChange={setSearchInput}
             placeholder={t('instanceConfig.logMasking.searchPlaceholder')}
-            className="basis-full sm:basis-auto"
           />
           <button className="btn sm" onClick={() => void reload()}>
             {t('common.refresh')}
@@ -233,9 +247,11 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
           </button>
         </div>
 
-        <ConfigRefreshCostHint />
+        <div className="cluster-setting-list__hint">
+          <ConfigRefreshCostHint />
+        </div>
 
-        <div className="card !p-0">
+        <div className="cluster-setting-list__table">
           {loading ? (
             <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
           ) : error ? (
@@ -309,7 +325,10 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
                             label: t(`instanceConfig.logMasking.source_${source}`),
                           })),
                         ]}
-                        onChange={setSourceFilter}
+                        onChange={(value) => {
+                          setSourceFilter(value);
+                          setPage(1);
+                        }}
                       />
                     </th>
                     <th>
@@ -321,7 +340,10 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
                           { value: 'true', label: t('common.enabled') },
                           { value: 'false', label: t('common.disabled') },
                         ]}
-                        onChange={setEnabledFilter}
+                        onChange={(value) => {
+                          setEnabledFilter(value);
+                          setPage(1);
+                        }}
                       />
                     </th>
                     <th>
@@ -336,14 +358,14 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
                   </tr>
                 </thead>
                 <tbody>
-                  {items.length === 0 ? (
+                  {paged.length === 0 ? (
                     <tr>
                       <td colSpan={10}>
                         <Empty text={t('common.empty')} />
                       </td>
                     </tr>
                   ) : (
-                    items.map((row) => (
+                    paged.map((row) => (
                       <tr key={row.rule_id}>
                         <td className="align-top">
                           <div className="text-text-strong font-medium break-words">{row.rule_name}</div>
@@ -402,6 +424,22 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
             </div>
           )}
         </div>
+
+        {items.length > 0 && (
+          <div className="cluster-setting-list__footer">
+            <Pagination
+              page={page}
+              pageSize={pageSize}
+              total={items.length}
+              loading={loading}
+              error={error}
+              onChange={(nextPage, nextPageSize) => {
+                setPage(nextPage);
+                setPageSize(nextPageSize);
+              }}
+            />
+          </div>
+        )}
       </div>
 
       <Modal

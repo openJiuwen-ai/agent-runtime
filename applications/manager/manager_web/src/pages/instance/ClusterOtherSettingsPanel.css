@@ -1,5 +1,21 @@
-.cluster-settings { min-width: 0; }
-.cluster-settings-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: start; }
+.cluster-settings {
+  --cluster-setting-search-width: 32rem;
+  min-width: 0;
+}
+/* Keep every search field on Other Settings the same width (wide enough for log-masking placeholder). */
+.cluster-settings .cluster-setting-list__toolbar .input,
+.cluster-settings .quota-section__search-actions .input {
+  flex: 0 1 var(--cluster-setting-search-width);
+  width: var(--cluster-setting-search-width);
+  min-width: 0;
+  max-width: var(--cluster-setting-search-width);
+}
+.cluster-settings .quota-section__header .quota-section__search-actions {
+  flex: 0 1 auto;
+  justify-content: flex-end;
+  max-width: none;
+}
+.cluster-settings-layout { display: grid; grid-template-columns: 150px minmax(0, 1fr); gap: 15px; align-items: start; }
 .cluster-settings-directory {
   position: sticky;
   top: 16px;
@@ -64,7 +80,25 @@
 .cluster-setting-card__header > .tag { flex-shrink: 0; font-size: 10px; }
 .cluster-setting-card__badge { color: var(--muted); }
 .cluster-setting-card__body { padding: 20px; min-width: 0; }
+.cluster-setting-card__body:has(> .cluster-setting-list) { padding: 0; }
 .cluster-setting-card__body > .flex > .card { box-shadow: none; }
+.cluster-setting-list { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.cluster-setting-list__toolbar {
+  display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+.cluster-setting-list__hint { padding: 12px 20px 0; }
+.cluster-setting-list__table { min-width: 0; padding: 8px 10px 10px; overflow: hidden; }
+.cluster-setting-list__table:last-child { border-radius: 0 0 10px 10px; }
+.cluster-setting-list__footer { padding: 12px 20px 16px; border-top: 1px solid var(--border); border-radius: 0 0 10px 10px; }
+.cluster-setting-list__table:has(+ .cluster-setting-list__footer) { border-radius: 0; }
 .cluster-settings-unavailable { display: flex; align-items: flex-start; gap: 12px; padding: 8px 0; color: var(--muted); }
 .cluster-settings-unavailable > span { font-size: 24px; line-height: 1; }
 .cluster-settings-unavailable strong { color: var(--text); font-size: 13px; font-weight: 500; }
@@ -91,4 +125,9 @@
 @media (max-width: 720px) {
   .cluster-setting-card__header { flex-wrap: wrap; gap: 8px; padding: 14px; }
   .cluster-setting-card__body { padding: 14px; }
+  .cluster-setting-card__body:has(> .cluster-setting-list) { padding: 0; }
+  .cluster-setting-list__toolbar { padding: 14px; }
+  .cluster-setting-list__hint { padding: 10px 14px 0; }
+  .cluster-setting-list__table { padding: 8px; }
+  .cluster-setting-list__footer { padding: 10px 14px 14px; }
 }
