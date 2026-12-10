@@ -234,7 +234,7 @@ maybe_import_runtime_defaults() {
   fi
 
   if ! command -v python3 >/dev/null 2>&1; then
-    warning "跳过默认运行时模板导入：部署机缺少 python3（安装后重新执行含 runtime 的 ./deploy.sh up 即可补导入）"
+    warning "跳过默认运行时模板导入：部署机缺少 python3"
     return 0
   fi
   dialect="${DEPLOY_VARS["DB_TYPE"]}"
@@ -246,7 +246,7 @@ maybe_import_runtime_defaults() {
   prepare_manager_defaults_db_vars
   resolve_builtin_svc_locations
   if ! resolve_defaults_endpoint; then
-    warning "跳过默认运行时模板导入：${DEFAULTS_SKIP_REASON:-无法解析管理面库连接}（具备条件后重新执行含 runtime 的 ./deploy.sh up 即可补导入）"
+    warning "跳过默认运行时模板导入：${DEFAULTS_SKIP_REASON:-无法解析管理面库连接}"
     return 0
   fi
   if ! build_defaults_sql_cmd; then
@@ -270,7 +270,7 @@ maybe_import_runtime_defaults() {
       || [[ "${out,,}" == *"doesn't exist"* ]] \
       || [[ "${out,,}" == *"does not exist"* ]] \
       || [[ "${out,,}" == *"no such table"* ]]; then
-      warning "管理面库或模板表尚未就绪：跳过默认运行时模板导入（先 ./deploy.sh manager up 初始化后，再执行一次含 runtime 的 ./deploy.sh up 即可补导入）"
+      warning "跳过默认运行时模板导入：管理面库或模板表尚未就绪"
     else
       warning "默认运行时模板导入失败，已跳过（不影响本次 up）${out:+: $out}"
     fi
