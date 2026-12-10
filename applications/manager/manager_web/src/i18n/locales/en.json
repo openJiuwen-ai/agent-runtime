@@ -2338,8 +2338,8 @@
     "records": "Action History",
     "workspaceNoteTitle": "Approvals cover changes that need human confirmation",
     "workspaceNoteBody": "The approval list shows quota requests and other actions that need manual confirmation. After approval, the system still syncs to the cluster; the sync status on the detail page is the final result.",
-    "detailWorkspaceNoteTitle": "Approval results wait for sync confirmation",
-    "detailWorkspaceNoteBody": "Approval actions are recorded on this page. Whether the cluster actually applied the change depends on Sync Status and the cluster status page.",
+    "detailWorkspaceNoteTitle": "Review the request and complete approval here",
+    "detailWorkspaceNoteBody": "This page shows the request details and reason. For pending items, add a comment and approve or reject; you can also review the full action history.",
     "status": {
       "pending": "Pending",
       "approved": "Approved",

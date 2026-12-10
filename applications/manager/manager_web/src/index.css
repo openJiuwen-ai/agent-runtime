@@ -2473,6 +2473,14 @@ button, input, textarea, select { font: inherit; color: inherit; }
 .manager-workspace .page-header.page-hero .cluster-workspace-header__identity .page-title::before {
   display: block;
 }
+/* Approval / detail heroes that reuse the cluster header grid should align like cluster detail. */
+.manager-workspace .page-header.page-hero.cluster-workspace-header {
+  align-items: center;
+  gap: 8px 16px;
+}
+.manager-workspace .page-header.page-hero.cluster-workspace-header .cluster-workspace-header__id {
+  margin: 0;
+}
 .manager-workspace .page-hero .page-subtitle,
 .manager-workspace .page-header.page-hero .page-subtitle {
   margin-top: 8px;

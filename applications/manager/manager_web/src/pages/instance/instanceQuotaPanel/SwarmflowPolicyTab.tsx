@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAuth } from '../../../auth/AuthContext';
 import { ApiError, hasPermission, TeamSwarmflowApi } from '../../../services/api';
@@ -13,6 +13,7 @@ import { Empty } from '../../../components/Empty';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { Modal, ModalCancelButton } from '../../../components/Modal';
 import { MatchExprEditor } from '../../../components/MatchExprEditor';
+import { Pagination } from '../../../components/Pagination';
 import { Switch } from '../../../components/Switch';
 import { LimitedTextInput } from '../../../components/LimitedTextInput';
 import { HintTooltip } from '../../../components/HintTooltip';
@@ -122,6 +123,14 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
     [instanceId],
   );
   const rows = data?.items ?? [];
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
+  const paged = useMemo(() => {
+    const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const offset = (safePage - 1) * pageSize;
+    return rows.slice(offset, offset + pageSize);
+  }, [rows, page, pageSize]);
   const [modalOpen, setModalOpen] = useState(false);
   const [editing, setEditing] = useState<TeamSwarmflowPolicy | null>(null);
   const [form, setForm] = useState<FormState>(emptyForm);
@@ -288,7 +297,7 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
           </div>
         </div>
 
-        <div className="card manager-page-table !p-0">
+        <div className="quota-section__table">
           {loading ? (
             <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
           ) : error ? (
@@ -319,7 +328,7 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
                       </td>
                     </tr>
                   ) : (
-                    rows.map((row) => (
+                    paged.map((row) => (
                       <tr key={row.policy_id}>
                         <td>
                           <div className="font-medium">{row.policy_name}</div>
@@ -327,14 +336,27 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
                             <div className="text-xs text-muted">{row.policy_desc}</div>
                           ) : null}
                         </td>
-                        <td>
-                          {isFullMatch(row.match_expr)
-                            ? t('instanceDetail.teamSwarmflow.fullMatch')
-                            : matchExprToEditorString(
-                                Array.isArray(row.match_expr) || typeof row.match_expr === 'string'
-                                  ? row.match_expr
-                                  : '',
-                              )}
+                        <td
+                          className="mono text-[11px] max-w-[8rem]"
+                          title={
+                            isFullMatch(row.match_expr)
+                              ? t('instanceDetail.teamSwarmflow.fullMatch')
+                              : matchExprToEditorString(
+                                  Array.isArray(row.match_expr) || typeof row.match_expr === 'string'
+                                    ? row.match_expr
+                                    : '',
+                                )
+                          }
+                        >
+                          <div className="truncate">
+                            {isFullMatch(row.match_expr)
+                              ? t('instanceDetail.teamSwarmflow.fullMatch')
+                              : matchExprToEditorString(
+                                  Array.isArray(row.match_expr) || typeof row.match_expr === 'string'
+                                    ? row.match_expr
+                                    : '',
+                                )}
+                          </div>
                         </td>
                         <td>{row.priority}</td>
                         <td>{row.swarmflow?.allowed ? t('common.yes') : t('common.no')}</td>
@@ -393,6 +415,22 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
             </div>
           )}
         </div>
+
+        {rows.length > 0 && (
+          <div className="quota-section__footer">
+            <Pagination
+              page={page}
+              pageSize={pageSize}
+              total={rows.length}
+              loading={loading}
+              error={error}
+              onChange={(nextPage, nextPageSize) => {
+                setPage(nextPage);
+                setPageSize(nextPageSize);
+              }}
+            />
+          </div>
+        )}
       </div>
 
       <Modal

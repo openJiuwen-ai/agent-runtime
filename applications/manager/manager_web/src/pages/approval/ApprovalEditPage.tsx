@@ -176,17 +176,22 @@ export function ApprovalEditPage({ orderNum }: { orderNum: string }) {
   if (error || !data) {
     return (
       <div className="flex min-w-0 flex-col gap-4">
-        <div className="page-header flex items-center gap-3">
-          <button
-            type="button"
-            className="btn ghost sm shrink-0"
-            onClick={() => navigate('/approvals')}
-            title={t('approvals.backToList')}
-          >
-            ←
-          </button>
-          <div className="page-title">{t('approvals.detailTitle', { orderNum })}</div>
-        </div>
+        <header className="cluster-workspace-header w-full min-w-0">
+          <div className="cluster-workspace-header__identity">
+            <button
+              type="button"
+              className="btn ghost sm shrink-0"
+              onClick={() => navigate('/approvals')}
+              aria-label={t('approvals.title')}
+              title={t('approvals.backToList')}
+            >
+              ←
+            </button>
+            <h1 className="page-title min-w-0 truncate">
+              {t('approvals.detailTitle', { orderNum })}
+            </h1>
+          </div>
+        </header>
         <div className="card text-sm text-danger">
           {t('errors.loadFailed', { detail: error })}
         </div>
@@ -198,37 +203,33 @@ export function ApprovalEditPage({ orderNum }: { orderNum: string }) {
 
   return (
     <div className="approval-sheet flex min-w-0 flex-col gap-4 overflow-x-auto">
-      <div className="page-header page-hero flex w-full min-w-0 shrink-0 items-start gap-3">
-        <div className="flex min-w-0 flex-wrap items-start gap-x-3 gap-y-2">
+      <header className="cluster-workspace-header w-full min-w-0 shrink-0">
+        <div className="cluster-workspace-header__identity min-w-0 flex-wrap">
           <button
             type="button"
-            className="btn ghost sm shrink-0 mt-0.5"
+            className="btn ghost sm shrink-0"
             onClick={() => navigate('/approvals')}
             aria-label={t('approvals.title')}
             title={t('approvals.backToList')}
           >
             ←
           </button>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <div className="page-title truncate" title={displayTitle}>
-                {displayTitle}
-              </div>
-              <StatusBadge
-                status={data.status}
-                label={t(`approvals.status.${data.status}`)}
-              />
-            </div>
-            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
-              <span className="mono break-all select-all">{data.order_num}</span>
-              <span>{t('approvals.createdAt')}: {formatTime(data.created_at)}</span>
-              {data.finished_at && (
-                <span>{t('approvals.finishedAt')}: {formatTime(data.finished_at)}</span>
-              )}
-            </div>
-          </div>
+          <h1 className="page-title min-w-0 truncate" title={displayTitle}>
+            {displayTitle}
+          </h1>
+          <StatusBadge
+            status={data.status}
+            label={t(`approvals.status.${data.status}`)}
+          />
         </div>
-      </div>
+        <p className="cluster-workspace-header__id text-xs text-muted flex flex-wrap items-center gap-x-3 gap-y-1">
+          <span className="mono break-all select-all">{data.order_num}</span>
+          <span>{t('approvals.createdAt')}: {formatTime(data.created_at)}</span>
+          {data.finished_at ? (
+            <span>{t('approvals.finishedAt')}: {formatTime(data.finished_at)}</span>
+          ) : null}
+        </p>
+      </header>
 
       <div className="approval-sheet__layout">
         <div className="approval-sheet__main flex min-w-0 flex-col gap-4">
