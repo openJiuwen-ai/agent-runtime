@@ -4,7 +4,10 @@ from __future__ import annotations
 
 from pydantic import BaseModel, Field
 
-from identity_center.infrastructure.utils import IDENTITY_ID_MAX_LENGTH, IDENTITY_ID_PATTERN_STR
+from identity_center.infrastructure.utils import (
+    IDENTITY_ID_MAX_LENGTH,
+    IDENTITY_ID_PATTERN_STR,
+)
 
 
 class OrgListQuery(BaseModel):

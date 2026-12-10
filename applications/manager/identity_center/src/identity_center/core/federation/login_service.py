@@ -24,6 +24,7 @@ from sqlalchemy import delete, insert, select, update
 from sqlalchemy.exc import IntegrityError
 
 from identity_center.core.auth.service import IdentityAuthService
+from identity_center.infrastructure.audit import audit
 from identity_center.infrastructure.config import Settings
 from identity_center.infrastructure.utils import utc_now
 from identity_center.models.identity_models import (
@@ -138,6 +139,23 @@ class IdentityFederationService:
         options = self._registration(connection_id).options
         return options.surface if options else "user"
 
+    def _safe_surface(self, connection_id: str) -> LoginSurface | None:
+        """Surface for failure audit paths; None when the connection is unknown."""
+        try:
+            return self.surface(connection_id)
+        except Exception:  # noqa: BLE001 — unknown connection must not mask the original failure
+            return None
+
+    def _audit_failure(self, event: str, connection_id: str, exc: Exception) -> None:
+        """Record an authentication failure without credentials/tokens (reason = exception type)."""
+        audit(
+            event,
+            result="failed",
+            connection_id=str(connection_id or ""),
+            reason=type(exc).__name__,
+            surface=self._safe_surface(connection_id),
+        )
+
     def require_surface(self, connection_id: str, surface: LoginSurface) -> None:
         if self.surface(connection_id) != surface:
             raise UnknownFederationConnection("unknown federation connection")
@@ -161,32 +179,54 @@ class IdentityFederationService:
     async def login_with_access_token(
         self, connection_id: str, token: str
     ) -> dict[str, Any] | str:
-        registration = self._registration(connection_id)
-        options = registration.options
-        if options is None or options.flow != "browser_pkce":
-            raise FederationError("connection does not accept browser tokens")
-        verifier = registration.verifier
-        claims = await verifier.validate_access_token(
-            {"access_token": token, "token_type": "Bearer"},
-            audience=options.access_token_audience,
-        )
-        identity = verifier.identity_from_claims(registration.connection, claims)
-        # No authorization-code callback is fabricated: the verified token is
-        # resolved through the same transactional identity store directly.
-        principal = await self._store.resolve_or_create(
-            registration.connection, identity
-        )
-        result = await IdentityAuthService(self._handler).issue_for_user_id(
-            principal.user_id, surface=self.surface(connection_id)
-        )
-        if isinstance(result, dict) and options.handoff_access_token:
-            result["federation"] = {
-                "connection_id": connection_id,
-                "user_id": principal.user_id,
-                "access_token": token,
-                "token_type": "Bearer",
-            }
-        return result
+        try:
+            registration = self._registration(connection_id)
+            options = registration.options
+            if options is None or options.flow != "browser_pkce":
+                raise FederationError("connection does not accept browser tokens")
+            verifier = registration.verifier
+            claims = await verifier.validate_access_token(
+                {"access_token": token, "token_type": "Bearer"},
+                audience=options.access_token_audience,
+            )
+            identity = verifier.identity_from_claims(registration.connection, claims)
+            # No authorization-code callback is fabricated: the verified token is
+            # resolved through the same transactional identity store directly.
+            principal = await self._store.resolve_or_create(
+                registration.connection, identity
+            )
+            result = await IdentityAuthService(self._handler).issue_for_user_id(
+                principal.user_id,
+                surface=self.surface(connection_id),
+                roles=sorted(principal.roles),
+                tenant_id=principal.organization_id,
+            )
+            if isinstance(result, dict) and options.handoff_access_token:
+                audit(
+                    "auth.login",
+                    actor=principal.user_id,
+                    result="ok",
+                    surface=self.surface(connection_id),
+                    connection_id=connection_id,
+                )
+                result["federation"] = {
+                    "connection_id": connection_id,
+                    "user_id": principal.user_id,
+                    "access_token": token,
+                    "token_type": "Bearer",
+                }
+            elif isinstance(result, str):
+                audit(
+                    "auth.login",
+                    actor=principal.user_id,
+                    result=result,
+                    surface=self.surface(connection_id),
+                    connection_id=connection_id,
+                )
+            return result
+        except Exception as exc:
+            self._audit_failure("auth.login", connection_id, exc)
+            raise
 
     async def refresh_token_handoff(
         self, connection_id: str, token: str, user_id: str
@@ -199,10 +239,14 @@ class IdentityFederationService:
             or not options.handoff_access_token
         ):
             raise FederationError("connection does not hand off browser tokens")
-        claims = await registration.verifier.validate_access_token(
-            {"access_token": token, "token_type": "Bearer"},
-            audience=options.access_token_audience,
-        )
+        try:
+            claims = await registration.verifier.validate_access_token(
+                {"access_token": token, "token_type": "Bearer"},
+                audience=options.access_token_audience,
+            )
+        except Exception as exc:
+            self._audit_failure("auth.refresh", connection_id, exc)
+            raise
         principal = await self._store.find(
             connection_id=connection_id,
             issuer=registration.connection.issuer,
@@ -211,6 +255,13 @@ class IdentityFederationService:
         user = await IdentityAuthService(self._handler).get_user(user_id)
         identity_mismatch = principal is None or principal.user_id != user_id
         if identity_mismatch or user is None or user.status != "active":
+            audit(
+                "auth.refresh",
+                actor=str(user_id or "") or None,
+                result="identity_mismatch",
+                connection_id=connection_id,
+                surface=self._safe_surface(connection_id),
+            )
             raise FederationError(
                 "customer token does not match the active platform user"
             )
@@ -287,6 +338,12 @@ class IdentityFederationService:
                 FEDERATION_LOGIN_STATE_TABLE_DEF.table_name,
                 {"request_id": request_id},
             )
+            audit(
+                "auth.login",
+                result="failed",
+                connection_id=str(connection_id or ""),
+                reason="begin_login_failed",
+            )
             raise
 
     async def require_pending_request(
@@ -314,6 +371,21 @@ class IdentityFederationService:
         *,
         browser_binding: str | None = None,
     ) -> tuple[str, LocalPrincipal]:
+        try:
+            return await self._complete_callback_impl(
+                connection_id, parameters, browser_binding=browser_binding
+            )
+        except Exception as exc:
+            self._audit_failure("auth.login", connection_id, exc)
+            raise
+
+    async def _complete_callback_impl(
+        self,
+        connection_id: str,
+        parameters: dict[str, str],
+        *,
+        browser_binding: str | None = None,
+    ) -> tuple[str, LocalPrincipal]:
         coordinator = self._require_coordinator(connection_id)
         code_data = None
         if self.requires_browser_binding(connection_id):
@@ -335,8 +407,12 @@ class IdentityFederationService:
             return_to = await self._consume_request(
                 connection_id, authentication.authorization_request_id
             )
-        principal = await coordinator.resolve_or_create(
-            connection_id,
+        # The identity was binding-validated by consume_callback; resolve it through
+        # the store directly (same as the browser/token path) so the tenant model
+        # can map department groups to tenant orgs — the coordinator's fallback-org
+        # equality check would reject a dept-tenant principal.
+        principal = await self._store.resolve_or_create(
+            self._connections[connection_id].connection,
             authentication.identity,
         )
         if isinstance(authentication, FederationTokenResult) and authentication.access_expires_at is not None:
@@ -356,6 +432,12 @@ class IdentityFederationService:
                     "token_type": "Bearer",
                 },
             }
+        # 联邦解析出的角色/租户随登录 code 下发，exchange_code 据此签发等价的 JWT。
+        code_data = {
+            **(code_data or {}),
+            "roles": sorted(principal.roles),
+            "tenant_id": principal.organization_id,
+        }
         code = await self._create_login_code(
             principal.user_id, data={**(code_data or {}), "surface": self.surface(connection_id)}
         )
@@ -377,11 +459,14 @@ class IdentityFederationService:
                 ),
             )
             if row is None:
+                audit("auth.login", result="invalid_federation_code", surface=surface)
                 return "invalid_federation_code"
             data = row.get("data") or {}
             if data.get("surface") != surface:
+                audit("auth.login", result="invalid_federation_code", surface=surface)
                 return "invalid_federation_code"
             if data.get("browser_hash") and not _matches_browser(data, browser_binding):
+                audit("auth.login", result="invalid_federation_code", surface=surface)
                 return "invalid_federation_code"
             deleted = await session.execute(
                 delete(self._code_table).where(
@@ -389,14 +474,24 @@ class IdentityFederationService:
                 )
             )
             if deleted.rowcount != 1:
+                audit("auth.login", result="invalid_federation_code", surface=surface)
                 return "invalid_federation_code"
             if _as_utc(row["expires_at"]) <= utc_now():
+                audit("auth.login", result="invalid_federation_code", surface=surface)
                 return "invalid_federation_code"
             user_id = str(row["user_id"])
-        result = await IdentityAuthService(self._handler).issue_for_user_id(user_id, surface=surface)
+        roles = _role_values(data.get("roles"))
+        tenant_id = data.get("tenant_id") if isinstance(data.get("tenant_id"), str) else None
+        result = await IdentityAuthService(self._handler).issue_for_user_id(
+            user_id, surface=surface, roles=roles, tenant_id=tenant_id,
+        )
         if isinstance(result, dict) and data.get("federation_expires_at") is not None:
             result["federation_expires_at"] = data["federation_expires_at"]
-        if isinstance(result, dict) and data.get("federation"):
+        if isinstance(result, str):
+            audit("auth.login", actor=user_id, result=result, surface=surface)
+            return result
+        audit("auth.login", actor=user_id, result="ok", surface=surface)
+        if data.get("federation"):
             federation = dict(data["federation"])
             federation["access_token"] = open_token(federation["access_token"], user_id)
             result["federation"] = federation
@@ -604,6 +699,14 @@ def _hash_code(code: str) -> str:
     if not normalized:
         return ""
     return hashlib.sha256(normalized.encode("utf-8")).hexdigest()
+
+
+def _role_values(value: Any) -> list[str] | None:
+    """登录 code 里携带的 roles（JSON list[str]）；缺失/损坏时回 None。"""
+    if not isinstance(value, list):
+        return None
+    roles = [str(item).strip() for item in value if isinstance(item, str) and str(item).strip()]
+    return roles or None
 
 
 def _matches_browser(data: dict[str, Any], binding: str | None) -> bool:

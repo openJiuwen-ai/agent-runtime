@@ -210,6 +210,27 @@ Manager 权限守卫。
 > -- 3) identity_org.name → display_name（若列仍叫 name）
 > ALTER TABLE identity_org RENAME COLUMN name TO display_name;
 
+### 部门租户、JWKS 与存量迁移（Keycloak 企业登录）
+
+接入真实 Keycloak（`IDENTITY_FEDERATION_CONFIG_FILE` 或 `IDENTITY_FEDERATION_OIDC_*`）时：
+
+- **部门租户**：`IDENTITY_FEDERATION_TENANT_GROUPS_ENABLED=1` 把 Keycloak 部门组落成租户
+  org，`tenant_id`=首个部门组（多部门天然隔离）；角色组经 role_mappings 排除并映射为
+  本地角色（如 `jiuwen_publisher → publisher`）。
+- **JWKS 验签**：消费方（agent-runtime / manager-server / gateway / skillhub /
+  agent-insight）统一按 `kid` 从 `GET /v1/auth/jwks` 选公钥；manager-server 配
+  `IDENTITY_JWKS_URL`。单 PEM（`IDENTITY_PUBLIC_KEY_URL`）仅在 JWKS 不可用或无 `kid`
+  旧格式时兜底；JWKS 可用但无对应 `kid` → 拒绝。
+- **密钥轮换**：`IDENTITY_JWT_ROTATION_SECONDS`（默认 0=关闭）开启后 active 钥到期自动
+  签发新钥，旧钥保留（rotation + TTL + 余量）重叠窗口；多副本按
+  `IDENTITY_JWT_KEY_REFRESH_SECONDS`（默认 60s）周期重读 active 钥。
+- **存量迁移原语**：`GET /v1/users/by-username/{username}?connection_id=`（先本地登录名、
+  再按联邦 `preferred_username` 匹配 `fuser_*`，分页无上限）；`GET /v1/users/federated`
+  按连接分页导出 `user_id`/`preferred_username`/`connection_id`，供迁移脚本建
+  “旧用户名 → `fuser_*`”映射（session/workspace/skill/trace/项目成员改绑属后续交付）。
+- **回退**：置空 `GATEWAY_IDENTITY_CENTER_URL` 并重启 agent-runtime 即回到原校验；轮换默认关闭，
+  异常时把 `IDENTITY_JWT_ROTATION_SECONDS` 置 0 不再轮转（旧钥仍在重叠窗口内可验）。
+
 ---
 
 ## 生产 / 集成模式（统一入口）

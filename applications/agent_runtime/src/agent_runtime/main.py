@@ -1,4 +1,3 @@
-# coding: utf-8
 """agent-runtime 服务组装（唯一可运行壳的核心）。
 
 一个进程、一个 App（prefix /api/session）、两个模块：
@@ -45,6 +44,12 @@ from .evaluation.collector import (
 from .evaluation.evaluator import Evaluator
 from .evaluation.llm import LLMClient
 from .evaluation.state import EvaluationState
+from .identity_auth import (
+    build_identity_auth_middleware,
+    get_identity_center_verifier,
+    identity_center_url,
+    is_internal_control_path,
+)
 from .link_binding_state import (
     LINK_BINDING_STATE_TABLE_DEF,
     sync_local_link_binding_state,
@@ -373,13 +378,13 @@ class OrchestratorSystemContext(SystemContext):
         # 启动即重建路由快照（消除首次 route 的冷启动窗口；失败降级到首次 route 重建）
         try:
             await self.sm_config_store.ensure_snapshot()
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.logger.exception(
                 "routing snapshot rebuild failed at startup (defer to first route)"
             )
         try:
             await self.k8s.start()
-        except Exception:  # noqa: BLE001 - k8s 不可用只影响扩缩容，不阻断启动
+        except Exception:
             self.logger.exception(
                 "kubernetes client start failed (scale in/out degraded)"
             )
@@ -467,7 +472,7 @@ class OrchestratorSystemContext(SystemContext):
                 )
             except asyncio.CancelledError:
                 raise
-            except Exception:  # noqa: BLE001 - 留到下轮(计数只延后不丢)
+            except Exception:
                 self.logger.exception("telemetry flush failed, retry next round")
 
     async def _flush_telemetry_once(self) -> None:
@@ -495,7 +500,7 @@ class OrchestratorSystemContext(SystemContext):
                 force=(mode == "force"))
         except asyncio.CancelledError:
             raise
-        except Exception:  # noqa: BLE001 - 回填失败不影响已建索引的常态枚举
+        except Exception:
             self.logger.exception(
                 "rm scope reindex failed (steady-state enumeration still reads "
                 "the index set; retry on next start or set "
@@ -540,7 +545,7 @@ class OrchestratorSystemContext(SystemContext):
         for job in self._jobs:
             try:
                 await job.stop()
-            except Exception:  # noqa: BLE001
+            except Exception:
                 self.logger.exception("job stop failed: %s", job)
         self._jobs = []
         if self._telemetry_task is not None:
@@ -549,7 +554,7 @@ class OrchestratorSystemContext(SystemContext):
                 await self._telemetry_task
             except asyncio.CancelledError:
                 pass
-            except Exception:  # noqa: BLE001
+            except Exception:
                 self.logger.exception("telemetry flush task failed on cancel")
             self._telemetry_task = None
         if self._reindex_task is not None:
@@ -558,7 +563,7 @@ class OrchestratorSystemContext(SystemContext):
                 await self._reindex_task
             except asyncio.CancelledError:
                 pass
-            except Exception:  # noqa: BLE001
+            except Exception:
                 self.logger.exception("rm scope reindex task failed on cancel")
             self._reindex_task = None
         # 终结 drain:停机前把缓冲余量尽量落 Redis(失败只留痕,计数延后无害)
@@ -566,19 +571,19 @@ class OrchestratorSystemContext(SystemContext):
             await asyncio.wait_for(
                 self._flush_telemetry_once(), timeout=FLUSH_TIMEOUT_SEC
             )
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.logger.exception("final telemetry drain failed")
         try:
             await self.k8s.close()
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.logger.exception("kubernetes client close failed")
         try:
             await self.rm_sysctx.stop()
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.logger.exception("rm sysctx stop failed")
         try:
             await super().stop()
-        except Exception:  # noqa: BLE001
+        except Exception:
             self.logger.exception("sm sysctx stop failed")
         self.logger.info("agent-runtime stopped: instance=%s", self.instance_id)
 
@@ -622,7 +627,7 @@ def create_app(
     )
 
     @app.asgi.middleware("http")
-    async def _link_binding_guard(request: Request, call_next):  # noqa: ANN001, ANN202
+    async def _link_binding_guard(request: Request, call_next):
         try:
             link_mtls.authorize_request(request)
         except LinkMTLSError as exc:
@@ -636,6 +641,34 @@ def create_app(
                 },
             )
         return await call_next(request)
+
+    if identity_center_url():
+        # 严格验签：配置了 GATEWAY_IDENTITY_CENTER_URL 即启用（未配置 = 原行为不变）。
+        # 豁免：探针 /healthz 与只读观测 /visualization/*（K8s 探活、内部监控无用户凭据）；
+        # /api/session 控制面 8 个端点（gateway Runtime client 的 route/touch/rebind，
+        # Manager config-push 的 config_sync/config_refresh/cleanup/register_pods/
+        # deregister_pods）由内部服务认证（link binding/mTLS）承担，不做用户验签。
+        # 安全前提：link mTLS enforce 或网络隔离——未 enforce 时启动即告警。
+        if link_mtls.mode is not LinkMTLSMode.ENFORCE:
+            logger.warning(
+                "identity auth: GATEWAY_IDENTITY_CENTER_URL enabled but link mTLS is %s; "
+                "internal /api/session control endpoints have no mTLS protection — "
+                "production requires JIUWENSWARM_LINK_MTLS_MODE=enforce or network isolation",
+                link_mtls.mode.value,
+            )
+        _identity_verifier = get_identity_center_verifier()
+        _inner = build_identity_auth_middleware(verifier=_identity_verifier)
+
+        @app.asgi.middleware("http")
+        async def _identity_auth_guard(request: Request, call_next):
+            path = request.url.path
+            if (
+                path == "/healthz"
+                or path.startswith("/visualization/")
+                or is_internal_control_path(path)
+            ):
+                return await call_next(request)
+            return await _inner(request, call_next)
 
     # 请求汇总日志 + 指标（touch/cleanup 从此每请求一行；registry 供 /visualization/stats）
     registry = MetricsRegistry()
@@ -662,7 +695,7 @@ def _register_healthz(app: App) -> None:
     """
 
     @app.asgi.get("/healthz", summary="liveness/readiness probe")
-    async def _healthz(request: Request):  # noqa: ANN202
+    async def _healthz(request: Request):
         sysctx = getattr(request.app.state, "sysctx", None)
         if sysctx is None:
             return JSONResponse(status_code=503, content={"ok": False})

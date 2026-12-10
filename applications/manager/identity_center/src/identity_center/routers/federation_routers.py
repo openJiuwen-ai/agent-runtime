@@ -16,7 +16,6 @@ from openjiuwen_runtime.service import (
 
 from identity_center.core.federation import IdentityFederationService
 from identity_center.infrastructure.logger import get_logger
-from identity_center.security.tokens import LoginSurface
 from identity_center.routers.deps import get_current_claims, login_surface
 from identity_center.schemas.federation_schemas import (
     FederatedTokenResponse,
@@ -26,6 +25,7 @@ from identity_center.schemas.federation_schemas import (
     FederationConnectionOut,
     FederationConnectionsOut,
 )
+from identity_center.security.tokens import LoginSurface
 
 federation_router = APIRouter()
 _PRIVATE_HEADERS = {"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}

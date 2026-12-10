@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -28,10 +29,11 @@ async def lifespan(application: FastAPI):
     await init_all_tables(db_handler)
 
     from openjiuwen_runtime.foundation.db.sqlalchemy_handler import SQLAlchemyHandler
+
     from identity_center.core.federation import IdentityFederationService
 
     if not isinstance(db_handler, SQLAlchemyHandler):
-        raise RuntimeError("identity federation requires a SQLAlchemy database handler")
+        raise TypeError("identity federation requires a SQLAlchemy database handler")
     federation_service = await IdentityFederationService.create(db_handler, settings)
     application.state.federation_service = federation_service
 
@@ -39,11 +41,33 @@ async def lifespan(application: FastAPI):
 
     await seed_defaults(db_handler)
 
+    # One-time upgrade for tenants enabled with department groups: backfill the
+    # federated marker on historical memberships written before sync-removal.
+    if settings.federation_tenant_groups_enabled:
+        from identity_center.core.iam.services import (
+            backfill_federated_membership_markers,
+        )
+
+        await backfill_federated_membership_markers(db_handler)
+
     # JWT 签名密钥:落库自举(缺失则生成 RSA-2048 落身份库)+ 填充进程缓存。
     # 多副本天然读同一行 → k8s 一致,无需 Secret 同步。
-    from identity_center.security.jwt_keys import load_signing_key
+    from identity_center.security.jwt_keys import load_signing_key, refresh_signing_keys
 
     await load_signing_key(db_handler)
+
+    # Multi-replica key rotation: every replica periodically re-reads the shared
+    # key store, so when one replica rotates the active key the others follow and
+    # stop signing with a key that is about to leave the retention window.
+    async def _refresh_signing_keys_loop() -> None:
+        while True:
+            await asyncio.sleep(settings.jwt_key_refresh_seconds)
+            try:
+                await refresh_signing_keys(db_handler)
+            except Exception:  # noqa: BLE001 — transient DB issues must not kill the task
+                _log.warning("jwt signing key refresh failed", exc_info=True)
+
+    key_refresh_task = asyncio.create_task(_refresh_signing_keys_loop())
 
     _log.info(
         "startup",
@@ -59,6 +83,11 @@ async def lifespan(application: FastAPI):
     try:
         yield
     finally:
+        key_refresh_task.cancel()
+        try:
+            await key_refresh_task
+        except asyncio.CancelledError:
+            pass
         await directory_authorizer.close()
         await federation_service.close()
         await db_handler.disconnect()

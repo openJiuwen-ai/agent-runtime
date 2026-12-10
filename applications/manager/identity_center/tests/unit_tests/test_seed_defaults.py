@@ -1,11 +1,12 @@
 """Bootstrap passwords come from Identity Center configuration."""
 
 import pytest
+from openjiuwen_runtime.foundation.db.sqlite_handler import SQLiteHandler
+
 from identity_center.core.auth.password import verify_password
 from identity_center.core.auth.service import seed_defaults
 from identity_center.infrastructure.config import settings
 from identity_center.models.table_init import init_all_tables
-from openjiuwen_runtime.foundation.db.sqlite_handler import SQLiteHandler
 
 
 @pytest.mark.asyncio

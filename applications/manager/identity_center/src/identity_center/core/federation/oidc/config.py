@@ -11,6 +11,20 @@ from identity_center.infrastructure.config import Settings
 from identity_center.security.tokens import LoginSurface
 
 
+class OidcRoleMapping(BaseModel):
+    """一条外部 claim 值 → 本地角色的映射（如 groups 含 jiuwen_admin → admin）。"""
+
+    model_config = ConfigDict(extra="forbid")
+
+    claim_name: str = Field(
+        min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$"
+    )
+    claim_value: str = Field(min_length=1, max_length=256)
+    local_role: str = Field(
+        min_length=1, max_length=64, pattern=r"^[A-Za-z0-9_.-]+$"
+    )
+
+
 class OidcConnectionConfig(BaseModel):
     model_config = ConfigDict(extra="forbid", hide_input_in_errors=True)
 
@@ -31,6 +45,7 @@ class OidcConnectionConfig(BaseModel):
     # Explicit compatibility option for issuers issuing non-expiring tokens.
     require_exp: bool = True
     claim_mapping: dict[str, str] = Field(default_factory=dict)
+    role_mappings: list[OidcRoleMapping] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def validate_connection(self):
