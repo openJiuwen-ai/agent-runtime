@@ -29,6 +29,8 @@ data:
   SANDBOX_TYPE: "<<SANDBOX_TYPE>>"
   JIUWENSWARM_GC_RECLAIM_INTERVAL: "60"
   JIUWENSWARM_SESSION_ADAPTER_IDLE_TTL_SEC: "180"
+  # Agent-step in-memory track LRU cap (per AS worker process). <=0 disables.
+  OPENJIUWEN_AGENT_STEP_TRACK_MAX: "128"
   LLM_SSL_VERIFY: "False"
   LOG_MASK_ENABLED: "true"
   LOG_ROOT_PATH: /home/app
