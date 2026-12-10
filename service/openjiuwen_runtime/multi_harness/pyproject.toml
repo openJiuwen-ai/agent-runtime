@@ -1,0 +1,46 @@
+[build-system]
+requires = ["setuptools>=61.0", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "openjiuwen-multi-harness"
+version = "0.1.0"
+description = "多 harness 宿主框架：让不同 agent harness 可插拔"
+requires-python = ">=3.11"
+
+# 核心（contract / kit / providers）**零运行期第三方依赖**，只用标准库。
+# 这是刻意的：框架要能被任何宿主嵌入，不该强加依赖。
+dependencies = []
+
+[project.optional-dependencies]
+# 对外 HTTP 服务面。只有把框架当独立进程跑才需要。
+server = [
+    "starlette>=0.37",
+    "uvicorn[standard]>=0.30",
+]
+# 检查点和会话历史落共享库。没配库则退化为进程内存储（不耐重启、不跨副本）。
+# sqlalchemy 必须带 [asyncio]：2.1 起它的异步支持依赖 greenlet，成了一个可选安装项；
+# 不带的话导入就失败，而镜像里往往一装就是最新版。
+mysql = [
+    "sqlalchemy[asyncio]>=2.0",
+    "aiomysql>=0.2",
+]
+postgres = [
+    "sqlalchemy[asyncio]>=2.0",
+    "asyncpg>=0.29",
+]
+
+[project.scripts]
+multi-harness-server = "openjiuwen_runtime.multi_harness.app.server:main"
+
+# openjiuwen_runtime 是命名空间包（没有 __init__.py），必须用 namespace 发现，
+# 普通 find 会漏掉整棵树。
+[tool.setuptools.packages.find]
+where = ["../.."]
+include = ["openjiuwen_runtime.multi_harness*"]
+# 测试不进生产镜像。
+exclude = ["openjiuwen_runtime.multi_harness.tests*"]
+namespaces = true
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"

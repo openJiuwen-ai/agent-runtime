@@ -1,0 +1,83 @@
+{
+  "type": "config_sync",
+  "metadata": {
+    "request_id": "default",
+    "session_id": null,
+    "user_id": "default",
+    "bot_id": "default",
+    "extra": {"group_id": "default"}
+  },
+  "rawdata": {
+    "containers": [
+      {
+        "container_id": "c-multi-harness",
+        "name": "jiuwenswarm-multi-harness",
+        "image": "registry.example.com/openjiuwen/jiuwenswarm-multi-harness-ocp-amd64:0.0.12g",
+        "imagePullPolicy": "IfNotPresent",
+        "ports": [{"name": "sse", "containerPort": 8080}],
+        "envFrom": [
+          {"secretRef": {"name": "jiuwenswarm-secret-configmap"}},
+          {"secretRef": {"name": "jiuwenswarm-multi-harness-model"}}
+        ],
+        "env": [
+          {"name": "MULTI_HARNESS_PROVIDER", "value": "claudecode"},
+          {"name": "MULTI_HARNESS_PORT", "value": "8080"},
+          {"name": "MULTI_HARNESS_WORKSPACE", "value": "/mnt/jiuwenswarm/multi-harness"},
+          {"name": "MULTI_HARNESS_AGENT_ID", "value": "claudecode"},
+          {"name": "MULTI_HARNESS_MAX_SUBPROC", "value": "16"},
+          {"name": "MULTI_HARNESS_MAX_RSS_MB", "value": "8192"},
+          {"name": "MULTI_HARNESS_PROVIDER_OPTIONS", "value": "{\"permission_mode\": \"manual\"}"},
+          {"name": "CLAUDE_CONFIG_DIR", "value": "/mnt/jiuwenswarm/multi-harness/.claude"},
+          {"name": "GATEWAY_DB_HOST", "value": "mariadb-headless.default"},
+          {"name": "GATEWAY_DB_PORT", "value": "3306"},
+          {"name": "GATEWAY_DB_NAME", "value": "jiuwenswarm_gateway"},
+          {"name": "GATEWAY_DB_TYPE", "value": "mariadb"},
+          {"name": "GATEWAY_DB_USER", "value": "root"},
+          {"name": "ANTHROPIC_BASE_URL", "value": "https://model-gateway.example.com/anthropic"},
+          {"name": "ANTHROPIC_DEFAULT_OPUS_MODEL", "value": "claude-opus-5"},
+          {"name": "ANTHROPIC_DEFAULT_SONNET_MODEL", "value": "claude-sonnet-5"},
+          {"name": "ANTHROPIC_DEFAULT_HAIKU_MODEL", "value": "claude-haiku-5"},
+          {"name": "TZ", "value": "Asia/Shanghai"}
+        ],
+        "readinessProbe": {
+          "httpGet": {"path": "/api/v1/health", "port": 8080},
+          "initialDelaySeconds": 2,
+          "periodSeconds": 5
+        },
+        "resources": {
+          "requests": {"cpu": "200m", "memory": "512Mi"},
+          "limits": {"cpu": "4", "memory": "8Gi"}
+        },
+        "volumeMounts": [{"name": "mh-workspace", "mountPath": "/mnt/jiuwenswarm"}]
+      }
+    ],
+    "templates": [
+      {
+        "template_id": "multi-harness-claudecode",
+        "template_name": "Claude Code Runtime",
+        "main_container_id": "c-multi-harness",
+        "sidecar_container_ids": [],
+        "pod_name": "jiuwenswarm-multi-harness",
+        "namespace": "jiuwenswarm",
+        "sse_path": "/api/v1/events/stream",
+        "scope_concurrency": 64,
+        "pod_concurrency": 16,
+        "session_ttl": 60,
+        "pod_ttl": 1800,
+        "min_idle_pods": 1,
+        "ready_timeout": 120,
+        "volumes": [
+          {"name": "mh-workspace", "persistentVolumeClaim": {"claimName": "jiuwenswarm-pvc"}}
+        ]
+      }
+    ],
+    "scopes": [
+      {
+        "scope_id": "multi-harness-claudecode-user",
+        "index": 10,
+        "template_id": "multi-harness-claudecode",
+        "routing_rules": "user_id in ('user2')"
+      }
+    ]
+  }
+}
