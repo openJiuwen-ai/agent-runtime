@@ -19,7 +19,9 @@ MANAGER_WEB_URL="http://127.0.0.1:$PORT_MANAGER_WEB"
 # bash -c 的双引号串里(内层引号会终止外层引号,PYTHONPATH 的分号
 # 被内层 bash 当命令分隔符,只留第一段 → ModuleNotFoundError)。
 init_service_paths() {
-  PP_MANAGER="$(cygpath -m "$REPO_RUNTIME/applications/manager");$(cygpath -m "$REPO_RUNTIME/service")"
+  # PYTHONPATH 分隔符与路径格式跨平台(Windows: 混合斜杠+';';Linux: POSIX+':')
+  local sep=":"; ((_SHELL_WINDOWS)) && sep=";"
+  PP_MANAGER="$(_to_native "$REPO_RUNTIME/applications/manager")$sep$(_to_native "$REPO_RUNTIME/service")"
 }
 
 # ---------- mock LLM(假端点,播种的模型模板 api_base 指向这里) ----------
@@ -226,31 +228,34 @@ render_status() {
   # 并行探活:单帧成本 ≈ 最慢一个探针,而非串行累加
   while IFS='|' read -r plane name port path; do
     (
-      curl -s -o /dev/null -w '%{http_code}' --max-time 2 \
-        "http://127.0.0.1:$port$path" >"$tmp/$name.code" 2>/dev/null
+      curl -s -o /dev/null -w '%{http_code}' --max-time 2         "http://127.0.0.1:$port$path" >"$tmp/$name.code" 2>/dev/null
     ) &
   done < <(_status_specs)
   wait
 
-  printf '%-6s %-14s %-7s %-6s %-5s %s\n' "平面" "服务" "PID" "端口" "HTTP" "状态"
+  # 原生 PID(psutil 按 cmdline 签名匹配,跨平台)+ pod 段,单次采集
+  local data_file="$tmp/data.txt"
+  local py="${VENV_JIUWENCLAW_PY:-}"
+  if [[ -n "$py" && -f "$py" && -f "$ROOT/tools/status_data.py" ]]; then
+    "$py" "$ROOT/tools/status_data.py" "$PORT_RUNTIME" >"$data_file" 2>/dev/null || : >"$data_file"
+  else
+    : >"$data_file"
+  fi
+
+  printf '%-6s %-14s %-7s %-6s %-5s %s
+' "平面" "服务" "PID" "端口" "HTTP" "状态"
   local run_ok=0 run_total=0 mgr_ok=0 mgr_total=0
   local pid alive code state
-  # pidfile(MSYS pid)可能因 exec 链断开而失效,但原生进程仍占着端口——
-  # 一次 netstat 快照做端口归属回退(服务照常在跑就标出真实的 Windows PID)
-  local netstat_out
-  netstat_out=$(netstat -ano 2>/dev/null | grep LISTENING || true)
   while IFS='|' read -r plane name port path; do
     pid=""; alive=""
-    if [[ -f "$PID_DIR/$name.pid" ]]; then
+    # 优先 psutil 按签名找到的原生 PID;pidfile(MSYS/包装层 pid)仅兜底展示
+    local npid
+    npid=$(grep -E "^__PID__ $name=" "$data_file" 2>/dev/null | head -1 | cut -d= -f2)
+    if [[ -n "$npid" ]]; then
+      pid="$npid"; alive=1
+    elif [[ -f "$PID_DIR/$name.pid" ]]; then
       pid=$(cat "$PID_DIR/$name.pid" 2>/dev/null)
-      [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && alive=1
-    fi
-    if [[ -z "$alive" ]]; then
-      local wpid
-      wpid=$(printf '%s\n' "$netstat_out" | awk -v p=":$port" '$2 ~ p"$" {print $NF; exit}')
-      if [[ -n "$wpid" ]]; then
-        pid="${wpid}(win)"; alive=1
-      fi
+      [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null && alive=1 && pid="$pid(包装)"
     fi
     code=$(cat "$tmp/$name.code" 2>/dev/null)
     if [[ "$code" =~ ^[23] ]]; then
@@ -265,12 +270,13 @@ render_status() {
       *)      mgr_total=$((mgr_total + 1)); [[ "$state" == "运行中" ]] && mgr_ok=$((mgr_ok + 1)) ;;
     esac
     [[ -n "$alive" ]] || pid="-"
-    printf '%-6s %-14s %-7s %-6s %-5s %s\n' "$plane" "$name" "$pid" "$port" "${code:--}" "$state"
+    printf '%-6s %-14s %-7s %-6s %-5s %s
+' "$plane" "$name" "$pid" "$port" "${code:--}" "$state"
   done < <(_status_specs)
   rm -rf "$tmp"
   echo
   echo "agentserver pod(动态子进程,聊天拉起/空闲回收):"
-  render_pods
+  render_pods "$data_file"
   echo
   echo "运行面 $run_ok/$run_total · 管理面+用户面 $mgr_ok/$mgr_total"
 }

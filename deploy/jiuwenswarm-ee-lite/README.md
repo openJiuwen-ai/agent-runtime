@@ -32,38 +32,22 @@ cd deploy/jiuwenswarm-ee-lite
 
 ```bash
 bash 60-seed.sh && bash 61-chat.sh   # 收到 chat.final 即全链打通
+./deploy.sh verify                   # 七项断言的综合 e2e(含上条)
 ```
 
 ## deploy.sh 命令与参数
 
 | 命令 | 作用 |
 |---|---|
-| `./deploy.sh init` | 一键初始化:90-stop 清场→克隆→同步→构建→全栈→播种绑定→聊天验证(有界重试 4 次) |
+| `./deploy.sh init` | 一键初始化:90-stop 清场→克隆→同步→构建→全栈→**bind**→聊天验证(有界重试 4 次)。等价 `90-stop + (克隆/同步) + 01-build-web + up + manager up + bind` |
 | `./deploy.sh up` | 运行面拉起:mock LLM(:65501)+ runtime(:8091)+ gateway(:19000) |
 | `./deploy.sh down` | 停运行面(按端口树杀,含 pod 子树) |
 | `./deploy.sh manager up` | 管理面+用户面拉起:identity(:8770)/ manager(:8765)/ manager_web(:19003)/ user_backend(:19013)/ user_web(:19012) |
 | `./deploy.sh manager down` | 停管理面+用户面 |
+| `./deploy.sh bind` | 配置绑定:播种实例链(实例/模型模板/Agent 模板+定义/**运行时模板**(单 pod 并发 20/scope 40)/授权/cluster_identity)——up+manager up 之后差的就是它;幂等,每次重建实例链 |
+| `./deploy.sh verify` | 端到端校验:七项断言(服务存活/绑定落库/scope 并发参数/用户面 contexts/gateway WS 准入/全链聊天/pod 拉起),`SUMMARY OK` 即链路可用 |
 | `./deploy.sh status` | 一次性状态:8 服务(平面/PID/端口/HTTP)+ agentserver pod(scope/空闲/会话) |
 | `./deploy.sh status --watch` | 同上,每秒整屏刷新;`-w` 缩写,Ctrl+C 退出 |
-
-## deploy.sh 命令与参数
-
-| 命令 | 作用 |
-|---|---|
-| `./deploy.sh up` | 运行面拉起:克隆→同步→拉起 mock LLM(:65501)+ runtime(:8091)+ gateway(:19000) |
-| `./deploy.sh down` | 停运行面 |
-| `./deploy.sh manager up` | 管理面+用户面拉起:克隆→同步→构建前端→拉起 identity(:8770)/ manager(:8765)/ manager_web(:19003)/ user_backend(:19013)/ user_web(:19012) |
-| `./deploy.sh manager down` | 停管理面+用户面 |
-| `./deploy.sh status` | 一次性状态:8 服务(平面/PID/端口/HTTP)+ agentserver pod(scope/空闲/会话) |
-| `./deploy.sh status --watch` | 同上,每秒整屏刷新;`-w` 缩写,Ctrl+C 退出 |
-
-说明:
-
-- 首次 `up`/`manager up` 会克隆三仓并建五个 venv(清华源加速,耗时数分钟);
-  之后重跑只做增量(fetch/reset + venv 校验,秒级)
-- 每个服务的代码/venv 都在 `run/repos/<仓>` 内,与宿主机检出零耦合
-- pod(agentserver)是 runtime 按需拉起的子进程:聊天时冷启动(首条消息
-  15-25 秒),空闲约 1 分钟被回收——status 里时有时无是正常现象
 
 ## 服务拓扑
 
