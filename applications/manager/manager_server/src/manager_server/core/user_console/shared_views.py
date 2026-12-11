@@ -173,27 +173,30 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
         "r.cluster_id, r.resource_id, r.resource_name, "
         "r.match_expr, r.enabled, r.expires_at, r.ref_template_id, "
     )
+    # PostgreSQL CREATE OR REPLACE VIEW requires existing columns to keep their
+    # names and order. Append new columns at the end for both dialects so an
+    # already-deployed view can be replaced without a drop/recreate.
     if mysql_family:
         agent_select += (
             "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.upload_local_skill')) = 'BOOLEAN' "
             "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.upload_local_skill')) = 'true' "
             "THEN 1 ELSE 0 END AS upload_local_skill, "
-            "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.allow_skill_publish')) = 'BOOLEAN' "
-            "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.allow_skill_publish')) = 'true' "
-            "THEN 1 ELSE 0 END AS allow_skill_publish, "
             "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.allow_custom_connector')) = 'BOOLEAN' "
             "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.allow_custom_connector')) = 'true' "
-            "THEN 1 ELSE 0 END AS allow_custom_connector"
+            "THEN 1 ELSE 0 END AS allow_custom_connector, "
+            "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.allow_skill_publish')) = 'BOOLEAN' "
+            "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.allow_skill_publish')) = 'true' "
+            "THEN 1 ELSE 0 END AS allow_skill_publish"
         )
         security = "SQL SECURITY DEFINER "
     else:
         agent_select += (
             "COALESCE((CAST(t.data AS jsonb) -> 'upload_local_skill') = 'true'::jsonb, false) "
             "AS upload_local_skill, "
-            "COALESCE((CAST(t.data AS jsonb) -> 'allow_skill_publish') = 'true'::jsonb, false) "
-            "AS allow_skill_publish, "
             "COALESCE((CAST(t.data AS jsonb) -> 'allow_custom_connector') = 'true'::jsonb, false) "
-            "AS allow_custom_connector"
+            "AS allow_custom_connector, "
+            "COALESCE((CAST(t.data AS jsonb) -> 'allow_skill_publish') = 'true'::jsonb, false) "
+            "AS allow_skill_publish"
         )
         security = ""
     await connection.execute(text(
