@@ -1965,7 +1965,7 @@
   },
   "agentTemplate": {
     "title": "Agent Templates",
-    "subtitle": "Maintain reusable Agent capability configs for cluster binding and Agent ID composition",
+    "subtitle": "Maintain reusable Agent capability configs",
     "new": "New Agent Template",
     "edit": "Edit Agent Template",
     "templateName": "Template Name",
@@ -2365,7 +2365,7 @@
     "inspect": "Needs check",
     "inspectInstance": "Inspect instance",
     "clusterManagement": "Cluster Management",
-    "clusterManagementSubtitle": "Service instances are where Agents actually run. After entering a cluster, continue with admission, runtime resources, and Agents.",
+    "clusterManagementSubtitle": "Service instances are where Agents actually run",
     "clusterWorkbench": "Configuration workspace",
     "continueClusterSetup": "Continue setup",
     "createCluster": "Create cluster",
