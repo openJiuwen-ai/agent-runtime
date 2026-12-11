@@ -13,8 +13,6 @@ dependencies = [
     "pydantic==2.11.7",
     "python-dotenv>=1.0.0",
     "uvicorn[standard]==0.42.0",
-    # identity_center JWT 本地验签（GATEWAY_IDENTITY_CENTER_URL 严格模式）
-    "PyJWT[crypto]>=2.8,<3",
 ]
 
 [project.optional-dependencies]
