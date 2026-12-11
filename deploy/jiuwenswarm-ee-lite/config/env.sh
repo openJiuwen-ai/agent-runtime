@@ -1,4 +1,4 @@
-# jiuwenswarm-ee-lite-shell 运行时配置(全部可被外部环境变量覆盖)
+# jiuwenswarm-ee-lite 运行时配置(全部可被外部环境变量覆盖)
 
 # ---- 运行产物层(全部可再生成,整体入 .gitignore) ----
 # run/ 聚合四类运行产物:repos(三仓克隆)、data(库/工作区/pod)、

@@ -18,11 +18,13 @@ source "$ROOT/lib/process.sh"
 usage() {
   cat <<'EOF'
 用法: ./deploy.sh <命令>
-  ./deploy.sh init           一键初始化:清场→克隆→同步→构建→全栈→播种绑定→聊天验证
+  ./deploy.sh init           一键初始化:清场→克隆→同步→构建→全栈→bind→聊天验证
   ./deploy.sh up             运行面拉起(gateway/runtime;首次自动克隆+同步)
   ./deploy.sh down           运行面停止
   ./deploy.sh manager up     管理面+用户面拉起(identity/manager/manager_web/user_backend/user_web)
   ./deploy.sh manager down   管理面+用户面停止
+  ./deploy.sh bind           配置绑定:播种实例链(实例/模型/Agent 模板/运行时模板/授权/cluster_identity)
+  ./deploy.sh verify         端到端校验:七项断言(存活/落库/并发/准入/握手/聊天/pod)
   ./deploy.sh status         全部进程状态一览
   ./deploy.sh status --watch 状态持续监视(-w 缩写;每秒刷新,Ctrl+C 退出)
 EOF
@@ -43,6 +45,28 @@ ensure_built() {
 }
 
 case "$plane" in
+  verify)
+    # 端到端校验(需要全栈在线 + 已 bind):见 62-e2e.sh / tools/e2e_check.py
+    [[ -f "$PID_DIR/venvs.env" ]] || { fail "缺 $PID_DIR/venvs.env——先 init 或 up+manager up+bind"; exit 1; }
+    bash "$ROOT/62-e2e.sh"
+    ;;
+
+  bind)
+    # 配置绑定(init 的播种段):需要两平面已在线。幂等——每次播种清掉
+    # 上一轮 shell- 实例并重建整条实例链(新 scope 承载最新模板参数)。
+    step "配置绑定:播种实例链(实例/模型模板/Agent 模板/运行时模板/Agent 定义/授权/cluster_identity)"
+    [[ -f "$PID_DIR/venvs.env" ]] || { fail "缺 $PID_DIR/venvs.env——先执行 up 与 manager up(首次会克隆三仓+建 venv)"; exit 1; }
+    bash "$ROOT/60-seed.sh" || exit 1
+    jid="$(grep '^SEED_JID=' "$PID_DIR/seed.env" | cut -d= -f2)"
+    cat <<EOF
+
+绑定完成:
+  已绑定实例   $jid(管理面↔运行面集群;mock 模型;user1 可聊天)
+  聊天验证     bash 61-chat.sh(收到 chat.final 即打通)
+  停止         ./deploy.sh down && ./deploy.sh manager down
+EOF
+    ;;
+
   init)
     # 一键初始化:空机器 → 可用状态(全栈 + 管理面绑定运行面集群 + mock 模型)。
     # 幂等:重复执行先清场再重建;播种会清掉上一轮 shell- 实例并重建实例链。
@@ -93,9 +117,10 @@ EOF
     [[ "$plane" == "down" ]] && action=down
     if [[ "$action" == "down" ]]; then
       step "停运行面(mock_llm/runtime/gateway)"
-      kill_pidfile mock_llm "$PID_DIR/mock_llm.pid" "$PORT_MOCK_LLM"
-      kill_pidfile runtime "$PID_DIR/runtime.pid" "$PORT_RUNTIME"
-      kill_pidfile gateway  "$PID_DIR/gateway.pid" "$PORT_GATEWAY_WEB"
+      [[ -f "$PID_DIR/venvs.env" ]] && source "$PID_DIR/venvs.env"
+      kill_pidfile mock_llm "$PID_DIR/mock_llm.pid" "tools/mock_llm.py"
+      kill_pidfile runtime "$PID_DIR/runtime.pid" "agent_runtime.cli"
+      kill_pidfile gateway  "$PID_DIR/gateway.pid" "agent_gateway.app_gateway"
       info "运行面已停止"
       exit 0
     fi
@@ -120,11 +145,12 @@ EOF
     case "$action" in
       down)
         step "停管理面+用户面(identity/manager/manager_web/user_backend/user_web)"
-        kill_pidfile identity      "$PID_DIR/identity.pid" "$PORT_IDENTITY"
-        kill_pidfile manager       "$PID_DIR/manager.pid" "$PORT_MANAGER"
-        kill_pidfile manager_web   "$PID_DIR/manager_web.pid" "$PORT_MANAGER_WEB"
-        kill_pidfile user_backend  "$PID_DIR/user_backend.pid" "$PORT_USER_BACKEND"
-        kill_pidfile user_web      "$PID_DIR/user_web.pid" "$PORT_USER_WEB"
+        [[ -f "$PID_DIR/venvs.env" ]] && source "$PID_DIR/venvs.env"
+        kill_pidfile identity      "$PID_DIR/identity.pid" "identity_center.main"
+        kill_pidfile manager       "$PID_DIR/manager.pid" "manager_server.main"
+        kill_pidfile manager_web   "$PID_DIR/manager_web.pid" "manager_server.manager_web"
+        kill_pidfile user_backend  "$PID_DIR/user_backend.pid" "enterprise_backend:create_app"
+        kill_pidfile user_web      "$PID_DIR/user_web.pid" "channels.web.app_web"
         info "管理面+用户面已停止"
         ;;
       up)

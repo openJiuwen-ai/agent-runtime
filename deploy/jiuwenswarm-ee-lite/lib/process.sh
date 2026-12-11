@@ -4,6 +4,16 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../config/env.sh
 source "$ROOT/config/env.sh"
 
+# 宿主环境检测(MSYS/Git Bash = Windows 侧;Linux 容器直接 POSIX 路径)
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) _SHELL_WINDOWS=1 ;;
+  *) _SHELL_WINDOWS=0 ;;
+esac
+# 路径转原生格式(Windows 下转混合斜杠,Linux 原样)
+_to_native() {
+  if (( _SHELL_WINDOWS )); then cygpath -m "$1"; else printf '%s' "$1"; fi
+}
+
 LOG_DIR="$LOG_DIR"; PID_DIR="$PID_DIR"; DATA_DIR="$DATA_DIR"
 mkdir -p "$LOG_DIR" "$PID_DIR" "$DATA_DIR"
 
@@ -70,23 +80,21 @@ wait_http() {
   return 1
 }
 
-# ---- 按服务名停进程(读 pidfile;可选端口列表做原生进程树杀) ----
-# pidfile 记录的是 MSYS pid(包装层)。MSYS kill 只对包装层生效,原生
-# python 子进程会存活并继续占端口(MSYS kill 语义)——所以每个服务把
-# 自己的监听端口传进来:先按端口找到真实 WINPID,taskkill //T //F 把
-# 该服务整棵进程树(runtime 连同它 spawn 的 pod、mock 等)杀干净,再补
-# 一刀 MSYS pid。
+# ---- 按服务名停进程(读 pidfile + 按命令行签名树杀) ----
+# pidfile 记录的是 MSYS/包装层 pid,对原生 python 进程不可靠(Windows 上
+# kill 只达包装层,Linux 上也无树杀语义)——统一走 psutil 树杀
+# (tools/kill_tree.py,按命令行签名匹配服务进程,连同子孙一起终止,
+# Windows Git Bash 与 Linux 容器通用),再补一刀 pidfile 清理。
+# 第 3 参数 = 该服务的命令行签名(见 tools/status_data.py SIGS 表)。
 kill_pidfile() {
-  local name="$1" pidfile="$2"; shift 2
-  local port wpid
-  for port in "$@"; do
-    wpid=$(netstat -ano 2>/dev/null | awk -v p=":$port" '$2 ~ p"$" && $4=="LISTENING" {print $NF; exit}')
-    if [[ -n "$wpid" ]]; then
-      if taskkill //PID "$wpid" //T //F >/dev/null 2>&1; then
-        info "[$name] 已树杀原生进程 WINPID=$wpid(端口 $port 及其子树)"
-      fi
-    fi
-  done
+  local name="$1" pidfile="$2" sig="$3"
+  if [[ -n "${sig:-}" && -n "${VENV_JIUWENCLAW_PY:-}" && -f "${VENV_JIUWENCLAW_PY}" \
+        && -f "$ROOT/tools/kill_tree.py" ]]; then
+    "$VENV_JIUWENCLAW_PY" "$ROOT/tools/kill_tree.py" "$sig" \
+      | while IFS= read -r line; do info "[$name] $line"; done
+  else
+    warn "[$name] psutil 树杀不可用(venv 未同步),仅清 pidfile——如有原生残留请手动处理"
+  fi
   local pid
   pid=$(cat "$pidfile" 2>/dev/null) || return 0
   [[ -z "$pid" ]] && return 0

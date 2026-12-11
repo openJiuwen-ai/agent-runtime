@@ -32,6 +32,7 @@ def main() -> None:
     args = ap.parse_args()
 
     base = args.manager.rstrip("/")
+    POD_CONCURRENCY, SCOPE_CONCURRENCY = 20, 400
     idp = args.identity.rstrip("/")
     c = httpx.Client(timeout=30)
 
@@ -162,12 +163,16 @@ def main() -> None:
     assert r.status_code == 200, r.text
     container_id = r.json()["data"]["container_id"]
 
-    # 8) 服务模板 + 服务资源(ready_timeout 放宽应对冷启动)
+    # 8) 服务模板 + 服务资源(ready_timeout 放宽应对冷启动;
+    #    并发显式声明:单 pod 20、scope 200——不传则落运行时模板默认 2/3。
+    #    max_pods=⌈scope/pod⌉=10,由 autoscaler 维护)
     r = c.post(f"{base}/api/v1/service-config-templates", headers=h, json={
         "template_name": f"shell-service-{suffix}",
         "main_container_id": container_id,
         "min_idle_pods": 1,
         "ready_timeout": 600,
+        "pod_concurrency": POD_CONCURRENCY,
+        "scope_concurrency": SCOPE_CONCURRENCY,
     })
     assert r.status_code == 200, r.text
     service_tid = r.json()["data"]["template_id"]
@@ -221,6 +226,8 @@ def main() -> None:
     env_file = args.out_env
     with open(env_file, "w", encoding="utf-8") as f:
         f.write(f"SEED_JID={jid}\n")
+        f.write(f"SEED_POD_CONCURRENCY={POD_CONCURRENCY}\n")
+        f.write(f"SEED_SCOPE_CONCURRENCY={SCOPE_CONCURRENCY}\n")
         f.write(f"SEED_ORG={org_id}\n")
         f.write(f"SEED_BOT={bot_id}\n")
         f.write(f"SEED_TOKEN={user1}\n")
