@@ -14,9 +14,17 @@ gateway 按作用域的路由规则把某些用户的会话发给它。对 agent
 
 ## 构建镜像
 
-Dockerfile 在 `docker/jiuwenswarm-ee/Dockerfile.multi-harness`，在**仓库根目录**构建
-（构建上下文需要包含整个仓库）。`BASE_IMAGE` 是本仓的基础镜像
-（`docker/jiuwenswarm-ee/base/Dockerfile.base` 的产物）。
+用 `docker/jiuwenswarm-ee/build-multi-harness.sh`。Dockerfile 是同目录的 `Dockerfile.multi-harness`，
+它要拷贝整个仓库，所以构建上下文必须是仓库根——脚本按自己的位置推算，在哪个目录调用都行。
+
+基础镜像默认是 `jiuwenswarm-base:local`，也就是本机按 `base/Dockerfile.base` 构建出来的那份。
+还没有的话先在仓库根目录构建：
+
+```bash
+docker build -f docker/jiuwenswarm-ee/base/Dockerfile.base -t jiuwenswarm-base:local .
+```
+
+要用别的基础镜像，给脚本加 `--base <镜像>`。
 
 和本仓其它服务镜像唯一的区别：**要装厂商 CLI**。外挂 CLI 型大厨本体是 node 程序，
 而基础镜像只有 Python，所以镜像里补了 node。
@@ -27,16 +35,16 @@ CLI 的版本**钉在 2.1.332**——适配器的帧格式是对着这个版本�
 ### 有公网 / 有 npm 镜像源
 
 ```bash
-docker build -f docker/jiuwenswarm-ee/Dockerfile.multi-harness \
-  --build-arg BASE_IMAGE=<基础镜像> \
-  -t <registry>/openjiuwen/jiuwenswarm-multi-harness-ocp-amd64:<tag> .
+docker/jiuwenswarm-ee/build-multi-harness.sh <registry>/openjiuwen/jiuwenswarm-multi-harness-ocp-amd64:<tag>
 ```
+
+要推到镜像仓库就加 `--push`。其余构建参数（`NPM_REGISTRY` 等）用 `--build-arg K=V` 透传。
 
 CLI 那一层放在拷贝仓库之前，只取决于几个构建参数——改代码不会让它重下一百八十多 MB。
 
 ### 完全离线
 
-先在有网的机器上把 CLI 的**两个**包下载到一个目录，连目录带进隔离环境：
+先在有网的机器上把 CLI 的**两个**包下载到一个目录，连目录带进隔离环境，放在仓库根目录下：
 
 ```bash
 npm pack @anthropic-ai/claude-code@2.1.332 \
@@ -44,13 +52,11 @@ npm pack @anthropic-ai/claude-code@2.1.332 \
 mkdir -p vendor/claude-code && mv anthropic-ai-claude-code-*.tgz vendor/claude-code/
 ```
 
-再构建：
+再构建，`--offline` 给相对仓库根的目录：
 
 ```bash
-docker build -f docker/jiuwenswarm-ee/Dockerfile.multi-harness \
-  --build-arg BASE_IMAGE=<基础镜像> \
-  --build-arg CLI_VENDOR_DIR=vendor/claude-code \
-  -t <registry>/openjiuwen/jiuwenswarm-multi-harness-ocp-amd64:<tag> .
+docker/jiuwenswarm-ee/build-multi-harness.sh <registry>/openjiuwen/jiuwenswarm-multi-harness-ocp-amd64:<tag> \
+  --offline vendor/claude-code
 ```
 
 必须是两个包：主包里没有可执行文件，它靠 optionalDependencies 按平台去拉 linux-x64
