@@ -178,6 +178,9 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
             "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.upload_local_skill')) = 'BOOLEAN' "
             "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.upload_local_skill')) = 'true' "
             "THEN 1 ELSE 0 END AS upload_local_skill, "
+            "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.allow_skill_publish')) = 'BOOLEAN' "
+            "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.allow_skill_publish')) = 'true' "
+            "THEN 1 ELSE 0 END AS allow_skill_publish, "
             "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.allow_custom_connector')) = 'BOOLEAN' "
             "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.allow_custom_connector')) = 'true' "
             "THEN 1 ELSE 0 END AS allow_custom_connector"
@@ -187,6 +190,8 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
         agent_select += (
             "COALESCE((CAST(t.data AS jsonb) -> 'upload_local_skill') = 'true'::jsonb, false) "
             "AS upload_local_skill, "
+            "COALESCE((CAST(t.data AS jsonb) -> 'allow_skill_publish') = 'true'::jsonb, false) "
+            "AS allow_skill_publish, "
             "COALESCE((CAST(t.data AS jsonb) -> 'allow_custom_connector') = 'true'::jsonb, false) "
             "AS allow_custom_connector"
         )
