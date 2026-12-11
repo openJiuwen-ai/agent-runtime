@@ -284,7 +284,6 @@ SSE 的 `event` 是事件名，`data` 是事件内容，不再包 `{request_id, 
 | `session_id` | string | 是 | 已有会话 id（先 `POST /sessions`）。事件按这个 id 投递 |
 | `enable_streaming` | bool | 否 | 缺省 `true`。企业客户端应传 `true`；为 `true` 或 `Accept` 含 `text/event-stream` 时响应为 SSE |
 | `mode` | string | 否 | 不传默认 `"agent"`（归一为 `agent.work.normal`）；非 string 拒绝；未知串兜底 `agent.work.normal`；`team` 前缀的未知值拒绝（`UNKNOWN_TEAM_MODE`）。会话模式，决定单 agent / 集群执行路径与路由维度 |
-| `agent_id` | string | 否 | `"default"`。RoutingKey `AgentRef.id` 维度；单 agent 模式下通常保持默认 |
 | `files` | list[dict] \| dict | 否 | 缺省无附件（不触发外链导入）；项结构见下方「files 项」；带外链的项触发网关 E2A `file.import_url`。文件附件，**两种形态**：直接发送时为 list（项结构见下）；`media.persist` 落盘后回传 chat.send 时为 dict（`{uploaded_images: [...]}` 等）。外链由 **AgentServer** 下载落盘（Gateway 不接触内容），导入失败保留原值由下游报可重试错误 |
 | `attachments` | list[dict] | 否 | 缺省不处理（正文 `@引用` 才生效）；项结构见下方「attachments 项」。结构化附件。网关把每项解析为 `@"<path>"` 前缀并入正文，并从正文中剥离对应的 `@` 提及；优先级高于正文的 `@` 引用（两者同时存在时只处理 attachments） |
 | `model_name` | string | 否 | 缺省沿用会话模型选择（`session.selection.set` 持久值），无则用配置默认模型。本轮使用的模型（透传 AgentServer 解析）；与 `session.selection.set` 持久化的选择互补，单轮生效 |
