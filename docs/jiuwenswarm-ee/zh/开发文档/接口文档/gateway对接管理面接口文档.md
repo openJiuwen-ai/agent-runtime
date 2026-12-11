@@ -1,10 +1,10 @@
-# Gateway 管理面接口文档
+# Gateway 对接管理面接口文档
 
 
 ## 1. 总览
 
 
-本文只写 Gateway 上对接管理面的 Config Receiver。同端口对接浏览器的 HTTP/SSE 见 [Gateway 用户面接口文档](./gateway用户面接口文档.md)。
+本文只写 Gateway 上对接管理面的 Config Receiver。同端口对接浏览器的 HTTP/SSE 见 [Gateway 对接用户面接口文档](./gateway对接用户面接口文档.md)。
 
 
 | 项 | 说明 |
@@ -1382,7 +1382,7 @@ Manager REST 写
 
 ## 20. 相关文档
 
-- [Gateway 用户面接口文档](./gateway用户面接口文档.md) — 同端口浏览器 HTTP/SSE（会话、聊天等）
+- [Gateway 对接用户面接口文档](./gateway对接用户面接口文档.md) — 同端口浏览器 HTTP/SSE（会话、聊天等）
 - [管理面接口文档](./管理面接口文档.md) — Manager REST；写路径经 `gateway_request` 调用本文接口
 - [配置下发及生效设计](../设计文档/配置下发及生效设计.md) — 统一 `WEB_PORT`、GDB、Runtime notify
 - [用户空间配额管理设计](../设计文档/用户空间配额管理设计.md) — 配额策略与用量字段细节

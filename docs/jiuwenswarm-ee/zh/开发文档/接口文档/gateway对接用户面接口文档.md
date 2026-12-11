@@ -1,8 +1,8 @@
-# Gateway 用户面接口文档
+# Gateway 对接用户面接口文档
 
 > **目标**：描述企业版浏览器对接 Gateway 的 HTTP/SSE 接口。
 >
-> **读者**：企业版前端、网关维护者。管理面配置下发见 [Gateway 管理面接口文档](./gateway管理面接口文档.md)。同目录《用户面接口文档》是另一份文件，本文不覆盖、不替换它。
+> **读者**：企业版前端、网关维护者。管理面配置下发见 [Gateway 对接管理面接口文档](./gateway对接管理面接口文档.md)。同目录《用户面接口文档》是另一份文件，本文不覆盖、不替换它。
 
 ---
 
@@ -54,7 +54,7 @@
 
 ### 1.2 与管理面文档的边界
 
-| 维度 | 本文 | Gateway 管理面接口文档 |
+| 维度 | 本文 | Gateway 对接管理面接口文档 |
 | --- | --- | --- |
 | 调用方 | 浏览器，经反代按实例选上游 | Manager `gateway_request` |
 | 探活 | `GET /api/v1/health` | `GET /api/health` |
@@ -3019,7 +3019,7 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 
 ### 16.1 链接
 
-- [Gateway 管理面接口文档](./gateway管理面接口文档.md) — Config Receiver
+- [Gateway 对接管理面接口文档](./gateway对接管理面接口文档.md) — Config Receiver
 - [管理面接口文档](./管理面接口文档.md) — 控制台调用的 Manager REST（端口 8765）
 - [管理面配置下发生效设计](../设计文档/管理面配置下发生效设计.md) — 同一 `WEB_PORT` 上分路由挂载
 - [企业租户 Skill 管理 HTTP 接口文档](./企业租户Skill管理HTTP接口文档.md) — 租户侧 Skill 目录；企业浏览器 HTTP 以**本文**为准
