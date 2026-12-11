@@ -32,6 +32,7 @@ ARG CLI_PACKAGE=@anthropic-ai/claude-code
 # 钉在适配器验证过的版本上（见 multi_harness/providers/claudecode 的帧抓包）。
 # CLI 升级可能改变帧格式，不要用 latest。
 ARG CLI_VERSION=2.1.332
+ARG CLI_BIN=claude
 
 # ---------------------------------------------------------------------------
 # node：厂商 CLI 的运行环境。基础镜像只有 Python，这一层是本镜像独有的。
@@ -112,7 +113,7 @@ USER 1000
 
 # 构建期就以运行身份把 CLI 探通。装歪了、家目录不可写，都要在这里失败，而不是等到
 # 第一次对话才报错——那时排查成本高得多。
-RUN claude --version
+RUN ${CLI_BIN} --version
 
 # 端口必须命名为 sse：上层编排只认这个名字（已核对其校验逻辑）。
 EXPOSE 8080
