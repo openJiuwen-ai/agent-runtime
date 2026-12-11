@@ -47,6 +47,19 @@ async def test_route_affinity_refresh(sm_state, placed):
     assert await sm_state.redis.scard(sm_state.k.scope_sessions(SCOPE)) == 1
 
 
+@requires_lua
+async def test_new_turn_rebinds_after_sunset_but_control_keeps_affinity(sm_state, placed):
+    await placed()
+    await sm_state.redis.zrem(sm_state.k.scope_pods(SCOPE), "pod_1")
+    await sm_state.register_pod(SCOPE, "pod_2", "http://10.0.0.2:8080/sse", "ver2")
+    args = ("sess_1", SCOPE, NOW + 120, 60, 3, 2, 2, NOW + 1)
+
+    assert await sm_state.route_place(*args) == ("refresh", "pod_1")
+    assert await sm_state.route_place(*args, new_turn=True) == ("rebind", "")
+    assert await sm_state.route_place(*args, new_turn=True) == ("placed", "pod_2")
+    assert await sm_state.redis.scard(sm_state.k.pod_sessions(SCOPE, "pod_1")) == 0
+
+
 # ---------------------------------------------------------------- 场景 B：first-fit 占位
 
 

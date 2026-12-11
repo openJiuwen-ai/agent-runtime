@@ -145,6 +145,7 @@ async def handle_route(ctx, env: Envelope) -> ResponseEnvelope | dict:
             group_id=group_id,
             bot_id=bot_id,
             user_id=metadata.user_id,
+            new_turn=(metadata.extra or {}).get("new_turn") is True,
         )
     except AgentRuntimeError as exc:
         return _fail(env, exc, endpoint="route", duration_ms=(time.monotonic() - t0) * 1000,

@@ -185,6 +185,7 @@ class SessionState:
         pod_concurrency: int,
         max_pods: int,
         now: int,
+        new_turn: bool = False,
     ) -> tuple[str, str]:
         """返回 (action, pod_id)。action ∈ refresh/placed/scope_full/need_acquire/rebind。
 
@@ -197,7 +198,7 @@ class SessionState:
         ret = await self.eval(
             lua.LUA_ROUTE_PLACE,
             session_id, scope_id, expiry_ts, session_ttl,
-            scope_concurrency, pod_concurrency, max_pods, now,
+            scope_concurrency, pod_concurrency, max_pods, now, int(new_turn),
         )
         return (ret[0] if ret else "scope_full", ret[1] if len(ret) > 1 else "")
 

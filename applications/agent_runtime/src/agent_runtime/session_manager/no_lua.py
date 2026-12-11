@@ -97,7 +97,7 @@ class SessionNoLua:
 
     async def route_place(self, session_id: str, scope_id: str, expiry_ts: Any,
                           session_ttl: Any, scope_cc: Any, pod_cc: Any,
-                          max_pods: Any, now: Any) -> list[str]:
+                          max_pods: Any, now: Any, new_turn: Any = 0) -> list[str]:
         """LUA_ROUTE_PLACE 等价：route 原子核心（亲和/闸门/first-fit/提交）。
 
         两段式：
@@ -120,7 +120,7 @@ class SessionNoLua:
         for attempt in range(_HOT_ATTEMPTS):
             try:
                 binding = await self._binding_attempt(
-                    skey, session_id, scope_id, expiry_ts, session_ttl, now,
+                    skey, session_id, scope_id, expiry_ts, session_ttl, now, bool(int(new_turn)),
                 )
                 if binding is None:
                     # 无既有绑定 → 放置段（进程内串行 + 乐观提交）
@@ -140,7 +140,7 @@ class SessionNoLua:
 
     async def _binding_attempt(self, skey: str, sid: str, scope: str,
                                expiry: int, sttl: int,
-                               now: int) -> list[str] | None:
+                               now: int, new_turn: bool = False) -> list[str] | None:
         """绑定段：返回 refresh/rebind/_REDO；None = 无绑定（走放置段）。"""
         async with self.redis.pipeline(transaction=True) as pipe:
             await pipe.watch(skey)
@@ -165,7 +165,12 @@ class SessionNoLua:
             # 命令（HLEN/GET/SCARD/HGETALL…）才走立即执行路径
             if m["scope_id"] == scope and int(m["expiry"]) > now:
                 await pipe.watch(info_key)
-                if to_int(await pipe.hlen(info_key)) > 0:
+                eligible = True
+                if new_turn:
+                    pods_key = self.k.scope_pods(scope)
+                    await pipe.watch(pods_key)
+                    eligible = await pipe.zscore(pods_key, bound_pod) is not None
+                if eligible and to_int(await pipe.hlen(info_key)) > 0:
                     pipe.multi()
                     pipe.hset(skey, mapping={"expiry": expiry,
                                              "session_ttl": sttl})
