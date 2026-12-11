@@ -741,7 +741,9 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
   # 现场 yq v4.49.2 既不支持 if..then..else..end，也没有 --argjson/from_json；
   # 在 Bash 侧选好规格，再按本文件已有的写法把 JSON 字面量拼进 yq 表达式。
   if [ "$is_lite" -eq 1 ]; then
-    sc='{"runAsNonRoot":true,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}'
+    # 管理面容器契约不接受 runAsNonRoot/allowPrivilegeEscalation；
+    # 用契约允许的 runAsUser:1000 表达非 root，安全语义由 drop ALL + RuntimeDefault 保持。
+    sc='{"runAsUser":1000,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}'
     # Lite 非 root：必须额外挂 jiuwenswarm-home(emptyDir) 到 .jiuwenswarm 父目录。
     # 否则 PVC 挂载缺失的父目录会被 kubelet 建成 root:root 0755，
     # 写 .jiuwenswarm/{config,logs} 会 Permission denied（见 agentserver 模板同款注释）。
@@ -804,7 +806,9 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
   local is_lite=0 sc vm va
   [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox-lite ] && is_lite=1
   if [ "$is_lite" -eq 1 ]; then
-    sc='{"runAsNonRoot":true,"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}'
+    # 管理面容器契约不接受 runAsNonRoot/allowPrivilegeEscalation；
+    # 用契约允许的 runAsUser:1000 表达非 root，安全语义由 drop ALL + RuntimeDefault 保持。
+    sc='{"runAsUser":1000,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}'
     # Lite 非 root：同 YAML 侧，补挂模板已有的 jiuwenswarm-home(emptyDir)
     vm='[{"name":"data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"jiuwenswarm-home","mountPath":"/home/app/.jiuwenswarm"}]'
     va='[]'
