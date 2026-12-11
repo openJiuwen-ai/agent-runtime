@@ -9,8 +9,8 @@ export function ClusterCardStats({ stats }: { stats: {
 } }) {
   const { t } = useTranslation();
   const items = [
-    { key: 'agents' as const, label: t('redesign.cardStats.agents'), hint: t('redesign.cardStats.agentsHint') },
     { key: 'admission' as const, label: t('redesign.cardStats.admission'), hint: t('redesign.cardStats.admissionHint') },
+    { key: 'agents' as const, label: t('redesign.cardStats.agents'), hint: t('redesign.cardStats.agentsHint') },
     { key: 'runtimes' as const, label: t('redesign.cardStats.runtimes'), hint: t('redesign.cardStats.runtimesHint') },
   ];
 

@@ -1966,7 +1966,7 @@
   },
   "agentTemplate": {
     "title": "Agent模板",
-    "subtitle": "维护可复用的 Agent 能力配置，供集群绑定使用",
+    "subtitle": "维护可复用的 Agent 能力配置",
     "new": "新建 Agent模板",
     "edit": "编辑 Agent模板",
     "templateName": "模板名称",
@@ -2366,7 +2366,7 @@
     "inspect": "待检查",
     "inspectInstance": "检查实例",
     "clusterManagement": "集群管理",
-    "clusterManagementSubtitle": "服务实例是 Agent 真正运行的环境；进入集群后可继续配置准入、运行资源和 Agent。",
+    "clusterManagementSubtitle": "服务实例是 Agent 真正运行的环境",
     "clusterWorkbench": "配置工作台",
     "continueClusterSetup": "继续配置",
     "createCluster": "新建集群",
