@@ -61,16 +61,20 @@ case "${PROVIDER}" in
         CLI_PACKAGE_DEFAULT="@anthropic-ai/claude-code"
         CLI_VERSION_DEFAULT="2.1.332"
         CLI_BIN_DEFAULT="claude"
+        NODE_MAJOR_DEFAULT="22"
         ;;
     codex)
         CLI_PACKAGE_DEFAULT="@openai/codex"
         CLI_VERSION_DEFAULT="0.175.0"
         CLI_BIN_DEFAULT="codex"
+        NODE_MAJOR_DEFAULT="22"
         ;;
     dsh)
         CLI_PACKAGE_DEFAULT="@deepseek-ai/dsh"
         CLI_VERSION_DEFAULT="0.2.2-rc.5"
         CLI_BIN_DEFAULT="dsh"
+        # dsh 要求 Node >= 24.9.0；claudecode / codex 只要 22。
+        NODE_MAJOR_DEFAULT="24"
         ;;
     *) echo "unknown provider: ${PROVIDER} (use 'claudecode', 'codex' or 'dsh')" >&2; exit 2 ;;
 esac
@@ -90,6 +94,7 @@ build_args=(--build-arg "BASE_IMAGE=${BASE_IMAGE}" -t "${TAG}")
 build_args+=(--build-arg "CLI_PACKAGE=${CLI_PACKAGE_DEFAULT}")
 build_args+=(--build-arg "CLI_VERSION=${CLI_VERSION_DEFAULT}")
 build_args+=(--build-arg "CLI_BIN=${CLI_BIN_DEFAULT}")
+build_args+=(--build-arg "NODE_MAJOR=${NODE_MAJOR_DEFAULT}")
 if [[ -n "${CLI_VENDOR_DIR}" ]]; then
     build_args+=(--build-arg "CLI_VENDOR_DIR=${CLI_VENDOR_DIR}")
 fi

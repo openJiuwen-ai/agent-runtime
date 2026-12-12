@@ -51,8 +51,8 @@ docker/jiuwenswarm-ee/build-multi-harness.sh <registry>/openjiuwen/jiuwenswarm-m
 # codex
 docker/jiuwenswarm-ee/build-multi-harness.sh <registry>/openjiuwen/jiuwenswarm-multi-harness-codex-ocp-amd64:<tag> --provider codex
 
-# dsh（需 Node ≥ 24，加 --build-arg NODE_MAJOR=24）
-docker/jiuwenswarm-ee/build-multi-harness.sh <registry>/openjiuwen/jiuwenswarm-multi-harness-dsh-ocp-amd64:<tag> --provider dsh --build-arg NODE_MAJOR=24
+# dsh（脚本自动传 NODE_MAJOR=24，dsh 需 Node ≥ 24.9.0）
+docker/jiuwenswarm-ee/build-multi-harness.sh <registry>/openjiuwen/jiuwenswarm-multi-harness-dsh-ocp-amd64:<tag> --provider dsh
 ```
 
 要推到镜像仓库就加 `--push`。其余构建参数（`NPM_REGISTRY` 等）用 `--build-arg K=V` 透传。
@@ -279,6 +279,38 @@ Secret 注入的 `OPENAI_API_KEY` 读（和 claudecode 的 `ANTHROPIC_AUTH_TOKEN
 适配器的 `build_env` 会剥掉 pod 环境里所有 `CODEX_*` 前缀变量（防开发机污染），
 但**不剥 `OPENAI_*`**——所以 Secret 注入的 `OPENAI_API_KEY` 原样穿透，不需要间接引用。
 
+
+### DSH
+
+DSH 的端点和模型覆盖走 `cordis.patch.yml`（写在临时 `DSH_HOME` 下），凭证走环境变量。
+和 codex 不同：DSH 认 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` 环境变量（codex 不认
+`OPENAI_BASE_URL`，必须走 config.toml）。harness 的 `build_env` 会把 Secret 注入的
+`OPENAI_API_KEY` 映射成 `DEEPSEEK_API_KEY`，`api_base` 从 `MULTI_HARNESS_PROVIDER_OPTIONS`
+取并设成 `DEEPSEEK_BASE_URL`。
+
+`MULTI_HARNESS_PROVIDER_OPTIONS` 写 `model`、`api_base` 和 `max_tokens`：
+
+```json
+{"model": "GLM-5.2", "api_base": "https://your-endpoint/v1", "max_tokens": 131072}
+```
+
+- `model`：覆盖 `cordis.patch.yml` 里 `agent-default-model` 的 `config.model`。
+- `api_base`：设成 `DEEPSEEK_BASE_URL` 环境变量。
+- `max_tokens`：**接第三方模型时通常要配**。DSH 的 `dsh-llm-deepseek` plugin 默认
+  `maxTokens=256000`（`dsh-llm-deepseek/src/defaults.ts` 的 `DEFAULT_MAX_TOKENS`），
+  这对 DeepSeek 自家模型 OK，但接 GLM 等第三方模型时常常超端点上限（GLM-5.2 是 131072）。
+  非空时写进 `cordis.patch.yml` 的 `llm-deepseek.config.maxTokens`。**默认 None：不覆盖**，
+  接第三方模型时宿主应显式配。
+
+`api_key` 由 Secret 直接注入：
+
+| 变量 | 来源 |
+|---|---|
+| `OPENAI_API_KEY` | Secret，经 `envFrom.secretRef` 注入 |
+
+harness 的 `build_env` 会剥掉 pod 继承来的 `DSH_*` 前缀变量，并把 `OPENAI_API_KEY`
+映射成 `DEEPSEEK_API_KEY`。和 codex / claudecode 对称，Secret 只注入 `OPENAI_API_KEY`
+一个名字，harness 内部翻译成各家私有变量名。
 ## 两个必须对齐的数字
 
 ### 并发上限
