@@ -19,6 +19,31 @@
 #
 # 两条路产出的镜像一样，只是 CLI 从哪来不同。两种装法都实测过能跑起 2.1.332。
 
+#
+# 各 provider 的 Node 版本要求：
+#   claudecode / codex ⟶ Node 22（默认）
+#   dsh                 ⟶ Node ≥ 24.9.0（用 --build-arg NODE_MAJOR=24 覆盖默认值）
+#
+# 推荐用 docker/jiuwenswarm-ee/build-multi-harness.sh --provider <name> 构建，脚本会
+# 按 provider 自动设置 CLI_PACKAGE / CLI_VERSION / CLI_BIN / NODE_MAJOR 的默认值。
+# 下面是等价的裸 docker 命令：
+#
+#   # claudecode（默认）
+#   docker build -f docker/jiuwenswarm-ee/Dockerfile.multi-harness \
+#     --build-arg BASE_IMAGE=jiuwenswarm-base:local \
+#     --build-arg CLI_PACKAGE=@anthropic-ai/claude-code \
+#     --build-arg CLI_VERSION=2.1.332 \
+#     --build-arg CLI_BIN=claude \
+#     --build-arg NODE_MAJOR=22 .
+#
+#   # dsh（注意 NODE_MAJOR=24）
+#   docker build -f docker/jiuwenswarm-ee/Dockerfile.multi-harness \
+#     --build-arg BASE_IMAGE=jiuwenswarm-base:local \
+#     --build-arg CLI_PACKAGE=@deepseek-ai/dsh \
+#     --build-arg CLI_VERSION=0.2.2-rc.5 \
+#     --build-arg CLI_BIN=dsh \
+#     --build-arg NODE_MAJOR=24 .
+
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
@@ -32,6 +57,7 @@ ARG CLI_PACKAGE=@anthropic-ai/claude-code
 # 钉在适配器验证过的版本上（见 multi_harness/providers/claudecode 的帧抓包）。
 # CLI 升级可能改变帧格式，不要用 latest。
 ARG CLI_VERSION=2.1.332
+ARG CLI_BIN=claude
 
 # ---------------------------------------------------------------------------
 # node：厂商 CLI 的运行环境。基础镜像只有 Python，这一层是本镜像独有的。
@@ -112,7 +138,7 @@ USER 1000
 
 # 构建期就以运行身份把 CLI 探通。装歪了、家目录不可写，都要在这里失败，而不是等到
 # 第一次对话才报错——那时排查成本高得多。
-RUN claude --version
+RUN ${CLI_BIN} --version
 
 # 端口必须命名为 sse：上层编排只认这个名字（已核对其校验逻辑）。
 EXPOSE 8080

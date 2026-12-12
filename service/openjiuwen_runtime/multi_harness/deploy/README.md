@@ -5,7 +5,7 @@
 ```
 浏览器 → gateway ──HTTP/SSE──→ jiuwenswarm-multi-harness Pod ←按需拉起── agent-runtime
                                       │
-                                      └─ 每个会话一个 Claude Code CLI 子进程 → 模型端点
+                                      └─ 每个会话一个厂商 CLI 子进程（Claude Code / Codex）→ 模型端点
 ```
 
 和原生 agent-server 平级：agent-runtime 按"容器 + 模板 + 作用域"三段配置把它拉起来，
@@ -14,8 +14,18 @@ gateway 按作用域的路由规则把某些用户的会话发给它。对 agent
 
 ## 构建镜像
 
-用 `docker/jiuwenswarm-ee/build-multi-harness.sh`。Dockerfile 是同目录的 `Dockerfile.multi-harness`，
-它要拷贝整个仓库，所以构建上下文必须是仓库根——脚本按自己的位置推算，在哪个目录调用都行。
+用 `docker/jiuwenswarm-ee/build-multi-harness.sh`。脚本按 `--provider` 选厂商 CLI，用 ARG
+默认值控制装哪个 CLI，**共用一个 Dockerfile**：
+
+| provider | 厂商 CLI | 钉的版本 | CLI 二进制名 |
+|---|---|---|---|
+| `claudecode`（默认） | `@anthropic-ai/claude-code` | 2.1.332 | `claude` |
+| `codex` | `@openai/codex` | 0.175.0 | `codex` |
+| `dsh` | `@deepseek-ai/dsh` | 0.2.2-rc.5 | `dsh` |
+
+三种 provider 共用 `Dockerfile.multi-harness`，区别只在 `--provider` 给 ARG 设的默认值（包名、
+版本、二进制名）；想覆盖 CLI 版本等用 `--build-arg K=V` 透传，优先级高于 `--provider`。
+Dockerfile 要拷贝整个仓库，所以构建上下文必须是仓库根——脚本按自己的位置推算，在哪个目录调用都行。
 
 基础镜像默认是 `jiuwenswarm-base:local`，也就是本机按 `base/Dockerfile.base` 构建出来的那份。
 还没有的话先在仓库根目录构建：
@@ -29,13 +39,20 @@ docker build -f docker/jiuwenswarm-ee/base/Dockerfile.base -t jiuwenswarm-base:l
 和本仓其它服务镜像唯一的区别：**要装厂商 CLI**。外挂 CLI 型大厨本体是 node 程序，
 而基础镜像只有 Python，所以镜像里补了 node。
 
-CLI 的版本**钉在 2.1.332**——适配器的帧格式是对着这个版本抓包验证的，CLI 升级可能
-改帧格式，不要用 `latest`。
+CLI 的版本**各自钉死**（claudecode 钉 2.1.332、codex 钉 0.175.0、dsh 钉 0.2.2-rc.5）——适配器的帧格式是
+对着这些版本抓包验证的，CLI 升级可能改帧格式，不要用 `latest`。
 
 ### 有公网 / 有 npm 镜像源
 
 ```bash
+# claudecode（默认）
 docker/jiuwenswarm-ee/build-multi-harness.sh <registry>/openjiuwen/jiuwenswarm-multi-harness-ocp-amd64:<tag>
+
+# codex
+docker/jiuwenswarm-ee/build-multi-harness.sh <registry>/openjiuwen/jiuwenswarm-multi-harness-codex-ocp-amd64:<tag> --provider codex
+
+# dsh（脚本自动传 NODE_MAJOR=24，dsh 需 Node ≥ 24.9.0）
+docker/jiuwenswarm-ee/build-multi-harness.sh <registry>/openjiuwen/jiuwenswarm-multi-harness-dsh-ocp-amd64:<tag> --provider dsh
 ```
 
 要推到镜像仓库就加 `--push`。其余构建参数（`NPM_REGISTRY` 等）用 `--build-arg K=V` 透传。
@@ -55,19 +72,36 @@ mkdir -p vendor/claude-code && mv anthropic-ai-claude-code-*.tgz vendor/claude-c
 再构建，`--offline` 给相对仓库根的目录：
 
 ```bash
+# claudecode
 docker/jiuwenswarm-ee/build-multi-harness.sh <registry>/openjiuwen/jiuwenswarm-multi-harness-ocp-amd64:<tag> \
   --offline vendor/claude-code
+
+# codex
+docker/jiuwenswarm-ee/build-multi-harness.sh <registry>/openjiuwen/jiuwenswarm-multi-harness-codex-ocp-amd64:<tag> \
+  --provider codex --offline vendor/codex
 ```
 
-必须是两个包：主包里没有可执行文件，它靠 optionalDependencies 按平台去拉 linux-x64
-那个包（原生二进制，约 180 MB）。只给主包的话离线下装不上。两种装法都实测过。
+claudecode 必须是两个包：主包里没有可执行文件，它靠 optionalDependencies 按平台去拉
+linux-x64 那个包（原生二进制，约 180 MB）。只给主包的话离线下装不上。
+
+codex 同样是两个包，但平台包名是 npm 别名，`npm pack` 时要写全：
+
+```bash
+npm pack @openai/codex@0.175.0 \
+         @openai/codex-linux-x64@0.175.0-linux-x64 --registry https://registry.npmmirror.com
+mkdir -p vendor/codex && mv openai-codex-*.tgz vendor/codex/
+```
+
+codex 的 linux-x64 包是 Rust 原生二进制（约 393 MB），比 claudecode 大一倍，离线镜像
+也会大出这么多。两种装法都实测过。
 
 离线构建有一个代价：离线包留在镜像的一层里删不掉，所以镜像比走镜像源的大 180 MB 左右。
 构建环境能联网就用上面那条；真正的气隙环境更常见的做法是"有网的机器构建好、导出镜像、
 再导入集群"。
 
-> 镜像最后一步以运行身份（非 root）跑 `claude --version`。装歪了、家目录不可写，都会在
-> **构建时**失败，而不是等到第一次对话才报错。
+> 镜像最后一步以运行身份（非 root）跑厂商 CLI 的 `--version`（claudecode 是 `claude --version`，
+> codex 是 `codex --version`，dsh 是 `dsh --version`）。装歪了、家目录不可写，都会在 **构建时**失败，而不是等到第一次
+> 对话才报错。
 
 ### 不推仓库，直接导入某个节点
 
@@ -214,13 +248,69 @@ kubectl -n <ns> exec <agentserver Pod> -c jiuwenswarm-agentserver -- \
 ## 凭据与模型端点
 
 厂商 CLI 的凭据和端点**只认环境变量**：适配器启动 CLI 时刻意不让它加载机器上的本地
-配置（`--setting-sources ""`），企业形态下配置只应来自宿主。Claude Code 需要：
+配置（`--setting-sources ""`），企业形态下配置只应来自宿主。
+
+### Claude Code
 
 | 变量 | 放哪 |
 |---|---|
 | `ANTHROPIC_AUTH_TOKEN` | Secret，经 `envFrom.secretRef` 注入 |
 | `ANTHROPIC_BASE_URL`、`ANTHROPIC_DEFAULT_OPUS_MODEL` 等 | `env` |
 
+### Codex
+
+Codex 的第三方端点必须走 `config.toml` 的 `[model_providers.<id>]`，codex 不认
+`OPENAI_BASE_URL` 环境变量。适配器在每次会话开始时创建临时 `CODEX_HOME` 并写好
+`config.toml`，`api_base` 从 `MULTI_HARNESS_PROVIDER_OPTIONS` 读，`api_key` 从
+Secret 注入的 `OPENAI_API_KEY` 读（和 claudecode 的 `ANTHROPIC_AUTH_TOKEN` 对齐）。
+
+`MULTI_HARNESS_PROVIDER_OPTIONS` 只写 `model` 和 `api_base`（URL 不算敏感信息）：
+
+```json
+{"model": "GLM-5.2", "api_base": "https://your-endpoint/v1"}
+```
+
+`api_key` 走 Secret 直接注入：
+
+| 变量 | 放哪 |
+|---|---|
+| `OPENAI_API_KEY` | Secret，经 `envFrom.secretRef` 注入 |
+
+适配器的 `build_env` 会剥掉 pod 环境里所有 `CODEX_*` 前缀变量（防开发机污染），
+但**不剥 `OPENAI_*`**——所以 Secret 注入的 `OPENAI_API_KEY` 原样穿透，不需要间接引用。
+
+
+### DSH
+
+DSH 的端点和模型覆盖走 `cordis.patch.yml`（写在临时 `DSH_HOME` 下），凭证走环境变量。
+和 codex 不同：DSH 认 `DEEPSEEK_API_KEY` / `DEEPSEEK_BASE_URL` 环境变量（codex 不认
+`OPENAI_BASE_URL`，必须走 config.toml）。harness 的 `build_env` 会把 Secret 注入的
+`OPENAI_API_KEY` 映射成 `DEEPSEEK_API_KEY`，`api_base` 从 `MULTI_HARNESS_PROVIDER_OPTIONS`
+取并设成 `DEEPSEEK_BASE_URL`。
+
+`MULTI_HARNESS_PROVIDER_OPTIONS` 写 `model`、`api_base` 和 `max_tokens`：
+
+```json
+{"model": "GLM-5.2", "api_base": "https://your-endpoint/v1", "max_tokens": 131072}
+```
+
+- `model`：覆盖 `cordis.patch.yml` 里 `agent-default-model` 的 `config.model`。
+- `api_base`：设成 `DEEPSEEK_BASE_URL` 环境变量。
+- `max_tokens`：**接第三方模型时通常要配**。DSH 的 `dsh-llm-deepseek` plugin 默认
+  `maxTokens=256000`（`dsh-llm-deepseek/src/defaults.ts` 的 `DEFAULT_MAX_TOKENS`），
+  这对 DeepSeek 自家模型 OK，但接 GLM 等第三方模型时常常超端点上限（GLM-5.2 是 131072）。
+  非空时写进 `cordis.patch.yml` 的 `llm-deepseek.config.maxTokens`。**默认 None：不覆盖**，
+  接第三方模型时宿主应显式配。
+
+`api_key` 由 Secret 直接注入：
+
+| 变量 | 来源 |
+|---|---|
+| `OPENAI_API_KEY` | Secret，经 `envFrom.secretRef` 注入 |
+
+harness 的 `build_env` 会剥掉 pod 继承来的 `DSH_*` 前缀变量，并把 `OPENAI_API_KEY`
+映射成 `DEEPSEEK_API_KEY`。和 codex / claudecode 对称，Secret 只注入 `OPENAI_API_KEY`
+一个名字，harness 内部翻译成各家私有变量名。
 ## 两个必须对齐的数字
 
 ### 并发上限
