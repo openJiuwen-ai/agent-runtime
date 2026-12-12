@@ -61,6 +61,24 @@ APPROVAL_POLICIES = ("untrusted", "on-request", "never")
 REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high", "xhigh")
 
 
+def _toml_escape_basic(value: str) -> str:
+    """转义 TOML 基本字符串（双引号包裹）里的特殊字符。
+
+    TOML 基本字符串里反斜杠是转义字符，双引号终止字符串。两者都要转义。
+    """
+    return value.replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _toml_escape_multiline(value: str) -> str:
+    """转义 TOML 三引号字符串里的特殊字符。
+
+    三引号基本字符串（``\"\"\"...\"\"\"``）里反斜杠**仍是转义字符**——
+    含 ``C:\\work`` 或 ``\\d+`` 的文本不转义会解析失败。``\"\"\"`` 也要转义
+    避免提前终止。
+    """
+    return value.replace("\\", "\\\\").replace('"""', '\\"\\"\\"')
+
+
 @dataclass(frozen=True, slots=True)
 class CodexConfig:
     """Codex CLI 的私有配置。
@@ -172,11 +190,24 @@ def build_argv(
     argv: list[str] = [config.cli_path, "exec"]
 
     if resume_thread_id:
-        # resume 子命令：只接受 --json + session_id + 少数标志。
-        # sandbox/model/approval 等必须走 config.toml。
+        # resume 子命令：只接受 --json + thread_id + 少数标志。
+        # --sandbox/--model/-C/--add-dir 不被 resume 接受，必须走 config.toml
+        # 或 -c 覆盖。codex_home_managed 时配置已在 config.toml 里；否则用 -c 传递，
+        # 避免 resume 丢掉 model/sandbox/approval 等配置导致第 2 轮起配置回落。
         argv += ["resume", "--json", "--skip-git-repo-check", resume_thread_id]
-        # -c 覆盖在 resume 下仍可用。
-        for override in mcp_overrides:
+        overrides = list(mcp_overrides)
+        if not codex_home_managed:
+            if config.model:
+                overrides.append(f'model="{_toml_escape_basic(config.model)}"')
+            if config.model_reasoning_effort:
+                overrides.append(
+                    f'model_reasoning_effort="{_toml_escape_basic(config.model_reasoning_effort)}"'
+                )
+            if config.developer_instructions:
+                text = _toml_escape_multiline(config.developer_instructions)
+                overrides.append(f'developer_instructions="""{text}"""')
+            overrides.append(f'approval_policy="{_toml_escape_basic(config.approval_policy)}"')
+        for override in overrides:
             argv += ["-c", override]
         argv += list(config.extra_args)
         return argv
@@ -213,7 +244,7 @@ def build_argv(
         if config.model_reasoning_effort:
             overrides.append(f'model_reasoning_effort="{config.model_reasoning_effort}"')
         if config.developer_instructions:
-            text = config.developer_instructions.replace('"""', '\\"\\"\\"')
+            text = _toml_escape_multiline(config.developer_instructions)
             overrides.append(f'developer_instructions="""{text}"""')
         # approval_policy 不能用 --ask-for-approval（0.175.0 无此标志），走 -c。
         overrides.append(f'approval_policy="{config.approval_policy}"')
@@ -265,8 +296,8 @@ def build_config_toml(
     if config.model_reasoning_effort:
         lines.append(f'model_reasoning_effort = "{config.model_reasoning_effort}"')
     if config.developer_instructions:
-        # TOML 三引号字符串，安全嵌入多行文本。
-        text = config.developer_instructions.replace('"""', '\\"\\"\\"')
+        # TOML 三引号字符串，安全嵌入多行文本（转义反斜杠和三引号）。
+        text = _toml_escape_multiline(config.developer_instructions)
         lines.append(f'developer_instructions = """{text}"""')
     # [model_providers.<id>] 表放最后。
     lines.append("")
@@ -333,19 +364,25 @@ def mcp_overrides_for(
     overrides: list[str] = []
     for server in servers:
         if server.transport is McpTransport.STDIO:
-            parts: list[str] = [f'command="{server.command[0]}"']
+            parts: list[str] = [f'command="{_toml_escape_basic(str(server.command[0]))}"']
             if len(server.command) > 1:
-                args_str = ",".join(f'"{a}"' for a in server.command[1:])
+                args_str = ",".join(
+                    f'"{_toml_escape_basic(str(a))}"' for a in server.command[1:]
+                )
                 parts.append(f"args=[{args_str}]")
             if server.env:
-                env_str = ",".join(f'{k}="{v}"' for k, v in server.env.items())
+                env_str = ",".join(
+                    f'{k}="{_toml_escape_basic(str(v))}"' for k, v in server.env.items()
+                )
                 parts.append(f"env={{{env_str}}}")
             overrides.append(f"mcp_servers.{server.name}={{{','.join(parts)}}}")
         else:
             # HTTP transport
-            parts = [f'url="{server.url}"']
+            parts = [f'url="{_toml_escape_basic(str(server.url))}"']
             if server.headers:
-                headers_str = ",".join(f'{k}="{v}"' for k, v in server.headers.items())
+                headers_str = ",".join(
+                    f'{k}="{_toml_escape_basic(str(v))}"' for k, v in server.headers.items()
+                )
                 parts.append(f"http_headers={{{headers_str}}}")
             overrides.append(f"mcp_servers.{server.name}={{{','.join(parts)}}}")
     return tuple(overrides)
