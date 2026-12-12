@@ -1977,6 +1977,8 @@
     "customConfigInvalid": "Enter a JSON array whose elements are objects.",
     "uploadLocalSkill": "Allow local Skill upload",
     "uploadLocalSkillHint": "When enabled, Agents using this Agent template can upload local Skill packages.",
+    "allowSkillPublish": "Allow Skill publishing",
+    "allowSkillPublishHint": "When enabled, Agents using this Agent template can publish Skills from My Skills.",
     "searchPlaceholder": "Search template ID, name, description",
     "updatedAt": "UPDATED AT",
     "referenceCount": "AGENT REFS",
