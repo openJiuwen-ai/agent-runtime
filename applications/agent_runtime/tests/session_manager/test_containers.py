@@ -652,3 +652,30 @@ def test_sidecars_empty_list_normalized_to_none():
     assert t_empty.sidecars is None
     assert t_empty == t_none
     assert t_empty.deploy_ver() == t_none.deploy_ver()
+
+
+def test_validate_rejects_main_empty_dir_mount_path_conflicts():
+    main = dict(MAIN_FULL,
+                host_path_mounts=[{"host_path": "/h",
+                                   "mount_path": "/data"}],
+                empty_dir_mounts=[{"volume_name": "cache",
+                                   "mount_path": "/data"}])
+    with pytest.raises(InvalidParams, match="mount_path"):
+        _validate(main=main)
+    main2 = dict(MAIN_FULL,
+                 empty_dir_mounts=[
+                     {"volume_name": "a", "mount_path": "/data"},
+                     {"volume_name": "b", "mount_path": "/data"}])
+    with pytest.raises(InvalidParams, match="mount_path"):
+        _validate(main=main2)
+
+
+def test_validate_rejects_sidecar_empty_dir_mount_path_conflicts():
+    with pytest.raises(InvalidParams, match="mount_path"):
+        _validate(sidecars=[{
+            "name": "sc", "image": "x:1",
+            "host_path_mounts": [{"host_path": "/h",
+                                  "mount_path": "/data"}],
+            "empty_dir_mounts": [{"volume_name": "a",
+                                  "mount_path": "/data"}],
+        }])
