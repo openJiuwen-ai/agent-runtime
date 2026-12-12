@@ -34,6 +34,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
+import re
 import shutil
 import tempfile
 from collections import deque
@@ -96,14 +97,50 @@ _STDERR_TAIL_CHARS = 800
 #: 临时 CODEX_HOME 目录名前缀。
 _CODEX_HOME_PREFIX = "codex-harness-"
 
+#: StreamReader 单行上限默认值。codex 的 command_execution 单条 JSON 行可达 64KiB+，
+#: 默认 64KiB 会抛 ValueError。1 MiB 足够覆盖。可被 config.max_line_bytes 覆盖。
+_DEFAULT_LINE_LIMIT = 1024 * 1024
+
+#: stderr 脱敏正则：API key（sk-...）、Bearer token、URL 内嵌凭据。
+_SECRET_PATTERNS = (
+    re.compile(r"sk-[A-Za-z0-9_\-]{20,}"),
+    re.compile(r"Bearer\s+[A-Za-z0-9_\-\.]+", re.IGNORECASE),
+    re.compile(r"(https?://)[^:/\s]+:[^@/\s]+@", re.IGNORECASE),
+)
+
+
+def _sanitize_stderr(text: str) -> str:
+    """脱敏 stderr 尾巴：移除 API key、Bearer token、URL 内嵌凭据。
+
+    stderr 是非结构化输出，可能包含调试日志里的凭据（如 ``sk-...`` key、
+    ``Authorization: Bearer ...`` header）。外发给用户前必须过这道筛。
+    """
+    text = _SECRET_PATTERNS[0].sub("sk-***", text)
+    text = _SECRET_PATTERNS[1].sub("Bearer ***", text)
+    text = _SECRET_PATTERNS[2].sub(r"\1***:***@", text)
+    return text
+
 
 class _ProcessGone(Exception):
-    """子进程在轮次中途退出了。"""
+    """子进程在轮次中途退出了。
 
-    def __init__(self, stderr_tail: str, returncode: int | None = None) -> None:
+    Attributes:
+        resume_lost: 续跑目标丢失（resume 后没收到 thread.started 就退出）。
+            True 时 _execute_turn 会兜底新开会话；False 时只标记本轮失败，
+            保留会话身份供下一轮续跑。
+    """
+
+    def __init__(
+        self,
+        stderr_tail: str,
+        returncode: int | None = None,
+        *,
+        resume_lost: bool = False,
+    ) -> None:
         super().__init__("codex exited mid-turn")
         self.stderr_tail = stderr_tail
         self.returncode = returncode
+        self.resume_lost = resume_lost
 
 
 class CodexHarness(SerialTurnHarness):
@@ -231,15 +268,16 @@ class CodexHarness(SerialTurnHarness):
         try:
             return await self._run_turn(turn, acc, wire.TurnState())
         except _ProcessGone as exc:
-            resumed = self._resumed_from
             self._resumed_from = None
-            if resumed is not None:
-                # 续跑失败：可能是 thread 不存在（Pod 重建后 rollout 丢失）。
+            if exc.resume_lost:
+                # 续跑目标丢失（resume 后没收到 thread.started 就退出）：
+                # 可能是 thread 不存在（Pod 重建后 rollout 丢失）。
                 # 新开一个会话，把这一轮原样重跑。代价是之前的上下文没了，但比这个
                 # 会话从此每次发消息都以同样方式失败强。
                 #
-                # 只有确认是续跑后进程退出（没收到 thread.started）才新开：别的崩溃
-                # 如果也走这里，会白白丢掉一个还能续上的会话身份。
+                # 其他崩溃（mid-turn 进程退出、网络断开）不走这里——它们保留会话
+                # 身份，避免白白丢掉一个还能续上的 thread。已落盘的副作用（写文件、
+                # 执行命令）不会被重复执行。
                 await self._reopen_fresh()
                 retry = TurnAccumulator(turn.turn_id, started_at=turn.started_at)
                 try:
@@ -248,7 +286,10 @@ class CodexHarness(SerialTurnHarness):
                     exc = again
                     acc = retry
             return TurnPhase.FAILED, acc.build_failed(
-                message=f"codex exited mid-turn; stderr tail: {exc.stderr_tail[-800:]}",
+                message=(
+                    f"codex exited mid-turn; stderr tail: "
+                    f"{_sanitize_stderr(exc.stderr_tail[-_STDERR_TAIL_CHARS:])}"
+                ),
                 category="provider_crash",
             )
 
@@ -260,13 +301,15 @@ class CodexHarness(SerialTurnHarness):
         if context is None:
             raise ProviderError("codex: session context is missing", category="provider_crash")
 
-        await self._launch(turn, context)
-
         got_thread_id = False
         # 进程退出时的诊断信息（在 finally 清理前保存）。
         exit_stderr = ""
         exit_returncode: int | None = None
         try:
+            # _launch 在 try 块内：如果启动后立即退出（BrokenPipeError），
+            # _ProcessGone 会带着诊断信息抛出，finally 里的 _cleanup_proc 负责清理。
+            await self._launch(turn, context)
+
             while True:
                 if turn.stop_requested:
                     await self._kill_proc()
@@ -306,12 +349,10 @@ class CodexHarness(SerialTurnHarness):
             await self._cleanup_proc()
 
         # 进程退出但没收到终态事件（turn.completed/turn.failed）。
-        # 如果是续跑且没收到 thread.started → 续跑失败（thread 不存在）。
-        # 注意：成功运行的 codex exec 也可能在 stderr 输出 "thread not found"（已知噪音），
-        # 所以判定靠"没收到 thread.started 事件"而非 stderr marker。
+        # 续跑且没收到 thread.started → 续跑目标丢失（resume_lost=True 触发兜底新开）。
+        # 其他情况 → 普通崩溃（resume_lost=False，保留会话身份）。
         if self._resumed_from is not None and not got_thread_id:
-            raise _ProcessGone(exit_stderr, exit_returncode)
-        # 进程崩溃（没收到终态事件就退出了）。
+            raise _ProcessGone(exit_stderr, exit_returncode, resume_lost=True)
         raise _ProcessGone(exit_stderr, exit_returncode)
 
     async def _launch(self, turn: PendingTurn, context: HarnessContext) -> None:
@@ -332,6 +373,13 @@ class CodexHarness(SerialTurnHarness):
         )
         env = build_env(self._config, context.env, codex_home=codex_home)
 
+        # max_line_bytes 控制 StreamReader 单行上限。默认 64KiB 太小（codex 的
+        # command_execution 单条 JSON 行可达 64KiB+），会抛 ValueError。
+        limit = (
+            self._config.max_line_bytes
+            if self._config.max_line_bytes is not None
+            else _DEFAULT_LINE_LIMIT
+        )
         self._proc = await asyncio.create_subprocess_exec(
             *argv,
             cwd=context.cwd,
@@ -339,24 +387,36 @@ class CodexHarness(SerialTurnHarness):
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
+            limit=limit,
         )
         self._stdout_lines = self._proc.stdout
 
-        # 写 prompt 到 stdin 后关闭——codex exec 读完 stdin 的 prompt 就开始干活。
-        assert self._proc.stdin is not None
-        self._proc.stdin.write(prompt.encode("utf-8"))
-        await self._proc.stdin.drain()
-        self._proc.stdin.close()
-        # 等 stdin 关闭完成，避免某些平台上的 race。
-        try:
-            await self._proc.stdin.wait_closed()
-        except (AttributeError, RuntimeError):
-            # wait_closed 在旧 Python 版本或非 Linux 平台可能不可用。
-            pass
-
-        # 启动 stderr 后台读取器（累积到 _stderr_buf 供诊断用）。
+        # 先启动 stderr 读取器，即使进程立即退出也能捕获 stderr 诊断。
         self._stderr_buf.clear()
         self._stderr_task = asyncio.create_task(self._read_stderr())
+
+        # 写 prompt 到 stdin 后关闭——codex exec 读完 stdin 的 prompt 就开始干活。
+        # 进程可能在读 stdin 前就退出（如参数错误、resume 目标不存在），
+        # 此时 write/drain 抛 BrokenPipeError。转为 _ProcessGone 让 _execute_turn 处理。
+        assert self._proc.stdin is not None
+        try:
+            self._proc.stdin.write(prompt.encode("utf-8"))
+            await self._proc.stdin.drain()
+            self._proc.stdin.close()
+            # 等 stdin 关闭完成，避免某些平台上的 race。
+            try:
+                await self._proc.stdin.wait_closed()
+            except (AttributeError, RuntimeError):
+                # wait_closed 在旧 Python 版本或非 Linux 平台可能不可用。
+                pass
+        except (BrokenPipeError, ConnectionResetError):
+            # 进程在读 stdin 前就退出了。续跑时可能是 thread 不存在。
+            returncode = await self._settle_proc()
+            raise _ProcessGone(
+                self._stderr_tail(),
+                returncode,
+                resume_lost=self._resumed_from is not None,
+            )
 
     async def _read_stderr(self) -> None:
         """后台读 stderr 到 deque，避免 stderr 缓冲区满导致子进程阻塞。"""
@@ -392,6 +452,10 @@ class CodexHarness(SerialTurnHarness):
             raw = read.result()
         except (StopAsyncIteration, asyncio.IncompleteReadError):
             return None
+        except ValueError:
+            # 行超过 StreamReader limit（max_line_bytes）。当诊断事件透传，
+            # 不让一条超长行毁掉整轮。
+            return {"type": "error", "message": "stdout line exceeded max_line_bytes limit"}
         if not raw:
             # readline 返回空 bytes = EOF（stdout 关闭）。
             return None

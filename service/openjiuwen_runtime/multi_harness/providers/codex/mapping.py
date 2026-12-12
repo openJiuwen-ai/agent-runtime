@@ -190,7 +190,9 @@ def _apply_turn_completed(
     events: list[Any] = []
     usage = event.get("usage")
     if isinstance(usage, Mapping):
-        events.append(_usage_event(usage, acc))
+        usage_event = _usage_event(usage, acc)
+        if usage_event is not None:
+            events.append(usage_event)
     # 补齐没闭合的工具条目，否则界面上会留一个永远转圈的卡片。
     for call_id in acc.open_tools():
         emitted = acc.tool_completed(call_id=call_id, result=None, is_error=True)
