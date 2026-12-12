@@ -13,7 +13,9 @@ classifiers = [
     "License :: OSI Approved :: Apache Software License",
 ]
 dependencies = [
-    "fastapi>=0.115",
+    # 上限 0.120：0.120 起 include_router 改为惰性 _IncludedRouter，
+    # 依赖 include 时立即扁平化的路由策略扫描/工厂计数会失效。
+    "fastapi>=0.115,<0.120",
     "uvicorn[standard]>=0.30",
     "pydantic>=2.0",
     "pydantic-settings>=2.0",

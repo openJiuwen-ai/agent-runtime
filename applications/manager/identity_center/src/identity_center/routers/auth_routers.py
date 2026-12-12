@@ -17,7 +17,7 @@ from identity_center.schemas.auth_schemas import (
     TokenResponse,
     UserOut,
 )
-from identity_center.security.jwt_keys import public_pem
+from identity_center.security.jwt_keys import jwk_set, public_pem
 from identity_center.security.tokens import LoginSurface
 
 _Handler = Annotated[DBHandler, Depends(get_db_handler)]
@@ -67,7 +67,7 @@ async def me(claims: _Claims, handler: _Handler):
     if user is None or str(getattr(user, "status", "")) != "active":
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="user not found or disabled")
     return UserOut(
-        user_id=str(getattr(user, "user_id")),
+        user_id=str(user.user_id),
         display_name=getattr(user, "display_name", None),
         is_admin=bool(getattr(user, "is_admin", False)),
         status=getattr(user, "status", None),
@@ -115,5 +115,14 @@ async def logout(body: LogoutBody, handler: _Handler):
 
 @auth_router.get("/public_key")
 async def public_key():
-    """RS256 公钥（PEM）。资源服务器拿它本地验签 JWT，无需回调本服务。"""
+    """RS256 公钥（PEM，active 钥）。资源服务器拿它本地验签 JWT，无需回调本服务。"""
     return Response(content=public_pem(), media_type="application/x-pem-file")
+
+
+@auth_router.get("/jwks")
+async def jwks():
+    """JWKS：保留窗口内全部公钥（含 kid），消费方按 JWT header 的 kid 选钥验签。
+
+    密钥轮换时新旧钥在重叠窗口内同时公布，已签发未过期的 token 不失效。
+    """
+    return jwk_set()

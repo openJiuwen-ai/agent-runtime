@@ -198,13 +198,40 @@ async def batch_create_users(body: UsersBatchCreateBody, handler: _Handler):
     }
 
 
+@user_router.get("/federated")
+async def list_federated_users(
+    handler: _Handler,
+    connection_id: str | None = None,
+    page: int = 1,
+    page_size: int = 50,
+):
+    """Paginated export of federated identities for bulk migration tooling.
+
+    Returns ``user_id`` / ``preferred_username`` / ``connection_id`` per item so
+    the migration script can build the "old ID → sub" mapping without the
+    single-username scan. Must stay registered before ``/{user_id}``.
+    """
+    return await UserService(handler).list_federated_users(
+        connection_id=connection_id, page=page, page_size=page_size,
+    )
+
+
 @user_router.get("/by-username/{username}")
-async def get_user_by_username(username: str, handler: _Handler):
-    """Return directory metadata for a local username, never credentials."""
+async def get_user_by_username(username: str, handler: _Handler, connection_id: str | None = None):
+    """Return directory metadata for a username, never credentials.
+
+    Resolves a local login name first, then a federated user by the
+    ``preferred_username`` claim (migration mapping for pre-IAM data).
+    ``connection_id`` disambiguates usernames shared across IdPs.
+    """
     try:
         user = await UserService(handler).get_by_local_username(username)
-    except ValueError as exc:
-        raise _bad(exc) from exc
+    except ValueError:
+        user = None
+    if user is None:
+        user = await UserService(handler).get_by_federated_username(
+            username, connection_id=connection_id
+        )
     if user is None:
         raise HTTPException(status_code=404, detail="user not found")
     return user
