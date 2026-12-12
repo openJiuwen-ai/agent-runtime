@@ -29,9 +29,9 @@ const FIELD_MAX_LENGTH = {
 // 与 gateway 接收端 TeamSwarmflowConfigPayload / jiuwenswarm 归一化的取值边界一致。
 const SWARMFLOW_BOUNDS = {
   max_workflows: { min: 1, max: 10000, default: 16 },
-  agents_per_run: { min: 1, max: 10000 },
-  max_agents_total: { min: 1, max: 100000 },
-  swarmflow_budget: { min: 1, max: 10000000 },
+  agents_per_run: { min: 1, max: 10000, default: 8 },
+  max_agents_total: { min: 1, max: 100000, default: 32 },
+  swarmflow_budget: { min: 1, max: 2147483647 },
 } as const;
 
 function clipField(value: string, max: number): string {
@@ -68,8 +68,8 @@ interface FormState {
   allowed: boolean;
   defaultEnabled: boolean;
   maxWorkflows: number;
-  agentsPerRun: number | null;
-  maxAgentsTotal: number | null;
+  agentsPerRun: number;
+  maxAgentsTotal: number;
   swarmflowBudget: number | null;
   enabled: boolean;
 }
@@ -82,8 +82,8 @@ const emptyForm: FormState = {
   allowed: true,
   defaultEnabled: false,
   maxWorkflows: SWARMFLOW_BOUNDS.max_workflows.default,
-  agentsPerRun: null,
-  maxAgentsTotal: null,
+  agentsPerRun: SWARMFLOW_BOUNDS.agents_per_run.default,
+  maxAgentsTotal: SWARMFLOW_BOUNDS.max_agents_total.default,
   swarmflowBudget: null,
   enabled: true,
 };
@@ -106,10 +106,11 @@ function payloadFromForm(form: FormState): TeamSwarmflowPayload {
     allowed: form.allowed,
     default_enabled: form.defaultEnabled,
     max_workflows: form.maxWorkflows,
-    // 留空的可选上限不下发：缺键表示沿用部署侧 config.yaml 的底座，
+    // Agent 两项上限为必填域，与 max_workflows 一样恒下发；
+    // 留空的 swarmflow_budget 不下发：缺键表示无上限，
     // 与 jiuwenswarm `_normalize_swarmflow`（null/无效即删键）语义一致。
-    ...(form.agentsPerRun != null ? { agents_per_run: form.agentsPerRun } : {}),
-    ...(form.maxAgentsTotal != null ? { max_agents_total: form.maxAgentsTotal } : {}),
+    agents_per_run: form.agentsPerRun,
+    max_agents_total: form.maxAgentsTotal,
     ...(form.swarmflowBudget != null ? { swarmflow_budget: form.swarmflowBudget } : {}),
   };
 }
@@ -160,11 +161,11 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
           agentsPerRun:
             payload && Number.isInteger(payload.agents_per_run as number)
               ? (payload.agents_per_run as number)
-              : null,
+              : SWARMFLOW_BOUNDS.agents_per_run.default,
           maxAgentsTotal:
             payload && Number.isInteger(payload.max_agents_total as number)
               ? (payload.max_agents_total as number)
-              : null,
+              : SWARMFLOW_BOUNDS.max_agents_total.default,
           swarmflowBudget:
             payload && Number.isInteger(payload.swarmflow_budget as number)
               ? (payload.swarmflow_budget as number)
@@ -180,7 +181,7 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
     setForm((current) => ({ ...current, [key]: value }));
   };
 
-  const optionalInt = (raw: string, key: 'agentsPerRun' | 'maxAgentsTotal' | 'swarmflowBudget') => {
+  const optionalInt = (raw: string, key: 'swarmflowBudget') => {
     // 允许暂空（null = 沿用引擎默认）；非法输入暂存 NaN，保存时统一校验拦截
     update(key, raw === '' ? null : Number(raw));
   };
@@ -233,6 +234,15 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
         min: invalidNumeric.min,
         max: invalidNumeric.max,
       }));
+      return;
+    }
+    // 关系校验仅约束本次实际修改的两项：存量越界行（旧数据允许的组合）原样保存不被卡死，
+    // 存量 null 行按兜底默认值对齐后比较
+    const capsUnchanged =
+      form.agentsPerRun === (editing?.swarmflow?.agents_per_run ?? SWARMFLOW_BOUNDS.agents_per_run.default) &&
+      form.maxAgentsTotal === (editing?.swarmflow?.max_agents_total ?? SWARMFLOW_BOUNDS.max_agents_total.default);
+    if (!capsUnchanged && form.agentsPerRun > form.maxAgentsTotal) {
+      toast('warn', t('instanceDetail.teamSwarmflow.agentsExceedTotal'));
       return;
     }
     setSaving(true);
@@ -313,6 +323,7 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
                     <th>{t('instanceDetail.teamSwarmflow.allowed')}</th>
                     <th>{t('instanceDetail.teamSwarmflow.defaultEnabled')}</th>
                     <th>{t('instanceDetail.teamSwarmflow.maxWorkflows')}</th>
+                    <th>{t('instanceDetail.teamSwarmflow.agentsPerRun')}</th>
                     <th>{t('instanceDetail.teamSwarmflow.maxAgentsTotal')}</th>
                     <th>{t('instanceDetail.teamSwarmflow.swarmflowBudget')}</th>
                     <th>{t('common.enabled')}</th>
@@ -323,7 +334,7 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
                 <tbody>
                   {rows.length === 0 ? (
                     <tr>
-                      <td colSpan={11}>
+                      <td colSpan={12}>
                         <Empty text={t('common.empty')} />
                       </td>
                     </tr>
@@ -362,6 +373,7 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
                         <td>{row.swarmflow?.allowed ? t('common.yes') : t('common.no')}</td>
                         <td>{row.swarmflow?.default_enabled ? t('common.yes') : t('common.no')}</td>
                         <td>{row.swarmflow?.max_workflows ?? '—'}</td>
+                        <td>{row.swarmflow?.agents_per_run ?? '—'}</td>
                         <td>{row.swarmflow?.max_agents_total ?? '—'}</td>
                         <td>{row.swarmflow?.swarmflow_budget ?? '—'}</td>
                         <td>
@@ -539,7 +551,7 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
                 min={SWARMFLOW_BOUNDS.swarmflow_budget.min}
                 max={SWARMFLOW_BOUNDS.swarmflow_budget.max}
                 step={1}
-                placeholder={t('instanceDetail.teamSwarmflow.unsetPlaceholder')}
+                placeholder={t('instanceDetail.teamSwarmflow.noLimitPlaceholder')}
                 value={form.swarmflowBudget == null ? '' : form.swarmflowBudget}
                 onChange={(e) => optionalInt(e.target.value, 'swarmflowBudget')}
               />
@@ -548,7 +560,7 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
             <div>
               <div className="flex items-center gap-1">
-                <FieldLabel>{t('instanceDetail.teamSwarmflow.agentsPerRun')}</FieldLabel>
+                <FieldLabel required>{t('instanceDetail.teamSwarmflow.agentsPerRun')}</FieldLabel>
                 <HintTooltip text={t('instanceDetail.teamSwarmflow.agentsPerRunHint')} />
               </div>
               <input
@@ -557,14 +569,13 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
                 min={SWARMFLOW_BOUNDS.agents_per_run.min}
                 max={SWARMFLOW_BOUNDS.agents_per_run.max}
                 step={1}
-                placeholder={t('instanceDetail.teamSwarmflow.unsetPlaceholder')}
-                value={form.agentsPerRun == null ? '' : form.agentsPerRun}
-                onChange={(e) => optionalInt(e.target.value, 'agentsPerRun')}
+                value={Number.isInteger(form.agentsPerRun) ? form.agentsPerRun : ''}
+                onChange={(e) => update('agentsPerRun', e.target.value === '' ? Number.NaN : Number(e.target.value))}
               />
             </div>
             <div>
               <div className="flex items-center gap-1">
-                <FieldLabel>{t('instanceDetail.teamSwarmflow.maxAgentsTotal')}</FieldLabel>
+                <FieldLabel required>{t('instanceDetail.teamSwarmflow.maxAgentsTotal')}</FieldLabel>
                 <HintTooltip text={t('instanceDetail.teamSwarmflow.maxAgentsTotalHint')} />
               </div>
               <input
@@ -573,9 +584,8 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
                 min={SWARMFLOW_BOUNDS.max_agents_total.min}
                 max={SWARMFLOW_BOUNDS.max_agents_total.max}
                 step={1}
-                placeholder={t('instanceDetail.teamSwarmflow.unsetPlaceholder')}
-                value={form.maxAgentsTotal == null ? '' : form.maxAgentsTotal}
-                onChange={(e) => optionalInt(e.target.value, 'maxAgentsTotal')}
+                value={Number.isInteger(form.maxAgentsTotal) ? form.maxAgentsTotal : ''}
+                onChange={(e) => update('maxAgentsTotal', e.target.value === '' ? Number.NaN : Number(e.target.value))}
               />
             </div>
           </div>

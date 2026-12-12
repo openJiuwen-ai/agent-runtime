@@ -88,6 +88,7 @@ generated: true
 | [2026-10-health-probe-timeout-config](features/2026-10-health-probe-timeout-config.md) | F | 健康探测超时可配(AGENT_RUNTIME_HEALTH_PROBE_TIMEOUT) | wangmingqi | 无独立 D：硬编码超时参数化，无独立设计 |
 | [2026-10-routing-deploy-mode](features/2026-10-routing-deploy-mode.md) | F | routing 供给模式:外部预建 Pod 只分配不建删(零 K8s 权限) | wangmingqi | [routing-deploy-mode-design](designs/archive/routing-deploy-mode-design.md) |
 | [2026-11-subprocess-deploy-mode](features/2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
+| [2026-12-09-jiuwenswarm-ee-lite-deploy](features/F_20261209_1825_jiuwenswarm-ee-lite-deploy.md) | F | jiuwenswarm 企业版 lite 单机部署:纯 shell 编排 + 三仓克隆 + 一键 init | caoyuzhe | 无独立 D：单机部署编排,无上游设计资产;关键取舍与上游 skew 补偿记录在本文 |
 
 <a id="module-deploy-jiuwenswarm-ee"></a>
 
@@ -134,6 +135,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261208_2015_swarmflow-numeric-field-hint](features/F_20261208_2015_swarmflow-numeric-field-hint.md) | F | Swarmflow 策略数字上限分字段校验提示 | taoliankuan123 | 无独立 D：日常明确修复，经 jw-coding-flow 评估不命中 jw-design 触发条件（单组件提示优化，不新增公开能力、不跨模块、无 schema 变化），直接进入 jw-dev。 |
+| [F_20261212_0242_swarmflow-agent-caps-required](features/F_20261212_0242_swarmflow-agent-caps-required.md) | F | Swarmflow 策略 Agent 上限必填与关系校验 | taoliankuan123 | 无独立 D：日常明确改动，经 jw-coding-flow 评估不命中 jw-design 触发条件（仅 manager 单模块、无跨模块数据形态变化、方案细节由需求直接给定），直接进入 jw-dev。 |
 
 <a id="module-resource_manager"></a>
 

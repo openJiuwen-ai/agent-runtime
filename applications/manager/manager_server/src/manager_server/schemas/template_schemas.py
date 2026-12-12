@@ -1654,6 +1654,10 @@ class SwarmflowConfig(BaseModel):
 
     仅允许 bool/int 字段且 ``extra="forbid"``，任意未知键、字符串值与
     越界数值在入库前即被 422 拦截，不依赖自由文本安全校验。
+    Agent 两项上限为必填域：缺键或显式 null（旧 schema ``model_dump`` 的
+    存量落库形态）按 8/32 兜底；单工作流上限不得超过总量硬上限，该关系
+    校验由服务层仅在实际修改这两项时执行（见 core/quota/team_swarmflow_policy.py），
+    存量越界行原样回传（启用开关、无关字段编辑）不被历史数据卡死。
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1661,9 +1665,20 @@ class SwarmflowConfig(BaseModel):
     allowed: bool = True
     default_enabled: bool = False
     max_workflows: int = Field(default=16, ge=1, le=10_000)
-    agents_per_run: int | None = Field(default=None, ge=1, le=10_000)
-    max_agents_total: int | None = Field(default=None, ge=1, le=100_000)
-    swarmflow_budget: int | None = Field(default=None, ge=1, le=10_000_000)
+    agents_per_run: int = Field(default=8, ge=1, le=10_000)
+    max_agents_total: int = Field(default=32, ge=1, le=100_000)
+    swarmflow_budget: int | None = Field(default=None, ge=1, le=INT32_MAX)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _treat_null_agent_caps_as_unset(cls, data: Any) -> Any:
+        if isinstance(data, dict):
+            return {
+                key: value
+                for key, value in data.items()
+                if not (key in ("agents_per_run", "max_agents_total") and value is None)
+            }
+        return data
 
 
 def _assign_normalized_packages(model: Any) -> None:
