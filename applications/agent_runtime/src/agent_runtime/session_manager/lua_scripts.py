@@ -43,6 +43,7 @@ local scope_cc = tonumber(ARGV[6])
 local pod_cc   = tonumber(ARGV[7])
 local max_pods = tonumber(ARGV[8])
 local now      = tonumber(ARGV[9])
+local new_turn = ARGV[10] == "1"
 
 local skey = pfx .. 'session:' .. sid
 
@@ -70,7 +71,8 @@ if #flat > 0 then
   --    结果（全新放置）；曾见绑定的调用若直接按传入 scope 放置，会把会话
   --    部署进已被禁用/删除的 scope。
   elseif m['scope_id'] == scope and tonumber(m['expiry']) > now
-     and redis.call('EXISTS', pfx .. 'pod:' .. scope .. ':' .. m['pod_id'] .. ':info') == 1 then
+     and redis.call('EXISTS', pfx .. 'pod:' .. scope .. ':' .. m['pod_id'] .. ':info') == 1
+     and (not new_turn or redis.call('ZSCORE', pfx .. 'scope:' .. scope .. ':pods', m['pod_id'])) then
     redis.call('HSET', skey, 'expiry', expiry, 'session_ttl', sttl)
     redis.call('ZADD', pfx .. 'session_expiry', expiry, sid)
     return {'refresh', m['pod_id']}

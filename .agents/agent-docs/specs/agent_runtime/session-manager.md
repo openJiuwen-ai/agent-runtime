@@ -296,3 +296,5 @@ lock:config_sync 串行化(忙→409 CONFIG_SYNC_BUSY;基线 TTL 60 + **看门�
 - config_sync 全局串行锁——e2e 脚本播种配置必须串行,并发即 409。
 - scope_id 禁 `:`(Redis 键与 `pods:registered` 的 `{scope}:{pod}` 切分依赖)——入口 `SCOPE_ID_RE` 强校验,新增拼键代码时勿破坏该前提。
 - config_sync 的 RM 推送**必须带 pod_spec**(eager 预热依赖 pod_spec_json;不带则 autoscale `skip_no_spec`,无请求 scope 永远不预热)。
+
+已空闲会话的新一轮聊天通过路由 metadata.extra.new_turn 标识。绑定 Pod 已退出候选集合时，路由原子回收旧绑定，重新按 first-fit 放置。控制请求默认沿用活 Pod 的原绑定。

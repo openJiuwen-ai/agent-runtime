@@ -85,6 +85,8 @@ class SessionOrchestrator:
         group_id: str,
         bot_id: str,
         user_id: str | None = None,
+        *,
+        new_turn: bool = False,
     ) -> dict[str, str]:
         """同步路由 + 占额度（关键路径）。返回 {pod_sse_url, pod_id}。"""
         if not (session_id and group_id and bot_id and user_id):
@@ -172,6 +174,7 @@ class SessionOrchestrator:
                         if self.deploy_mode == "routing" else template.max_pods
                     ),
                     now=now,
+                    new_turn=new_turn,
                 )
 
                 if action == "rebind":

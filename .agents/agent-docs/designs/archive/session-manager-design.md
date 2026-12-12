@@ -286,7 +286,7 @@ migration_note: "正文「状态:draft,待评审」为 2026-08-05 的历史快�
 > `{session_manager}:`,hash tag)拼出;调用侧把前缀同时声明为 `KEYS[1]` 作路由锚
 > (集群客户端据此把 EVAL 路由到 tag 归属节点;单实例无影响)。下文伪码从简省略。
 
-**`LUA_ROUTE_PLACE(session_id, scope_id, expiry_ts, session_ttl, scope_concurrency, pod_concurrency, max_pods, now)`** —— route 的原子核心:一次脚本内完成"亲和续期 / rebind 重解 / scope 闸门 / first-fit 选 Pod / 提交",中途无其它请求插入(无 race)。`session_ttl` 随亲和写入 session HASH,供 TOUCH 就地读取(不依赖 scope:config)。**传入 scope 的语义(2026-09-scope-affinity-hold,#152)**:调用方要维持的绑定 scope(已有绑定的持有续期)或新会话的 first-fit 结果(全新放置)——规则变化不即时迁移存量会话,放置只发生在无绑定的调用里。
+**`LUA_ROUTE_PLACE(session_id, scope_id, expiry_ts, session_ttl, scope_concurrency, pod_concurrency, max_pods, now, new_turn)`** —— route 的原子核心:一次脚本内完成"亲和续期 / rebind 重解 / scope 闸门 / first-fit 选 Pod / 提交",中途无其它请求插入(无 race)。`session_ttl` 随亲和写入 session HASH,供 TOUCH 就地读取(不依赖 scope:config)。**传入 scope 的语义(2026-09-scope-affinity-hold,#152)**:调用方要维持的绑定 scope(已有绑定的持有续期)或新会话的 first-fit 结果(全新放置)——规则变化不即时迁移存量会话,放置只发生在无绑定的调用里。
 ```
 # 1. 读现有亲和绑定(若该 session_id 之前 route 过)
 1. existing = HGETALL(session:{session_id})
@@ -304,7 +304,8 @@ migration_note: "正文「状态:draft,待评审」为 2026-08-05 的历史快�
 #    Pod 注册缺失(notify_pod_dead 清理窗口)判死绑定:继续续期会让会话对着已删
 #    的 sse_url 无限自旋且 sweeper 永远收不走。
 2. if existing.scope_id == scope_id and existing.expiry > now
-      and EXISTS(pod:{scope_id}:{existing.pod_id}:info):
+      and EXISTS(pod:{scope_id}:{existing.pod_id}:info)
+      and (not new_turn or ZSCORE(scope:{scope_id}:pods, existing.pod_id) exists):
       HSET session:{session_id} expiry expiry_ts session_ttl {session_ttl}   # 续期 + 刷新 ttl(config 改了随 route 生效)
       ZADD session_expiry expiry_ts session_id
       return {action:"refresh", pod_id: existing.pod_id}
