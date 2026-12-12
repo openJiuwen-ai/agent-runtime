@@ -901,6 +901,7 @@ export interface AgentTemplate {
   enabled: boolean;
   data: Record<string, unknown> | null;
   reference_count?: number;
+  agent_template_ref_count?: number;
   created_at: string | null;
   updated_at: string | null;
 }
