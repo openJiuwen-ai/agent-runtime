@@ -51,7 +51,7 @@ resolve_deploy_mode_vars() {
   esac
 }
 
-# 沙箱类型：枚举校验（off | jiuwenbox | kata），注入逻辑见 k8s_handler.sh
+# 沙箱类型：枚举校验（off | jiuwenbox | jiuwenbox-lite | kata），注入逻辑见 k8s_handler.sh
 # apply_sandbox_type_extras / apply_jiuwenbox_extras（渲染后处理）
 # - off：保持原样，不注入沙箱运行时
 # - kata：AgentServer 沙箱 Pod 注入 runtimeClassName: kata（集群须预装 Kata
@@ -59,6 +59,10 @@ resolve_deploy_mode_vars() {
 # - jiuwenbox：AgentServer Pod 注入 jiuwenbox 沙箱 sidecar（须配 JIUWENBOX_IMAGE/
 #   JIUWENBOX_PORT；仅 k8s 形态，openshift SCC 拒绝特权容器；sidecar 需 root +
 #   SYS_ADMIN/NET_ADMIN + seccomp/AppArmor Unconfined）
+# - jiuwenbox-lite：OCP 受控验证入口：注入非特权 sidecar 规格 + 选择 lite-policy.yaml，
+#   后端 sandbox.type 仍为 jiuwenbox，Lite 由策略顶层 runtime 决定；拟在现有
+#   restricted-v2 下验证准入与执行（non-root userns、状态目录权限、bwrap 非 setuid
+#   三项均需现场验证）
 resolve_sandbox_type_vars() {
   local val="${DEPLOY_VARS["SANDBOX_TYPE"]:-}"
   # 未设置时按 CLUSTER_TYPE 派生默认值：k8s → jiuwenbox，openshift → off
@@ -72,24 +76,48 @@ resolve_sandbox_type_vars() {
   fi
   case "$val" in
     off|kata) ;;
-    jiuwenbox)
-      # 沙箱需 root + SYS_ADMIN/NET_ADMIN + seccomp/AppArmor Unconfined 运行，
-      # OCP 默认 restricted-v2 全部拒绝，需客户手工绑 privileged SCC——暂不支持
-      if [ "${DEPLOY_VARS["CLUSTER_TYPE"]}" = openshift ]; then
-        error "CLUSTER_TYPE=openshift 暂不支持 SANDBOX_TYPE=jiuwenbox（沙箱需特权容器能力，待开放）"
+    jiuwenbox|jiuwenbox-lite)
+      local is_lite=0
+      [ "$val" = jiuwenbox-lite ] && is_lite=1
+      # 原 jiuwenbox 注入特权 sidecar，OCP restricted-v2 拒绝；Lite 通道改非特权规格。
+      # 不是"绕过 SCC"，而是拟在现有 restricted-v2 下验证准入与执行。
+      if [ "$is_lite" -eq 0 ] && [ "${DEPLOY_VARS["CLUSTER_TYPE"]}" = openshift ]; then
+        error "CLUSTER_TYPE=openshift 暂不支持 SANDBOX_TYPE=jiuwenbox（沙箱需特权容器能力，待开放）；OCP 验证请用 jiuwenbox-lite"
       fi
       local img="${DEPLOY_VARS["JIUWENBOX_IMAGE"]:-}"
       [ -n "$img" ] \
-        || error "SANDBOX_TYPE=jiuwenbox 需要 JIUWENBOX_IMAGE（检查 $CUSTOM_ENV_FILE）"
+        || error "SANDBOX_TYPE=$val 需要 JIUWENBOX_IMAGE（检查 $CUSTOM_ENV_FILE）"
       [[ "$img" =~ ^[A-Za-z0-9._:@/-]+$ ]] \
         || error "JIUWENBOX_IMAGE 含非法字符（仅允许字母数字._:@/-）: $img"
       # 端口：1-65535 正整数（sidecar containerPort 与 JIUWENBOX_URL 同源引用）；
       # 留空沿用内置默认 8321
       local port="${DEPLOY_VARS["JIUWENBOX_PORT"]:-8321}"
       [[ "$port" =~ ^[1-9][0-9]*$ ]] && [ "$port" -le 65535 ] 2>/dev/null \
-        || error "JIUWENBOX_PORT 非法（须为 1-65535 的正整数）: $port";;
+        || error "JIUWENBOX_PORT 非法（须为 1-65535 的正整数）: $port"
+      # 派生策略文件名（受控常量，非客户自由输入）；k8s_handler 读此变量注入 sidecar
+      if [ "$is_lite" -eq 1 ]; then
+        DEPLOY_VARS["JIUWENBOX_POLICY_FILE"]="lite-policy.yaml"
+        # 镜像内容检查：仅正式 up 且非 --render-only 时执行。
+        # down 由 check_vars 无条件调用，卸载不得被部署守卫拦截（见本文件
+        # check_nfs_component_vars 的同类约定）；OCP 部署机依赖清单只有
+        # curl/yq/jq、通常无 docker，故 docker 不可用时只 warning 提示人工确认，
+        # 不阻断部署。docker 可用时按 link_mtls_handler 的既有写法加安全参数。
+        if [ "${CMD:-}" = up ] && [ "${DEPLOY_VARS["RENDER_ONLY"]}" != "true" ]; then
+          if command -v docker >/dev/null 2>&1; then
+            docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
+              --security-opt=no-new-privileges --entrypoint sh "$img" -c \
+              "test -f /app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml" \
+              || error "镜像 $img 缺少 configs/lite-policy.yaml；请先用含该文件的新 tag 重建 sandbox 镜像并更新 JIUWENBOX_IMAGE"
+          else
+            warning "部署机无 docker，跳过镜像内 lite-policy.yaml 存在性检查；请确认 $img 内含该文件，否则 Lite 将静默回退默认 process 策略"
+          fi
+        fi
+      else
+        DEPLOY_VARS["JIUWENBOX_POLICY_FILE"]="enterprise-policy.yaml"
+      fi
+      info "SANDBOX_TYPE=$val → 策略文件 ${DEPLOY_VARS["JIUWENBOX_POLICY_FILE"]}";;
     *)
-      error "SANDBOX_TYPE 非法（off | jiuwenbox | kata）: $val";;
+      error "SANDBOX_TYPE 非法（off | jiuwenbox | jiuwenbox-lite | kata）: $val";;
   esac
 }
 
