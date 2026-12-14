@@ -53,7 +53,7 @@
 | 绑定/证书不匹配 | **403** | `{ "ok": false, "error": { "code": "LINK_BINDING_MISMATCH", "message": "..." } }`（**非** `{code,message,data}` 信封） |
 
 
-受保护前缀（`_MANAGER_PATH_PREFIXES`）包括：各类 `*-templates`、`a2a-access-policies`、`instance-agent-resources`、`instance-data-lifecycle`、`workspace-quota/`、`team-quota/`、`logging`、`task-memory`、`memory`、`cron-policy`、`user-preference-default`、`audit-log`、`log-masking-rules`。
+受保护前缀（`_MANAGER_PATH_PREFIXES`）包括：各类 `*-templates`、`a2a-access-policies`、`instance-agent-resources`、`instance-data-lifecycle`、`workspace-quota/`、`team-quota/`、`team-swarmflow/`、`logging`、`task-memory`、`memory`、`cron-policy`、`user-preference-default`、`audit-log`、`log-masking-rules`。
 
 - `GET /api/health`、`GET /api/v1/ready` **不在**上述前缀内，可供探活。
 - 业务 Body **不再**做验签/解密（`deps.py`）；历史环境变量 `GATEWAY_CONFIG_VERIFY_*` / `GATEWAY_CONFIG_DEC_*` 见设计文档，勿当作当前 Handler 行为。
@@ -1344,7 +1344,118 @@ Manager REST 写
 
 
 
-## 19. 接口速查
+## 19. 团队 SwarmFlow 策略（`/api/v1/team-swarmflow/policies`）
+
+集群维度管控 SwarmFlow（动态工作流）的企业策略：能力开关、并行工作流数、Agent 并发与总量上限、Token 预算。管理面「配额管理 → Swarmflow 配置」页新建、编辑、启停、删除策略时，与团队配额同顺序——**先推 Gateway 再落 Manager DB**；网关不可达时整个操作失败。鉴权同 §2.1 管理面 path 守卫（与 `team-quota` 同为 Manager 专用配额接口）。用户文档见 [Swarmflow 配置](../../核心功能/统一管理平台/集群管理/配额管理/Swarmflow配置.md)。
+
+- **落库**：Gateway 共享企业库 `team_swarmflow_policy` 表（要求企业库；未启用共享 team store 时内部失败）。
+- **生效方式**：策略解析（match_expr 命中、priority 仲裁）由 AgentServer 进程内在团队启动 / 编排发起时消费，**不**触发 Runtime `config_refresh`。
+- **仲裁规则**：已启用且匹配当前身份（user_id / group_id / bot_id）的策略中 `priority` **大者生效**；同优先级时 `updated_at` 新者生效；全部未命中回落到无条件（`match_expr` 为空）的已启用策略，仍无则按引擎默认——用户面不开放动态工作流。
+
+### 19.1 Upsert 团队 SwarmFlow 策略
+
+- **请求方法**：`PUT`
+- **请求路径**：`/api/v1/team-swarmflow/policies`
+- **请求参数**（Body）：按 `policy_id` 全量 upsert，同 id 覆盖。
+
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `policy_id` | string | 是 | 1–64 |
+| `policy_name` | string | 否 | 1–128，默认 `team-swarmflow` |
+| `policy_desc` | string \| null | 否 | ≤512；null 清空 |
+| `match_expr` | any | 否 | 选路表达式，按身份匹配 user_id / group_id / bot_id；`[]` 或缺省为集群默认（无条件全匹配） |
+| `priority` | int | 否 | 默认 `0`；**越大越优先**，32 位整数 |
+| `swarmflow` | object \| null | 否 | 策略载荷，见下表；null 表示未配置（回落默认） |
+| `source` | string | 否 | ≤32，默认 `manual` |
+| `enabled` | bool | 否 | 默认 `true`；停用等价于暂不参与仲裁 |
+
+
+`swarmflow` 载荷（未知键拒绝，返回 400）：
+
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `allowed` | bool | 否 | 默认 `true`。允许使用 Swarmflow；false 时用户面不显示启用入口 |
+| `default_enabled` | bool | 否 | 默认 `false`。新会话默认启用状态 |
+| `max_workflows` | int | 否 | 1–10000，默认 `16`。同时运行工作流上限 |
+| `agents_per_run` | int \| null | 否 | 1–10000。单工作流 Agent 数上限；缺省/null 由 Manager 归一为 `8` 后下发 |
+| `max_agents_total` | int \| null | 否 | 1–100000。Agent 总量硬上限；缺省/null 由 Manager 归一为 `32` 后下发。须 ≥ `agents_per_run`（Manager 侧在实际修改这两项时校验） |
+| `swarmflow_budget` | int \| null | 否 | 1–10000000。本会话 SwarmFlow 运行的总 Token 预算；null 未设置（不下发该键即无专项上限）。注意管理面侧放行到 int32，超出本接口上限时此处 400、保存整体失败 |
+
+
+- **返回参数**：`data` 为策略行。
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `policy_id` | string | 是 | 策略 id |
+| `policy_name` | string | 是 | 策略名 |
+| `match_expr` | any | 是 | 归一后的选路表达式 |
+| `priority` | int | 是 | 优先级 |
+| `swarmflow` | object \| null | 是 | 策略载荷，结构同请求 |
+| `enabled` | bool | 是 | 是否启用 |
+
+- **请求示例**：
+
+```json
+{
+  "policy_id": "sf_01",
+  "policy_name": "默认 Swarmflow 策略",
+  "policy_desc": "全员可用",
+  "match_expr": [],
+  "priority": 10,
+  "swarmflow": {
+    "allowed": true,
+    "default_enabled": false,
+    "max_workflows": 16,
+    "agents_per_run": 8,
+    "max_agents_total": 32,
+    "swarmflow_budget": 200000
+  },
+  "source": "manual",
+  "enabled": true
+}
+```
+
+- **返回示例**：
+
+```json
+{
+  "code": 200,
+  "message": "success",
+  "data": {
+    "policy_id": "sf_01",
+    "policy_name": "默认 Swarmflow 策略",
+    "match_expr": [],
+    "priority": 10,
+    "swarmflow": {
+      "allowed": true,
+      "default_enabled": false,
+      "max_workflows": 16,
+      "agents_per_run": 8,
+      "max_agents_total": 32,
+      "swarmflow_budget": 200000
+    },
+    "enabled": true
+  }
+}
+```
+
+- **常见错误**：字段越界 / `swarmflow` 含未知键 / `match_expr` 非法为 400（`detail`）；未启用共享企业库时 500。
+
+
+### 19.2 删除团队 SwarmFlow 策略
+
+- **请求方法**：`DELETE`
+- **请求路径**：`/api/v1/team-swarmflow/policies/{policy_id}`
+- **请求参数**（Body）：`{}`
+- **返回参数**：`data` 为 `null`
+- **常见错误**：`policy_id` 为空（strip 后）时 400。删除不存在的 id 同样成功（幂等）。
+
+
+---
+
+## 20. 接口速查
 
 
 | 方法 | 路径 | 说明 |
@@ -1374,15 +1485,17 @@ Manager REST 写
 | `GET` | `/api/v1/workspace-quota/usage` | 工作区用量缓存 |
 | `PUT` / `DELETE` | `/api/v1/team-quota/policies[/{id}]` | 团队配额策略 |
 | `GET` | `/api/v1/team-quota/usage` | 团队用量 |
+| `PUT` / `DELETE` | `/api/v1/team-swarmflow/policies[/{policy_id}]` | 团队 SwarmFlow 策略 |
 
 
 ---
 
 
 
-## 20. 相关文档
+## 21. 相关文档
 
 - [Gateway 对接用户面接口文档](./gateway对接用户面接口文档.md) — 同端口浏览器 HTTP/SSE（会话、聊天等）
 - [管理面接口文档](./管理面接口文档.md) — Manager REST；写路径经 `gateway_request` 调用本文接口
 - [配置下发及生效设计](../设计文档/配置下发及生效设计.md) — 统一 `WEB_PORT`、GDB、Runtime notify
 - [用户空间配额管理设计](../设计文档/用户空间配额管理设计.md) — 配额策略与用量字段细节
+- [Swarmflow 配置](../../核心功能/统一管理平台/集群管理/配额管理/Swarmflow配置.md) — 配额管理页用户文档；策略保存先推 Gateway 再落管理面
