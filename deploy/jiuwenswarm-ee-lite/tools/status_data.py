@@ -29,14 +29,21 @@ def find_pids() -> dict[str, int]:
         import psutil
     except ImportError:
         return {}
-    me = psutil.Process().pid
+    me = psutil.Process()
+    # 排除自身与全部祖先(调用方的 cmdline 可能恰好嵌着签名,如调试命令)
+    protected = {me.pid}
+    cur = me.parent()
+    while cur is not None:
+        protected.add(cur.pid)
+        cur = cur.parent()
     out: dict[str, int] = {}
     for proc in psutil.process_iter(["pid", "cmdline"]):
         try:
-            cl = proc.info["cmdline"]
-            if not cl or proc.info["pid"] == me:
+            if proc.info["pid"] in protected:
                 continue
-            joined = " ".join(cl)
+            cl = proc.info["cmdline"]
+            if not cl:
+                continue
             for name, sig in SIGS.items():
                 # manager_web 与 manager 签名有公共前缀,精确段匹配防串
                 if name in out:

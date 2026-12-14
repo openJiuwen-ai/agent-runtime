@@ -12,23 +12,40 @@ import sys
 import psutil
 
 
+def ancestor_pids(me) -> set:
+    """自身全部祖先的 pid 集合——祖先调用了本进程,绝不能被签名误杀。"""
+    ancestors = set()
+    try:
+        cur = me.parent()
+        while cur is not None:
+            ancestors.add(cur.pid)
+            cur = cur.parent()
+    except psutil.Error:
+        pass
+    return ancestors
+
+
 def main() -> int:
     if len(sys.argv) < 2:
         print("usage: kill_tree.py <cmdline签名>...", file=sys.stderr)
         return 2
     signatures = [s for s in sys.argv[1:] if s.strip()]
-    me = psutil.Process().pid
+    me = psutil.Process()
+    me_pid = me.pid
+    protected = ancestor_pids(me) | {me_pid}
+    protected_cmdline_tools = ("kill_tree.py", "status_data.py")
     killed = 0
     targets = []
     for proc in psutil.process_iter(["pid", "cmdline"]):
         try:
+            if proc.info["pid"] in protected:
+                continue
             cl = proc.info["cmdline"]
-            if not cl or proc.info["pid"] == me:
+            if not cl:
                 continue
             joined = " ".join(cl)
-            # 排除自身与同类工具:签名作为 argv 出现在我们自己的进程里,
-            # 不排除就会把自己 terminate 掉(exit 15,剩余目标全部漏杀)
-            if "kill_tree.py" in joined or "status_data.py" in joined:
+            # 排除同类工具进程(签名会作为 argv 出现在它们的进程里)
+            if any(t in joined for t in protected_cmdline_tools):
                 continue
             if any(sig in joined for sig in signatures):
                 targets.append(proc)

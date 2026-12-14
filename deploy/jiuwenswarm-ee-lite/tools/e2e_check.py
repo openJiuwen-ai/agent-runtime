@@ -165,25 +165,31 @@ def main() -> int:
     ws_url = (f"{a.gateway.replace('http', 'ws', 1)}/ws"
               f"?user_id={a.user}&bot_id={bot}&group_id={org}")
     ack_ok, ack_detail = False, ""
-    try:
-        import websockets
-        headers = {
-            "Authorization": f"Bearer {user1}",
-            "Cookie": f"cluster_id={jid}; jiuwenclaw_id={jid}",
-        }
+    import asyncio
+    import time as _time
+    import websockets
+    headers = {
+        "Authorization": f"Bearer {user1}",
+        "Cookie": f"cluster_id={jid}; jiuwenclaw_id={jid}",
+    }
 
-        async def _handshake():
-            import asyncio
-            async with websockets.connect(ws_url, open_timeout=30,
-                                          additional_headers=headers) as ws:
-                raw = await asyncio.wait_for(ws.recv(), timeout=15)
-                frame = json.loads(raw)
-                return frame.get("event") == "connection.ack"
+    async def _handshake():
+        async with websockets.connect(ws_url, open_timeout=30,
+                                      additional_headers=headers) as ws:
+            raw = await asyncio.wait_for(ws.recv(), timeout=15)
+            frame = json.loads(raw)
+            return frame.get("event") == "connection.ack"
 
-        ack_ok = asyncio_run(_handshake())
-        ack_detail = "connection.ack" if ack_ok else "握手未收到 connection.ack"
-    except Exception as exc:
-        ack_detail = f"{type(exc).__name__}: {str(exc)[:120]}"
+    for attempt in range(1, 4):
+        try:
+            ack_ok = asyncio_run(_handshake())
+            ack_detail = "connection.ack" if ack_ok else "握手未收到 connection.ack"
+            if ack_ok:
+                break
+        except Exception as exc:
+            ack_detail = f"第{attempt}次 {type(exc).__name__}: {str(exc)[:100]}"
+        # cluster_identity 失败读有 30s 节流,bind 后稍等再试
+        _time.sleep(12)
     check("⑤ gateway 用户面准入 WS 握手", ack_ok, ack_detail)
 
     # ⑦ 全链聊天 → chat.final(mock 台词)+ pod 拉起

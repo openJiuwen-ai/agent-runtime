@@ -14,6 +14,16 @@ _to_native() {
   if (( _SHELL_WINDOWS )); then cygpath -m "$1"; else printf '%s' "$1"; fi
 }
 
+# venv 解释器路径:Windows venv 布局 = Scripts/python.exe,Linux = bin/python。
+# 以实际存在优先(卷跨平台复用时自适应),都没有则按平台缺省(供"不存在"报错)。
+venv_python() {
+  local dir="$1" p
+  for p in "$dir/bin/python" "$dir/Scripts/python.exe"; do
+    [[ -f "$p" ]] && { printf '%s' "$p"; return 0; }
+  done
+  if (( _SHELL_WINDOWS )); then printf '%s/Scripts/python.exe' "$dir"; else printf '%s/bin/python' "$dir"; fi
+}
+
 LOG_DIR="$LOG_DIR"; PID_DIR="$PID_DIR"; DATA_DIR="$DATA_DIR"
 mkdir -p "$LOG_DIR" "$PID_DIR" "$DATA_DIR"
 
@@ -50,6 +60,16 @@ par_wait() {
   done
   _PAR_PIDS=(); _PAR_NAMES=(); _PAR_LOGS=()
   return $rc
+}
+
+# 串行执行变体(与 par_run 同签名):立即执行并汇报,失败计入 PAR_FAILED
+run_sync() {
+  local name="$1" log="$2"; shift 2
+  if "$@" >>"$log" 2>&1; then
+    info "[$name] 完成"
+  else
+    fail "[$name] 失败 (日志: $log)"; PAR_FAILED+=("$name")
+  fi
 }
 
 par_has_failed() { ((${#PAR_FAILED[@]} > 0)); }
