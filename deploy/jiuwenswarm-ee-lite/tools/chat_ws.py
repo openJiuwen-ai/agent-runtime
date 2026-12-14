@@ -57,8 +57,8 @@ def main() -> None:
     ap.add_argument("--token", required=True)
     ap.add_argument("--jid", default="", help="jiuwenclaw_id;设置时以 Cookie 传给用户面后端做准入")
     ap.add_argument("--content", default="你好,请原样回复:OK")
-    ap.add_argument("--session-id", default="sess-shell-1")
-    ap.add_argument("--req-id", default="req-shell-1")
+    ap.add_argument("--session-id", default="sess-1")
+    ap.add_argument("--req-id", default="req-1")
 
     ap.add_argument("--timeout", type=float, default=300.0)
     a = ap.parse_args()

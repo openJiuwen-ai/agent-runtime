@@ -11,14 +11,12 @@ UV="${UV:-uv}"
 # 默认并行。Dockerfile 容器侧已设 SYNC_SERIAL=1,可用外部环境变量覆盖。
 : "${SYNC_SERIAL:=0}"
 
-# 国内镜像加速(清华源为主)+ 官方源补充:镜像缺全新包(如 openai-codex)
-# 或版本滞后时跨源回落。unsafe-best-match = 解析时跨所有源取最优版本
-# (ee-lite 时代验证过的同款解法)。uv.lock 带哈希校验,不影响完整性。
-: "${UV_DEFAULT_INDEX:=https://pypi.tuna.tsinghua.edu.cn/simple}"
-: "${UV_INDEX_URL:=https://pypi.tuna.tsinghua.edu.cn/simple}"
-: "${UV_INDEX:=https://pypi.org/simple}"
+# uv 操作源统一来自 UV_PYPI_INDEX(config/env.sh 提供,.env.custom 可改,
+# 默认华为云镜像)。uv.lock 带哈希校验,不影响依赖版本与完整性。
+export UV_DEFAULT_INDEX="$UV_PYPI_INDEX"
+export UV_INDEX_URL="$UV_PYPI_INDEX"
 : "${UV_INDEX_STRATEGY:=unsafe-best-match}"
-export UV_DEFAULT_INDEX UV_INDEX_URL UV_INDEX UV_INDEX_STRATEGY
+export UV_INDEX_STRATEGY
 
 # 五个独立 venv:
 #   1. identity   ← agent-runtime 仓 clone(applications/manager/identity_center)

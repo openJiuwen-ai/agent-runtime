@@ -33,8 +33,23 @@ EOF
 plane="${1:-}"
 action="${2:-up}"
 
-# 克隆→同步,并加载 venv 路径与服务函数(首次运行会克隆三仓+建五个 venv,较慢)
+# 克隆→同步,并加载 venv 路径与服务函数(首次运行会克隆三仓+建五个 venv,较慢)。
+# SKIP_PREP=1(预置镜像 Dockerfile.lite 默认设置):代码/venv 已在构建期固化,
+# 跳过克隆/更新与同步,直接使用镜像内产物——运行期零外网依赖。
 ensure_built() {
+  if [[ "${SKIP_PREP:-0}" == "1" ]]; then
+    if [[ ! -f "$PID_DIR/venvs.env" ]]; then
+      fail "SKIP_PREP=1 但缺 $PID_DIR/venvs.env——镜像未正确预置(构建期 10-sync 未跑)"
+      return 1
+    fi
+    info "SKIP_PREP=1:跳过克隆/更新与依赖同步,使用镜像内预置产物"
+    # shellcheck source=../pids/venvs.env
+    source "$PID_DIR/venvs.env"
+    # shellcheck source=../lib/services.sh
+    source "$ROOT/lib/services.sh"
+    init_service_paths
+    return 0
+  fi
   bash "$ROOT/00-repos.sh" || return 1
   bash "$ROOT/10-sync.sh" || return 1
   # shellcheck source=../pids/venvs.env
@@ -53,7 +68,7 @@ case "$plane" in
 
   bind)
     # 配置绑定(init 的播种段):需要两平面已在线。幂等——每次播种清掉
-    # 上一轮 shell- 实例并重建整条实例链(新 scope 承载最新模板参数)。
+    # 上一轮实例并重建整条实例链(新 scope 承载最新模板参数)。
     step "配置绑定:播种实例链(实例/模型模板/Agent 模板/运行时模板/Agent 定义/授权/cluster_identity)"
     [[ -f "$PID_DIR/venvs.env" ]] || { fail "缺 $PID_DIR/venvs.env——先执行 up 与 manager up(首次会克隆三仓+建 venv)"; exit 1; }
     bash "$ROOT/60-seed.sh" || exit 1
@@ -69,7 +84,7 @@ EOF
 
   init)
     # 一键初始化:空机器 → 可用状态(全栈 + 管理面绑定运行面集群 + mock 模型)。
-    # 幂等:重复执行先清场再重建;播种会清掉上一轮 shell- 实例并重建实例链。
+    # 幂等:重复执行先清场再重建;播种会清掉上一轮实例并重建实例链。
     step "init 1/5:清场"
     bash "$ROOT/90-stop.sh" || true
     step "init 2/5:克隆三仓 + 同步 venv"

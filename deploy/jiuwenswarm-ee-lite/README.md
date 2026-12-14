@@ -38,15 +38,16 @@ bash 60-seed.sh && bash 61-chat.sh   # 收到 chat.final 即全链打通
 ## Docker 运行(三镜像:base / tool / lite)
 
 ```bash
-# base:工具链 + 工程文件(两镜像的共同父层)
+# base:只装基础软件(python/git/uv/node20/tini,不含项目代码——
+#       代码由 tool/lite 子镜像构建期 COPY,每次构建都用最新仓库代码)
 docker build -f docker/Dockerfile.base -t jiuwenswarm-ee-lite-base .
 
-# tool:容器启动时从零执行 ./deploy.sh init(运行期克隆+同步+构建+绑定,首跑约 10-15 分钟)
+# tool:容器启动时从零执行 ./deploy.sh init(运行期克隆最新代码+同步+构建+绑定)
 docker build -f docker/Dockerfile.tool -t jiuwenswarm-ee-lite:tool .
 docker run -d --name lite --init   -p 19003:19003 -p 19012:19012 -p 19000:19000 -p 19001:19001   -p 8770:8770 -p 8765:8765 -p 8091:8091 -p 65501:65501   --dns 223.5.5.5 --dns 114.114.114.114   -v lite-run:/opt/jiuwenswarm-ee-lite/run   -v lite-uv-cache:/opt/uv-cache   jiuwenswarm-ee-lite:tool
 
-# lite:构建期已完成克隆/同步/构建,容器启动只「拉服务+绑定」,数分钟可用
-# (构建期已固化代码与依赖,运行命令无需 --dns)
+# lite:构建期完成克隆/uv venv+sync/前端构建(锁定构建时刻的最新仓库代码),
+# 容器启动只「拉服务+绑定」,数分钟可用,运行期零外网依赖
 docker build -f docker/Dockerfile.lite -t jiuwenswarm-ee-lite:lite .
 docker run -d --name lite --init   -p 19003:19003 -p 19012:19012 -p 19000:19000 -p 19001:19001   -p 8770:8770 -p 8765:8765 -p 8091:8091 -p 65501:65501   -v lite-run:/opt/jiuwenswarm-ee-lite/run   jiuwenswarm-ee-lite:lite
 ```
@@ -54,8 +55,10 @@ docker run -d --name lite --init   -p 19003:19003 -p 19012:19012 -p 19000:19000 
 - 两者容器启动即自动初始化并常驻待命;`docker logs -f lite` 观察进度,
   `docker exec -it lite bash` 进容器,`docker exec lite ./deploy.sh verify` 七项 e2e
 - 浏览器:管理面前端 :19003(admin/admin)、用户面前端 :19012(user1/user1)
-- 容器内 `SYNC_SERIAL=1`(串行 sync 规避 DNS 抖动)、`BIND_HOST=0.0.0.0`(端口发布)
-- `run/` 在卷上:`docker restart` 保留状态;`docker rm -f lite` + `docker volume rm lite-run lite-uv-cache` 彻底重置
+- 容器内 `SYNC_SERIAL=1`(串行 sync 规避 DNS 抖动)、`BIND_HOST=0.0.0.0`(端口发布);
+  lite 镜像内还内置 `SKIP_PREP=1`(启动零克隆/零更新/零下载)
+- 代码更新:重建对应镜像并重建容器——tool 重跑 init 拉最新 develop,
+  lite 重 build 固化新的最新代码;`run/` 卷上的库状态保留,seed 幂等重建绑定
 
 ## deploy.sh 命令与参数
 
