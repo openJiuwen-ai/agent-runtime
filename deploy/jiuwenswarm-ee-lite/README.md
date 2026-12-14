@@ -46,7 +46,8 @@ docker build -f docker/Dockerfile.tool -t jiuwenswarm-ee-lite:tool .
 docker run -d --name lite --init   -p 19003:19003 -p 19012:19012 -p 19000:19000 -p 19001:19001   -p 8770:8770 -p 8765:8765 -p 8091:8091 -p 65501:65501   --dns 223.5.5.5 --dns 114.114.114.114   -v lite-run:/opt/jiuwenswarm-ee-lite/run   -v lite-uv-cache:/opt/uv-cache   jiuwenswarm-ee-lite:tool
 
 # lite:构建期已完成克隆/同步/构建,容器启动只「拉服务+绑定」,数分钟可用
-# (构建期已固化代码与依赖,运行命令无需 --dns)
+# (SKIP_PREP=1 已内置:up/manager up/bind 全程零克隆/零更新/零依赖下载;
+#  构建期已固化代码与依赖,运行命令无需 --dns)
 docker build -f docker/Dockerfile.lite -t jiuwenswarm-ee-lite:lite .
 docker run -d --name lite --init   -p 19003:19003 -p 19012:19012 -p 19000:19000 -p 19001:19001   -p 8770:8770 -p 8765:8765 -p 8091:8091 -p 65501:65501   -v lite-run:/opt/jiuwenswarm-ee-lite/run   jiuwenswarm-ee-lite:lite
 ```

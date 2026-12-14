@@ -60,6 +60,9 @@ _check_dev_checkout gateway     "$REPO_GATEWAY"    "$REPO_DEV_GATEWAY"
 _check_dev_checkout jiuwenswarm "$REPO_JIUWENCLAW" "$REPO_DEV_JIUWENCLAW"
 unset -f _check_dev_checkout
 
+# uv 包源(所有 uv 操作统一走它;默认值兜底,通常由 .env.custom 提供)
+: "${UV_PYPI_INDEX:=https://repo.huaweicloud.com/repository/pypi/simple}"
+
 # ---- 端口 ----
 : "${PORT_IDENTITY:=8770}"
 : "${PORT_MANAGER:=8765}"

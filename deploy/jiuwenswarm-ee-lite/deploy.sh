@@ -33,8 +33,23 @@ EOF
 plane="${1:-}"
 action="${2:-up}"
 
-# 克隆→同步,并加载 venv 路径与服务函数(首次运行会克隆三仓+建五个 venv,较慢)
+# 克隆→同步,并加载 venv 路径与服务函数(首次运行会克隆三仓+建五个 venv,较慢)。
+# SKIP_PREP=1(预置镜像 Dockerfile.lite 默认设置):代码/venv 已在构建期固化,
+# 跳过克隆/更新与同步,直接使用镜像内产物——运行期零外网依赖。
 ensure_built() {
+  if [[ "${SKIP_PREP:-0}" == "1" ]]; then
+    if [[ ! -f "$PID_DIR/venvs.env" ]]; then
+      fail "SKIP_PREP=1 但缺 $PID_DIR/venvs.env——镜像未正确预置(构建期 10-sync 未跑)"
+      return 1
+    fi
+    info "SKIP_PREP=1:跳过克隆/更新与依赖同步,使用镜像内预置产物"
+    # shellcheck source=../pids/venvs.env
+    source "$PID_DIR/venvs.env"
+    # shellcheck source=../lib/services.sh
+    source "$ROOT/lib/services.sh"
+    init_service_paths
+    return 0
+  fi
   bash "$ROOT/00-repos.sh" || return 1
   bash "$ROOT/10-sync.sh" || return 1
   # shellcheck source=../pids/venvs.env

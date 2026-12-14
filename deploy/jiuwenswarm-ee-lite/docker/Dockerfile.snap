@@ -23,9 +23,12 @@
 ARG BASE_IMAGE
 FROM ${BASE_IMAGE}
 
+# 预置镜像标记:up/manager up/bind 跳过克隆/更新与同步,只用镜像内产物
+ENV SKIP_PREP=1
+
 # 构建期:克隆三仓 + 五个 venv(uv venv/uv sync,串行)+ 前端 dist
 RUN ./00-repos.sh && ./10-sync.sh && ./01-build-web.sh
 
 # 运行期:拉起全部服务 + 配置绑定(管理面↔运行面集群/mock 模型/cluster_identity),
-# 成功后常驻待命(pod 按需拉起/空闲回收)
+# 全程零克隆/零更新/零依赖下载;成功后常驻待命(pod 按需拉起/空闲回收)
 CMD ["./deploy.sh up && ./deploy.sh manager up && ./deploy.sh bind && exec sleep infinity"]
