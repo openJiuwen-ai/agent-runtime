@@ -16,14 +16,15 @@ CUSTOM_ENV_FILE="${DEPLOY_ENV_FILE:-$SCRIPT_DIR/.env.custom}"
 # 全部组件的规范依赖序（up 按此序排列；down 倒序）。
 # secret 必须在最前：基础服务与产品组件的密码统一经 jiuwenswarm-secret-configmap 注入；
 # nfs 紧随其后：k8s 形态下 mariadb/mysql/postgresql/minio/agentserver 的数据卷直连挂载 NFS
-ALL_COMPONENTS=(secret nfs nfs-sc mariadb mysql postgresql minio redis runtime agentserver gateway web-server web identity manager-server manager-web)
+# apparmor-lite 排在 agentserver 之前：sidecar 绑定的 profile 须先在每个节点加载
+ALL_COMPONENTS=(secret nfs nfs-sc mariadb mysql postgresql minio redis runtime apparmor-lite agentserver gateway web-server web identity manager-server manager-web)
 
 UP_TARGETS=(secret redis agentserver gateway)              # up 默认目标（规范依赖序）；用户面 web/web-server 由 manager 组部署
 MANAGER_TARGETS=(web-server web identity manager-server manager-web) # manager 组（用户面 + 管理套件）
 
 
 # 镜像名变量清单，与 templates/ 下 <<XXX_IMAGE>> 占位符一一对应
-IMAGE_VARS=(AGENTSERVER_IMAGE GATEWAY_IMAGE WEB_IMAGE IDENTITY_IMAGE MANAGER_SERVER_IMAGE MANAGER_WEB_IMAGE MARIADB_IMAGE MYSQL_IMAGE POSTGRESQL_IMAGE REDIS_IMAGE MINIO_IMAGE NFS_IMAGE NFS_SC_IMAGE)
+IMAGE_VARS=(AGENTSERVER_IMAGE GATEWAY_IMAGE WEB_IMAGE IDENTITY_IMAGE MANAGER_SERVER_IMAGE MANAGER_WEB_IMAGE MARIADB_IMAGE MYSQL_IMAGE POSTGRESQL_IMAGE REDIS_IMAGE MINIO_IMAGE NFS_IMAGE NFS_SC_IMAGE APPARMOR_LOADER_IMAGE)
 
 # 副本数变量清单，与 templates/ 下 <<XXX_REPLICAS>> 占位符一一对应
 REPLICAS_VARS=(AGENT_SERVER_REPLICAS GATEWAY_REPLICAS WEB_REPLICAS IDENTITY_REPLICAS MANAGER_SERVER_REPLICAS MANAGER_WEB_REPLICAS AGENT_RUNTIME_REPLICAS)
@@ -209,6 +210,10 @@ declare -A DEPLOY_VARS=(
     ["JIUWENBOX_IMAGE"]=""
     # jiuwenbox 沙箱监听端口（与 ee 部署约定一致）
     ["JIUWENBOX_PORT"]="8321"
+    # jiuwenbox-lite AppArmor profile 分发器镜像（须含 apparmor_parser / aa-status）；
+    # 仅 SANDBOX_TYPE=jiuwenbox-lite 时渲染 apparmor-lite.yaml 使用。
+    # 默认占位镜像：交付时按客户环境实际可拉取的、含 apparmor_parser/aa-status 的镜像替换。
+    ["APPARMOR_LOADER_IMAGE"]="harbor.example.com/base/apparmor-loader:1.0"
     # 禁 EVAL 兼容模式（on 与历史行为一致；客户 Redis 禁用 EVAL 时设 off）
     ["AGENT_RUNTIME_REDIS_LUA"]="off"
     ["SANDBOX_TYPE"]=""                    # 留空按 CLUSTER_TYPE 派生（k8s→jiuwenbox、openshift→off）

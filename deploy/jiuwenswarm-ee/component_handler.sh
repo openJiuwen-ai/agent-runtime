@@ -59,6 +59,8 @@ component_files() {
                       echo "gateway-env.configmap.yaml gateway-pvc.yaml gateway.yaml"
                     fi;;
     web-server)   echo "web-server.yaml";;
+    # jiuwenbox-lite：AppArmor profile 节点分发（privileged DaemonSet + ConfigMap）
+    apparmor-lite) echo "apparmor-lite.yaml";;
     web)            echo "web.yaml";;
     identity)       echo "identity.yaml";;
     manager-server) echo "manager-server.yaml";;
@@ -81,6 +83,7 @@ component_label() {
     agentserver)    echo "app=jiuwenswarm-agentserver";;
     gateway)        echo "app=jiuwenswarm-gateway";;
     web-server)   echo "app=jiuwenswarm-web-server";;
+    apparmor-lite) echo "app=jiuwenbox-lite-apparmor";;
     web)            echo "app=jiuwenswarm-web";;
     identity)       echo "app=jiuwenswarm-identity";;
     manager-server) echo "app=jiuwenswarm-manager-server";;
@@ -200,6 +203,7 @@ component_probe() {
     agentserver)    echo "StatefulSet/jiuwenswarm-agentserver";;
     gateway)        echo "Deployment/jiuwenswarm-gateway";;
     web-server)   echo "Deployment/jiuwenswarm-web-server";;
+    apparmor-lite) echo "DaemonSet/jiuwenbox-lite-apparmor";;
     web)            echo "Deployment/jiuwenswarm-web";;
     identity)       echo "Deployment/jiuwenswarm-identity";;
     manager-server) echo "Deployment/jiuwenswarm-manager-server";;

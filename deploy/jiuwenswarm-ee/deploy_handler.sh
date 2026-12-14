@@ -144,6 +144,13 @@ resolve_targets() {
 filter_targets_by_deploy_mode() {
   local mode="${DEPLOY_VARS["AGENT_RUNTIME_DEPLOY_MODE"]}" comp
   [ "${SCOPE:-}" = manager ] && return 0
+  # jiuwenbox-lite：sidecar 绑定命名 AppArmor profile，需先把 profile 下发并加载
+  # 到每个节点（privileged DaemonSet）。该组件仅 lite 场景需要；
+  # full/off 不注入，部署目标与行为保持不变。deployment 顺序在 sort_targets 里统一处理。
+  if [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox-lite ] \
+     && ! in_array apparmor-lite "${TARGETS[@]}"; then
+    TARGETS+=("apparmor-lite")
+  fi
   if [ "${TARGETS_EXPLICIT}" = 0 ]; then
     if [ "$CMD" = up ]; then
       local -a adjusted=()

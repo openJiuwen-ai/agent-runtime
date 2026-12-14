@@ -1,0 +1,96 @@
+# jiuwenbox-lite AppArmor profile node distributor (only rendered/deployed when
+# SANDBOX_TYPE=jiuwenbox-lite). A privileged DaemonSet writes the profile into
+# /etc/apparmor.d on every node and loads it with apparmor_parser -r.
+# This is a node-management component: its privilege is used only to load the
+# profile and never enters any business container, so it does not conflict with
+# the constraint of not granting SYS_ADMIN to the jiuwenbox sidecar.
+# Idempotent: re-apply / node reboot reloads the same named profile.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jiuwenbox-lite-apparmor-profile
+  namespace: <<NAMESPACE>>
+  labels:
+    app: jiuwenbox-lite-apparmor
+data:
+  jiuwenbox-lite.profile: |
+    abi <abi/3.0>,
+
+    include <tunables/global>
+
+    profile jiuwenbox-lite flags=(attach_disconnected,mediate_deleted) {
+      include <abstractions/base>
+
+      network,
+      capability,
+      file,
+
+      umount,
+      mount,
+      pivot_root,
+
+      signal (receive) peer=unconfined,
+      signal (receive) peer=runc,
+      signal (receive) peer=crun,
+      signal (send,receive) peer=jiuwenbox-lite,
+      ptrace (trace,tracedby,read,readby) peer=jiuwenbox-lite,
+    }
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: jiuwenbox-lite-apparmor
+  namespace: <<NAMESPACE>>
+  labels:
+    app: jiuwenbox-lite-apparmor
+spec:
+  selector:
+    matchLabels:
+      app: jiuwenbox-lite-apparmor
+  template:
+    metadata:
+      labels:
+        app: jiuwenbox-lite-apparmor
+    spec:
+      hostPID: true
+      containers:
+        - name: loader
+          image: <<APPARMOR_LOADER_IMAGE>>
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              install -m 0644 /profile/jiuwenbox-lite.profile /host/etc/apparmor.d/jiuwenbox-lite
+              apparmor_parser -r /host/etc/apparmor.d/jiuwenbox-lite
+              aa-status 2>/dev/null | grep -q 'jiuwenbox-lite' || {
+                echo 'ERROR: jiuwenbox-lite profile not loaded'; exit 1; }
+              echo 'jiuwenbox-lite apparmor profile loaded'
+              exec sleep infinity
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: profile-src
+              mountPath: /profile
+              readOnly: true
+            - name: host-apparmor-d
+              mountPath: /host/etc/apparmor.d
+            - name: host-security
+              mountPath: /sys/kernel/security
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "aa-status 2>/dev/null | grep -q 'jiuwenbox-lite'"]
+            initialDelaySeconds: 2
+            periodSeconds: 10
+      volumes:
+        - name: profile-src
+          configMap:
+            name: jiuwenbox-lite-apparmor-profile
+        - name: host-apparmor-d
+          hostPath:
+            path: /etc/apparmor.d
+            type: Directory
+        - name: host-security
+          hostPath:
+            path: /sys/kernel/security
+            type: Directory
