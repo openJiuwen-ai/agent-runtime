@@ -200,9 +200,10 @@ def build_app() -> Any:
             agent_id=agent_id,
             host_session_id=session_id,
             cwd=str(cwd),
-            # 只声明确实提供了服务的宿主能力。审批通道还没接，所以不声明 TOOL_APPROVAL：
-            # 声明了却答不上来，工具调用会一直挂着。
-            host_capabilities=frozenset({HostCapability.CHECKPOINT_SINK}),
+            host_capabilities=frozenset(
+                {HostCapability.CHECKPOINT_SINK, HostCapability.TOOL_APPROVAL}
+            ),
+            interactions=service.interaction_handler_for(session_id),
             checkpoint_sink=sink,
             checkpoint=checkpoint,
             resume_policy=(
@@ -385,6 +386,7 @@ def build_app() -> Any:
         try:
             yield
         finally:
+            await service.close()
             await registry.close()
             await journal.close()
             if engine is not None:
