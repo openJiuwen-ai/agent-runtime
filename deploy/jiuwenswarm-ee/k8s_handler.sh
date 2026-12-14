@@ -741,12 +741,14 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
   # 现场 yq v4.49.2 既不支持 if..then..else..end，也没有 --argjson/from_json；
   # 在 Bash 侧选好规格，再按本文件已有的写法把 JSON 字面量拼进 yq 表达式。
   if [ "$is_lite" -eq 1 ]; then
-    # 管理面容器契约不接受 runAsNonRoot/allowPrivilegeEscalation；
-    # 用契约允许的 runAsUser:1000 表达非 root，安全语义由 drop ALL + RuntimeDefault 保持。
-    sc='{"runAsUser":1000,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}'
-    # Lite 非 root：必须额外挂 jiuwenswarm-home(emptyDir) 到 .jiuwenswarm 父目录。
-    # 否则 PVC 挂载缺失的父目录会被 kubelet 建成 root:root 0755，
-    # 写 .jiuwenswarm/{config,logs} 会 Permission denied（见 agentserver 模板同款注释）。
+    # Lite 沙箱：root + SETUID/SETGID/SETFCAP（写 userns uid_map）+ seccomp Unconfined
+    # （放行 unshare），配合 lite-policy.yaml 的 namespace.user:true，bwrap 才能在
+    # user namespace 内建沙箱。此规格已在受控环境验证可执行；字段均在管理面容器
+    # 契约白名单内。Lite 不注入任何 AppArmor 字段（OpenShift 等 SELinux 环境无
+    # AppArmor；Ubuntu 受限内核的 AppArmor 方案由独立 PR 处理）。
+    sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SETUID","SETGID","SETFCAP"]},"seccompProfile":{"type":"Unconfined"}}'
+    # 保留 jiuwenswarm-home(emptyDir) 挂载：否则 PVC 挂载缺失的父目录会被 kubelet
+    # 建成 root:root 0755，写 .jiuwenswarm/{config,logs} 会 Permission denied。
     vm='[{"name":"agentserver-data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"jiuwenswarm-home","mountPath":"/home/app/.jiuwenswarm"}]'
   else
     sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SYS_ADMIN","NET_ADMIN"]},"seccompProfile":{"type":"Unconfined"}}'
@@ -779,7 +781,8 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
   if [ "$is_lite" -eq 0 ]; then
     [ "$(yq 'select(.kind == "StatefulSet").spec.template.spec.volumes[] | select(.name == "hp-cgroup") | .name' "$1")" = "hp-cgroup" ]     || error "hp-cgroup 卷注入校验失败: $1"
   fi
-  # Lite 已是 RuntimeDefault + drop ALL，无需关闭 AppArmor
+  # Lite 不注入任何 AppArmor 字段（走 userns + seccomp Unconfined 路径）；
+  # 仅非 Lite（full）维持原有 AppArmor Unconfined 关闭逻辑。
   if [ "$is_lite" -eq 0 ]; then
     # 关闭 AppArmor 按集群版本分派（containerd 默认 profile deny mount 会卡死
     # `ip netns add`，warm pool 起不来，须显式 Unconfined）
@@ -806,10 +809,10 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
   local is_lite=0 sc vm va
   [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox-lite ] && is_lite=1
   if [ "$is_lite" -eq 1 ]; then
-    # 管理面容器契约不接受 runAsNonRoot/allowPrivilegeEscalation；
-    # 用契约允许的 runAsUser:1000 表达非 root，安全语义由 drop ALL + RuntimeDefault 保持。
-    sc='{"runAsUser":1000,"capabilities":{"drop":["ALL"]},"seccompProfile":{"type":"RuntimeDefault"}}'
-    # Lite 非 root：同 YAML 侧，补挂模板已有的 jiuwenswarm-home(emptyDir)
+    # Lite：同 YAML 侧，root + SETUID/SETGID/SETFCAP + seccomp Unconfined，
+    # 配合 namespace.user:true；不注入任何 AppArmor 字段。
+    sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SETUID","SETGID","SETFCAP"]},"seccompProfile":{"type":"Unconfined"}}'
+    # Lite：同 YAML 侧，补挂模板已有的 jiuwenswarm-home(emptyDir)
     vm='[{"name":"data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"jiuwenswarm-home","mountPath":"/home/app/.jiuwenswarm"}]'
     va='[]'
   else
@@ -838,7 +841,7 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
     .rawdata.templates[].volumes += '"$va"'
   ' "$1"
   # 注入校验：config_sync 载荷须含 c-jiuwenbox 容器 + sidecar_container_ids；
-  # appArmorProfile 仅非 Lite 校验（Lite 用 RuntimeDefault）
+  # appArmorProfile 仅非 Lite 校验（Lite 不注入 AppArmor 字段）
   [ "$(yq -r '.rawdata.containers[].container_id' "$1" | grep -c c-jiuwenbox)" -ge 1 ]     || error "jiuwenbox sidecar 注入校验失败: $1"
   [ "$(yq -r '.rawdata.templates[0].sidecar_container_ids[]' "$1" | grep -c c-jiuwenbox)" -ge 1 ]     || error "sidecar_container_ids 注入校验失败: $1"
   if [ "$is_lite" -eq 0 ]; then
