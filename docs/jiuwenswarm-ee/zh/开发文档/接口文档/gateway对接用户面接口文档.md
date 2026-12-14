@@ -459,27 +459,77 @@ SSE 的 `event` 是事件名，`data` 是事件内容，不再包 `{request_id, 
 - **请求方法**：`POST`
 - **请求路径**：`/api/v1/chat/{session_id}/actions/swarmflow-reply`
 
-回答工作流里的人工节点（`chat.ask_user_question` 且 `source` 为 `swarmflow_human`）。
+回答工作流里的人工节点（`chat.ask_user_question` 且 `source` 为 `swarmflow_human`）。网关本地空壳受理（回 `accepted: true`），转发给 AgentServer 投递到该 run 的 reply topic，不取消当前输出。
+
+下发问题（`chat.ask_user_question`，`source` 为 `swarmflow_human`）的 payload：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `request_id` | string | 是 | 固定格式 `swarmflow:{run_id}:{correlation_id}` |
+| `source` | string | 是 | 固定 `swarmflow_human` |
+| `questions` | array | 是 | 单题：`question` 为人工节点提示语（空时用占位文案），`header` 为 `{agent_name} · {phase_name}`，`options` 为空、不可多选 |
+| `swarmflow_meta` | object | 是 | 回答时按其取 `run_id` / `correlation_id`。含 `run_id`、`correlation_id`、`agent_id`、`agent_name`、`executor`（执行成员名，无团队上下文为 null）、`workflow_name` |
 
 - **请求参数**（Body）：
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `session_id` | string | 是 | 目标会话 |
-| `correlation_id` | string | 是 | 人机回合关联 id |
-| `answer` | string | 是（非空） | 人的回复正文 |
-| `run_id` | string | 否 | 工作流 run；影响投递目标 `swarmflow:<run_id>:<corr>`（缺省 `swarmflow:<corr>`） |
+| `correlation_id` | string | 是 | 人机回合关联 id，取下发问题的 `swarmflow_meta.correlation_id` |
+| `answer` | string | 与 skip 二选一 | 人的回复正文，非空 |
+| `skip` | bool | 与 answer 二选一 | 缺省不携带。`true` 表示跳过该人工轮（用户点了弹窗的跳过/取消）；此时 `answer` 可省 |
+| `run_id` | string | 否 | 工作流 run，取下发问题的 `swarmflow_meta.run_id`；影响投递目标 `swarmflow:<run_id>:<corr>`（缺省 `swarmflow:<corr>`） |
 
 - **返回参数**：
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `accepted` | bool | 是 | 固定 `true` |
+| `accepted` | bool | 是 | 固定 `true`，只表示网关已受理；投递成败看后续事件 |
 | `session_id` | string | 是 | 目标会话 |
 
-- **常见错误**：缺少 `session_id`、`correlation_id` 或 `answer` 时失败。不取消当前输出。
+- **常见错误**：`session_id`、`correlation_id` 缺失，或 `answer` 与 `skip` 均缺省时失败（`missing session_id/correlation_id/answer`）。不取消当前输出。
 
-### 4.6 获取对话历史
+### 4.6 SwarmFlow 运行控制
+
+控制团队会话中正在运行的 SwarmFlow（动态工作流）run：详情面板任务进度条上的暂停 / 恢复 / 停止。三个接口共用一套入参与返回契约，仅动作不同。团队休眠（无运行实例承接 run）时前端将按钮置灰，正常流程不会调到这里。
+
+#### 暂停 / 恢复 / 停止运行
+
+- **接口名称**：暂停 SwarmFlow 运行（`swarmflow.pause`）、恢复（`swarmflow.resume`）、停止（`swarmflow.stop`）
+- **请求方法**：`POST`
+- **请求路径**：
+  - `/api/v1/sessions/{session_id}/swarmflow/actions/pause`
+  - `/api/v1/sessions/{session_id}/swarmflow/actions/resume`
+  - `/api/v1/sessions/{session_id}/swarmflow/actions/stop`
+
+- **请求参数**（Body）：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `run_id` | string | 是 | 工作流 run id（即 `team.task` 事件携带的 `workflow_run_id`）。字符串、非空、≤256、无首尾空白、无控制字符 |
+| `workflow_run_id` | string | 否 | `run_id` 的别名。两者同传时必须相等，否则拒绝 |
+
+`run_id` 在**网关转发前**校验（与 WS 入口共用同一份校验器）：缺失、非字符串、带首尾空白或控制字符、超长、两别名不一致均返回 `BAD_REQUEST`（HTTP 400），不透传 AgentServer。路径 `session_id` 不进 Body（南向腿写入 `X-Session-Id` 头）。
+
+- **返回参数**：成功 HTTP 200。
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `run_id` | string | 是 | 被控制的 run |
+| `status` | string | 是 | `paused` / `resumed` / `stopped`，对应三个动作 |
+
+- **常见错误**（信封 `ok:false`，按 §3.3 判定，`error.details` 可能带权威 `status`）：
+
+| 场景 | `error.message` |
+| --- | --- |
+| 团队休眠，无运行实例承接 | 团队不可用的本地化文案（随用户语言） |
+| run 未找到（无任何状态记录） | `workflow run not found` |
+| 点的是已终态的陈旧卡片 | `workflow already {status}`，`details.status` 为权威终态 |
+| 进程重启后控制句柄丢失 | `workflow is {status} but no live control handle`，`details.status` 来自状态快照 |
+
+`stop` 对处于 `paused` 的 run 由服务端合成终态并触发树刷新（已解栈的暂停 run 不会再收到引擎回发的停止事件）；对活跃 run 由引擎事件路径正常收敛。工作流的阶段 / 成员进度不单独设接口，经会话 live 流（§4.1 `sessions/{session_id}/live`）以 `team.task` / `team.member` 事件推送，任务携带 `workflow_run_id`，树视图据此渲染。
+
+### 4.7 获取对话历史
 
 - **接口名称**：获取对话历史（`history.get`）
 - **请求方法**：`GET`
