@@ -43,6 +43,7 @@ Select **New User**, fill in the fields below, and select **Save**. Search for t
    | `username` | Required. The user ID follows the same rules as for a single account. |
    | `password` | Required. The initial password. |
    | `display_name` | Optional. If blank, the display name defaults to the user ID. |
+   | `orgs` | Optional. Enter the IDs or display names of existing organizations, separated by commas. |
 
 3. Upload the file and review the preview. If the preview reports missing usernames or passwords, or invalid username formats, correct the file and upload it again.
 
@@ -50,7 +51,7 @@ Select **New User**, fill in the fields below, and select **Save**. Search for t
 
 4. Select **Import** and review the success and failure counts and the result for each row. If some rows fail because of duplicate IDs or other errors, correct and resubmit the failed rows.
 
-If the dialog lists an `orgs` column, follow the downloaded template. After creating the users, set their organization membership on the target organization's **Members** tab.
+An unknown organization is skipped without preventing account creation. Use the **Members** tab of the target organization to verify membership or add missing users.
 
 ### Edit, Disable, and Delete Users
 
