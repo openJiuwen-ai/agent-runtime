@@ -35,6 +35,28 @@ bash 60-seed.sh && bash 61-chat.sh   # 收到 chat.final 即全链打通
 ./deploy.sh verify                   # 七项断言的综合 e2e(含上条)
 ```
 
+## Docker 运行(三镜像:base / tool / lite)
+
+```bash
+# base:工具链 + 工程文件(两镜像的共同父层)
+docker build -f docker/Dockerfile.base -t jiuwenswarm-ee-lite-base .
+
+# tool:容器启动时从零执行 ./deploy.sh init(运行期克隆+同步+构建+绑定,首跑约 10-15 分钟)
+docker build -f docker/Dockerfile.tool -t jiuwenswarm-ee-lite:tool .
+docker run -d --name lite --init   -p 19003:19003 -p 19012:19012 -p 19000:19000 -p 19001:19001   -p 8770:8770 -p 8765:8765 -p 8091:8091 -p 65501:65501   --dns 223.5.5.5 --dns 114.114.114.114   -v lite-run:/opt/jiuwenswarm-ee-lite/run   -v lite-uv-cache:/opt/uv-cache   jiuwenswarm-ee-lite:tool
+
+# lite:构建期已完成克隆/同步/构建,容器启动只「拉服务+绑定」,数分钟可用
+# (构建期已固化代码与依赖,运行命令无需 --dns)
+docker build -f docker/Dockerfile.lite -t jiuwenswarm-ee-lite:lite .
+docker run -d --name lite --init   -p 19003:19003 -p 19012:19012 -p 19000:19000 -p 19001:19001   -p 8770:8770 -p 8765:8765 -p 8091:8091 -p 65501:65501   -v lite-run:/opt/jiuwenswarm-ee-lite/run   jiuwenswarm-ee-lite:lite
+```
+
+- 两者容器启动即自动初始化并常驻待命;`docker logs -f lite` 观察进度,
+  `docker exec -it lite bash` 进容器,`docker exec lite ./deploy.sh verify` 七项 e2e
+- 浏览器:管理面前端 :19003(admin/admin)、用户面前端 :19012(user1/user1)
+- 容器内 `SYNC_SERIAL=1`(串行 sync 规避 DNS 抖动)、`BIND_HOST=0.0.0.0`(端口发布)
+- `run/` 在卷上:`docker restart` 保留状态;`docker rm -f lite` + `docker volume rm lite-run lite-uv-cache` 彻底重置
+
 ## deploy.sh 命令与参数
 
 | 命令 | 作用 |

@@ -27,33 +27,37 @@ init_service_paths() {
 # ---------- mock LLM(假端点,播种的模型模板 api_base 指向这里) ----------
 start_mock_llm() {
   spawn mock_llm "$PID_DIR/mock_llm.pid" "$LOG_DIR/mock_llm.log" bash -c "
-    exec env PORT_MOCK_LLM='$PORT_MOCK_LLM' '$VENV_JIUWENCLAW_PY' '$ROOT/tools/mock_llm.py'"
+    exec env PORT_MOCK_LLM='$PORT_MOCK_LLM' PORT_MOCK_HOST='$BIND_HOST' '$VENV_JIUWENCLAW_PY' '$ROOT/tools/mock_llm.py'"
 }
 
 wait_mock_llm() {
-  wait_http "http://127.0.0.1:$PORT_MOCK_LLM/healthz" 15 "mock_llm"
+  if wait_http "http://127.0.0.1:$PORT_MOCK_LLM/healthz" 15 "mock_llm"; then
+    return 0
+  fi
+  _dump_log_tail mock_llm
+  return 1
 }
 
 # ---------- 核心四服务 ----------
 start_identity() {
   spawn identity "$PID_DIR/identity.pid" "$LOG_DIR/identity.log" bash -c "
-    cd '$IDENTITY_CENTER_DIR' && exec env   IDENTITY_DB_TYPE=sqlite IDENTITY_SQLITE_PATH='$DATA_DIR/identity.db'   IDENTITY_REST_HOST=127.0.0.1 IDENTITY_REST_PORT='$PORT_IDENTITY'   IDENTITY_SEED_ADMIN=true IDENTITY_ADMIN_PASSWORD='$ADMIN_PASSWORD'   IDENTITY_SEED_USER1=true IDENTITY_USER1_PASSWORD='$USER1_PASSWORD'   MANAGER_WEB_PROXY_TARGET='$MANAGER_URL'   '$VENV_IDENTITY_PY' -m identity_center.main"
+    cd '$IDENTITY_CENTER_DIR' && exec env   IDENTITY_DB_TYPE=sqlite IDENTITY_SQLITE_PATH='$DATA_DIR/identity.db'   IDENTITY_REST_HOST='$BIND_HOST' IDENTITY_REST_PORT='$PORT_IDENTITY'   IDENTITY_SEED_ADMIN=true IDENTITY_ADMIN_PASSWORD='$ADMIN_PASSWORD'   IDENTITY_SEED_USER1=true IDENTITY_USER1_PASSWORD='$USER1_PASSWORD'   MANAGER_WEB_PROXY_TARGET='$MANAGER_URL'   '$VENV_IDENTITY_PY' -m identity_center.main"
 }
 
 start_manager() {
   export PYTHONPATH="$PP_MANAGER"
   spawn manager "$PID_DIR/manager.pid" "$LOG_DIR/manager.log" bash -c "
-    cd '$MANAGER_SERVER_DIR' && exec env   MANAGER_REST_HOST=127.0.0.1 MANAGER_REST_PORT='$PORT_MANAGER'   MANAGER_DB_TYPE=sqlite MANAGER_SQLITE_PATH='$DATA_DIR/manager.db'   IDENTITY_PUBLIC_KEY_URL='$IDENTITY_URL/v1/auth/public_key'   REDIS_URL=   MANAGER_WEB_USER_WEB_TARGET='$USER_WEB_URL'   MANAGER_WEB_GATEWAY_HTTP_TARGET='$USER_BACKEND_URL'   MANAGER_WEB_GATEWAY_WS_TARGET='ws://127.0.0.1:$PORT_USER_BACKEND'   '$VENV_MANAGER_PY' -m manager_server.main"
+    cd '$MANAGER_SERVER_DIR' && exec env   MANAGER_REST_HOST='$BIND_HOST' MANAGER_REST_PORT='$PORT_MANAGER'   MANAGER_DB_TYPE=sqlite MANAGER_SQLITE_PATH='$DATA_DIR/manager.db'   IDENTITY_PUBLIC_KEY_URL='$IDENTITY_URL/v1/auth/public_key'   REDIS_URL=   MANAGER_WEB_USER_WEB_TARGET='$USER_WEB_URL'   MANAGER_WEB_GATEWAY_HTTP_TARGET='$USER_BACKEND_URL'   MANAGER_WEB_GATEWAY_WS_TARGET='ws://127.0.0.1:$PORT_USER_BACKEND'   '$VENV_MANAGER_PY' -m manager_server.main"
 }
 
 start_runtime() {
   spawn runtime "$PID_DIR/runtime.pid" "$LOG_DIR/runtime.log" bash -c "
-    cd '$REPO_RUNTIME/applications/agent_runtime' && exec env   AGENT_RUNTIME_MODE=local   AGENT_RUNTIME_SQLITE_PATH='$DATA_DIR/agent_runtime.db'   AGENT_RUNTIME_DEPLOY_MODE=subprocess   AGENT_RUNTIME_SUBPROCESS_DATA_ROOT='$DATA_DIR/agentserver_pods'   AGENT_RUNTIME_SUBPROCESS_PYTHON='$VENV_JIUWENCLAW_PY'   AGENT_RUNTIME_SUBPROCESS_MODULE=jiuwenswarm.server.app_agentserver   AGENT_RUNTIME_SUBPROCESS_READY_TIMEOUT=600   GATEWAY_SQLITE_PATH='$GATEWAY_DB_FILE'   LITE_POD_COMPAT_PATH='$POD_SHIM_DIR'   OPENJIUWEN_SERVICE_HOST=127.0.0.1 OPENJIUWEN_SERVICE_PORT='$PORT_RUNTIME'   '$VENV_RUNTIME_PY' -m agent_runtime.cli --mode local --port '$PORT_RUNTIME'"
+    cd '$REPO_RUNTIME/applications/agent_runtime' && exec env   AGENT_RUNTIME_MODE=local   AGENT_RUNTIME_SQLITE_PATH='$DATA_DIR/agent_runtime.db'   AGENT_RUNTIME_DEPLOY_MODE=subprocess   AGENT_RUNTIME_SUBPROCESS_DATA_ROOT='$DATA_DIR/agentserver_pods'   AGENT_RUNTIME_SUBPROCESS_PYTHON='$VENV_JIUWENCLAW_PY'   AGENT_RUNTIME_SUBPROCESS_MODULE=jiuwenswarm.server.app_agentserver   AGENT_RUNTIME_SUBPROCESS_READY_TIMEOUT=600   GATEWAY_SQLITE_PATH='$GATEWAY_DB_FILE'   LITE_POD_COMPAT_PATH='$POD_SHIM_DIR'   OPENJIUWEN_SERVICE_HOST='$BIND_HOST' OPENJIUWEN_SERVICE_PORT='$PORT_RUNTIME'   '$VENV_RUNTIME_PY' -m agent_runtime.cli --mode local --port '$PORT_RUNTIME'"
 }
 
 start_gateway() {
   spawn gateway "$PID_DIR/gateway.pid" "$LOG_DIR/gateway.log" bash -c "
-    cd '$REPO_GATEWAY' && exec env   WEB_HOST=127.0.0.1 WEB_PORT='$PORT_GATEWAY_WEB'   GATEWAY_HOST=127.0.0.1 GATEWAY_PORT='$PORT_GATEWAY_TUI'   JIUWENSWARM_EDITION=enterprise   JIUWENSWARM_DATA_DIR='$DATA_DIR/gateway_workspace'   JIUWENSWARM_CLI_PORTS=1   GATEWAY_EPHEMERAL_BACKEND=memory   GATEWAY_DB_TYPE=sqlite GATEWAY_SQLITE_PATH='$GATEWAY_DB_FILE'   GATEWAY_DB_HOST=127.0.0.1   GATEWAY_AGENT_CLIENT_MODE=runtime   GATEWAY_RUNTIME_MANAGER_URL='$RUNTIME_URL'   GATEWAY_MANAGER_HTTP_URL='$MANAGER_URL'   GATEWAY_CONFIG_POLL_ENABLED=false   JIUWENSWARM_LINK_MTLS_MODE=off   GATEWAY_WEB_READY_TIMEOUT_SECONDS=40   GATEWAY_IDENTITY_CENTER_URL='$IDENTITY_URL'   GATEWAY_MANAGER_DB_TYPE=sqlite GATEWAY_MANAGER_DB_SQLITE_PATH='$MANAGER_DB_FILE'   AGENT_SERVER_URL=   '$VENV_GATEWAY_PY' -m agent_gateway.app_gateway"
+    cd '$REPO_GATEWAY' && exec env   WEB_HOST='$BIND_HOST' WEB_PORT='$PORT_GATEWAY_WEB'   GATEWAY_HOST='$BIND_HOST' GATEWAY_PORT='$PORT_GATEWAY_TUI'   JIUWENSWARM_EDITION=enterprise   JIUWENSWARM_DATA_DIR='$DATA_DIR/gateway_workspace'   JIUWENSWARM_CLI_PORTS=1   GATEWAY_EPHEMERAL_BACKEND=memory   GATEWAY_DB_TYPE=sqlite GATEWAY_SQLITE_PATH='$GATEWAY_DB_FILE'   GATEWAY_DB_HOST=127.0.0.1   GATEWAY_AGENT_CLIENT_MODE=runtime   GATEWAY_RUNTIME_MANAGER_URL='$RUNTIME_URL'   GATEWAY_MANAGER_HTTP_URL='$MANAGER_URL'   GATEWAY_CONFIG_POLL_ENABLED=false   JIUWENSWARM_LINK_MTLS_MODE=off   GATEWAY_WEB_READY_TIMEOUT_SECONDS=40   GATEWAY_IDENTITY_CENTER_URL='$IDENTITY_URL'   GATEWAY_MANAGER_DB_TYPE=sqlite GATEWAY_MANAGER_DB_SQLITE_PATH='$MANAGER_DB_FILE'   AGENT_SERVER_URL=   '$VENV_GATEWAY_PY' -m agent_gateway.app_gateway"
 }
 
 # ---------- sqlite 只读视图(幂等;user_backend 准入查这批视图) ----------
@@ -98,69 +102,66 @@ PY
 # ---------- 用户面三进程 ----------
 start_user_backend() {
   spawn user_backend "$PID_DIR/user_backend.pid" "$LOG_DIR/user_backend.log" bash -c "
-    cd '$DATA_DIR/user_backend_workspace' && exec env   JIUWENSWARM_EDITION=enterprise   USER_BACKEND_DB_TYPE=sqlite   USER_BACKEND_SQLITE_PATH='$USER_BACKEND_SQLITE_PATH'   USER_BACKEND_IDENTITY_URL='$IDENTITY_URL'   USER_BACKEND_MANAGER_URL='$MANAGER_URL'   USER_BACKEND_DEFAULT_GATEWAY_HTTP='$GATEWAY_URL'   USER_BACKEND_DEFAULT_GATEWAY_WS='ws://127.0.0.1:$PORT_GATEWAY_WEB'   '$VENV_JIUWENCLAW_PY' -m uvicorn jiuwenswarm.channels.web.enterprise_web_server.enterprise_backend:create_app --factory --host 127.0.0.1 --port '$PORT_USER_BACKEND'"
+    cd '$DATA_DIR/user_backend_workspace' && exec env   JIUWENSWARM_EDITION=enterprise   USER_BACKEND_DB_TYPE=sqlite   USER_BACKEND_SQLITE_PATH='$USER_BACKEND_SQLITE_PATH'   USER_BACKEND_IDENTITY_URL='$IDENTITY_URL'   USER_BACKEND_MANAGER_URL='$MANAGER_URL'   USER_BACKEND_DEFAULT_GATEWAY_HTTP='$GATEWAY_URL'   USER_BACKEND_DEFAULT_GATEWAY_WS='ws://127.0.0.1:$PORT_GATEWAY_WEB'   '$VENV_JIUWENCLAW_PY' -m uvicorn jiuwenswarm.channels.web.enterprise_web_server.enterprise_backend:create_app --factory --host '$BIND_HOST' --port '$PORT_USER_BACKEND'"
 }
 
 start_user_web() {
   spawn user_web "$PID_DIR/user_web.pid" "$LOG_DIR/user_web.log" bash -c "
-    cd '$DATA_DIR/user_web_workspace' && exec env   JIUWENSWARM_EDITION=enterprise WEB_TRANSPORT=http LOGIN_AUTH_SIMULATE=false   USER_WEB_BACKEND_TARGET='http://127.0.0.1:$PORT_USER_BACKEND'   USER_WEB_MANAGER_TARGET='$MANAGER_URL' USER_WEB_IDP_TARGET='$IDENTITY_URL'   JIUWENSWARM_DATA_DIR='$DATA_DIR/user_web_workspace'   '$VENV_JIUWENCLAW_PY' -m jiuwenswarm.channels.web.app_web --host 127.0.0.1 --port '$PORT_USER_WEB' --dist '$USER_WEB_DIST' --proxy-target '$GATEWAY_URL'"
+    cd '$DATA_DIR/user_web_workspace' && exec env   JIUWENSWARM_EDITION=enterprise WEB_TRANSPORT=http LOGIN_AUTH_SIMULATE=false   USER_WEB_BACKEND_TARGET='http://127.0.0.1:$PORT_USER_BACKEND'   USER_WEB_MANAGER_TARGET='$MANAGER_URL' USER_WEB_IDP_TARGET='$IDENTITY_URL'   JIUWENSWARM_DATA_DIR='$DATA_DIR/user_web_workspace'   '$VENV_JIUWENCLAW_PY' -m jiuwenswarm.channels.web.app_web --host '$BIND_HOST' --port '$PORT_USER_WEB' --dist '$USER_WEB_DIST' --proxy-target '$GATEWAY_URL'"
 }
 
 start_manager_web() {
   spawn manager_web "$PID_DIR/manager_web.pid" "$LOG_DIR/manager_web.log" bash -c "
-    exec env   '$VENV_MANAGER_PY' -m manager_server.manager_web --host 127.0.0.1 --port '$PORT_MANAGER_WEB'   --dist '$MANAGER_WEB_DIST'   --proxy-target '$MANAGER_URL' --idp-target '$IDENTITY_URL'   --user-web-target '$USER_WEB_URL'   --gateway-http-target '$GATEWAY_URL' --gateway-ws-target 'ws://127.0.0.1:$PORT_GATEWAY_WEB'"
+    exec env   '$VENV_MANAGER_PY' -m manager_server.manager_web --host '$BIND_HOST' --port '$PORT_MANAGER_WEB'   --dist '$MANAGER_WEB_DIST'   --proxy-target '$MANAGER_URL' --idp-target '$IDENTITY_URL'   --user-web-target '$USER_WEB_URL'   --gateway-http-target '$GATEWAY_URL' --gateway-ws-target 'ws://127.0.0.1:$PORT_GATEWAY_WEB'"
 }
 
 # ---------- 就绪等待 ----------
-wait_core_ready() {
-  local deadline=$((SECONDS + 150)) ok
+# ---- 就绪等待(失败时打印失败服务的日志尾部,便于容器/CI 直接定位) ----
+_dump_log_tail() {
+  local name
+  for name in "$@"; do
+    echo "----- [$name] 日志尾部(run/logs/$name.log 最后 40 行)-----"
+    tail -n 40 "$LOG_DIR/$name.log" 2>/dev/null || echo "(无日志文件)"
+    echo
+  done
+}
+
+# 通用等待:参数=逗号分隔的服务名(须在 _status_specs 清单内)
+_wait_specs_ready() {
+  local names_csv="$1" timeout="$2" label="$3"
+  local -a names=()
+  local IFS=','
+  read -ra names <<< "$names_csv"
+  unset IFS
+  local deadline=$((SECONDS + timeout))
+  declare -A codes
   while (( SECONDS < deadline )); do
-    ok=1
-    curl -sf -o /dev/null --max-time 3 "$IDENTITY_URL/v1/auth/public_key" 2>/dev/null || ok=0
-    curl -sf -o /dev/null --max-time 3 "$MANAGER_URL/docs" 2>/dev/null || ok=0
-    curl -sf -o /dev/null --max-time 3 "$RUNTIME_URL/healthz" 2>/dev/null || ok=0
-    curl -sf -o /dev/null --max-time 3 "$GATEWAY_URL/api/v1/health" 2>/dev/null || ok=0
-    (( ok == 1 )) && return 0
+    while IFS='|' read -r plane name port path; do
+      case ",$names_csv," in
+        *",$name,"*)
+          codes[$name]=$(curl -s -o /dev/null -w '%{http_code}' --max-time 2             "http://127.0.0.1:$port$path" 2>/dev/null) ;;
+      esac
+    done < <(_status_specs)
+    local all_ok=1 n
+    for n in "${names[@]}"; do
+      [[ "${codes[$n]:-}" =~ ^[23] ]] || all_ok=0
+    done
+    (( all_ok )) && return 0
     sleep 1
   done
-  fail "核心四服务未全部就绪(150s)"
+  local -a failed=()
+  for n in "${names[@]}"; do
+    [[ "${codes[$n]:-}" =~ ^[23] ]] || failed+=("$n")
+  done
+  fail "$label 未就绪: $(for n in "${names[@]}"; do printf '%s=%s ' "$n" "${codes[$n]:-}"; done)"
+  _dump_log_tail "${failed[@]}"
   return 1
 }
 
-wait_runtime_ready() {
-  local deadline=$((SECONDS + 150))
-  while (( SECONDS < deadline )); do
-    curl -sf -o /dev/null --max-time 3 "$RUNTIME_URL/healthz" 2>/dev/null &&
-      curl -sf -o /dev/null --max-time 3 "$GATEWAY_URL/api/v1/health" 2>/dev/null && return 0
-    sleep 1
-  done
-  fail "运行面未就绪(150s): runtime=$RUNTIME_URL gateway=$GATEWAY_URL"
-  return 1
-}
-
-wait_manager_core_ready() {
-  local deadline=$((SECONDS + 150))
-  while (( SECONDS < deadline )); do
-    curl -sf -o /dev/null --max-time 3 "$IDENTITY_URL/v1/auth/public_key" 2>/dev/null &&
-      curl -sf -o /dev/null --max-time 3 "$MANAGER_URL/docs" 2>/dev/null && return 0
-    sleep 1
-  done
-  fail "管理面后端未就绪(150s): identity=$IDENTITY_URL manager=$MANAGER_URL"
-  return 1
-}
-
-wait_userplane_ready() {
-  local deadline=$((SECONDS + 120)) a="" b="" c=""
-  while (( SECONDS < deadline )); do
-    a=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$USER_BACKEND_URL/ready" 2>/dev/null)
-    b=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$USER_WEB_URL/" 2>/dev/null)
-    c=$(curl -s -o /dev/null -w '%{http_code}' --max-time 3 "$MANAGER_WEB_URL/" 2>/dev/null)
-    [[ "$a" == 200 && "$b" == 200 && "$c" == 200 ]] && return 0
-    sleep 1
-  done
-  fail "用户面未全部就绪 (backend=$a web=$b manager_web=$c)"
-  return 1
-}
+wait_core_ready()       { _wait_specs_ready "identity,manager,runtime,gateway" 150 "核心四服务"; }
+wait_runtime_ready()    { _wait_specs_ready "runtime,gateway"                  150 "运行面"; }
+wait_manager_core_ready() { _wait_specs_ready "identity,manager"               150 "管理面后端"; }
+wait_userplane_ready()  { _wait_specs_ready "user_backend,user_web,manager_web" 120 "用户面"; }
 
 # ---------- 状态一览(deploy.sh status / status -m) ----------
 # 服务清单:平面|名称|端口|探针路径(每行一条)

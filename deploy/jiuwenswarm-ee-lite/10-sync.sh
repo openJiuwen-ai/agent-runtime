@@ -1,10 +1,15 @@
 #!/usr/bin/env bash
-# 并行为各服务创建/同步各自的 venv(每个服务用自己的锁,互不干扰)
+# 同步各服务 venv(每服务独立锁;SYNC_SERIAL=1 串行,默认并行)
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$ROOT/lib/process.sh"
 
 UV="${UV:-uv}"
+
+# 串行/并行开关:SYNC_SERIAL=1 时逐仓 sync——容器内并发 git fetch 会触发
+# 内嵌 DNS 丢包(Docker 127.0.0.11 转发不稳),串行规避;Windows 宿主机
+# 默认并行。Dockerfile 容器侧已设 SYNC_SERIAL=1,可用外部环境变量覆盖。
+: "${SYNC_SERIAL:=0}"
 
 # 国内镜像加速(清华源为主)+ 官方源补充:镜像缺全新包(如 openai-codex)
 # 或版本滞后时跨源回落。unsafe-best-match = 解析时跨所有源取最优版本
@@ -25,7 +30,11 @@ VENV_IDENTITY_DIR="$IDENTITY_CENTER_DIR"
 VENV_MANAGER_DIR="$MANAGER_SERVER_DIR"
 VENV_RUNTIME_DIR="$REPO_RUNTIME/applications/agent_runtime"
 
-step "并行 uv sync(每服务独立 venv,各用各的锁;dev 检出跳过)"
+if (( SYNC_SERIAL )); then
+  step "串行 uv sync(SYNC_SERIAL=1,规避容器并发 git fetch 的 DNS 丢包)"
+else
+  step "并行 uv sync(每服务独立 venv,各用各的锁;dev 检出跳过)"
+fi
 
 # dev 模式(.env.custom)下的仓跳过 uv sync——依赖由开发者在自己的检出里
 # uv sync 到可拉起状态(identity/manager 是 monorepo 侧,不受 dev 开关影响)。
@@ -35,22 +44,25 @@ sync_repo() {
   local log="$LOG_DIR/sync-$name.log"
   if (( dev )); then
     info "[$name] dev 模式:使用开发检出 venv(跳过 uv sync)"
-    if [[ ! -f "$dir/.venv/Scripts/python.exe" ]]; then
+    if [[ -z "$(venv_python "$dir" 2>/dev/null)" || ! -f "$(venv_python "$dir")" ]]; then
       warn "[$name] dev 检出还没有 .venv(python 不存在)——请先手动 uv sync,否则拉起会失败"
     fi
     return 0
   fi
   local extra_args=""
   [[ -n "$extra" ]] && extra_args=" $extra"
-  par_run "sync:$name" "$log" \
+  local runner="par_run"
+  (( SYNC_SERIAL )) && runner="run_sync"
+  "$runner" "sync:$name" "$log" \
     bash -c "cd '$dir' && GIT_LFS_SKIP_SMUDGE=1 '$UV' sync$extra_args \
       || { sleep 3; cd '$dir' && GIT_LFS_SKIP_SMUDGE=1 '$UV' sync$extra_args; }"
 }
 
-par_run "sync:identity" "$LOG_DIR/sync-identity.log" \
+_SYNC_R="par_run"; (( SYNC_SERIAL )) && _SYNC_R="run_sync"
+"$_SYNC_R" "sync:identity" "$LOG_DIR/sync-identity.log" \
   bash -c "cd '$VENV_IDENTITY_DIR' && '$UV' sync"
 
-par_run "sync:manager" "$LOG_DIR/sync-manager.log" \
+"$_SYNC_R" "sync:manager" "$LOG_DIR/sync-manager.log" \
   bash -c "cd '$VENV_MANAGER_DIR' && '$UV' sync"
 
 sync_repo runtime    "$VENV_RUNTIME_DIR"  "$REPO_DEV_RUNTIME"
@@ -68,7 +80,7 @@ par_has_failed && fail "存在失败的 venv 同步" && exit 1
 # runtime venv 补装 tzdata:Windows 无系统时区库,zoneinfo 解析
 # Asia/Shanghai(session_manager 默认周期刷新时区)必需——上游 pyproject
 # 未按 win32 marker 声明。uv sync 会还原,每次 sync 后幂等补装。
-if ! "$UV" pip install --python "$VENV_RUNTIME_DIR/.venv/Scripts/python.exe" \
+if ! "$UV" pip install --python "$(venv_python "$VENV_RUNTIME_DIR/.venv")" \
     tzdata >>"$LOG_DIR/sync-runtime.log" 2>&1; then
   fail "runtime venv 补装 tzdata 失败(见 $LOG_DIR/sync-runtime.log)"
   exit 1
@@ -85,7 +97,7 @@ info "runtime venv 已补装 tzdata"
 if (( REPO_DEV_JIUWENCLAW )); then
   info "[jiuwenswarm] dev 模式:跳过 agent-gateway 顶升(venv 由开发者管理)"
 elif (( REPO_DEV_GATEWAY )); then
-  if ! "$UV" pip install --python "$REPO_JIUWENCLAW/.venv/Scripts/python.exe" \
+  if ! "$UV" pip install --python "$(venv_python "$REPO_JIUWENCLAW/.venv")" \
       --no-deps -e "$REPO_GATEWAY" >>"$LOG_DIR/sync-workswarm.log" 2>&1; then
     fail "jiuwenswarm venv editable 挂载 dev gateway 失败(见 $LOG_DIR/sync-workswarm.log)"
     exit 1
@@ -97,7 +109,7 @@ else
     fail "无法解析 gateway clone tip(git rev-parse 失败)"
     exit 1
   fi
-  if ! "$UV" pip install --python "$REPO_JIUWENCLAW/.venv/Scripts/python.exe" \
+  if ! "$UV" pip install --python "$(venv_python "$REPO_JIUWENCLAW/.venv")" \
       --no-deps "agent-gateway @ git+https://gitcode.com/openJiuwen/agent-gateway.git@$JGW_TIP" \
       >>"$LOG_DIR/sync-workswarm.log" 2>&1; then
     fail "jiuwenswarm venv 顶升 agent-gateway 失败(见 $LOG_DIR/sync-workswarm.log)"
@@ -112,7 +124,7 @@ fi
 # configured。PyPI b3 含该模块;uv sync 会还原 b1,每次 sync 后幂等顶升。
 # dev 模式(jiuwenswarm dev)跳过,理由同上。
 if ! (( REPO_DEV_JIUWENCLAW )); then
-  if ! "$UV" pip install --python "$REPO_JIUWENCLAW/.venv/Scripts/python.exe" \
+  if ! "$UV" pip install --python "$(venv_python "$REPO_JIUWENCLAW/.venv")" \
       --no-deps "openjiuwen-runtime-foundation==0.1.2b3" \
       >>"$LOG_DIR/sync-workswarm.log" 2>&1; then
     fail "jiuwenswarm venv 顶升 foundation 0.1.2b3 失败(见 $LOG_DIR/sync-workswarm.log)"
@@ -123,10 +135,10 @@ fi
 
 # venv python 路径写盘,供后续脚本取用
 cat > "$PID_DIR/venvs.env" <<EOF
-VENV_IDENTITY_PY="$VENV_IDENTITY_DIR/.venv/Scripts/python.exe"
-VENV_MANAGER_PY="$VENV_MANAGER_DIR/.venv/Scripts/python.exe"
-VENV_RUNTIME_PY="$VENV_RUNTIME_DIR/.venv/Scripts/python.exe"
-VENV_GATEWAY_PY="$REPO_GATEWAY/.venv/Scripts/python.exe"
-VENV_JIUWENCLAW_PY="$REPO_JIUWENCLAW/.venv/Scripts/python.exe"
+VENV_IDENTITY_PY="$(venv_python "$VENV_IDENTITY_DIR/.venv")"
+VENV_MANAGER_PY="$(venv_python "$VENV_MANAGER_DIR/.venv")"
+VENV_RUNTIME_PY="$(venv_python "$VENV_RUNTIME_DIR/.venv")"
+VENV_GATEWAY_PY="$(venv_python "$REPO_GATEWAY/.venv")"
+VENV_JIUWENCLAW_PY="$(venv_python "$REPO_JIUWENCLAW/.venv")"
 EOF
 info "五个 venv 同步完成(python 路径见 pids/venvs.env)"

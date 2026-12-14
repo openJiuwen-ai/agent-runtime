@@ -212,8 +212,12 @@ def main() -> None:
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     gconn = sqlite3.connect(args.gateway_db)
+    # 上游契约:cluster_identity 全表恰好一行(repo.get() 见多行即
+    # MultipleResultsFound)——先清历史行(历次 bind 的 INSERT OR REPLACE
+    # 因自增 id 会堆积)再写唯一行。
+    gconn.execute("DELETE FROM cluster_identity")
     gconn.execute(
-        "INSERT OR REPLACE INTO cluster_identity "
+        "INSERT INTO cluster_identity "
         "(cluster_id, cluster_name, namespace, revision, data, created_at, updated_at) "
         "VALUES (?, ?, 'default', 1, NULL, ?, ?)",
         (jid, name, now, now),

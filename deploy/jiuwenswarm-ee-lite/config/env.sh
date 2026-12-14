@@ -6,6 +6,9 @@
 # 00-repos → 10-sync → 30-start 可完整重建。
 : "${RUN_DIR:=$ROOT/run}"
 
+# ---- 服务监听地址(单机默认回环;容器内设 0.0.0.0 才能被 docker -p 发布) ----
+: "${BIND_HOST:=127.0.0.1}"
+
 # ---- 仓库路径(服务代码所在目录) ----
 # 四类服务全部取 agent-runtime / agent-gateway / jiuwenswarm 三仓:00-repos.sh
 # 从 git 仓 clone 到 run/repos/ 下(缺则克隆、在则更新),venv/构建产物
