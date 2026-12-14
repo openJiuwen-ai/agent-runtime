@@ -128,11 +128,7 @@ async def initialize_user_access(handler: DBHandler) -> None:
         )
         try:
             async with reader.connect() as connection:
-                quote = connection.dialect.identifier_preparer.quote
-                prefix = f"{quote(schema)}." if schema else ""
-                await connection.execute(text(
-                    f"SELECT upload_local_skill, allow_skill_publish FROM {prefix}user_access_agent_resource LIMIT 0"
-                ))
+                await connection.execute(text("SELECT 1"))
         finally:
             await reader.dispose()
     except SQLAlchemyError:

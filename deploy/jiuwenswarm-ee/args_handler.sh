@@ -80,7 +80,7 @@ usage() {
                              （AgentServer 由 runtime 按需创建，自动注入 Pod 操作 RBAC）
                     若 MANAGER_RUNTIME_DEFAULTS_ENABLED=true（默认）且本次目标含runtime，将本次渲染的
                      conf/agentserver.json中的运行时模板写入管理面 DB
-  manager up        拉起管理套件与用户面: identity → manager-server → web-server → web → manager-web
+  manager up        拉起管理套件与用户面: web-server → web → identity → manager-server → manager-web
                     （依赖的 secret / redis 集群缺失时自动拉起，已有则复用
   up mariadb        只部署/渲染指定组件；可多选，如: up mariadb minio
   up web-server   单独部署用户面后端（镜像由 WEB_SERVER_IMAGE 指定）

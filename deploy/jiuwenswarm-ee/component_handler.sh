@@ -88,16 +88,11 @@ component_label() {
   esac
 }
 
-# 管理面先完成共享视图升级，再等待用户面就绪。单独部署 web-server 时仍允许 Identity 稍后启动。
+# web-server 提交后由 Kubernetes 探测就绪，Identity 可随 manager 稍后启动。
 component_wait_mode() {
   case "$1" in
     secret) echo "none";;
-    web-server)
-      if in_array manager-server "${TARGETS[@]}" && in_array identity "${TARGETS[@]}"; then
-        echo "all"
-      else
-        echo "submitted"
-      fi;;
+    web-server) echo "submitted";;
     *) echo "all";;
   esac
 }

@@ -4,7 +4,7 @@
 #
 # 用法（详见 usage 与 README）：
 #   ./deploy.sh up                        # 拉起产品组件（用户面 web / web-server 由 `deploy.sh manager up` 部署）
-#   ./deploy.sh manager up                # 拉起管理套件与用户面: identity → manager-server → web-server → web → manager-web
+#   ./deploy.sh manager up                # 拉起管理套件与用户面: web-server → web → identity → manager-server → manager-web
 #   ./deploy.sh up mariadb [minio ...]    # 按组件部署（基础服务/共享依赖/产品/管理组件均可）
 #   ./deploy.sh down [组件...]            # 卸载（倒序删除；共享依赖有人用则保留；等 Pod 删净）
 #   ./deploy.sh -n other-ns up            # 指定 namespace（默认取 .env.custom 的 NAMESPACE）
