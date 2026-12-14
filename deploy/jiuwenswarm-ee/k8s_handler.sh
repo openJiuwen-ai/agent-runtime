@@ -741,7 +741,7 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
   # 现场 yq v4.49.2 既不支持 if..then..else..end，也没有 --argjson/from_json；
   # 在 Bash 侧选好规格，再按本文件已有的写法把 JSON 字面量拼进 yq 表达式。
   if [ "$is_lite" -eq 1 ]; then
-    # 验证分支（verify/lite-bwrap-fix）：对齐 #11108 容器用例已验证配置——
+    # Lite 沙箱配置：
     # root + SETUID/SETGID/SETFCAP（写 userns uid_map）+ seccomp Unconfined（放行 unshare）。
     # 配合 lite-policy.yaml 的 namespace.user:true，bwrap 才能在 userns 内建沙箱。
     # 字段均在管理面契约白名单内。
@@ -781,11 +781,14 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
   if [ "$is_lite" -eq 0 ]; then
     [ "$(yq 'select(.kind == "StatefulSet").spec.template.spec.volumes[] | select(.name == "hp-cgroup") | .name' "$1")" = "hp-cgroup" ]     || error "hp-cgroup 卷注入校验失败: $1"
   fi
-  # AppArmor 按沙箱类型分派：
+  # AppArmor 按沙箱类型分派（按容器名 jiuwenbox 定位绑定）：
   #   Lite：绑定命名 profile jiuwenbox-lite。aa_restrict=1 的集群里 unconfined
   #         进程创建 userns 会被内核降级，bwrap 无法在嵌套 userns 挂 fresh proc；
-  #         命名 profile 显式授权 mount/pivot_root，绕开降级路径。profile 由
-  #         apparmor-lite DaemonSet 下发到每个节点。
+  #         命名 profile 显式授权 mount/pivot_root，绕开降级路径。该规则随发布
+  #         由 apparmor-lite 组件在 Lite 部署时自动下发到节点并加载，就绪后才
+  #         推进业务；当前支持已验证的 Ubuntu K8s，OpenShift 等其他环境的 SCC
+  #         准入需单独核实。若依赖缺失或安装失败，部署中止，不降级为 Unconfined
+  #         或无配置运行。
   #   Full：维持 Unconfined（走 SYS_ADMIN 路径，不在本次改动范围）。
   if [ "$is_lite" -eq 1 ]; then
     if is_k8s_version_ge 1.31; then
@@ -823,8 +826,8 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
   local is_lite=0 sc vm va
   [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox-lite ] && is_lite=1
   if [ "$is_lite" -eq 1 ]; then
-    # 验证分支（verify/lite-bwrap-fix）：同 YAML 侧，root + SETUID/SETGID/SETFCAP
-    # + seccomp Unconfined + appArmorProfile Unconfined，配合 namespace.user:true。
+    # Lite：同 YAML 侧，root + SETUID/SETGID/SETFCAP + seccomp Unconfined，
+    # 绑定随发布安装的 Localhost/jiuwenbox-lite 策略，配合 namespace.user:true。
     sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SETUID","SETGID","SETFCAP"]},"seccompProfile":{"type":"Unconfined"},"appArmorProfile":{"type":"Localhost","localhostProfile":"jiuwenbox-lite"}}'
     # Lite 保留 jiuwenswarm-home(emptyDir) 挂载
     vm='[{"name":"data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"jiuwenswarm-home","mountPath":"/home/app/.jiuwenswarm"}]'
@@ -855,7 +858,7 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
     .rawdata.templates[].volumes += '"$va"'
   ' "$1"
   # 注入校验：config_sync 载荷须含 c-jiuwenbox 容器 + sidecar_container_ids；
-  # 验证分支：Lite 也带 appArmorProfile Unconfined，纳入校验
+  # Lite 的 appArmorProfile 为 Localhost/jiuwenbox-lite（随发布安装的策略），纳入校验
   [ "$(yq -r '.rawdata.containers[].container_id' "$1" | grep -c c-jiuwenbox)" -ge 1 ]     || error "jiuwenbox sidecar 注入校验失败: $1"
   [ "$(yq -r '.rawdata.templates[0].sidecar_container_ids[]' "$1" | grep -c c-jiuwenbox)" -ge 1 ]     || error "sidecar_container_ids 注入校验失败: $1"
   # AppArmor 校验按沙箱类型分派：Lite 绑 Localhost/jiuwenbox-lite，Full 仍 Unconfined

@@ -24,7 +24,10 @@ MANAGER_TARGETS=(web-server web identity manager-server manager-web) # manager �
 
 
 # 镜像名变量清单，与 templates/ 下 <<XXX_IMAGE>> 占位符一一对应
-IMAGE_VARS=(AGENTSERVER_IMAGE GATEWAY_IMAGE WEB_IMAGE IDENTITY_IMAGE MANAGER_SERVER_IMAGE MANAGER_WEB_IMAGE MARIADB_IMAGE MYSQL_IMAGE POSTGRESQL_IMAGE REDIS_IMAGE MINIO_IMAGE NFS_IMAGE NFS_SC_IMAGE APPARMOR_LOADER_IMAGE)
+# APPARMOR_LOADER_IMAGE 不列入全局必填：只有本次确实要安装 apparmor-lite 时
+# 才校验（filter_targets_by_deploy_mode）；普通 JiuwenBox / off / 卸载 / 纯渲染
+# 不受这个 Lite 专属变量影响。默认值由发布包提供，空覆盖沿用发布默认。
+IMAGE_VARS=(AGENTSERVER_IMAGE GATEWAY_IMAGE WEB_IMAGE IDENTITY_IMAGE MANAGER_SERVER_IMAGE MANAGER_WEB_IMAGE MARIADB_IMAGE MYSQL_IMAGE POSTGRESQL_IMAGE REDIS_IMAGE MINIO_IMAGE NFS_IMAGE NFS_SC_IMAGE)
 
 # 副本数变量清单，与 templates/ 下 <<XXX_REPLICAS>> 占位符一一对应
 REPLICAS_VARS=(AGENT_SERVER_REPLICAS GATEWAY_REPLICAS WEB_REPLICAS IDENTITY_REPLICAS MANAGER_SERVER_REPLICAS MANAGER_WEB_REPLICAS AGENT_RUNTIME_REPLICAS)
@@ -212,7 +215,8 @@ declare -A DEPLOY_VARS=(
     ["JIUWENBOX_PORT"]="8321"
     # jiuwenbox-lite AppArmor profile 分发器镜像（须含 apparmor_parser / aa-status）；
     # 仅 SANDBOX_TYPE=jiuwenbox-lite 时渲染 apparmor-lite.yaml 使用。
-    # 默认占位镜像：交付时按客户环境实际可拉取的、含 apparmor_parser/aa-status 的镜像替换。
+    # 发布包须提供随版本可拉取的正式镜像；部署时通过 .env.custom 的
+    # APPARMOR_LOADER_IMAGE 覆盖为本交付方式的镜像地址。
     ["APPARMOR_LOADER_IMAGE"]="harbor.example.com/base/apparmor-loader:1.0"
     # 禁 EVAL 兼容模式（on 与历史行为一致；客户 Redis 禁用 EVAL 时设 off）
     ["AGENT_RUNTIME_REDIS_LUA"]="off"

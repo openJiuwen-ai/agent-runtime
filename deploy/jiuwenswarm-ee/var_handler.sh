@@ -59,10 +59,11 @@ resolve_deploy_mode_vars() {
 # - jiuwenbox：AgentServer Pod 注入 jiuwenbox 沙箱 sidecar（须配 JIUWENBOX_IMAGE/
 #   JIUWENBOX_PORT；仅 k8s 形态，openshift SCC 拒绝特权容器；sidecar 需 root +
 #   SYS_ADMIN/NET_ADMIN + seccomp/AppArmor Unconfined）
-# - jiuwenbox-lite：OCP 受控验证入口：注入非特权 sidecar 规格 + 选择 lite-policy.yaml，
-#   后端 sandbox.type 仍为 jiuwenbox，Lite 由策略顶层 runtime 决定；拟在现有
-#   restricted-v2 下验证准入与执行（non-root userns、状态目录权限、bwrap 非 setuid
-#   三项均需现场验证）
+# - jiuwenbox-lite：注入非特权 sidecar 规格 + 选择 lite-policy.yaml，
+#   后端 sandbox.type 仍为 jiuwenbox，Lite 由策略顶层 runtime 决定；随部署
+#   自动下发命名 AppArmor 规则（jiuwenbox-lite）并等待节点就绪后才推进业务。
+#   需配 APPARMOR_LOADER_IMAGE 为可拉取的正式镜像；OpenShift 等其他环境的
+#   SCC 准入需单独核实
 resolve_sandbox_type_vars() {
   local val="${DEPLOY_VARS["SANDBOX_TYPE"]:-}"
   # 未设置时按 CLUSTER_TYPE 派生默认值：k8s → jiuwenbox，openshift → off
@@ -97,12 +98,24 @@ resolve_sandbox_type_vars() {
       # 派生策略文件名（受控常量，非客户自由输入）；k8s_handler 读此变量注入 sidecar
       if [ "$is_lite" -eq 1 ]; then
         DEPLOY_VARS["JIUWENBOX_POLICY_FILE"]="lite-policy.yaml"
+        # APPARMOR_LOADER_IMAGE 是 Lite 专属变量，不进全局 IMAGE_VARS：
+        # 全局校验对 off / 普通 JiuwenBox / 纯渲染 / 卸载一律不适用。
+        # 仅当本次真正选择 apparmor-lite 安装目标时，在部署入口校验其可用性。
         # 镜像内容检查：仅正式 up 且非 --render-only 时执行。
         # down 由 check_vars 无条件调用，卸载不得被部署守卫拦截（见本文件
         # check_nfs_component_vars 的同类约定）；OCP 部署机依赖清单只有
         # curl/yq/jq、通常无 docker，故 docker 不可用时只 warning 提示人工确认，
         # 不阻断部署。docker 可用时按 link_mtls_handler 的既有写法加安全参数。
         if [ "${CMD:-}" = up ] && [ "${DEPLOY_VARS["RENDER_ONLY"]}" != "true" ]; then
+          # dev 模式挂载宿主源码时，策略文件在部署机可直接核对；Lite 明确失败，
+          # 普通 JiuwenBox 仍沿用原有行为。
+          if [ "${DEPLOY_VARS["MODE"]:-}" = dev ] && [ -n "${DEPLOY_VARS["SWARM_CODE_PATH"]:-}" ]; then
+            local policy_src="${DEPLOY_VARS["SWARM_CODE_PATH"]}/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml"
+            [ -f "$policy_src" ] \
+              || error "SANDBOX_TYPE=jiuwenbox-lite 但源码目录缺 $policy_src（策略缺失会静默回退 runtime=process）"
+            grep -qE '^runtime:[[:space:]]*lite([[:space:]]|$)' "$policy_src" \
+              || error "$policy_src 的 runtime 不是 lite，Lite 选型与实际策略不一致"
+          fi
           if command -v docker >/dev/null 2>&1; then
             docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
               --security-opt=no-new-privileges --entrypoint sh "$img" -c \

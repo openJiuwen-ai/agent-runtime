@@ -1111,3 +1111,63 @@ def test_reject_material_helper_name_collision(name):
     client = _TestPodClient(link_mtls_config=link)
     with pytest.raises(DeployFailed, match="reserved"):
         client.build("pod-1", _base_spec(main_container=_main(name=name)))
+
+
+# ------------------------------------------- R1 具名 profile 完整 Pod 构造断言
+LITE_BOX_NAMED = {
+    "name": "jiuwenbox",
+    "image": "jiuwenbox-amd64:0.0.1",
+    "security_context": {
+        "run_as_user": 0,
+        "run_as_group": 0,
+        "privileged": False,
+        "capabilities_add": ["SETUID", "SETGID", "SETFCAP"],
+        "capabilities_drop": [],
+        "seccomp_unconfined": True,
+        "apparmor_unconfined": False,
+        "apparmor_profile": "jiuwenbox-lite",
+    },
+}
+
+
+def test_build_pod_body_named_profile_annotation(client):
+    """R1:走完整 build_pod_body(normalize_pod_spec)后具名策略不丢，注解落到目标容器。
+
+    只调 _build_container 会绕过 normalize_pod_spec 的第二次规范化，
+    正是 A2 丢名漏洞的藏身处；这里必须对真实 Pod 对象断言。
+    """
+    spec = _base_spec(sidecars=[LITE_BOX_NAMED])
+    pod = client.build("pod-lite", spec)
+    meta, pod_spec = pod.kwargs["metadata"].kwargs, pod.kwargs["spec"].kwargs
+    assert meta["annotations"] == {
+        "container.apparmor.security.beta.kubernetes.io/jiuwenbox":
+            "localhost/jiuwenbox-lite"
+    }
+    # 绑定只落到目标容器：没有 agent 的 apparmor 注解 key
+    assert not any(k.endswith("/agent") for k in meta["annotations"])
+    # 安全上下文里不应残留 apparmor_profile（它是 Pod annotation，不是容器字段）
+    box = [c for c in pod_spec["containers"] if c.kwargs["name"] == "jiuwenbox"][0]
+    assert "apparmor_profile" not in box.kwargs["security_context"].kwargs
+
+
+def test_build_pod_body_named_profile_rename_changes_annotation(client):
+    """改名后注解随之变化——确保 profile 名参与传播而非被硬编码。"""
+    box = dict(LITE_BOX_NAMED)
+    box["security_context"] = dict(
+        LITE_BOX_NAMED["security_context"], apparmor_profile="custom-profile")
+    pod = client.build("pod-lite", _base_spec(sidecars=[box]))
+    assert pod.kwargs["metadata"].kwargs["annotations"] == {
+        "container.apparmor.security.beta.kubernetes.io/jiuwenbox":
+            "localhost/custom-profile"
+    }
+
+
+# ------------------------------------------- R1 缓存脏数据必须报错（不降级）
+def test_build_pod_body_rejects_conflicting_cached_profile(client):
+    """缓存中名称与 apparmor_unconfined 冲突时必须报错，不能继续创建 Pod。"""
+    box = dict(LITE_BOX_NAMED)
+    box["security_context"] = dict(
+        LITE_BOX_NAMED["security_context"], apparmor_unconfined=True)
+    from agent_runtime.errors import InvalidParams as _IP
+    with pytest.raises(_IP, match="cannot set both"):
+        client.build("pod-conflict", _base_spec(sidecars=[box]))

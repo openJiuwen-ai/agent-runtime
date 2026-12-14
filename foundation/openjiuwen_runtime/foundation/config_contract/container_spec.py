@@ -412,21 +412,55 @@ def _parse_security_context(value: Any, where: str) -> dict[str, Any]:
                     f"{where}.securityContext.capabilities.{section} must be "
                     f"a list of non-empty strings, got {caps!r}")
             out[out_key] = list(caps)
-    for wire_key, out_key in (("seccompProfile", "seccomp_unconfined"),
-                              ("appArmorProfile", "apparmor_unconfined")):
-        profile = value.get(wire_key)
-        if profile is None:
-            continue
+    # seccomp 契约不放宽：仍只接受单键 type 的 Unconfined/RuntimeDefault
+    profile = value.get("seccompProfile")
+    if profile is not None:
         if not isinstance(profile, dict) or set(profile) != {"type"}:
             raise fail(
-                f"{where}.securityContext.{wire_key} must be an object with "
+                f"{where}.securityContext.seccompProfile must be an object with "
                 f"exactly key 'type', got {profile!r}")
         profile_type = profile["type"]
-        if profile_type not in _SECCTX_PROFILE_TYPES:
+        if not isinstance(profile_type, str) \
+                or profile_type not in _SECCTX_PROFILE_TYPES:
             raise fail(
-                f"{where}.securityContext.{wire_key}.type must be one of "
+                f"{where}.securityContext.seccompProfile.type must be one of "
                 f"{sorted(_SECCTX_PROFILE_TYPES)}, got {profile_type!r}")
-        out[out_key] = _SECCTX_PROFILE_TYPES[profile_type]
+        out["seccomp_unconfined"] = _SECCTX_PROFILE_TYPES[profile_type]
+    # AppArmor 额外支持 Localhost + localhostProfile 具名策略
+    profile = value.get("appArmorProfile")
+    if profile is not None:
+        if not isinstance(profile, dict):
+            raise fail(
+                f"{where}.securityContext.appArmorProfile must be an object, "
+                f"got {profile!r}")
+        keys = set(profile)
+        profile_type = profile.get("type")
+        if not isinstance(profile_type, str):
+            raise fail(
+                f"{where}.securityContext.appArmorProfile.type must be a string, got {profile_type!r}")
+        if keys == {"type"} and profile_type in _SECCTX_PROFILE_TYPES:
+            out["apparmor_unconfined"] = _SECCTX_PROFILE_TYPES[profile_type]
+        elif keys == {"type", "localhostProfile"} and profile_type == "Localhost":
+            name = profile["localhostProfile"]
+            if not isinstance(name, str) or not name.strip():
+                raise fail(
+                    f"{where}.securityContext.appArmorProfile.localhostProfile "
+                    f"must be a non-empty string, got {name!r}")
+            name = name.strip()
+            # 只接受裸名称；拒绝已带 localhost/ 前缀的注解值，避免拼出
+            # localhost/localhost/... 双重前缀。
+            if name.startswith("localhost/"):
+                raise fail(
+                    f"{where}.securityContext.appArmorProfile.localhostProfile "
+                    f"must be a bare profile name without 'localhost/' prefix, "
+                    f"got {name!r}")
+            out["apparmor_profile"] = name
+            out["apparmor_unconfined"] = False
+        else:
+            raise fail(
+                f"{where}.securityContext.appArmorProfile must be an object with "
+                f"exactly key 'type', or type=Localhost with localhostProfile, "
+                f"got {profile!r}")
     return out
 
 
@@ -955,6 +989,28 @@ def container_spec_from_row(row: Any) -> Optional[dict[str, Any]]:
         ("run_as_user", None), ("run_as_group", None), ("privileged", False),
         ("capabilities_add", []), ("capabilities_drop", []),
         ("seccomp_unconfined", False), ("apparmor_unconfined", False))}
+    # 具名 profile 为可选键：仅存量行确实带值时透传，旧行规范形不变。
+    # 读回遇到空串/非法名/已带前缀/与 unconfined 冲突时报错并点名容器，
+    # 不静默丢弃该容器（否则脏数据会流到 Pod 渲染才暴露）。
+    raw_secctx = getattr(row, "security_context", None)
+    where = "container %r (%r)" % (
+        getattr(row, "name", None), getattr(row, "container_id", None))
+    raw_name = raw_secctx.get("apparmor_profile") if isinstance(raw_secctx, dict) else None
+    if raw_name is not None:
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise fail(
+                f"{where}.security_context.apparmor_profile must be a "
+                f"non-empty bare name, got {raw_name!r}")
+        raw_name = raw_name.strip()
+        if raw_name.startswith("localhost/"):
+            raise fail(
+                f"{where}.security_context.apparmor_profile must be a bare "
+                f"name without 'localhost/' prefix, got {raw_name!r}")
+        if secctx.get("apparmor_unconfined"):
+            raise fail(
+                f"{where}.security_context cannot set both apparmor_unconfined "
+                f"and apparmor_profile")
+        secctx["apparmor_profile"] = raw_name
     probe = getattr(row, "readiness_probe", None)
     if not isinstance(probe, dict):
         probe = {}
