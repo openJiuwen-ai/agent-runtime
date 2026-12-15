@@ -734,33 +734,57 @@ is_k8s_version_ge() {
 
 _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
   local img="${DEPLOY_VARS["JIUWENBOX_IMAGE"]}" port="${DEPLOY_VARS["JIUWENBOX_PORT"]:-8321}"
-  yq -i '(select(.kind == "StatefulSet").spec.template.spec.containers) |= (. + [{
-    "name": "jiuwenbox",
-    "image": "'"${img}"'",
-    "imagePullPolicy": "IfNotPresent",
-    "ports": [{"containerPort": '"${port}"'}],
-    "env": [
-      {"name": "JIUWENBOX_LISTEN", "value": "http://0.0.0.0:'"${port}"'"},
-      {"name": "JIUWENBOX_POLICY_PATH", "value": "/app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/enterprise-policy.yaml"},
-      {"name": "JIUWENSWARM_DATA_DIR", "value": "/home/app/.jiuwenswarm"},
-      {"name": "POD_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
-      {"name": "TZ", "value": "Asia/Shanghai"}
-    ],
-    "securityContext": {"runAsUser": 0, "runAsGroup": 0,
-      "capabilities": {"add": ["SYS_ADMIN", "NET_ADMIN"]},
-      "seccompProfile": {"type": "Unconfined"}},
-    "readinessProbe": {"tcpSocket": {"port": '"${port}"'}, "initialDelaySeconds": 10, "periodSeconds": 5},
-    "volumeMounts": [
-      {"name": "agentserver-data", "mountPath": "/home/app/.jiuwenswarm/profile"},
-      {"name": "hp-cgroup", "mountPath": "/sys/fs/cgroup"}
-    ]
-  }])' "$1"
-  yq -i '(select(.kind == "StatefulSet").spec.template.spec.volumes) |= (. + [{"name": "hp-cgroup", "hostPath": {"path": "/sys/fs/cgroup", "type": "Directory"}}])' "$1"
-  # 注入校验：StatefulSet 须有 jiuwenbox 容器 + hp-cgroup 卷
+  local policy_file="${DEPLOY_VARS["JIUWENBOX_POLICY_FILE"]:-enterprise-policy.yaml}"
+  local policy_path="/app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/$policy_file"
+  local is_lite=0 sc vm
+  [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox-lite ] && is_lite=1
+  # 现场 yq v4.49.2 既不支持 if..then..else..end，也没有 --argjson/from_json；
+  # 在 Bash 侧选好规格，再按本文件已有的写法把 JSON 字面量拼进 yq 表达式。
+  if [ "$is_lite" -eq 1 ]; then
+    # Lite 沙箱：root + SETUID/SETGID/SETFCAP（写 userns uid_map）+ seccomp Unconfined
+    # （放行 unshare），配合 lite-policy.yaml 的 namespace.user:true，bwrap 才能在
+    # user namespace 内建沙箱。此规格已在受控环境验证可执行；字段均在管理面容器
+    # 契约白名单内。默认 restricted-v2 会拒绝该规格，须由目标集群使能专用 SCC 并
+    # 授权部署 ServiceAccount（见 .env.example 的 SANDBOX_TYPE 说明）。AppArmor
+    # 与非 Lite 一致显式关闭（Unconfined），注入方式见下方按版本分派的块。
+    sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SETUID","SETGID","SETFCAP"]},"seccompProfile":{"type":"Unconfined"}}'
+    # 保留 jiuwenswarm-home(emptyDir) 挂载：否则 PVC 挂载缺失的父目录会被 kubelet
+    # 建成 root:root 0755，写 .jiuwenswarm/{config,logs} 会 Permission denied。
+    vm='[{"name":"agentserver-data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"jiuwenswarm-home","mountPath":"/home/app/.jiuwenswarm"}]'
+  else
+    sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SYS_ADMIN","NET_ADMIN"]},"seccompProfile":{"type":"Unconfined"}}'
+    vm='[{"name":"agentserver-data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"hp-cgroup","mountPath":"/sys/fs/cgroup"}]'
+  fi
+  yq -i '
+    (select(.kind == "StatefulSet").spec.template.spec.containers) |= (. + [{
+      "name": "jiuwenbox",
+      "image": "'"${img}"'",
+      "imagePullPolicy": "IfNotPresent",
+      "ports": [{"containerPort": '"${port}"'}],
+      "env": [
+        {"name": "JIUWENBOX_LISTEN", "value": "http://0.0.0.0:'"${port}"'"},
+        {"name": "JIUWENBOX_POLICY_PATH", "value": "'"${policy_path}"'"},
+        {"name": "JIUWENSWARM_DATA_DIR", "value": "/home/app/.jiuwenswarm"},
+        {"name": "POD_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}}},
+        {"name": "TZ", "value": "Asia/Shanghai"}
+      ],
+      "securityContext": '"$sc"',
+      "readinessProbe": {"tcpSocket": {"port": '"${port}"'}, "initialDelaySeconds": 10, "periodSeconds": 5},
+      "volumeMounts": '"$vm"'
+    }])' "$1"
+  # Lite 不引入 cgroup hostPath：restricted-v2 允许卷类型不含 hostPath，
+  # 即使容器不挂载，Pod spec 里有该卷定义也会被拒。
+  if [ "$is_lite" -eq 0 ]; then
+    yq -i '(select(.kind == "StatefulSet").spec.template.spec.volumes) |= (. + [{"name": "hp-cgroup", "hostPath": {"path": "/sys/fs/cgroup", "type": "Directory"}}])' "$1"
+  fi
+  # 注入校验：jiuwenbox 容器必须有；hp-cgroup 卷仅非 Lite 校验
   [ "$(yq 'select(.kind == "StatefulSet").spec.template.spec.containers[] | select(.name == "jiuwenbox") | .name' "$1")" = "jiuwenbox" ]     || error "jiuwenbox sidecar 注入校验失败: $1"
-  [ "$(yq 'select(.kind == "StatefulSet").spec.template.spec.volumes[] | select(.name == "hp-cgroup") | .name' "$1")" = "hp-cgroup" ]     || error "hp-cgroup 卷注入校验失败: $1"
-  # 关闭 AppArmor 按集群版本分派（containerd 默认 profile deny mount 会卡死
-  # `ip netns add`，warm pool 起不来，须显式 Unconfined）
+  if [ "$is_lite" -eq 0 ]; then
+    [ "$(yq 'select(.kind == "StatefulSet").spec.template.spec.volumes[] | select(.name == "hp-cgroup") | .name' "$1")" = "hp-cgroup" ]     || error "hp-cgroup 卷注入校验失败: $1"
+  fi
+  # 关闭 AppArmor 按集群版本分派：containerd 默认 profile deny mount，非 Lite
+  # 卡在 `ip netns add --make-shared`，Lite 卡在 bwrap 在 userns 内 mount；两者
+  # 都须显式 Unconfined。Lite 与非 Lite 走同一注入逻辑。
   if is_k8s_version_ge 1.31; then
     # ≥ v1.31：securityContext.appArmorProfile 字段（新 API，apiserver 原生校验）
     yq -i '(select(.kind == "StatefulSet").spec.template.spec.containers[] | select(.name == "jiuwenbox").securityContext) |= (. + {"appArmorProfile": {"type": "Unconfined"}})' "$1"
@@ -778,6 +802,22 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
   # appArmorProfile 由 runtime 渲染 Pod 时转成 legacy pod 注解落地
   # （不经 apiserver），与集群版本无关，无需按版本分派。
   local img="${DEPLOY_VARS["JIUWENBOX_IMAGE"]}" port="${DEPLOY_VARS["JIUWENBOX_PORT"]:-8321}"
+  local policy_file="${DEPLOY_VARS["JIUWENBOX_POLICY_FILE"]:-enterprise-policy.yaml}"
+  local policy_path="/app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/$policy_file"
+  local is_lite=0 sc vm va
+  [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox-lite ] && is_lite=1
+  if [ "$is_lite" -eq 1 ]; then
+    # Lite：同 YAML 侧，root + SETUID/SETGID/SETFCAP + seccomp Unconfined，
+    # 配合 namespace.user:true；AppArmor 与非 Lite 一致显式 Unconfined。
+    sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SETUID","SETGID","SETFCAP"]},"seccompProfile":{"type":"Unconfined"},"appArmorProfile":{"type":"Unconfined"}}'
+    # Lite：同 YAML 侧，补挂模板已有的 jiuwenswarm-home(emptyDir)
+    vm='[{"name":"data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"jiuwenswarm-home","mountPath":"/home/app/.jiuwenswarm"}]'
+    va='[]'
+  else
+    sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SYS_ADMIN","NET_ADMIN"]},"seccompProfile":{"type":"Unconfined"},"appArmorProfile":{"type":"Unconfined"}}'
+    vm='[{"name":"data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"hp-cgroup","mountPath":"/sys/fs/cgroup"}]'
+    va='[{"name":"hp-cgroup","hostPath":{"path":"/sys/fs/cgroup","type":"Directory"}}]'
+  fi
   yq -i -o=json '
     .rawdata.containers += [{
       "container_id": "c-jiuwenbox",
@@ -788,30 +828,28 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
       "env": [
         {"name": "JIUWENBOX_LISTEN", "value": "http://0.0.0.0:'"${port}"'"},
         {"name": "JIUWENSWARM_DATA_DIR", "value": "/home/app/.jiuwenswarm"},
-        {"name": "JIUWENBOX_POLICY_PATH", "value": "/app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/enterprise-policy.yaml"},
+        {"name": "JIUWENBOX_POLICY_PATH", "value": "'"${policy_path}"'"},
         {"name": "TZ", "value": "Asia/Shanghai"}
       ],
-      "securityContext": {"runAsUser": 0, "runAsGroup": 0,
-        "capabilities": {"add": ["SYS_ADMIN", "NET_ADMIN"]},
-        "seccompProfile": {"type": "Unconfined"},
-        "appArmorProfile": {"type": "Unconfined"}},
+      "securityContext": '"$sc"',
       "readinessProbe": {"tcpSocket": {"port": '"${port}"'}, "initialDelaySeconds": 10, "periodSeconds": 5},
-      "volumeMounts": [
-        {"name": "data", "mountPath": "/home/app/.jiuwenswarm/profile"},
-        {"name": "hp-cgroup", "mountPath": "/sys/fs/cgroup"}
-      ]
+      "volumeMounts": '"$vm"'
     }] |
     .rawdata.templates[].sidecar_container_ids = ["c-jiuwenbox"] |
-    .rawdata.templates[].volumes += [{"name": "hp-cgroup", "hostPath": {"path": "/sys/fs/cgroup", "type": "Directory"}}]
+    .rawdata.templates[].volumes += '"$va"'
   ' "$1"
-  # 注入校验：config_sync 载荷须含 c-jiuwenbox 容器 + sidecar_container_ids + appArmorProfile
+  # 注入校验：config_sync 载荷须含 c-jiuwenbox 容器 + sidecar_container_ids；
+  # appArmorProfile 为 Unconfined（Lite 与非 Lite 均显式关闭 AppArmor）
   [ "$(yq -r '.rawdata.containers[].container_id' "$1" | grep -c c-jiuwenbox)" -ge 1 ]     || error "jiuwenbox sidecar 注入校验失败: $1"
   [ "$(yq -r '.rawdata.templates[0].sidecar_container_ids[]' "$1" | grep -c c-jiuwenbox)" -ge 1 ]     || error "sidecar_container_ids 注入校验失败: $1"
   [ "$(yq -r '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | .securityContext.appArmorProfile.type' "$1")" = "Unconfined" ]     || error "jiuwenbox appArmorProfile 注入校验失败: $1"
 }
 
 apply_jiuwenbox_extras() { # $@=本次渲染的清单文件名
-  [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox ] || return 0
+  case "${DEPLOY_VARS["SANDBOX_TYPE"]}" in
+    jiuwenbox|jiuwenbox-lite) ;;
+    *) return 0;;
+  esac
   local f
   for f in "$@"; do
     case "$f" in

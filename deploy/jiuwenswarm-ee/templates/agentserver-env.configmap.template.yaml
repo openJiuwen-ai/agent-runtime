@@ -25,7 +25,7 @@ data:
   HOME: /home/app
   JIUWENBOX_URL: "http://127.0.0.1:<<JIUWENBOX_PORT>>"
   JIUWENSWARM_EDITION: enterprise
-  # 沙箱类型（update_conf.py 据此决定是否写入 sandbox 域；jiuwenbox 才启用）
+  # 沙箱类型（update_conf.py 据此决定是否写入 sandbox 域；jiuwenbox 与 jiuwenbox-lite 均启用）
   SANDBOX_TYPE: "<<SANDBOX_TYPE>>"
   JIUWENSWARM_GC_RECLAIM_INTERVAL: "60"
   JIUWENSWARM_SESSION_ADAPTER_IDLE_TTL_SEC: "180"
