@@ -25,7 +25,7 @@ async def _create_agent(manager_api, *, data=None):
         "created_at": now, "updated_at": now,
     })
     row = await AgentDefinitionService(manager_api.handler).create(config_id, runtime_id, "Agent")
-    return "/api/v1/agent-definitions/" + row["agent_id"], row, path
+    return f"/api/v1/agent-definitions/{row['agent_id']}", row, path
 
 
 async def _grant_config(manager_api, config_id, gateway_id):
@@ -65,8 +65,8 @@ async def test_agent_templates_do_not_use_registration_services(manager_api):
     capabilities = "/api/v1/integrations/keycloak/agent-client-registrations/capabilities"
     assert (await http.get(capabilities)).status_code == 404
     for method in ("GET", "POST", "DELETE"):
-        assert (await http.request(method, path + "/keycloak-client")).status_code == 404
-    assert (await http.post(config_path + "/keycloak-client")).status_code == 404
+        assert (await http.request(method, f"{path}/keycloak-client")).status_code == 404
+    assert (await http.post(f"{config_path}/keycloak-client")).status_code == 404
     assert (await http.delete(path)).status_code == 200
     assert (await http.get(config_path)).json()["data"]["data"] == custom
     assert (await http.delete(config_path)).status_code == 200
