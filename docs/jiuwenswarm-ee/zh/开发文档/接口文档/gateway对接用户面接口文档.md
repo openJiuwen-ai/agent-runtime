@@ -2605,7 +2605,7 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 
 ## 13. 连接器
 
-企业用户前端只使用「我的连接器」。连接器页、聊天扩展面板、智能体编辑器调用 `mcp.list`，`filter` 为 `local`。
+企业用户使用「我的连接器」和「连接器广场」。我的连接器、聊天扩展面板、智能体编辑器调用 `mcp.list`，`filter` 为 `local`。连接器广场按已下发的连接器源搜索：`mcp.list` 传 `filter=hub` 和该源的 `source_id`，安装走 `mcp.install`。
 
 预置连接器（`source=preset`）由管理面下发，会话里直接开关，详情页不提供安装、解绑、卸载。其余出现在「我的」里的连接器可以走 `show`、`connect`、`wait_auth`、`cancel_connect`、`save_credentials`、`disconnect`。未安装且非预置的条目可以 `install`；Hub 来源的卸载走 `uninstall`，自定义连接器删除走 `delete_custom`。`register_custom` 只有当前 Agent 模板打开了「允许自定义连接器」才会出现入口。
 
@@ -2615,18 +2615,19 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 - **请求方法**：`POST`
 - **请求路径**：`/api/v1/mcp/actions/list`
 
-企业前端固定传 `filter=local`。
+我的连接器传 `filter=local`。连接器广场传 `filter=hub`，并带所选源的 `source_id`。
 
 - **请求参数**（Body）：
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `filter` | string | 否 | 缺省 `builtin`；strip+lower；∉{builtin, local} **静默兜底 builtin**。builtin=预置目录；local=已连接预置+全部自定义 |
+| `filter` | string | 是 | strip+lower。只接受 `hub`、`local`。缺省、`builtin` 或其他值报 `filter must be hub or local`，不静默兜底内置目录。`hub`=所选广场的远端目录；`local`=已连接的广场包 + 全部自定义（含已注册未连接）+ 当前 Agent 模板下发的预置（`source=preset`） |
+| `source_id` | string | `filter=hub` 时必填 | 所选连接器源。缺省报 `source_id is required`；源未注册报 `connector source is not registered`。`filter=local` 不需要 |
 | `query` | string | 否 | 缺省 ""；casefold 分词 **AND** 匹配 name/display_name/description/category/tags。搜索词 |
 | `cache_mode` | string | 否 | 仅精确 `"prefer_cache"` 且 **query 为空**时走目录缓存并附 `cache`；其他值静默忽略。缓存策略 |
 | `refresh` | bool | 否 | **严格 `is True`**——字符串 "true" 不生效。强刷缓存 |
 
-- **返回参数**：Hub 不可达且不是缓存路径时，只返回本地卡片，不报错。
+- **返回参数**：`filter=hub` 拉远端目录失败时报错，不回退成内置目录或本地卡片。只安装、尚未连接的广场包留在 `filter=hub` 的结果里（`installed=true`），不进入 `filter=local`。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -2684,8 +2685,11 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `id` | string | 是 | strip 非空；包名校验拒绝 `.`/`..`/路径；与 builtin 冲突拒绝。Hub asset id |
+| `source_id` | string | 是 | 与广场列表所选源一致。缺省报 `source_id is required` |
+| `version_id` | string | 是 | 与列表或详情卡片一致。缺省报 `version_id is required` |
+| `package_name` | string | 否 | 下载前包名冲突预检。最终包名以 ZIP 内 `manifest.id` 为准 |
 
-- **返回参数**：已安装时幂等早退。新装时连接失败不致命，不回滚安装。Hub 资产不存在为 `MCP_INTERNAL`。
+- **返回参数**：同一 `id` 已安装且包目录仍在时幂等返回，不再下载。新装时连接失败不致命，不回滚安装。Hub 资产不存在为 `MCP_INTERNAL`。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -2708,7 +2712,7 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 | --- | --- | --- | --- |
 | `id` | string | 是 | strip；空 → `MCP_NOT_FOUND`；未知 id **不报错**：`{removed:false, already_removed:true}`。asset id 或包名 |
 
-- **返回参数**：live 注销 15 秒超时则 `applied` 为 `false` 并附 `error`。清凭据和刷新 skill rails 尽力而为。
+- **返回参数**：删除 `mcp/mcp_hub/` 下的安装包和 `hub_state.json` 中的安装记录，并清连接状态、捆绑技能已安装副本和本地凭据。live 注销 15 秒超时则 `applied` 为 `false` 并附 `error`。清凭据和刷新 skill rails 尽力而为。断开连接不走本接口。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -2788,7 +2792,7 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `name` | string | 是 | strip 非空 → `MCP_BAD_REQUEST`。包名 |
-- **返回参数**：找不到为 `MCP_NOT_FOUND`。自定义连接器不删记录，只回到 `registered` 并抹掉凭据；市场连接器全量清理。`item` 脱敏。
+- **返回参数**：找不到为 `MCP_NOT_FOUND`。不删除安装包，也不删除安装记录，之后可直接再连接，不必重新安装。广场包保留 `mcp/mcp_hub/` 下的安装包和 `hub_state.json` 中的安装记录，清掉连接状态、捆绑技能的已安装副本和本地凭据。自定义连接器不删记录，只回到 `registered` 并抹掉凭据。彻底删除广场包走 `mcp.uninstall`，彻底删除自定义连接器走 `mcp.delete_custom`。`item` 脱敏。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -2803,6 +2807,8 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 - **接口名称**：注册自定义连接器（`mcp.register_custom`）
 - **请求方法**：`POST`
 - **请求路径**：`/api/v1/mcp/actions/register-custom`
+
+本接口与单机版共用，参数表仍包含 `stdio`、`command`、`args`。企业版自定义连接器不使用 `stdio`，只使用 `streamable-http` 和 `sse`。直接传入 `stdio` 时服务端仍会接受，不会按版本拒绝。广场安装包不受此限制，包内仍可以是本机进程型 MCP。
 
 - **请求参数**（Body）：
 
