@@ -270,16 +270,14 @@ class TurnState:
     started 时的类型，在 completed 时根据类型产出不同事件。
     """
 
-    __slots__ = ("item_types", "message_seq", "text_slots", "reasoning_slots")
+    __slots__ = ("item_types", "message_seq", "reasoning_slots")
 
     def __init__(self) -> None:
         #: item_id → item type（从 item/started 记录，item/completed 时查）
         self.item_types: dict[str, str] = {}
         #: 助手消息序号（用于 text_snapshot 的 key 去重）
         self.message_seq: int = 0
-        #: 已用过的 text slot 序号
-        self.text_slots: int = 0
-        #: 已用过的 reasoning slot 序号
+        #: 已用过的 reasoning slot 序号（reasoning 通道的快照/增量 key 基数）
         self.reasoning_slots: int = 0
 
 
@@ -473,12 +471,17 @@ def _apply_item_completed(
 def _apply_agent_message_delta(
     params: Mapping[str, Any], acc: TurnAccumulator, state: TurnState
 ) -> MappedFrame:
-    """item/agentMessage/delta：助手消息增量 → text_delta。"""
+    """item/agentMessage/delta：助手消息增量 → text_delta。
+
+    key 必须与同一条消息的 item/completed 快照对齐，否则累加器会把增量和
+    快照当成两个块——快照的全文会被当一段新的增量再发一遍，前端就显示两遍。
+    completed 会先 ``state.message_seq += 1`` 再用 ``m{message_seq}``，所以
+    增量这里用 ``m{message_seq + 1}`` 提前对齐到那同一个块。
+    """
     delta = str(params.get("delta") or "")
     if not delta:
         return MappedFrame()
-    state.text_slots += 1
-    key = f"m{state.message_seq}{state.text_slots}"
+    key = f"m{state.message_seq + 1}"
     emitted = acc.text_delta(key=key, text=delta)
     return MappedFrame((emitted,) if emitted else ())
 
@@ -486,12 +489,16 @@ def _apply_agent_message_delta(
 def _apply_reasoning_delta(
     params: Mapping[str, Any], acc: TurnAccumulator, state: TurnState
 ) -> MappedFrame:
-    """item/reasoning/textDelta：思考增量 → text_delta（reasoning channel）。"""
+    """item/reasoning/textDelta：思考增量 → text_delta（reasoning channel）。
+
+    与 _apply_agent_message_delta 同理：增量要和同一条 reasoning 的 item/completed
+    快照共用 key，否则快照全文会再发一遍。completed 会先 ``state.reasoning_slots
+    += 1`` 再用 ``r{reasoning_slots}``，所以增量这里用 ``r{reasoning_slots + 1}``。
+    """
     delta = str(params.get("delta") or "")
     if not delta:
         return MappedFrame()
-    state.reasoning_slots += 1
-    key = f"r{state.reasoning_slots}"
+    key = f"r{state.reasoning_slots + 1}"
     emitted = acc.text_delta(
         key=key, text=delta, channel=OutputChannel.REASONING
     )
