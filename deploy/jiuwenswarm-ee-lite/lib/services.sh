@@ -84,7 +84,7 @@ views = (
     ("user_access_agent_resource",
      "SELECT r.cluster_id, r.resource_id, r.resource_name, r.match_expr, "
      "r.enabled, r.expires_at, r.ref_template_id, "
-     "COALESCE(json_type(t.data, '$.upload_local_skill') = 'true', 0) "
+     "COALESCE(json_extract(t.data, '$.upload_local_skill') = 'true', 0) "
      "AS upload_local_skill, "
      "COALESCE(json_extract(t.data, '$.allow_custom_connector') = 'true', 0) "
      "AS allow_custom_connector, "
