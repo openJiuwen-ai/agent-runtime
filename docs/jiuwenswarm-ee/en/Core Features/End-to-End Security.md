@@ -2,121 +2,153 @@
 
 ## Overview
 
-JiuwenSwarm Enterprise Edition uses mutual TLS (mTLS) and certificate binding to protect HTTP traffic and server-sent events (SSE) between managed components. It verifies the identity of each service and checks whether that identity can use the requested API under the specified binding.
+JiuwenSwarm Enterprise Edition uses **mutual TLS (mTLS) and certificate binding** to protect internal HTTP requests and server-sent events (SSE) for conversations, session routing, and configuration updates. With mTLS enabled, each service verifies the other service's identity using certificates. The receiving service then checks whether the caller's role and the active binding permit access to the requested API.
 
-During the TLS handshake, the client verifies the server's certificate chain and validity period, checks the destination against the certificate's subject alternative names (SANs), and matches the certificate fingerprint against the expected fingerprint. The server requires a client certificate and reads it directly from the TLS connection. For each API, the server checks the service role associated with the fingerprint, followed by the binding ID and epoch in the request. Even if the same certificate authority (CA) issues certificates to two services, each service can call only the APIs allowed by its role and binding.
+When a user sends a message, the user console backend (Web Server) looks up the Gateway address for the selected cluster and forwards the request using its `web-server` certificate. Gateway validates the user session, checks cluster admission, and asks Runtime to route the session. Runtime returns the HTTPS endpoint for AgentServer and the binding information. Gateway verifies the binding and calls AgentServer directly. The reply streams back to the browser over SSE through Gateway and the user console backend.
 
-### Coverage
+### Protected Connections
 
 | Connection | Caller certificate role | Protected operations |
 | --- | --- | --- |
-| Manager → Gateway | `manager` | Deliver Gateway configuration. |
+| User console backend → Gateway | `web-server` | Forward requests for sessions, messages, files, and sharing, and receive streaming replies. |
+| Management backend (Manager) → Gateway | `manager` | Send configuration updates for templates, cluster resources, and quotas. |
 | Manager → Runtime | `manager` | Synchronize Runtime configuration. |
 | Gateway → Runtime | `gateway` | Route sessions, send keepalives, clean up sessions, refresh configuration, and rebind sessions. |
-| Gateway → AgentServer | `gateway` | Send internal HTTP requests to AgentServer and receive streaming responses over SSE. |
+| Gateway → AgentServer | `gateway` | Send session requests and receive streaming responses over SSE. |
+| Runtime → AgentServer | `runtime` | Check AgentServer health. |
 
-When Runtime creates an AgentServer on demand, it mounts the certificate material for the `agentserver` role in the main container and returns an HTTPS endpoint whose Pod DNS name matches the certificate's SAN. AgentServer replicas within a binding share the role certificate. Gateway, Runtime, AgentServer, and Manager each use a separate private key for their role. During an SSE response, AgentServer continues to check the binding and ends the stream if it detects that the binding is invalid or the certificate fingerprint is no longer trusted.
+The user console backend and Manager both connect to Gateway on port `19000`. Gateway checks the caller's role for each API. User console APIs require the `web-server` certificate. Management configuration APIs require the `manager` certificate.
 
-Separate controls govern HTTPS at the browser entry point, employee authentication, and user access to Agents. See the [Cluster Deployment Guide](../Getting%20Started/Cluster%20Deployment%20Guide.md), [Enterprise Authentication Service Integration](../Developer%20Guide/API%20Reference/Enterprise%20Authentication%20Service%20Integration.md), and [Cluster Admission](Unified%20Management%20Platform/Cluster%20Management/Cluster%20Admission.md), respectively.
+**Configure HTTPS for browser access separately from internal mTLS.** Users access the user console over HTTPS without installing internal service certificates. The role certificates listed above do not apply to requests from the user console frontend to its backend, sign-in requests to Identity Center, or approval requests forwarded to Manager. For browser certificates, enterprise sign-in, and user access, see the [Cluster Deployment Guide](../Getting%20Started/Cluster%20Deployment%20Guide.md), [Enterprise Authentication Service Integration](../Developer%20Guide/API%20Reference/Enterprise%20Authentication%20Service%20Integration.md), and [Cluster Admission](Unified%20Management%20Platform/Cluster%20Management/Cluster%20Admission.md), respectively.
+
+### Certificate and Binding Verification
+
+1. **When a connection opens**, both services use TLS 1.2 or later. The client verifies the certificate chain and validity period, checks that the destination matches a subject alternative name (SAN) on the server certificate, and verifies the certificate's SHA-256 fingerprint before sending an application request. The server reads the client certificate from the TLS connection and checks that its fingerprint belongs to a role allowed to call the API.
+2. **When a service forwards an application request**, it sends the binding ID (`X-Jiuwenswarm-Mtls-Binding-Id`) and binding epoch (`X-Jiuwenswarm-Mtls-Binding-Epoch`). The epoch identifies the current version of the binding. The user console backend overwrites any incoming values for these headers with its local binding values before forwarding the request to Gateway. Users do not need to set either header.
+3. **When Runtime returns a session route**, Gateway compares the deployment ID, binding ID, and binding epoch with its local records. Gateway rejects the route if any value differs.
+4. **While a response streams**, Gateway and AgentServer continue to check the binding. They stop sending data if the binding becomes invalid or they no longer trust the peer certificate.
 
 ## Workflow
 
-1. Prepare the deployment tool and component images from the same release. Verify the databases and service endpoints for Gateway and Runtime.
-2. Set `JIUWENSWARM_LINK_MTLS_MODE=enforce` in the deployment tool's `.env.custom` file and update the components in your deployment.
-3. The tool issues or restores the role certificates and binding information, then mounts the required material in each component. Manager selects the corresponding binding for each managed instance.
-4. Check the deployment logs and internal HTTPS health endpoints. Start a conversation to verify session routing, calls to AgentServer, and streaming responses.
+1. Check the Runtime deployment mode, database settings, and cluster DNS configuration.
+2. Enable mTLS in the deployment tool's `.env.custom` file and deploy the runtime, user console, and management components.
+3. Register the cluster in Manager, verify the binding for that cluster, and synchronize the configuration.
+4. Check the certificates and health endpoints. Start a session with an authorized account and verify that the reply streams to the browser.
 
 ## Deployment Configuration
 
 ### Prerequisites
 
-- Use a deployment package and matching images that support mTLS on internal connections. The tool must be able to prepare and mount certificates. Gateway, Runtime, and AgentServer must support TLS listeners and role checks. Manager must support delivering configuration under the binding for each instance. The deployment node needs Docker and access to the databases and target Kubernetes namespace.
-- Use a MySQL-compatible database or PostgreSQL supported by the deployment tool. Give Gateway and Runtime separate databases. With PostgreSQL, you can also use separate schemas in the same database. The deployment tool needs a writable database endpoint to store and restore certificate material.
-- Confirm the internal service names and ports for Gateway and Runtime and the cluster DNS domain before deployment. Certificate verification uses these names. If an endpoint changes, check the corresponding certificates and binding records.
+- Use the Enterprise Edition deployment tool and matching component images. The tool requires `jq`, `yq`, and permission to read and create Secrets in the target namespace. When you run the tool outside the cluster, it also needs a local Docker daemon to run the certificate utility in the Runtime image.
+- Verify that the deployment environment can reach a writable database endpoint. For MySQL or MariaDB, use separate databases for Gateway and Runtime. For PostgreSQL, you can also use separate schemas in the same database. If the deployment node cannot reach the database through its cluster service address, set `LINK_DB_CONNECT_HOST` in `.env.custom` to a database host that the certificate utility can reach.
+- Check the cluster DNS domain. The default is `cluster.local`. If your cluster uses a different domain, set `AGENT_RUNTIME_LINK_MTLS_CLUSTER_DOMAIN` before the first deployment. The deployment tool uses this domain in service certificates, and Runtime uses it to construct AgentServer URLs.
 
-### Set the Authentication Mode
+### Enable mTLS for Internal Connections
 
-Set `JIUWENSWARM_LINK_MTLS_MODE` in `.env.custom`. The setting takes effect when you deploy it to the relevant processes.
-
-| Value | Behavior |
-| --- | --- |
-| `off` (default) | Keep the existing transport and skip certificate generation and storage. |
-| `observe` | Check existing local certificate material and continue to use the existing transport. |
-| `enforce` | Use HTTPS with TLS 1.2 or later for managed internal connections. Require mutual certificate verification, role checks, and binding checks. Reject requests that fail authentication. |
+The deployment tool sets `JIUWENSWARM_LINK_MTLS_MODE` to `off` by default, which disables mutual authentication on internal connections. To enable mTLS, set the following values in `.env.custom` in the deployment tool directory.
 
 ```ini
+AGENT_RUNTIME_DEPLOY_MODE=full
 JIUWENSWARM_LINK_MTLS_MODE=enforce
 ```
 
-The deployment tool prepares a certificate, a private key, the public CA certificate, and an internal `profile.json` for each role. It also generates an mTLS deployment ID, binding ID, and binding epoch. The tool manages these values during initial deployment and routine upgrades.
+The deployment tool accepts only `off` and `enforce` for `JIUWENSWARM_LINK_MTLS_MODE`. **Only the `full` Runtime deployment mode supports `enforce`.** In this mode, Runtime creates AgentServer Pods on demand and mounts their certificates. The `routing` mode starts AgentServer in advance, and the `off` mode omits Runtime. Neither supports `enforce`.
 
-### Deploy or Update Components
-
-This example uses a Kubernetes deployment package that supports internal mTLS. After deploying the infrastructure services, run the following commands in the deployment package directory to update the product components and management suite. Replace `example-app` with your namespace. For infrastructure services and deployment order, see the [Cluster Deployment Guide](../Getting%20Started/Cluster%20Deployment%20Guide.md).
+This example deploys all components in the same Kubernetes namespace. After deploying the infrastructure services, run the following commands from the deployment tool directory. Replace `example-app` with your namespace. For details about infrastructure services and startup order, see the [Cluster Deployment Guide](../Getting%20Started/Cluster%20Deployment%20Guide.md).
 
 ```bash
+# Deploy the runtime components, including Runtime and Gateway
 ./deploy.sh up -n example-app
+
+# Deploy the user console and management components, including Web Server and Manager
 ./deploy.sh up manager -n example-app
 ```
 
-When switching from `off` to `enforce`, update the affected components together during a maintenance window. Gracefully shut down existing AgentServers that do not have certificates mounted so that Runtime can recreate them on demand.
+On the first deployment, the tool issues a certificate for each of the five roles, saves the binding information, and creates a Secret for each role. With `--render-only`, the tool renders manifests and their Secret references. It does not issue certificates, write to the databases, or create Secrets.
 
-### How Manager Binds Managed Instances
+### Verify the Cluster Binding
 
-Manager uses the instance ID `cluster_id` to look up a record in `instance_link_binding`. It takes the Gateway and Runtime endpoints, trust bundle, and expected certificate fingerprints from that same record. It sets the `X-Jiuwenswarm-Mtls-Binding-Id` and `X-Jiuwenswarm-Mtls-Binding-Epoch` request headers from `mtls_binding_id` and `mtls_binding_epoch`, respectively.
+Manager uses the cluster ID (`cluster_id`) to look up the binding in `instance_link_binding`. When sending configuration updates, Manager uses the target endpoints, certificate fingerprints, trust bundle, and binding information from that record.
 
-- **Instances created by the same deployment tool**. If both configured endpoints match the Gateway and Runtime endpoints in the deployment record exactly, Manager registers the binding automatically during the first configuration sync.
-- **Independently deployed instances**. First verify that Manager can reach the targets using a certificate chain it trusts. For an instance that is already registered, call `PUT /api/v1/instances/{cluster_id}/link-binding` as an administrator. Register `mtls_gateway_endpoint`, `mtls_runtime_endpoint`, the certificate fingerprints for each role, the binding ID and epoch, and the trust bundle reference `trust_bundle_ref`. Then synchronize the configuration. The endpoints must match the instance's `gateway_host` and `runtime_host` exactly in `host:port` format. Omit credentials, paths, query strings, and fragments.
+- **Clusters deployed together with Manager.** On the first configuration sync, Manager automatically registers the binding if the cluster has no binding record and both the Gateway and Runtime endpoints match the local certificate profile. The default endpoints are `jiuwenswarm-gateway:19000` and `jiuwenswarm-agent-runtime:8091`. Service DNS aliases in the same namespace also match, such as `jiuwenswarm-gateway.example-app.svc.cluster.local:19000`.
+- **Independently deployed clusters.** First verify that the target services trust the Manager certificate and that Manager can verify their certificates. As an administrator, call `PUT /api/v1/instances/{cluster_id}/link-binding` to register the binding ID, epoch, target endpoints, and trust bundle reference. Include the certificate fingerprints for Manager, Gateway, Runtime, and AgentServer. The user console backend connects to Gateway using its own mounted certificate and binding information. You do not need to register the `web-server` fingerprint through this API.
 
-For request fields and formats, see the [Manager instance link binding API schemas](https://gitcode.com/openJiuwen/agent-runtime/blob/develop/applications/manager/manager_server/src/manager_server/schemas/link_binding_schemas.py).
+In the binding request, enter each endpoint as `host:port` matching the cluster configuration. Omit paths and query strings. Managed service addresses and their DNS aliases in the same namespace automatically use HTTPS. For other external addresses, specify `https://` explicitly in the cluster configuration and verify that the certificate SAN and fingerprint match the target.
+
+As an administrator, call `GET /api/v1/instances/{cluster_id}/link-binding` to confirm that the status is `bound` and check the target endpoints and binding epoch. For request fields and examples, see sections 4.8–4.10 of the [Manager API Reference (Chinese)](../../zh/开发文档/接口文档/管理面接口文档.md#48-建立-link-binding).
 
 ## Verify the Deployment
 
-1. Look for `mTLS binding ready` in the deployment logs. Initial issuance reports `reused=false`. Redeployment with existing material reports `reused=true`. Reuse preserves the fingerprints, binding epoch, and expiration dates.
-2. From the Gateway container, use Gateway's service identity to call the internal health endpoints for Gateway and Runtime. The example uses the default Deployment and container names. Adjust them for your environment. Expect `gateway 200` and `runtime 200`.
+### Check Certificates and Services
 
-   ```bash
-   kubectl -n example-app exec deployment/jiuwenswarm-gateway -c gateway -- python -c '
-   import asyncio
-   import httpx
-   from openjiuwen_runtime.foundation.security.link_profile import load_service_identity
+Look for `Link mTLS certificate material and database binding are ready` in the deployment logs. Then run the following commands to check the Secrets for all five roles and the headless Service for AgentServer.
 
-   async def main():
-       identity = load_service_identity("gateway")
-       for role, path in (("gateway", "/api/v1/ready"), ("runtime", "/healthz")):
-           url = identity.endpoint(f"link://{role}{path}", role=role)
-           async with httpx.AsyncClient(
-               trust_env=False, timeout=5, **identity.client_kwargs(role=role)
-           ) as client:
-               response = await client.get(url)
-               response.raise_for_status()
-               print(role, response.status_code)
+```bash
+kubectl -n example-app get secret jiuwenswarm-link-web-server jiuwenswarm-link-manager \
+  jiuwenswarm-link-gateway jiuwenswarm-link-runtime jiuwenswarm-link-agentserver
+kubectl -n example-app get service jiuwenswarm-agentserver-headless
+```
 
-   asyncio.run(main())
-   '
-   ```
+### Test Internal HTTPS Connections
 
-3. Sign in to the user console with an authorized account and start a conversation. Verify that Runtime routes the session, AgentServer runs the task, and the reply streams back. Check that the new AgentServer mounts the expected Secret and that routing uses an HTTPS endpoint with the Pod DNS name. Health endpoints verify TLS and certificate identity. Business APIs also check the caller's role and binding headers. See [Quick Start](../Getting%20Started/Quick%20Start.md) for session setup and access requirements.
+This example tests two connections, from the user console backend to Gateway and from Gateway to Runtime. The commands use the default Deployment and container names and the certificates already mounted in the containers. You do not need to export private keys.
+
+```bash
+check_jiuwenswarm_link() {
+  kubectl -n example-app exec -i "deployment/jiuwenswarm-$1" -c "$1" -- python3 - "$1" "$2" "$3" <<'PY'
+import asyncio
+import sys
+import httpx
+from openjiuwen_runtime.foundation.security.link_profile import load_service_identity
+
+async def main():
+    caller, target, path = sys.argv[1:]
+    identity = load_service_identity(caller)
+    url = identity.endpoint(f"link://{target}{path}", role=target)
+    async with httpx.AsyncClient(
+        trust_env=False, timeout=5, **identity.client_kwargs(role=target)
+    ) as client:
+        response = await client.get(url)
+        response.raise_for_status()
+        print(caller, "->", target, response.status_code)
+
+asyncio.run(main())
+PY
+}
+
+check_jiuwenswarm_link web-server gateway /api/health
+check_jiuwenswarm_link gateway runtime /healthz
+```
+
+The output should include `web-server -> gateway 200` and `gateway -> runtime 200`. Both health endpoints check the client certificate and role without requiring the binding headers used by application requests. Also verify configuration delivery and a live conversation as described below.
+
+### Verify Configuration Sync and Test a Conversation
+
+1. Register the cluster in Manager and send the configuration. Verify that both Gateway and Runtime report a successful configuration sync. See [Create a Cluster](../Getting%20Started/Quick%20Start.md#5-create-a-cluster) in Quick Start.
+2. Sign in to the user console with an authorized account and select an Agent in the target cluster. Go to **Tasks → New task** and send a message. Verify that the reply streams to the browser and finishes normally. See [Sessions](User%20Guide/Sessions.md).
+3. Check that the new AgentServer Pod references `jiuwenswarm-link-agentserver`. In a default deployment, Runtime returns an endpoint in the format `https://<pod-name>.jiuwenswarm-agentserver-headless.<namespace>.svc.<cluster-dns-domain>:<port>`. Gateway uses this DNS name to verify the certificate.
 
 ## Certificate Storage and Maintenance
 
 | Location | Contents |
 | --- | --- |
-| `link_binding_state` in the Gateway database | Binding records and the complete set of recoverable role credentials, including private keys. |
-| `link_binding_state` in the Runtime database | Public binding state, certificate fingerprints, and the AgentServer Secret reference. |
-| Kubernetes Secrets | `jiuwenswarm-link-gateway`, `jiuwenswarm-link-runtime`, `jiuwenswarm-link-agentserver`, and `jiuwenswarm-link-manager` store the material each role needs at runtime. |
-| `instance_link_binding` in the Manager database | Mappings from instances in the built-in Manager to mTLS bindings, target certificate fingerprints, and trust bundle references. |
+| `link_binding_state` in the Gateway database | Binding records and recoverable certificate material for all five roles, including their private keys. |
+| `link_binding_state` in the Runtime database | Public binding state, certificate fingerprints, and a reference to the AgentServer Secret. |
+| Kubernetes Secrets | One Secret per role, each containing `ca.crt`, `tls.crt`, `tls.key`, and `profile.json`. |
+| `instance_link_binding` in the Manager database | The binding for each cluster, target endpoints, certificate fingerprints, and trust bundle references. |
 
-Certificates are initially valid for ten calendar years. When you redeploy with the same databases and managed endpoints, the tool reuses the existing certificates, private keys, and bindings. If a Secret is missing and the database contains a complete set of credentials, the tool can restore the original material. Deployment stops if the database and Secret disagree, a certificate has expired, or a service endpoint has changed. Resolve the reported cause before retrying.
-
-The Gateway database and each role's Secret contain private keys. Restrict access to sensitive database fields, backups, and Secrets. When troubleshooting, record only public information such as status codes, fingerprints, and expiration dates. The tool discards the issuing CA's private key after initial issuance. Plan certificate rotation during a maintenance window. If a certificate is nearing expiration, a private key is compromised, or a binding changes, coordinate certificate reissuance, trust updates, and process restarts. When disabling mTLS, also update the affected components, existing AgentServers, and service endpoints together.
+- **Certificate reuse and recovery.** Certificates are valid for ten calendar years from issuance. The deployment tool discards the private key of the issuing certificate authority (CA) after issuance. If the Gateway database contains complete, valid certificate material and the service addresses and DNS names still match, the tool reuses the certificates and binding on redeployment and restores any missing Secrets. The expiration dates stay the same.
+- **AgentServer certificate mounts.** AgentServer replicas that share a binding use the same role certificate. Runtime mounts the certificate material as read-only in the main container and keeps it out of application sidecars. If the main container runs as a non-root user or the Pod sets `fsGroup`, the `link-material-init` container first creates a private copy. In this case, you can set `AGENT_RUNTIME_LINK_MTLS_SYNC_SIDECAR=on` to enable the `link-material-sync` sidecar, which is off by default. Certificate or binding changes still require a coordinated restart after the files synchronize.
+- **Backups and certificate rotation.** Restrict access to the Gateway database, backups, and Secrets. When troubleshooting, record only public information such as status codes, fingerprints, and expiration dates. If a certificate is nearing expiration, a private key is compromised, or a binding changes, coordinate certificate rotation, trust updates, and component restarts during a maintenance window. If Manager returns `rotation_required=true` when you remove a binding, rotate the certificates and restart the runtime components to invalidate the previous identity.
 
 ## FAQ
 
 | Symptom | What to check |
 | --- | --- |
-| The logs do not show `mTLS binding ready`. | Check the version of the tool that ran `up`, the target namespace, and the `enforce` setting in `.env.custom`. Verify that the database is writable and that Gateway and Runtime use separate databases or schemas. |
-| The TLS handshake fails or the HTTPS request ends prematurely. | Check the client certificate, CA trust, certificate validity, and whether the endpoint matches a SAN. Without a client certificate, the TLS layer may reject the connection before it returns an HTTP status code. |
-| An API returns `403` and `LINK_BINDING_MISMATCH`. | Verify that the peer's certificate fingerprint belongs to a role the API permits. Check that the binding ID, epoch, and destination all come from the same binding record. |
-| Health checks pass after switching to `enforce`, but existing conversations fail. | Check whether sessions still point to old AgentServers and whether each target now uses HTTPS with a certificate. Replace old instances according to the maintenance plan and retest the sessions. |
-| The tool reports that the database and Secret disagree after an update. | Verify the source of the database and its backups, the current endpoints, and the binding material. Preserve the existing material for comparison and recover from one consistent, valid binding. |
+| Which Secret should I check for a certificate error in the user console? | For browser access, check the HTTPS certificate in `jiuwenswarm-web-tls`. The user console backend identifies itself to Gateway with the client certificate in `jiuwenswarm-link-web-server`. |
+| Deployment reports `Link mTLS preparation failed`. | Check that the deployment environment can reach the Gateway and Runtime databases and that the database accounts can initialize the databases and tables. Verify that the existing certificate material is complete and valid. If a Secret conflicts with the database, preserve both copies while you check the backups and the source of the binding. |
+| The TLS handshake fails before the client receives an HTTP status code. | Check that the caller has the correct client certificate mounted. Verify both certificates' validity periods, the CA trust chain, and whether the target address matches a SAN on the server certificate. |
+| Sign-in succeeds, but sending a message returns `502`. | For `gateway link binding unavailable`, check the Gateway address for the selected cluster and the binding configuration on the user console backend. For `upstream unavailable`, check the Gateway service, DNS resolution, certificate validity, and the trust chain. |
+| Manager returns `409` when registering a binding. | Check that the binding endpoints match the cluster configuration. Check whether the cluster already has a different active binding or another cluster already uses the same Gateway or Runtime endpoint. |
+| An API returns `403` with `LINK_BINDING_MISMATCH`. | Check the caller's certificate role and fingerprint, the binding ID, and the epoch. If the response omits this code and says that the user or Agent was denied access, check the account, cluster admission, and resource permissions. |
+| Health checks pass, but a session cannot resume or a streaming reply stops early. | Check that the AgentServer for the session is available, that the Pod DNS name matches the certificate, and that the certificate and binding remained valid throughout the response. |
