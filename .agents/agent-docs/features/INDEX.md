@@ -17,6 +17,7 @@ generated: true
 | [applications/agent_runtime](#module-applications-agent_runtime) |
 | [applications/manager](#module-applications-manager) |
 | [deploy](#module-deploy) |
+| [deploy/jiuwenswarm-ee](#module-deploy-jiuwenswarm-ee) |
 | [evaluation](#module-evaluation) |
 | [foundation/openjiuwen_runtime](#module-foundation-openjiuwen_runtime) |
 | [foundation/openjiuwen_runtime/foundation/config_contract](#module-foundation-openjiuwen_runtime-foundation-config_contract) |
@@ -81,6 +82,14 @@ generated: true
 | [2026-11-subprocess-deploy-mode](2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](../designs/archive/Agent-Runtime-HLD.md) |
 | [2026-12-09-jiuwenswarm-ee-lite-deploy](F_20261209_1825_jiuwenswarm-ee-lite-deploy.md) | F | jiuwenswarm 企业版 lite 单机部署:纯 shell 编排 + 三仓克隆 + 一键 init | caoyuzhe | 无独立 D：单机部署编排,无上游设计资产;关键取舍与上游 skew 补偿记录在本文 |
 
+<a id="module-deploy-jiuwenswarm-ee"></a>
+
+## deploy/jiuwenswarm-ee
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261215_1715_retire-agent-client-registration](F_20261215_1715_retire-agent-client-registration.md) | F | 移除 Manager 的 Keycloak Agent 注册与凭据下发 | u010240195 | 无独立 D：按已确认的分步回退要求执行，保留 MCP 用户令牌，未单独立项设计。 |
+
 <a id="module-evaluation"></a>
 
 ## evaluation
@@ -118,6 +127,7 @@ generated: true
 |---|---|---|---|---|
 | [F_20261208_2015_swarmflow-numeric-field-hint](F_20261208_2015_swarmflow-numeric-field-hint.md) | F | Swarmflow 策略数字上限分字段校验提示 | taoliankuan123 | 无独立 D：日常明确修复，经 jw-coding-flow 评估不命中 jw-design 触发条件（单组件提示优化，不新增公开能力、不跨模块、无 schema 变化），直接进入 jw-dev。 |
 | [F_20261212_0242_swarmflow-agent-caps-required](F_20261212_0242_swarmflow-agent-caps-required.md) | F | Swarmflow 策略 Agent 上限必填与关系校验 | taoliankuan123 | 无独立 D：日常明确改动，经 jw-coding-flow 评估不命中 jw-design 触发条件（仅 manager 单模块、无跨模块数据形态变化、方案细节由需求直接给定），直接进入 jw-dev。 |
+| [F_20261215_1715_retire-agent-client-registration](F_20261215_1715_retire-agent-client-registration.md) | F | 移除 Manager 的 Keycloak Agent 注册与凭据下发 | u010240195 | 无独立 D：按已确认的分步回退要求执行，保留 MCP 用户令牌，未单独立项设计。 |
 
 <a id="module-resource_manager"></a>
 

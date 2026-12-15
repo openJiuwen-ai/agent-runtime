@@ -96,6 +96,7 @@ generated: true
 
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
+| [F_20261215_1715_retire-agent-client-registration](features/F_20261215_1715_retire-agent-client-registration.md) | F | 移除 Manager 的 Keycloak Agent 注册与凭据下发 | u010240195 | 无独立 D：按已确认的分步回退要求执行，保留 MCP 用户令牌，未单独立项设计。 |
 | [B_20261208_2145_gateway-user-plane-env](bugfix/deploy/B_20261208_2145_gateway-user-plane-env.md) | B | 部署模板缺少 Gateway 企业版用户面认证所需的环境变量 | yechenzhen | 无独立 D：部署侧补齐配置，没有独立设计；行为来自 agent-gateway 仓库的设计 D-20261205-1646-enterprise-user-plane-auth（企业版用户面认证与准入收进 Gateway）。 |
 
 <a id="module-evaluation"></a>
@@ -136,6 +137,7 @@ generated: true
 |---|---|---|---|---|
 | [F_20261208_2015_swarmflow-numeric-field-hint](features/F_20261208_2015_swarmflow-numeric-field-hint.md) | F | Swarmflow 策略数字上限分字段校验提示 | taoliankuan123 | 无独立 D：日常明确修复，经 jw-coding-flow 评估不命中 jw-design 触发条件（单组件提示优化，不新增公开能力、不跨模块、无 schema 变化），直接进入 jw-dev。 |
 | [F_20261212_0242_swarmflow-agent-caps-required](features/F_20261212_0242_swarmflow-agent-caps-required.md) | F | Swarmflow 策略 Agent 上限必填与关系校验 | taoliankuan123 | 无独立 D：日常明确改动，经 jw-coding-flow 评估不命中 jw-design 触发条件（仅 manager 单模块、无跨模块数据形态变化、方案细节由需求直接给定），直接进入 jw-dev。 |
+| [F_20261215_1715_retire-agent-client-registration](features/F_20261215_1715_retire-agent-client-registration.md) | F | 移除 Manager 的 Keycloak Agent 注册与凭据下发 | u010240195 | 无独立 D：按已确认的分步回退要求执行，保留 MCP 用户令牌，未单独立项设计。 |
 
 <a id="module-resource_manager"></a>
 

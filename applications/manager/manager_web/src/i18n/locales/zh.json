@@ -2021,30 +2021,7 @@
     "nameTooLong": "Agent 名称不能超过 128 个字符",
     "nameDuplicated": "该 Agent 名称已被占用，请换一个",
     "copyId": "复制 Agent ID",
-    "copied": "已复制",
-    "keycloak": {
-      "button": "Keycloak注册",
-      "title": "Keycloak 注册",
-      "bound": "已注册",
-      "unbound": "未注册",
-      "hint": "使用当前 Agent ID 注册，密钥由系统托管，不在前端展示。",
-      "register": "注册",
-      "retry": "重试注册",
-      "remove": "删除 Keycloak 注册",
-      "confirmRemove": "确认删除注册",
-      "registering": "正在注册，请稍候…",
-      "deleting": "正在删除注册，请稍候…",
-      "removeHint": "删除后，此 Agent 将无法使用该凭据访问 MCP。Agent ID 会保留，之后可以重新注册。",
-      "unconfigured": "注册配置不可用，请联系管理员检查 Keycloak 配置。",
-      "deleteAgentConfirm": "确认删除 Agent ID「{{name}}」及其 Keycloak 注册？",
-      "errors": {
-        "client_id_in_use": "该 Agent ID 已被其他 Keycloak 客户端占用，请联系管理员处理。",
-        "bound_client_cleanup_unavailable": "该 Agent 仍绑定 Keycloak 客户端，请启用注册功能并检查注册配置文件后重试删除。",
-        "template_busy": "相关模板正在处理中，请稍后重试。",
-        "load_failed": "读取注册状态失败，请关闭弹窗后重试。",
-        "request_failed": "Keycloak 操作失败，请检查配置或网络后重试。"
-      }
-    }
+    "copied": "已复制"
   },
   "templateInUse": {
     "agentDefinitions": "该模板被 {{count}} 个 Agent ID 引用，请先删除对应的 Agent ID",

@@ -2020,30 +2020,7 @@
     "nameTooLong": "Agent Name must be at most 128 characters",
     "nameDuplicated": "This Agent Name is already taken. Choose another one.",
     "copyId": "Copy Agent ID",
-    "copied": "Copied",
-    "keycloak": {
-      "button": "Keycloak",
-      "title": "Keycloak registration",
-      "bound": "Registered",
-      "unbound": "Not registered",
-      "hint": "The current Agent ID is used as the Client ID. The system manages the secret; it is never displayed here.",
-      "register": "Register",
-      "retry": "Retry registration",
-      "remove": "Delete Keycloak registration",
-      "confirmRemove": "Confirm deletion",
-      "registering": "Registering, please wait…",
-      "deleting": "Deleting registration, please wait…",
-      "removeHint": "This Agent will no longer be able to use these credentials to access MCP. The Agent ID is kept and can be registered again.",
-      "unconfigured": "Registration configuration is unavailable. Ask an administrator to check the Keycloak settings.",
-      "deleteAgentConfirm": "Delete Agent ID “{{name}}” and its Keycloak registration?",
-      "errors": {
-        "client_id_in_use": "This Agent ID is already used by another Keycloak client. Contact an administrator.",
-        "bound_client_cleanup_unavailable": "This Agent still has a Keycloak client. Enable registration and check its configuration file, then retry deletion.",
-        "template_busy": "A related template is being changed. Please retry shortly.",
-        "load_failed": "Could not load registration status. Close this dialog and try again.",
-        "request_failed": "The Keycloak operation failed. Check configuration or connectivity and retry."
-      }
-    }
+    "copied": "Copied"
   },
   "templateInUse": {
     "agentDefinitions": "This template is referenced by {{count}} Agent ID(s). Delete those Agent IDs first.",

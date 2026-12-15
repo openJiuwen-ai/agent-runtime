@@ -17,10 +17,6 @@ from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.logger import get_logger
 from manager_server.infrastructure.template_ref import read_template_ref_from_row
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, strip_optional, utc_now
-from manager_server.integrations.keycloak.agent_clients import (
-    RegistrationConflict,
-    RegistrationError,
-)
 from manager_server.models.instance_resource_models import INSTANCE_AGENT_RESOURCE_TABLE_DEF
 from manager_server.models.template_models import AGENT_TEMPLATE_TABLE_DEF
 from manager_server.models.template_models import A2A_ACCESS_POLICY_TEMPLATE_TABLE_DEF
@@ -30,7 +26,7 @@ from manager_server.schemas.template_schemas import (
     AgentTemplateCreateBody,
     AgentTemplateListQuery,
     AgentTemplateUpdateBody,
-    MANAGED_AGENT_CLIENT_KEY,
+    PRIVATE_AGENT_TEMPLATE_KEYS,
 )
 
 _log = get_logger(__name__)
@@ -78,14 +74,21 @@ def _template_data(data: dict | None) -> dict | None:
 
 def public_agent_template_data(data: dict | None) -> dict | None:
     data = _template_data(data)
-    if data is None or MANAGED_AGENT_CLIENT_KEY not in data:
+    if not data:
         return data
-    return {key: value for key, value in data.items() if key != MANAGED_AGENT_CLIENT_KEY} or None
+    # Never publish private fields left by an earlier Manager.
+    return {key: value for key, value in data.items() if key not in PRIVATE_AGENT_TEMPLATE_KEYS} or None
 
 
-class TemplateMutationBusy(RegistrationConflict):
+class TemplateMutationTimeout(TimeoutError):
+    """A template mutation exceeded its deadline."""
+
+
+class TemplateMutationBusy(RuntimeError):
+    code = "template_busy"
+
     def __init__(self):
-        super().__init__("This template is being changed. Retry shortly.", code="template_busy")
+        super().__init__("This template is being changed. Retry shortly.")
 
 
 @dataclass
@@ -269,7 +272,7 @@ class AgentTemplateService:
 
     @asynccontextmanager
     async def reserve_template(self, template_id: str):
-        """Reserve a template for configuration updates or Agent client dispatch."""
+        """Serialize configuration updates and deletes for this template."""
         # Keep local callers ordered, and reserve the row across Manager processes.
         lock = _template_mutation_locks.setdefault(template_id, Lock())
         if lock.locked():
@@ -293,7 +296,7 @@ class AgentTemplateService:
                 async with timeout(_MUTATION_TIMEOUT):
                     yield operation
             except TimeoutError:
-                raise RegistrationError("Agent template operation timed out. Please retry.") from None
+                raise TemplateMutationTimeout("Agent template operation timed out. Please retry.") from None
             finally:
                 if operation is not None and not operation.completed:
                     try:

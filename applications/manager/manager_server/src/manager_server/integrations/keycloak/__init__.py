@@ -1,1 +1,0 @@
-"""Keycloak Agent client registration."""

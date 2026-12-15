@@ -31,7 +31,6 @@ from manager_server.core.template.source_config_template import (
     _display_name_key,
     effective_plaza_display_name,
 )
-from manager_server.core.user_console.agent_identity import try_build_agent_identity
 from manager_server.core.template.compressor_model_resolver import (
     extract_react_model_template_ids,
 )
@@ -44,7 +43,6 @@ from manager_server.infrastructure.match_expr import (
     validate_match_expr,
 )
 from manager_server.infrastructure.utils import utc_now
-from manager_server.models.agent_definition_models import AGENT_DEFINITION_TABLE_DEF
 from manager_server.models.application_config_models import (
     _MEMORY_CONFIG_TABLE_DEF,
     _TASK_MEMORY_CONFIG_TABLE_DEF,
@@ -98,7 +96,6 @@ from manager_server.schemas.recommendation_fields import (
     validate_recommendation_data,
 )
 from manager_server.schemas.advanced_config_fields import validate_advanced_config_data
-from manager_server.schemas.agent_definition_schemas import AgentDefinitionCreateBody
 from manager_server.schemas.execution_guard_body import validate_execution_guard_body
 from manager_server.schemas.quota_schemas import (
     TeamQuotaPolicyUpsertBody,
@@ -247,16 +244,6 @@ TABLE_SPECS: tuple[TableSpec, ...] = (
     TableSpec("27_A2uiConfigs", A2UI_TEMPLATE_TABLE_DEF, ("template_id",)),
     TableSpec("28_RecommendationConfigs", RECOMMENDATION_TEMPLATE_TABLE_DEF, ("template_id",)),
     TableSpec(
-        "26_AgentDefinitions",
-        AGENT_DEFINITION_TABLE_DEF,
-        ("agent_id",),
-        frozenset(
-            column.name
-            for column in AGENT_DEFINITION_TABLE_DEF.columns
-            if column.name not in {"agent_id", *AgentDefinitionCreateBody.model_fields}
-        ),
-    ),
-    TableSpec(
         "30_RuntimeTemplates",
         SERVICE_CONFIG_TEMPLATE_TABLE_DEF,
         ("template_id",),
@@ -291,7 +278,6 @@ _OPTIONAL_CLUSTER_TABLES = {
     "source_config_template",
     "a2ui_template",
     "recommendation_template",
-    "agent_definition",
     "workspace_quota_policy",
     "team_quota_policy",
     "team_swarmflow_policy",
@@ -341,7 +327,6 @@ _IMPORT_ORDER = (
     "service_config_container",
     "agent_template",
     "service_config_template",
-    "agent_definition",
     "instance_info",
     "instance_grant",
     "logging_config",
@@ -364,7 +349,6 @@ _SHEET_NOTES = {
     "02_Users": "Directly referenced users only. Fill initial_password only when the target user is missing.",
     "03_Organizations": "Directly referenced organizations only.",
     "22_OrganizationMembers": "Membership is restored for newly created organizations.",
-    "26_AgentDefinitions": "Agent and runtime template pairs. Authentication client settings are not included.",
     "33_ContainerTemplates": "Command and args are JSON arrays so whitespace and line breaks are preserved.",
     "90_ExtraFields": "Nested configuration leaves; field_path is stable and machine-readable.",
 }
@@ -394,7 +378,6 @@ _SHEET_ORDER = (
     "23_ExecutionGuards",
     "24_AdvancedConfigs",
     "25_SourceConfigs",
-    "26_AgentDefinitions",
     "27_A2uiConfigs",
     "28_RecommendationConfigs",
     "29_ExpertPackageTemplates",
@@ -437,7 +420,6 @@ _CREATE_SCHEMAS: dict[str, Any] = {
     "a2a_access_policy_template": A2AAccessPolicyTemplateCreateBody,
     "agent_template": AgentTemplateCreateBody,
     "service_config_template": ServiceConfigTemplateCreateBody,
-    "agent_definition": AgentDefinitionCreateBody,
     "workspace_quota_policy": WorkspaceQuotaPolicyCreateBody,
     "team_quota_policy": TeamQuotaPolicyUpsertBody,
     "team_swarmflow_policy": TeamSwarmflowPolicyUpsertBody,
@@ -759,13 +741,6 @@ async def _collect_rows(handler: DBHandler, cluster_id: str) -> dict[str, list[d
             container_ids.add(str(value["main_container_id"]))
         container_ids.update(str(item) for item in (value.get("sidecar_container_ids") or []))
     rows["service_config_template"] = runtime_rows
-    agent_definitions = []
-    for agent_template in agent_rows:
-        filters = {"agent_config_template_id": agent_template["template_id"]}
-        for definition in await _list(handler, "agent_definition", filters):
-            if definition.runtime_template_id in runtime_ids:
-                agent_definitions.append(_row_dict(definition, AGENT_DEFINITION_TABLE_DEF))
-    rows["agent_definition"] = agent_definitions
     container_rows = []
     for container_id in sorted(container_ids):
         row = await handler.get("service_config_container", {"container_id": container_id})
@@ -1185,8 +1160,6 @@ def _decode_workbook(
             index[(spec.table, _object_id(spec, row))] = row
     for extra in extras.rows:
         key = (str(extra.get("object_type") or ""), str(extra.get("object_id") or ""))
-        if key[0] == "agent_definition":
-            raise ValueError("90_ExtraFields cannot modify Agent ID definitions")
         target = index.get(key)
         if target is None:
             raise ValueError(f"90_ExtraFields references missing object: {key[0]} / {key[1]}")
@@ -1445,12 +1418,6 @@ def _validate_import_rows(rows: dict[str, list[dict[str, Any]]]) -> list[dict[st
                         normalized["model"] = normalize_recommendation_model(
                             normalized.get("model")
                         )
-                    elif table == "agent_definition":
-                        identity = try_build_agent_identity(
-                            normalized["runtime_template_id"], normalized["agent_config_template_id"]
-                        )
-                        if identity is None or identity[0] != row.get("agent_id"):
-                            raise ValueError("agent_id does not match the template pair")
                 except ValueError as exc:
                     actions.append(
                         {
@@ -1838,29 +1805,6 @@ async def _dependency_actions(
             if table:
                 key = "policy_id" if table == "a2a_access_policy_template" else "template_id"
                 await require(table, key, template_id, "agent_template")
-    definitions = rows.get("agent_definition", [])
-    if definitions:
-        names = {
-            str(row.agent_name).casefold(): row.agent_id
-            for row in await _list(handler, "agent_definition", {})
-        }
-        for item in definitions:
-            await require(
-                "agent_template", "template_id", item.get("agent_config_template_id", ""), "agent_definition"
-            )
-            await require(
-                "service_config_template", "template_id", item.get("runtime_template_id", ""), "agent_definition"
-            )
-            name, agent_id = str(item.get("agent_name", "")).casefold(), item.get("agent_id")
-            if name and name in names and names[name] != agent_id:
-                actions.append({
-                    "scope": "manager",
-                    "object_type": "agent_definition",
-                    "object_id": agent_id,
-                    "action": "conflict",
-                    "detail": "Agent name is already used by a different template pair",
-                })
-            names[name] = agent_id
     for item in rows.get("react_template", []):
         data = item.get("data")
         if isinstance(data, dict):

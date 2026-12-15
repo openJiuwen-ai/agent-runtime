@@ -14,6 +14,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 from manager_server.core.template.agent_template import (
     AgentTemplateService,
     TemplateMutationBusy,
+    TemplateMutationTimeout,
 )
 from manager_server.core.template.a2a_access_policy_template import (
     A2AAccessPolicyTemplateService,
@@ -67,7 +68,6 @@ from manager_server.core.template.skill_prebuilt_template import (
 )
 from manager_server.infrastructure.db import get_db_handler
 from manager_server.infrastructure.errors import AppError, ErrorCodes
-from manager_server.integrations.keycloak.agent_clients import RegistrationError
 from manager_server.routers.auth_guards import require_admin
 from manager_server.schemas.common_schemas import ResponseModel
 from manager_server.schemas.template_schemas import (
@@ -507,7 +507,7 @@ async def update_agent_template(
         row = await _agent_template_svc(handler).update(template_id, body)
     except TemplateMutationBusy as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from None
-    except RegistrationError as exc:
+    except TemplateMutationTimeout as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
     except TemplateInUseError as exc:
         raise HTTPException(
@@ -533,7 +533,7 @@ async def delete_agent_template(
         ok = await _agent_template_svc(handler).delete(template_id)
     except TemplateMutationBusy as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from None
-    except RegistrationError as exc:
+    except TemplateMutationTimeout as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from None
     except TemplateInUseError as exc:
         raise HTTPException(
