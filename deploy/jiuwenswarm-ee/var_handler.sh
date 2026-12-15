@@ -59,10 +59,11 @@ resolve_deploy_mode_vars() {
 # - jiuwenbox：AgentServer Pod 注入 jiuwenbox 沙箱 sidecar（须配 JIUWENBOX_IMAGE/
 #   JIUWENBOX_PORT；仅 k8s 形态，openshift SCC 拒绝特权容器；sidecar 需 root +
 #   SYS_ADMIN/NET_ADMIN + seccomp/AppArmor Unconfined）
-# - jiuwenbox-lite：OCP 受控验证入口：注入非特权 sidecar 规格 + 选择 lite-policy.yaml，
-#   后端 sandbox.type 仍为 jiuwenbox，Lite 由策略顶层 runtime 决定；拟在现有
-#   restricted-v2 下验证准入与执行（non-root userns、状态目录权限、bwrap 非 setuid
-#   三项均需现场验证）
+# - jiuwenbox-lite：注入 Lite sidecar 规格 + 选择 lite-policy.yaml，后端 sandbox.type
+#   仍为 jiuwenbox，Lite 由策略顶层 runtime 决定。sidecar 需 root +
+#   SETUID/SETGID/SETFCAP + seccomp Unconfined，默认 restricted-v2 会拒绝；目标集群
+#   须由管理员使能专用 SCC 并授权给部署 ServiceAccount，放行上述用户/能力/seccomp
+#   及 SELinux 上下文（详见 .env.example 的 SANDBOX_TYPE 说明）
 resolve_sandbox_type_vars() {
   local val="${DEPLOY_VARS["SANDBOX_TYPE"]:-}"
   # 未设置时按 CLUSTER_TYPE 派生默认值：k8s → jiuwenbox，openshift → off
@@ -79,10 +80,10 @@ resolve_sandbox_type_vars() {
     jiuwenbox|jiuwenbox-lite)
       local is_lite=0
       [ "$val" = jiuwenbox-lite ] && is_lite=1
-      # 原 jiuwenbox 注入特权 sidecar，OCP restricted-v2 拒绝；Lite 通道改非特权规格。
-      # 不是"绕过 SCC"，而是拟在现有 restricted-v2 下验证准入与执行。
+      # 原 jiuwenbox 需 SYS_ADMIN/NET_ADMIN，OCP 默认 SCC 拒绝；Lite 降到固定三能力，
+      # 但 root/能力/seccomp Unconfined 仍需专用 SCC 放行（见上方说明）。
       if [ "$is_lite" -eq 0 ] && [ "${DEPLOY_VARS["CLUSTER_TYPE"]}" = openshift ]; then
-        error "CLUSTER_TYPE=openshift 暂不支持 SANDBOX_TYPE=jiuwenbox（沙箱需特权容器能力，待开放）；OCP 验证请用 jiuwenbox-lite"
+        error "CLUSTER_TYPE=openshift 暂不支持 SANDBOX_TYPE=jiuwenbox（沙箱需 SYS_ADMIN/NET_ADMIN，待专用 SCC 方案）；请改用 jiuwenbox-lite"
       fi
       local img="${DEPLOY_VARS["JIUWENBOX_IMAGE"]:-}"
       [ -n "$img" ] \
@@ -97,19 +98,35 @@ resolve_sandbox_type_vars() {
       # 派生策略文件名（受控常量，非客户自由输入）；k8s_handler 读此变量注入 sidecar
       if [ "$is_lite" -eq 1 ]; then
         DEPLOY_VARS["JIUWENBOX_POLICY_FILE"]="lite-policy.yaml"
-        # 镜像内容检查：仅正式 up 且非 --render-only 时执行。
+        # 镜像内容检查：仅正式 up、非 --render-only、且本次确实部署 agentserver 时执行。
         # down 由 check_vars 无条件调用，卸载不得被部署守卫拦截（见本文件
-        # check_nfs_component_vars 的同类约定）；OCP 部署机依赖清单只有
-        # curl/yq/jq、通常无 docker，故 docker 不可用时只 warning 提示人工确认，
-        # 不阻断部署。docker 可用时按 link_mtls_handler 的既有写法加安全参数。
-        if [ "${CMD:-}" = up ] && [ "${DEPLOY_VARS["RENDER_ONLY"]}" != "true" ]; then
+        # check_nfs_component_vars 的同类约定）；只 up web-server 等场景不应被沙箱镜像
+        # 检查拦下（TARGETS 守卫）。OCP 部署机依赖清单只有 curl/yq/jq、通常无 docker。
+        if [ "${CMD:-}" = up ] && [ "${DEPLOY_VARS["RENDER_ONLY"]}" != "true" ] \
+           && { in_array agentserver "${TARGETS[@]:-}" || in_array runtime "${TARGETS[@]:-}"; }; then
           if command -v docker >/dev/null 2>&1; then
-            docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
-              --security-opt=no-new-privileges --entrypoint sh "$img" -c \
-              "test -f /app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml" \
-              || error "镜像 $img 缺少 configs/lite-policy.yaml；请先用含该文件的新 tag 重建 sandbox 镜像并更新 JIUWENBOX_IMAGE"
+            # 环境类失败（守护进程/权限/仓库登录/架构/无 sh）与"文件确实缺失"必须区分：
+            # docker 在守护进程不可达时也返回 1，与 test -f 的"文件不存在"同码，不能
+            # 只看 run 的退出码。先探测 daemon 与本地镜像，任一不满足只 warning；
+            # 只有 daemon 正常 + 镜像已在本地 + sh 能跑 + test 返回 1 才判定缺文件。
+            if ! docker info >/dev/null 2>&1; then
+              warning "部署机 docker 守护进程不可用，跳过镜像内 lite-policy.yaml 检查；请确认 $img 内含该文件，否则 Lite 将回退默认 process 策略"
+            elif ! docker image inspect "$img" >/dev/null 2>&1; then
+              warning "部署机 docker 本地无镜像 $img（未拉取/未登录/架构不符），跳过检查；镜像可拉取性由集群 imagePullSecrets 决定，请确认内含 lite-policy.yaml"
+            else
+              local rc=0
+              docker run --rm --user "$(id -u):$(id -g)" --cap-drop=ALL \
+                --security-opt=no-new-privileges --entrypoint sh "$img" -c \
+                "test -f /app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml" \
+                || rc=$?
+              if [ "$rc" -eq 1 ]; then
+                error "镜像 $img 缺少 configs/lite-policy.yaml；请先用含该文件的新 tag 重建 sandbox 镜像并更新 JIUWENBOX_IMAGE"
+              elif [ "$rc" -ne 0 ]; then
+                warning "无法执行镜像内检查（docker 退出码 $rc：镜像无 sh 等），跳过；请确认 $img 内含 lite-policy.yaml"
+              fi
+            fi
           else
-            warning "部署机无 docker，跳过镜像内 lite-policy.yaml 存在性检查；请确认 $img 内含该文件，否则 Lite 将静默回退默认 process 策略"
+            warning "部署机无 docker，跳过镜像内 lite-policy.yaml 存在性检查；请确认 $img 内含该文件，否则 Lite 将回退默认 process 策略"
           fi
         fi
       else

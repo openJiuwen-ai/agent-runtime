@@ -744,8 +744,10 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
     # Lite 沙箱：root + SETUID/SETGID/SETFCAP（写 userns uid_map）+ seccomp Unconfined
     # （放行 unshare），配合 lite-policy.yaml 的 namespace.user:true，bwrap 才能在
     # user namespace 内建沙箱。此规格已在受控环境验证可执行；字段均在管理面容器
-    # 契约白名单内。Lite 不注入任何 AppArmor 字段（OpenShift 等 SELinux 环境无
-    # AppArmor；Ubuntu 受限内核的 AppArmor 方案由独立 PR 处理）。
+    # 契约白名单内。默认 restricted-v2 会拒绝该规格，须由目标集群使能专用 SCC 并
+    # 授权部署 ServiceAccount（见 .env.example 的 SANDBOX_TYPE 说明）；SELinux /
+    # AppArmor 等 LSM 策略由目标环境满足，Lite 不注入任何 AppArmor 字段
+    # （Ubuntu 受限内核的专属方案由独立 PR 处理）。
     sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SETUID","SETGID","SETFCAP"]},"seccompProfile":{"type":"Unconfined"}}'
     # 保留 jiuwenswarm-home(emptyDir) 挂载：否则 PVC 挂载缺失的父目录会被 kubelet
     # 建成 root:root 0755，写 .jiuwenswarm/{config,logs} 会 Permission denied。
@@ -781,8 +783,9 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
   if [ "$is_lite" -eq 0 ]; then
     [ "$(yq 'select(.kind == "StatefulSet").spec.template.spec.volumes[] | select(.name == "hp-cgroup") | .name' "$1")" = "hp-cgroup" ]     || error "hp-cgroup 卷注入校验失败: $1"
   fi
-  # Lite 不注入任何 AppArmor 字段（走 userns + seccomp Unconfined 路径）；
-  # 仅非 Lite（full）维持原有 AppArmor Unconfined 关闭逻辑。
+  # Lite 走 userns + seccomp Unconfined 路径，不注入 AppArmor 字段（专用 SCC +
+  # 目标环境 LSM 策略满足运行条件）；仅非 Lite（full）维持原有 AppArmor
+  # Unconfined 关闭逻辑——那段针对 JiuwenBox 常驻沙箱的 ip netns add，非 Lite。
   if [ "$is_lite" -eq 0 ]; then
     # 关闭 AppArmor 按集群版本分派（containerd 默认 profile deny mount 会卡死
     # `ip netns add`，warm pool 起不来，须显式 Unconfined）
