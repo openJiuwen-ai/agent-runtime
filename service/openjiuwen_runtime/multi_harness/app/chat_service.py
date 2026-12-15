@@ -25,12 +25,14 @@ SSE 帧是 ``data: <json>\\n\\n``，帧体形状见 :mod:`..wire.chat_events`。
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping
 
 from ..contract.errors import HarnessError
+from ..contract.interactions import ApprovalDecision, ToolApprovalRequest
 from ..contract.protocol import DeliveryMode, HarnessInput
 from ..contract.state import HarnessState
 from ..host.journal import InMemoryJournal, Journal
@@ -38,6 +40,7 @@ from ..host.sessions import SessionCapacityError, SessionRegistry
 from ..wire.chat_events import (
     PUSH_READY,
     ChatFrame,
+    ask_user_question_frame,
     assistant_record,
     error_frame,
     history_done_frame,
@@ -47,6 +50,7 @@ from ..wire.chat_events import (
     queued_frame,
     user_record,
 )
+from .interaction_bridge import PendingInteraction, SessionInteractionBridge
 from .redaction import SecretRedactor
 
 __all__ = ["ChatService", "Identity", "API_PREFIX", "sse_frame", "identity_from"]
@@ -109,6 +113,19 @@ class _TurnOutcome:
     answer: str | None = None
     #: 终态帧是否已经发出去。为假时对方就断了的话，这一轮还在跑。
     finished: bool = False
+    #: 因等待交互审批而挂起，当前 SSE 正常结束但不中止 harness 轮次。
+    suspended: bool = False
+
+
+@dataclass(slots=True)
+class _SuspendedTurn:
+    """因等待用户审批而暂挂的轮次流，等待下一次请求接管续流。"""
+
+    turn_id: str
+    stream: AsyncIterator[Any]
+    event_task: asyncio.Task[Any]
+    on_answer: Callable[[str], Awaitable[None]]
+    pending: PendingInteraction
 
 
 class ChatService:
@@ -136,10 +153,27 @@ class ChatService:
         self._mask = mask if mask is not None else SecretRedactor.from_environ()
         self._agent_id = agent_id
         self._push_queues: set[asyncio.Queue[dict[str, Any]]] = set()
+        self._bridges: dict[str, SessionInteractionBridge] = {}
+        self._suspended: dict[str, _SuspendedTurn] = {}
 
     @property
     def journal(self) -> Journal:
         return self._journal
+
+    def interaction_handler_for(self, session_id: str) -> SessionInteractionBridge:
+        bridge = self._bridges.get(session_id)
+        if bridge is None:
+            bridge = SessionInteractionBridge()
+            self._bridges[session_id] = bridge
+        return bridge
+
+    async def close(self) -> None:
+        """关闭服务前清理所有挂起的审批与事件流。"""
+        for session_id in list(self._suspended):
+            await self._discard_suspended(session_id, reason="service_shutdown")
+        for bridge in list(self._bridges.values()):
+            bridge.abort_pending("service_shutdown")
+        self._bridges.clear()
 
     # ---------- 健康 ----------
 
@@ -210,6 +244,7 @@ class ChatService:
             return
 
         text = _extract_text(body)
+        is_answer = _is_permission_answer(body, text)
         outcome = _TurnOutcome()
         if entry.lock.locked():
             yield encode(queued_frame())
@@ -219,23 +254,36 @@ class ChatService:
         async def on_answer(answer: str) -> None:
             await self._record(ident.session_id, assistant_record(self._mask(answer)))
 
+        bridge = self.interaction_handler_for(ident.session_id)
         try:
             entry.touch()
-            # 先记用户的话：这一轮哪怕崩了，历史上也看得到当时问了什么。
-            await self._record(ident.session_id, user_record(self._mask(text)))
-            try:
-                async for chunk in self._run_turn(
-                    entry.harness, text, encode, on_answer, outcome
+            if is_answer:
+                async for chunk in self._resume_approval(
+                    ident.session_id, body, bridge, encode, outcome
                 ):
                     yield chunk
-            except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
-                logger.exception("turn failed for session %s", ident.session_id)
-                yield encode(error_frame(message=self._error(exc), category="provider_crash"))
+            else:
+                if ident.session_id in self._suspended:
+                    await self._discard_suspended(
+                        ident.session_id, reason="superseded by new query"
+                    )
+                    await self._abort_quietly(entry.harness)
+                # 先记用户的话：这一轮哪怕崩了，历史上也看得到当时问了什么。
+                await self._record(ident.session_id, user_record(self._mask(text)))
+                try:
+                    async for chunk in self._run_turn(
+                        ident.session_id, entry.harness, text, bridge, encode, on_answer, outcome
+                    ):
+                        yield chunk
+                except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
+                    logger.exception("turn failed for session %s", ident.session_id)
+                    outcome.finished = True
+                    yield encode(error_frame(message=self._error(exc), category="provider_crash"))
             entry.touch()
         finally:
-            # 对方中途断开时这一轮还在跑。已经没人听它了，不停掉的话它会占着会话和
-            # 子进程继续生成，下一句话还得排在它后面。
-            if not outcome.finished:
+            # 对方中途断开时这一轮还在跑。挂起等审批时不能停掉它。
+            if not outcome.finished and not outcome.suspended:
+                bridge.abort_pending("client_disconnected")
                 await self._abort_quietly(entry.harness)
             entry.lock.release()
 
@@ -256,13 +304,15 @@ class ChatService:
 
     async def _run_turn(
         self,
+        session_id: str,
         harness: Any,
         text: str,
+        bridge: SessionInteractionBridge,
         encode: Callable[[ChatFrame], bytes],
         on_answer: Callable[[str], Awaitable[None]],
         outcome: _TurnOutcome,
     ) -> AsyncIterator[bytes]:
-        """跑一轮并投影事件，直到终态。
+        """跑一轮并投影事件，直到终态或因交互审批挂起。
 
         只读**这一轮**的事件：更早的轮次里没人看到底的残留事件不归这次请求。
         """
@@ -281,26 +331,142 @@ class ChatService:
             return
 
         stream = harness.turn_events(receipt.turn_id)
-        completed = False
-        try:
-            async for event in stream:
-                frame = project_event(event)
-                if frame is None:
-                    continue
-                if frame.is_complete and frame.event_type == "chat.final":
-                    outcome.answer = str(frame.payload.get("content") or "")
-                    # 先写历史，再发收尾帧。对方一收到收尾帧就会关连接，写在它后面的
-                    # 代码不会执行——历史里助手那一半就永远缺着。
-                    await on_answer(outcome.answer)
-                outcome.finished = frame.is_complete
-                yield encode(frame)
-                completed = frame.is_complete
-                if completed:
-                    break
-        finally:
-            await stream.aclose()
+        async for chunk in self._drive_turn(
+            session_id, receipt.turn_id, stream, bridge, encode, on_answer, outcome
+        ):
+            yield chunk
 
-        if not completed:
+    async def _resume_approval(
+        self,
+        session_id: str,
+        body: Mapping[str, Any],
+        bridge: SessionInteractionBridge,
+        encode: Callable[[ChatFrame], bytes],
+        outcome: _TurnOutcome,
+    ) -> AsyncIterator[bytes]:
+        suspended = self._suspended.pop(session_id, None)
+        if suspended is None:
+            outcome.finished = True
+            yield encode(
+                error_frame(message="no pending approval for this session", category="invalid_request")
+            )
+            return
+
+        req_id, card_id, decision, reason = _parse_approval_answer(body)
+        if not bridge.resolve(
+            request_id=req_id, card_id=card_id, decision=decision, reason=reason
+        ):
+            self._suspended[session_id] = suspended
+            outcome.suspended = True
+            yield encode(
+                error_frame(
+                    message="approval request_id/card_id mismatch", category="invalid_request"
+                )
+            )
+            return
+
+        try:
+            async for chunk in self._drive_turn(
+                session_id,
+                suspended.turn_id,
+                suspended.stream,
+                bridge,
+                encode,
+                suspended.on_answer,
+                outcome,
+                initial_event_task=suspended.event_task,
+            ):
+                yield chunk
+        except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
+            logger.exception("resumed turn failed for session %s", session_id)
+            outcome.finished = True
+            yield encode(error_frame(message=self._error(exc), category="provider_crash"))
+
+    async def _drive_turn(
+        self,
+        session_id: str,
+        turn_id: str,
+        stream: AsyncIterator[Any],
+        bridge: SessionInteractionBridge,
+        encode: Callable[[ChatFrame], bytes],
+        on_answer: Callable[[str], Awaitable[None]],
+        outcome: _TurnOutcome,
+        *,
+        initial_event_task: asyncio.Task[Any] | None = None,
+    ) -> AsyncIterator[bytes]:
+        """驱动事件流与交互桥接竞速，直到终态或挂起等待审批。"""
+        completed = False
+        prompt_task: asyncio.Task[PendingInteraction] = asyncio.create_task(bridge.next_prompt())
+        event_task: asyncio.Task[Any] | None = initial_event_task
+        try:
+            while True:
+                if event_task is None:
+                    event_task = asyncio.create_task(anext(stream))
+                done, _ = await asyncio.wait(
+                    {event_task, prompt_task},
+                    timeout=KEEPALIVE_SECONDS,
+                    return_when=asyncio.FIRST_COMPLETED,
+                )
+                if not done:
+                    yield b": keepalive\n\n"
+                    continue
+
+                if event_task in done:
+                    try:
+                        event = event_task.result()
+                    except StopAsyncIteration:
+                        event_task = None
+                        break
+                    finally:
+                        event_task = None
+                    frame = project_event(event)
+                    if frame is None:
+                        continue
+                    if frame.is_complete and frame.event_type == "chat.final":
+                        outcome.answer = str(frame.payload.get("content") or "")
+                        # 先写历史，再发收尾帧。对方一收到收尾帧就会关连接，写在它后面的
+                        # 代码不会执行——历史里助手那一半就永远缺着。
+                        await on_answer(outcome.answer)
+                    outcome.finished = frame.is_complete
+                    yield encode(frame)
+                    completed = frame.is_complete
+                    if completed:
+                        break
+                    continue
+
+                if prompt_task in done:
+                    pending = prompt_task.result()
+                    if isinstance(pending.request, ToolApprovalRequest):
+                        self._suspended[session_id] = _SuspendedTurn(
+                            turn_id=turn_id,
+                            stream=stream,
+                            event_task=event_task,
+                            on_answer=on_answer,
+                            pending=pending,
+                        )
+                        outcome.suspended = True
+                        yield encode(
+                            ask_user_question_frame(
+                                pending.request,
+                                interrupt_id=pending.interrupt_id,
+                                card_id=pending.card_id,
+                            )
+                        )
+                        return
+                    prompt_task = asyncio.create_task(bridge.next_prompt())
+        finally:
+            if not prompt_task.done():
+                prompt_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await prompt_task
+            if not outcome.suspended:
+                if event_task is not None and not event_task.done():
+                    event_task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+                        await event_task
+                await stream.aclose()
+
+        if not completed and not outcome.suspended:
             outcome.finished = True
             # 事件流在终态之前断了（实例被回收）。必须补一个收尾帧。
             yield encode(
@@ -309,6 +475,19 @@ class ChatService:
                     category="provider_crash",
                 )
             )
+
+    async def _discard_suspended(self, session_id: str, *, reason: str) -> None:
+        suspended = self._suspended.pop(session_id, None)
+        bridge = self._bridges.get(session_id)
+        if bridge is not None:
+            bridge.abort_pending(reason)
+        if suspended is not None:
+            if not suspended.event_task.done():
+                suspended.event_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, StopAsyncIteration):
+                    await suspended.event_task
+            with contextlib.suppress(Exception):
+                await suspended.stream.aclose()
 
     @staticmethod
     async def _abort_quietly(harness: Any) -> None:
@@ -335,6 +514,7 @@ class ChatService:
         ident = identity_from(headers, {**(body or {}), "session_id": session_id})
         encode = self._encoder(ident)
 
+        await self._discard_suspended(session_id, reason="turn_aborted")
         entry = self._registry.get(session_id)
         if entry is None or entry.harness.state is HarnessState.TERMINATED:
             yield encode(interrupt_result_frame(session_id, success=True))
@@ -425,6 +605,8 @@ class ChatService:
 
     async def delete_session(self, session_id: str) -> dict[str, Any]:
         """删除会话：放掉它占的子进程，并清掉它的历史。"""
+        await self._discard_suspended(session_id, reason="session_deleted")
+        self._bridges.pop(session_id, None)
         await self._registry.release(session_id)
         await self._journal.clear(session_id)
         return {"session_id": session_id, "deleted": True}
@@ -453,7 +635,30 @@ class ChatService:
         for key in ("content", "error", "current_task"):
             if isinstance(payload.get(key), str):
                 payload[key] = self._mask(payload[key])
+        if isinstance(payload.get("questions"), list):
+            masked_questions = []
+            for item in payload["questions"]:
+                if not isinstance(item, Mapping):
+                    masked_questions.append(item)
+                    continue
+                q = dict(item)
+                for qkey in ("header", "question"):
+                    if isinstance(q.get(qkey), str):
+                        q[qkey] = self._mask(q[qkey])
+                if isinstance(q.get("tool_args"), Mapping):
+                    q["tool_args"] = self._mask_value(q["tool_args"])
+                masked_questions.append(q)
+            payload["questions"] = masked_questions
         return ChatFrame(frame.event_type, payload, frame.is_complete)
+
+    def _mask_value(self, value: Any) -> Any:
+        if isinstance(value, str):
+            return self._mask(value)
+        if isinstance(value, Mapping):
+            return {k: self._mask_value(v) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self._mask_value(v) for v in value]
+        return value
 
     def _error(self, exc: BaseException) -> str:
         return self._mask(f"{exc}")[:_ERROR_CHARS]
@@ -481,3 +686,49 @@ def _extract_text(body: Mapping[str, Any]) -> str:
             if isinstance(value, str) and value.strip():
                 return value
     return ""
+
+
+def _is_permission_answer(body: Mapping[str, Any], text: str) -> bool:
+    params = body.get("params") if isinstance(body.get("params"), Mapping) else {}
+    source = str(params.get("source") or body.get("source") or "").strip()
+    if source == "permission_interrupt":
+        return True
+    answers = params.get("answers") if isinstance(params.get("answers"), list) else body.get("answers")
+    return not text and isinstance(answers, list) and len(answers) > 0
+
+
+def _parse_approval_answer(
+    body: Mapping[str, Any],
+) -> tuple[str | None, str | None, ApprovalDecision, str | None]:
+    params = body.get("params") if isinstance(body.get("params"), Mapping) else {}
+    req_id = (
+        str(
+            params.get("interrupt_id")
+            or body.get("interrupt_id")
+            or params.get("request_id")
+            or body.get("request_id")
+            or ""
+        ).strip()
+        or None
+    )
+    raw_answers = (
+        params.get("answers") if isinstance(params.get("answers"), list) else body.get("answers")
+    )
+    first = raw_answers[0] if isinstance(raw_answers, list) and raw_answers and isinstance(raw_answers[0], Mapping) else {}
+    selected = first.get("selected_options")
+    choice = ""
+    if isinstance(selected, list) and selected:
+        choice = str(selected[0] or "").strip().lower()
+    custom_input = str(first.get("custom_input") or "").strip()
+    card_id = str(first.get("card_id") or "").strip() or None
+
+    if choice in ("allow_once", "allow-once", "allow"):
+        decision = ApprovalDecision.ALLOW
+        reason = custom_input or None
+    elif choice in ("session_allow", "allow_always", "allow-always", "allow_for_session"):
+        decision = ApprovalDecision.ALLOW_FOR_SESSION
+        reason = custom_input or None
+    else:
+        decision = ApprovalDecision.DENY
+        reason = custom_input or "denied by user"
+    return req_id, card_id, decision, reason

@@ -48,11 +48,13 @@ from ..contract.events import (
     TurnEvent,
     TurnPhase,
 )
+from ..contract.interactions import ToolApprovalRequest
 from ..contract.results import TurnStatus
 
 __all__ = [
     "ChatFrame",
     "project_event",
+    "ask_user_question_frame",
     "final_frame",
     "error_frame",
     "interrupt_result_frame",
@@ -201,6 +203,60 @@ def _project_turn(payload: TurnEvent) -> ChatFrame | None:
 def queued_frame() -> ChatFrame:
     """前一轮还没跑完，这条输入先排着。"""
     return ChatFrame("chat.processing_status", {"is_processing": True, "current_task": QUEUED})
+
+
+def ask_user_question_frame(
+    request: ToolApprovalRequest, *, interrupt_id: str, card_id: str
+) -> ChatFrame:
+    """工具审批弹窗帧，对齐 gateway / Web 的 ``chat.ask_user_question`` 协议。"""
+    tool = request.tool_name or "tool"
+    header = f"权限审批: {tool}"
+    question = _format_approval_question(request, tool)
+    payload: dict[str, Any] = {
+        "request_id": request.request_id,
+        "interrupt_id": interrupt_id,
+        "source": "permission_interrupt",
+        "questions": [
+            {
+                "header": header,
+                "question": question,
+                "options": [
+                    {"label": "允许本次", "value": "allow_once"},
+                    {"label": "本会话允许", "value": "session_allow"},
+                    {"label": "拒绝", "value": "reject"},
+                ],
+                "tool_args": dict(request.arguments),
+            }
+        ],
+    }
+    return ChatFrame("chat.ask_user_question", payload, is_complete=True)
+
+
+def _format_approval_question(request: ToolApprovalRequest, tool: str) -> str:
+    lines = [f"允许调用工具 `{tool}`？"]
+    args = request.arguments or {}
+    shown_keys: list[str] = []
+    for key in _TASK_HINT_KEYS:
+        if key in args and args[key] not in (None, ""):
+            shown_keys.append(key)
+    for key in args:
+        if key not in shown_keys and args[key] not in (None, ""):
+            shown_keys.append(key)
+        if len(shown_keys) >= 4:
+            break
+
+    desc = (request.description or "").strip()
+    if desc and desc not in {str(args.get(k, "")).strip() for k in shown_keys}:
+        lines.append(desc[:200])
+
+    for key in shown_keys:
+        raw = args[key]
+        text = raw if isinstance(raw, str) else str(raw)
+        text = text.strip()
+        if len(text) > 200:
+            text = text[:200] + "..."
+        lines.append(f"{key}: {text}")
+    return "\n".join(lines)
 
 
 def final_frame(content: str) -> ChatFrame:
