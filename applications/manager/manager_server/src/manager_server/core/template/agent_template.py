@@ -11,7 +11,7 @@ from weakref import WeakValueDictionary
 
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 from openjiuwen_runtime.foundation.db.sqlalchemy_handler import SQLAlchemyHandler
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, func, select, update
 
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.logger import get_logger
@@ -21,6 +21,7 @@ from manager_server.integrations.keycloak.agent_clients import (
     RegistrationConflict,
     RegistrationError,
 )
+from manager_server.models.agent_definition_models import AGENT_DEFINITION_TABLE_DEF
 from manager_server.models.instance_resource_models import INSTANCE_AGENT_RESOURCE_TABLE_DEF
 from manager_server.models.template_models import AGENT_TEMPLATE_TABLE_DEF
 from manager_server.models.template_models import A2A_ACCESS_POLICY_TEMPLATE_TABLE_DEF
@@ -160,6 +161,17 @@ async def _reference_count(handler: DBHandler, template_id: str) -> int:
     return await count_agent_references_for_template(handler, template_id)
 
 
+async def _agent_template_ref_counts(handler: DBHandler, template_ids: list[str]) -> dict[str, int]:
+    if not template_ids:
+        return {}
+    db = cast(SQLAlchemyHandler, handler)
+    definitions = db.get_table(AGENT_DEFINITION_TABLE_DEF.table_name)
+    config_id = definitions.c.agent_config_template_id
+    query = select(config_id, func.count()).where(config_id.in_(template_ids)).group_by(config_id)
+    async with db.session_factory() as session:
+        return {tid: count for tid, count in await session.execute(query)}
+
+
 class AgentTemplateService:
     """Agent 模板目录 CRUD。"""
 
@@ -187,41 +199,28 @@ class AgentTemplateService:
             query.sort_by, query.sort_order, allowed_sort_fields=_ALLOWED_SORT_FIELDS
         )
         reference_counts = await _reference_counts(self._h)
+        offset = (page - 1) * page_size
         search_query = (query.search or "").strip()
         if search_query:
             rows = await self._h.list_records(
                 _AGENT_TPL, filters, limit=10_000, offset=0, order_by=order_by
             )
-            items = [
-                agent_template_out(
-                    row,
-                    reference_count=reference_counts.get(str(row.template_id), 0),
-                )
-                for row in rows
-                if _matches_search(row, search_query)
-            ]
-            total = len(items)
-            offset = (page - 1) * page_size
-            page_items = items[offset:offset + page_size]
-            return {"items": page_items, "total": total, "page": page, "page_size": page_size}
+            matches = [row for row in rows if _matches_search(row, search_query)]
+            total = len(matches)
+            rows = matches[offset:offset + page_size]
+        else:
+            rows = await self._h.list_records(
+                _AGENT_TPL, filters, limit=page_size, offset=offset, order_by=order_by
+            )
+            total = await self._h.count_records(_AGENT_TPL, filters)
 
-        offset = (page - 1) * page_size
-        rows = await self._h.list_records(
-            _AGENT_TPL, filters, limit=page_size, offset=offset, order_by=order_by
-        )
-        total = await self._h.count_records(_AGENT_TPL, filters)
-        return {
-            "items": [
-                agent_template_out(
-                    r,
-                    reference_count=reference_counts.get(str(r.template_id), 0),
-                )
-                for r in rows
-            ],
-            "total": total,
-            "page": page,
-            "page_size": page_size,
-        }
+        template_counts = await _agent_template_ref_counts(self._h, [row.template_id for row in rows])
+        items = []
+        for row in rows:
+            item = agent_template_out(row, reference_count=reference_counts.get(row.template_id, 0))
+            item["agent_template_ref_count"] = template_counts.get(row.template_id, 0)
+            items.append(item)
+        return {"items": items, "total": total, "page": page, "page_size": page_size}
 
     async def get(self, template_id: str) -> dict[str, Any] | None:
         row = await self._h.get(_AGENT_TPL, {"template_id": template_id})

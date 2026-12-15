@@ -23,7 +23,7 @@ import { WorkspaceNote } from '../components/WorkspaceNote';
 import { formatTime, truncate } from '../utils/format';
 import { toast } from '../stores/uiStore';
 import { bumpGuideRevision } from '../stores/guideStore';
-import { deleteBlockedByReferences, templateInUseMessage } from '../utils/templateInUse';
+import { agentConfigDeleteBlockedHint, templateInUseMessage } from '../utils/templateInUse';
 import { agentPreparationCluster, agentClusterReturnPath } from '../utils/agentFlowContext';
 
 const catalogPath = '/agent-templates';
@@ -33,6 +33,18 @@ const positive = (value: string | null, fallback: number) => {
   const number = Number(value);
   return Number.isSafeInteger(number) && number > 0 ? number : fallback;
 };
+
+function ReferenceCountCell({ count, hint }: { count?: number; hint: string }) {
+  return (
+    <td className="whitespace-nowrap">
+      {count !== undefined && count > 0 ? (
+        <span className="tag" title={hint}>{count}</span>
+      ) : (
+        <span className="text-[11px] text-muted">{count ?? '—'}</span>
+      )}
+    </td>
+  );
+}
 
 export function AgentWorkspacePage() {
   const { t, i18n } = useTranslation();
@@ -154,19 +166,15 @@ export function AgentWorkspacePage() {
     }
   };
 
-  const requestDelete = (row: AgentTemplate) => {
-    const blocked = deleteBlockedByReferences(row.reference_count, t);
-    if (blocked) {
-      toast('warn', blocked);
-      return;
-    }
-    setConfirm(row);
-  };
-
   const mutate = async (target: AgentTemplate) => {
     if (busy) return;
     setBusy(true);
     try {
+      const blockedHint = agentConfigDeleteBlockedHint(target, t);
+      if (blockedHint) {
+        toast('warn', blockedHint);
+        return;
+      }
       await AgentTemplateApi.remove(target.template_id);
       if (saved?.template_id === target.template_id) setSaved(null);
       setConfirm(null);
@@ -237,6 +245,7 @@ export function AgentWorkspacePage() {
                     </th>
                     <th>{tr('能力配置', 'Capabilities')}</th>
                     <th>{t('agentTemplate.referenceCount')}</th>
+                    <th>{t('agentTemplate.templateReferenceCount')}</th>
                     <th>
                       <TableColumnFilter
                         label={t('common.enabled')}
@@ -268,11 +277,12 @@ export function AgentWorkspacePage() {
                 <tbody>
                   {items.length === 0 ? (
                     <tr>
-                      <td colSpan={7}>
+                      <td colSpan={8}>
                         <Empty text={t('common.empty')} />
                       </td>
                     </tr>
                   ) : items.map((agent) => {
+                    const deleteBlockedHint = agentConfigDeleteBlockedHint(agent, t);
                     const capabilities = Object.entries(agent.template_ref || {}).filter(([, refs]) => refs.length);
                     return (
                       <tr key={agent.template_id}>
@@ -296,13 +306,8 @@ export function AgentWorkspacePage() {
                             {!capabilities.length && <span className="text-muted">{tr('待配置资源', 'No resources configured')}</span>}
                           </div>
                         </td>
-                        <td className="whitespace-nowrap">
-                          {(agent.reference_count ?? 0) > 0 ? (
-                            <span className="tag" title={t('agentTemplate.referenceHint')}>{agent.reference_count}</span>
-                          ) : (
-                            <span className="text-[11px] text-muted">0</span>
-                          )}
-                        </td>
+                        <ReferenceCountCell count={agent.reference_count ?? 0} hint={t('agentTemplate.referenceHint')} />
+                        <ReferenceCountCell count={agent.agent_template_ref_count} hint={t('agentTemplate.templateReferenceHint')} />
                         <td className="whitespace-nowrap">
                           <Switch
                             checked={agent.enabled}
@@ -323,9 +328,16 @@ export function AgentWorkspacePage() {
                               {t('common.edit')}
                             </button>
                             <ResourceExportButton resourceType="agent-template" resourceIds={[agent.template_id]} />
-                            <button className="btn sm danger" onClick={() => requestDelete(agent)}>
-                              {t('common.delete')}
-                            </button>
+                            <span title={deleteBlockedHint}>
+                              <button
+                                className="btn sm danger"
+                                disabled={busy || !!deleteBlockedHint}
+                                aria-description={deleteBlockedHint}
+                                onClick={() => setConfirm(agent)}
+                              >
+                                {t('common.delete')}
+                              </button>
+                            </span>
                           </div>
                         </td>
                       </tr>

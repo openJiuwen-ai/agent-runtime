@@ -7,6 +7,20 @@ globalThis.document = { cookie: '', documentElement: { lang: '' } };
 globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: () => {} };
 const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
 try {
+  await test('config template deletion checks instance and template references', async () => {
+    const { agentConfigDeleteBlockedHint } = await server.ssrLoadModule('/src/utils/templateInUse.ts');
+    const t = (key, options) => options ? `${key}:${options.count}` : key;
+    const hint = (instances, templates) => agentConfigDeleteBlockedHint({
+      reference_count: instances, agent_template_ref_count: templates,
+    }, t);
+    const instanceHint = 'agentTemplate.deleteBlockedHint:1';
+    const templateHint = 'agentTemplate.deleteBlockedByTemplatesHint:2';
+    assert.equal(hint(0, 2), templateHint);
+    assert.equal(hint(1, 0), instanceHint);
+    assert.equal(hint(1, 2), `${instanceHint} ${templateHint}`);
+    assert.equal(hint(0, 0), undefined);
+    assert.equal(hint(0, undefined), undefined);
+  });
   const api = await server.ssrLoadModule('/src/services/api.ts');
   const { loadAgentReferences, loadAgentBindings, loadAgentExpertPackages } = await server.ssrLoadModule('/src/services/agentWorkspace.ts');
   await test('reference details preserve successful resources when one lookup fails', async () => {
