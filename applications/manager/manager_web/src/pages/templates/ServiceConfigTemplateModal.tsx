@@ -39,7 +39,7 @@ import type {
 const DEFAULTS = runtimeTemplateForm();
 
 /** 临时隐藏「定期重建 AgentServer」配置项；恢复时改为 true。表单/保存逻辑保留。 */
-const SHOW_PERIODIC_REFRESH_UI = false;
+const SHOW_PERIODIC_REFRESH_UI = true;
 
 /** Integer fields of the capacity section: [form key, label i18n key, lower bound]. */
 const INT_FIELDS = [
