@@ -745,9 +745,8 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
     # （放行 unshare），配合 lite-policy.yaml 的 namespace.user:true，bwrap 才能在
     # user namespace 内建沙箱。此规格已在受控环境验证可执行；字段均在管理面容器
     # 契约白名单内。默认 restricted-v2 会拒绝该规格，须由目标集群使能专用 SCC 并
-    # 授权部署 ServiceAccount（见 .env.example 的 SANDBOX_TYPE 说明）；SELinux /
-    # AppArmor 等 LSM 策略由目标环境满足，Lite 不注入任何 AppArmor 字段
-    # （Ubuntu 受限内核的专属方案由独立 PR 处理）。
+    # 授权部署 ServiceAccount（见 .env.example 的 SANDBOX_TYPE 说明）。AppArmor
+    # 与非 Lite 一致显式关闭（Unconfined），注入方式见下方按版本分派的块。
     sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SETUID","SETGID","SETFCAP"]},"seccompProfile":{"type":"Unconfined"}}'
     # 保留 jiuwenswarm-home(emptyDir) 挂载：否则 PVC 挂载缺失的父目录会被 kubelet
     # 建成 root:root 0755，写 .jiuwenswarm/{config,logs} 会 Permission denied。
@@ -783,23 +782,19 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
   if [ "$is_lite" -eq 0 ]; then
     [ "$(yq 'select(.kind == "StatefulSet").spec.template.spec.volumes[] | select(.name == "hp-cgroup") | .name' "$1")" = "hp-cgroup" ]     || error "hp-cgroup 卷注入校验失败: $1"
   fi
-  # Lite 走 userns + seccomp Unconfined 路径，不注入 AppArmor 字段（专用 SCC +
-  # 目标环境 LSM 策略满足运行条件）；仅非 Lite（full）维持原有 AppArmor
-  # Unconfined 关闭逻辑——那段针对 JiuwenBox 常驻沙箱的 ip netns add，非 Lite。
-  if [ "$is_lite" -eq 0 ]; then
-    # 关闭 AppArmor 按集群版本分派（containerd 默认 profile deny mount 会卡死
-    # `ip netns add`，warm pool 起不来，须显式 Unconfined）
-    if is_k8s_version_ge 1.31; then
-      # ≥ v1.31：securityContext.appArmorProfile 字段（新 API，apiserver 原生校验）
-      yq -i '(select(.kind == "StatefulSet").spec.template.spec.containers[] | select(.name == "jiuwenbox").securityContext) |= (. + {"appArmorProfile": {"type": "Unconfined"}})' "$1"
-      [ "$(yq 'select(.kind == "StatefulSet").spec.template.spec.containers[] | select(.name == "jiuwenbox") | .securityContext.appArmorProfile.type' "$1")" = "Unconfined" ]     || error "jiuwenbox appArmorProfile 注入校验失败: $1"
-      info "jiuwenbox AppArmor 关闭：appArmorProfile 字段（集群 v${_K8S_VERSION_STR}）"
-    else
-      # < v1.31 / 版本未知（RENDER_ONLY、连不上集群）：legacy pod 注解，全版本可用
-      yq -i '(select(.kind == "StatefulSet").spec.template.metadata.annotations) |= ((. // {}) + {"container.apparmor.security.beta.kubernetes.io/jiuwenbox": "unconfined"})' "$1"
-      [ "$(yq 'select(.kind == "StatefulSet").spec.template.metadata.annotations["container.apparmor.security.beta.kubernetes.io/jiuwenbox"]' "$1")" = "unconfined" ]     || error "jiuwenbox appArmor 注解注入校验失败: $1"
-      info "jiuwenbox AppArmor 关闭：legacy pod 注解（集群 v${_K8S_VERSION_STR}）"
-    fi
+  # 关闭 AppArmor 按集群版本分派：containerd 默认 profile deny mount，非 Lite
+  # 卡在 `ip netns add --make-shared`，Lite 卡在 bwrap 在 userns 内 mount；两者
+  # 都须显式 Unconfined。Lite 与非 Lite 走同一注入逻辑。
+  if is_k8s_version_ge 1.31; then
+    # ≥ v1.31：securityContext.appArmorProfile 字段（新 API，apiserver 原生校验）
+    yq -i '(select(.kind == "StatefulSet").spec.template.spec.containers[] | select(.name == "jiuwenbox").securityContext) |= (. + {"appArmorProfile": {"type": "Unconfined"}})' "$1"
+    [ "$(yq 'select(.kind == "StatefulSet").spec.template.spec.containers[] | select(.name == "jiuwenbox") | .securityContext.appArmorProfile.type' "$1")" = "Unconfined" ]     || error "jiuwenbox appArmorProfile 注入校验失败: $1"
+    info "jiuwenbox AppArmor 关闭：appArmorProfile 字段（集群 v${_K8S_VERSION_STR}）"
+  else
+    # < v1.31 / 版本未知（RENDER_ONLY、连不上集群）：legacy pod 注解，全版本可用
+    yq -i '(select(.kind == "StatefulSet").spec.template.metadata.annotations) |= ((. // {}) + {"container.apparmor.security.beta.kubernetes.io/jiuwenbox": "unconfined"})' "$1"
+    [ "$(yq 'select(.kind == "StatefulSet").spec.template.metadata.annotations["container.apparmor.security.beta.kubernetes.io/jiuwenbox"]' "$1")" = "unconfined" ]     || error "jiuwenbox appArmor 注解注入校验失败: $1"
+    info "jiuwenbox AppArmor 关闭：legacy pod 注解（集群 v${_K8S_VERSION_STR}）"
   fi
 }
 
@@ -813,8 +808,8 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
   [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox-lite ] && is_lite=1
   if [ "$is_lite" -eq 1 ]; then
     # Lite：同 YAML 侧，root + SETUID/SETGID/SETFCAP + seccomp Unconfined，
-    # 配合 namespace.user:true；不注入任何 AppArmor 字段。
-    sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SETUID","SETGID","SETFCAP"]},"seccompProfile":{"type":"Unconfined"}}'
+    # 配合 namespace.user:true；AppArmor 与非 Lite 一致显式 Unconfined。
+    sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SETUID","SETGID","SETFCAP"]},"seccompProfile":{"type":"Unconfined"},"appArmorProfile":{"type":"Unconfined"}}'
     # Lite：同 YAML 侧，补挂模板已有的 jiuwenswarm-home(emptyDir)
     vm='[{"name":"data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"jiuwenswarm-home","mountPath":"/home/app/.jiuwenswarm"}]'
     va='[]'
@@ -844,12 +839,10 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
     .rawdata.templates[].volumes += '"$va"'
   ' "$1"
   # 注入校验：config_sync 载荷须含 c-jiuwenbox 容器 + sidecar_container_ids；
-  # appArmorProfile 仅非 Lite 校验（Lite 不注入 AppArmor 字段）
+  # appArmorProfile 为 Unconfined（Lite 与非 Lite 均显式关闭 AppArmor）
   [ "$(yq -r '.rawdata.containers[].container_id' "$1" | grep -c c-jiuwenbox)" -ge 1 ]     || error "jiuwenbox sidecar 注入校验失败: $1"
   [ "$(yq -r '.rawdata.templates[0].sidecar_container_ids[]' "$1" | grep -c c-jiuwenbox)" -ge 1 ]     || error "sidecar_container_ids 注入校验失败: $1"
-  if [ "$is_lite" -eq 0 ]; then
-    [ "$(yq -r '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | .securityContext.appArmorProfile.type' "$1")" = "Unconfined" ]     || error "jiuwenbox appArmorProfile 注入校验失败: $1"
-  fi
+  [ "$(yq -r '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | .securityContext.appArmorProfile.type' "$1")" = "Unconfined" ]     || error "jiuwenbox appArmorProfile 注入校验失败: $1"
 }
 
 apply_jiuwenbox_extras() { # $@=本次渲染的清单文件名
