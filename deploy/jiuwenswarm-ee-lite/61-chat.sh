@@ -32,7 +32,7 @@ step "WS 全链聊天(user_web :19012 → 后端 :19013 → gateway → pod)"
   --ws-url "$WS_URL" \
   --token "$TOKEN" \
   --jid "$JID" \
-  --session-id "sess-shell-$(date +%s)" \
-  --req-id "req-shell-$(date +%s)" \
+  --session-id "sess-$(date +%s)" \
+  --req-id "req-$(date +%s)" \
   --content "shell 联调固定台词" \
   --timeout 540

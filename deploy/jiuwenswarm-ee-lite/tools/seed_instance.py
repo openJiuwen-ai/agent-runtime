@@ -44,7 +44,7 @@ def main() -> None:
     h = {"Authorization": f"Bearer {admin}"}
     print("[seed] admin 登录 OK")
 
-    # 1.5) 清场上次残留的 shell- 实例(manager 对 gateway_host 做唯一性校验且
+    # 1.5) 清场上次残留的 shell-/cluster- 实例(manager 对 gateway_host 做唯一性校验且
     #     127.0.0.1/localhost 等价归一——旧实例不删,换拼写也建不了。对齐
     #     ee-lite e2e conftest._purge_stale_test_instances 的做法)
     try:
@@ -56,7 +56,7 @@ def main() -> None:
         for row in rows or []:
             name = str((row or {}).get("cluster_name") or (row or {}).get("jiuwenclaw_name") or "")
             jid_old = str((row or {}).get("cluster_id") or (row or {}).get("jiuwenclaw_id") or "")
-            if jid_old and name.startswith("shell-"):
+            if jid_old and (name.startswith("shell-") or name.startswith("cluster-")):
                 c.delete(f"{base}/api/v1/instances/{jid_old}", headers=h)
                 print(f"[seed] 清理残留实例: {name} ({jid_old})")
     except Exception as exc:  # noqa: BLE001 - 清场失败不挡播种
@@ -72,7 +72,7 @@ def main() -> None:
     user1 = r.json()["access_token"]
 
     # 3) 建实例(用户面 HTTP 上游登记到用户面后端)
-    name = f"shell-{uuid.uuid4().hex[:8]}"
+    name = f"cluster-{uuid.uuid4().hex[:8]}"
     # gateway_host 等字段被 manager 唯一性校验:若已有实例占用某拼写,自动换另一种
     # (127.0.0.1 与 localhost 等价,仅登记字符串不同)。
     def _alt(url: str) -> str:
@@ -98,7 +98,7 @@ def main() -> None:
     #     组织——enterprise_backend resolve 的 group 校验查 identity orgs;
     #     用户面 WS 的 group_id 用本组织 id)
     r = c.post(f"{idp}/v1/orgs/", headers=h, json={
-        "display_name": f"shell-org-{jid[:8]}"})
+        "display_name": f"org-{jid[:8]}"})
     assert r.status_code == 200, r.text
     org_id = r.json()["group_id"]   # identity IAM 返回扁平对象(无 data 包装)
     r = c.post(f"{idp}/v1/orgs/{org_id}/members", headers=h, json={
@@ -111,7 +111,7 @@ def main() -> None:
     import os
     model_api_base = os.environ.get("SEED_MODEL_API_BASE", "http://127.0.0.1:65501/v1")
     r = c.post(f"{base}/api/v1/model-templates", headers=h, json={
-        "template_name": f"shell-model-{suffix}",
+        "template_name": f"model-{suffix}",
         "model_type": ["default"],
         "api_base": model_api_base,
         "api_key": os.environ.get("SEED_MODEL_API_KEY", "sk-shell"),
@@ -125,7 +125,7 @@ def main() -> None:
 
     # 5) Agent 模板(default_model 槽位引用模型模板)
     r = c.post(f"{base}/api/v1/agent-templates/", headers=h, json={
-        "template_name": f"shell-agent-tpl-{suffix}",
+        "template_name": f"agent-template-{suffix}",
         "template_ref": {"default_model": [model_tid]},
         "enabled": True,
     })
@@ -134,7 +134,7 @@ def main() -> None:
 
     # 6) Agent 资源(实例绑定;user1 可用)
     r = c.post(f"{base}/api/v1/instances/{jid}/agent-resources", headers=h, json={
-        "resource_name": f"shell-bot-{suffix}",
+        "resource_name": f"agent-{suffix}",
         "ref_template_id": agent_tid,
         "match_exprs": [f"user_id == '{args.user}'"],
     })
@@ -143,8 +143,8 @@ def main() -> None:
 
     # 7) 容器模板(env:模型凭证改走模型模板,这里仅保留 edition/垫片/http 门)
     r = c.post(f"{base}/api/v1/container-templates", headers=h, json={
-        "template_name": f"shell-container-{suffix}",
-        "container_id": f"shell-agent-{suffix}",
+        "template_name": f"container-{suffix}",
+        "container_id": f"agent-{suffix}",
         "name": "agent",
         "image": "local/agentserver:shell",
         "ports": [{"name": "sse", "containerPort": 18092}],
@@ -167,7 +167,7 @@ def main() -> None:
     #    并发显式声明:单 pod 20、scope 200——不传则落运行时模板默认 2/3。
     #    max_pods=⌈scope/pod⌉=10,由 autoscaler 维护)
     r = c.post(f"{base}/api/v1/service-config-templates", headers=h, json={
-        "template_name": f"shell-service-{suffix}",
+        "template_name": f"service-{suffix}",
         "main_container_id": container_id,
         "min_idle_pods": 1,
         "ready_timeout": 600,
@@ -177,7 +177,7 @@ def main() -> None:
     assert r.status_code == 200, r.text
     service_tid = r.json()["data"]["template_id"]
     r = c.post(f"{base}/api/v1/instances/{jid}/service-resources", headers=h, json={
-        "resource_name": f"shell-svc-{suffix}",
+        "resource_name": f"service-resource-{suffix}",
         "ref_template_id": service_tid,
         "match_exprs": [f"user_id == '{args.user}'"],
     })
@@ -192,10 +192,10 @@ def main() -> None:
     r = c.post(f"{base}/api/v1/agent-definitions/", headers=h, json={
         "agent_config_template_id": agent_tid,
         "runtime_template_id": service_tid,
-        "agent_name": f"shell-agent-{suffix}",
+        "agent_name": f"agent-{suffix}",
     })
     assert r.status_code == 200, r.text
-    print(f"[seed] Agent 定义 shell-agent-{suffix} OK({agent_tid} × {service_tid})")
+    print(f"[seed] Agent 定义 agent-{suffix} OK({agent_tid} × {service_tid})")
 
     # 9) 授权 user1 使用本实例(enterprise_backend 准入查询 user_access_instance_grant)
     r = c.post(f"{base}/api/v1/instances/{jid}/users", headers=h, json={
@@ -222,9 +222,18 @@ def main() -> None:
         "VALUES (?, ?, 'default', 1, NULL, ?, ?)",
         (jid, name, now, now),
     )
+    # 9.6) preferred_language 默认中文:上游解析链 用户行 → __default__ 行 →
+    #     yaml → "en"——首登无任何行时前端会被切英文。只写 __default__ 兜底行
+    #     (覆盖所有用户);用户自己的行由登录/偏好保存流程自动创建。
+    gconn.execute("DELETE FROM user_preference WHERE user_id = '__default__'")
+    gconn.execute(
+        "INSERT INTO user_preference (user_id, preferred_language, revision, "
+        "created_at, updated_at) VALUES ('__default__', 'zh', 1, ?, ?)",
+        (now, now),
+    )
     gconn.commit()
     gconn.close()
-    print(f"[seed] cluster_identity 已写入 gateway 库 (cluster={jid[:13]}…)")
+    print("[seed] preferred_language=zh 已写入 gateway 库(__default__)")
 
     # 供 61-chat.sh source 使用
     env_file = args.out_env
