@@ -8,8 +8,10 @@
 #   ./deploy.sh up mariadb [minio ...]    # 按组件部署（基础服务/共享依赖/产品/管理组件均可）
 #   ./deploy.sh down [组件...]            # 卸载（倒序删除；共享依赖有人用则保留；等 Pod 删净）
 #   ./deploy.sh -n other-ns up            # 指定 namespace（默认取 .env.custom 的 NAMESPACE）
+#   ./deploy.sh up -n runtime-ns -mn mgr-ns  # -mn：默认运行时模板写入的目标管理面（省略=同 ns）
 #   ./deploy.sh up mariadb --render-only  # 只渲染本次目标清单到 conf/，不连接集群
-#   ./deploy.sh init                      # 将 agentserver.json 直连写入管理面 DB（容器+运行时模板）
+#   # 若 MANAGER_RUNTIME_DEFAULTS_ENABLED=true（默认），up 成功后，将 conf/agentserver.json
+#   # 直连写入管理面 DB（容器+运行时模板，幂等，缺源文件/表未就绪则告警跳过）
 #
 # 配置与渲染：templates/ 为清单模板（<<VAR>> 占位符），镜像名与 namespace 统一维护在
 # .env.custom；up 前渲染到 conf/（渲染产物即部署清单）；down 不渲染，直接消费
@@ -43,25 +45,7 @@ main() {
   parse_args "$@"
   # 依赖检查须先于 check_vars：nfs 目标会在 check_vars 内经 fetch_current_node_name
   # 消费 yq（缺依赖时其内部管道静默失败，只剩误导性的"无法识别当前节点"报错）
-  # init --dry-run 仅本地校验 JSON，不连集群
-  if [ "$CMD" = "init" ] && [ "$INIT_DRY_RUN" = 1 ]; then
-    :
-  else
-    [ "${DEPLOY_VARS["RENDER_ONLY"]}" = "true" ] || check_dependency
-  fi
-  if [ "$CMD" = "init" ]; then
-    check_vars_init
-    progress_json phase phase=validate state=ok
-    KCTL_NS="${DEPLOY_VARS["NAMESPACE"]}"
-    if [ "$INIT_DRY_RUN" != 1 ]; then
-      kctl_check_vars
-    fi
-    _CURRENT_PHASE=apply; progress_json phase phase=apply state=start
-    run_init
-    progress_json phase phase=apply state=ok
-    progress_json summary status=success elapsed="$SECONDS"
-    return 0
-  fi
+  [ "${DEPLOY_VARS["RENDER_ONLY"]}" = "true" ] || check_dependency
 
   filter_targets_by_nfs_platform   # nfs 目标统一解析：openshift / 外部 NFS / 非 amd64 节点 → nfs-sc；k8s amd64 内置 → nfs + nfs-sc；down 按 conf/ 产物对账
   check_vars
@@ -104,11 +88,12 @@ main() {
     _CURRENT_PHASE=apply; progress_json phase phase=apply state=start
     run_phase apply "部署" "${TARGETS[@]}"
     progress_json phase phase=apply state=ok
+    # 后置导入独立阶段：失败只告警，不把已成功的 apply / 整次 up 标为 fail
+    _CURRENT_PHASE=import_defaults
+    progress_json phase phase=import_defaults state=start
+    maybe_import_runtime_defaults
+    progress_json phase phase=import_defaults state=ok
     progress_json summary status=success elapsed="$SECONDS"
-    # 运行面 up 完成后提示可用 init 把 agentserver.json 写入管理面库
-    if [ "${SCOPE:-}" != manager ]; then
-      notice "可用\"./deploy.sh init -n [运行面命名空间] [-mn 管理面命名空间]\"在管理面初始化本运行面的默认运行时模板"
-    fi
   else
     # 卸载不渲染，直接消费 conf/ 现有清单（上次 up 渲染的部署时形态）：
     # 资源名与在役资源一致，模板漂移也不会漏删；conf/ 产物不被 down 覆盖。

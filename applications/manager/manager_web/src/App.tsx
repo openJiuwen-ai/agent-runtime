@@ -37,6 +37,7 @@ import { SafetyGuardrailsPage } from './pages/templates/SafetyGuardrailsPage';
 import { ExecutionGuardrailsPage } from './pages/templates/ExecutionGuardrailsPage';
 import { AdvancedConfigPage } from './pages/templates/AdvancedConfigPage';
 import { A2uiConfigPage } from './pages/templates/A2uiConfigPage';
+import { RecommendationConfigPage } from './pages/templates/RecommendationConfigPage';
 import { ReactTemplatesPage } from './pages/templates/ReactTemplatesPage';
 import { matchRoute, RouterProvider, useRouter } from './router';
 import { AuthProvider, useAuth } from './auth/AuthContext';
@@ -208,9 +209,8 @@ function RouteView() {
   if (path === '/a2ui-templates') {
     return <ResourceWorkspaceFrame><A2uiConfigPage /></ResourceWorkspaceFrame>;
   }
-  // 推荐配置（主动推荐）暂时隐藏：旧书签与残留入口显式回到总览
   if (path === '/recommendation-templates') {
-    return <Navigate to="/manager/overview" replace />;
+    return <ResourceWorkspaceFrame><RecommendationConfigPage /></ResourceWorkspaceFrame>;
   }
   if (path === '/react-templates') {
     return <ResourceWorkspaceFrame><ReactTemplatesPage /></ResourceWorkspaceFrame>;
@@ -310,8 +310,8 @@ function RouteView() {
     const workspaceEnabled = isWorkspaceQuotaEnabled(user);
     const section = canonicalClusterSection(clusterRoute.section, workspaceEnabled);
     const canonical = canonicalClusterPath(clusterRoute.id, clusterRoute.section, params, workspaceEnabled);
-    // 区段别名，或隐藏配置旧书签（如内容脱敏 → /manager/overview）都走规范化地址
-    if (!section || clusterRoute.section !== section || params.get('setting') === 'content-masking' || params.get('configTab') === 'contentMasking') {
+    // 区段别名走规范化地址；内容脱敏已恢复为正常区段，不再重定向
+    if (!section || clusterRoute.section !== section) {
       return <Navigate to={'/manager' + canonical} replace />;
     }
     if (section === 'setup') return <ClusterSetupResumePage key={clusterRoute.id} instanceId={clusterRoute.id} />;

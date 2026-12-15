@@ -41,7 +41,7 @@ flowchart LR
 
 1. 按本文示例扩展包实现（工厂 + Provider）。  
 2. 将扩展目录挂入 AgentServer 搜索路径并重启/加载。  
-3. 管理面下发 `skill_sources`（`provider_type` + `source_id` + `endpoint_ref` + `allowed_hosts`）。  
+3. 在管理面「技能源」页签创建源（`provider_type` + `source_id` + `endpoint_ref` + `allowed_hosts`），并绑定到 Agent 模板的技能源槽位。  
 4. 预置 Skill 填写同一 `source_id` 与市场侧 `skill_id` / `version_id`，绑定 Agent 模板验收。
 
 
@@ -305,7 +305,7 @@ class CorpSkillHubSourceExtension(SkillSourceExtension):
         return None
 
     def default_source_config(self) -> SourceConfig | None:
-        return None  # 不自动注册默认源；由管理面 skill_sources 下发
+        return None  # 不自动注册默认源；由管理面技能源槽位下发
 
     def create_provider(self, config: SourceConfig) -> SkillSourceProvider:
         endpoint = _resolve_endpoint(config.endpoint_ref)
@@ -334,7 +334,7 @@ async def register_extensions(registry):
 约定：
 
 - `register_extensions` **只注册工厂**，不要在此注册租户级 Provider 实例。  
-- 实例由 AgentServer 应用 `skill_sources` 后调用 `create_provider(config)` 绑定。  
+- 实例由 AgentServer 应用技能源槽位后调用 `create_provider(config)` 绑定。  
 - `provider_type` / `source_id` 须匹配 `^[a-z0-9][a-z0-9-]{0,63}$`。
 
 
@@ -402,37 +402,35 @@ extensions:
 3. 若配置了 `extensions.enabled`，将清单 `name`（上例 `corp_skill_hub`）加入白名单。  
 4. 重启 AgentServer；日志应显示扩展加载成功，且 `provider_type=corp-hub` 已注册。  
 
-未注册时下发 `skill_sources` 会报：`provider_type is not registered: corp-hub`。
+未注册时，技能源槽位下发会报：`provider_type is not registered: corp-hub`。
 
 平台加载相关代码：`jiuwenswarm/extensions/manager.py`、`loader.py`；Skill Source 工厂注册：`registry.register_skill_source_extension`。
 
 
 ## 6. 下发源实例与预置联调
 
-扩展只提供工厂；**源实例**由管理面扩展配置模板（`component=agent_server`）的 `custom_config.skill_sources` 下发，并挂到 Agent 模板的 `extension_config`。
+扩展只提供工厂；**源实例**在管理面「技能源」页签创建（`source_config`，`kind=skill`），再绑定到 Agent 模板的技能源槽位。扩展配置里的 `custom_config.skill_sources` 不会生效。
+
+槽位里的 `source_entry` 与下面字段一致：
 
 ```json
 {
-  "skill_sources": [
-    {
-      "source_id": "corp-hub",
-      "provider_type": "corp-hub",
-      "enabled": true,
-      "priority": 200,
-      "endpoint_ref": "https://skills.corp.example.com",
-      "capabilities": ["search", "check_updates", "get_artifact"],
-      "verify_ssl": true,
-      "download_policy": {
-        "allowed_hosts": [
-          "skills.corp.example.com",
-          "artifacts.corp.example.com"
-        ]
-      },
-      "options": {
-        "display_name": "企业技能市场"
-      }
-    }
-  ]
+  "source_id": "corp-hub",
+  "provider_type": "corp-hub",
+  "enabled": true,
+  "priority": 200,
+  "endpoint_ref": "https://skills.corp.example.com",
+  "capabilities": ["search", "check_updates", "get_artifact"],
+  "verify_ssl": true,
+  "download_policy": {
+    "allowed_hosts": [
+      "skills.corp.example.com",
+      "artifacts.corp.example.com"
+    ]
+  },
+  "options": {
+    "display_name": "企业技能市场"
+  }
 }
 ```
 
@@ -444,7 +442,7 @@ extensions:
 | `download_policy.allowed_hosts` | 强烈建议显式配置；优先于 Provider 默认白名单 |
 | `verify_ssl` | 仅布尔 |
 
-配置语义：出现 `skill_sources` 键（含 `[]`）才会应用；`[]` 清空配置源，仅保留各扩展 `default_source_config()` 的默认源。
+配置语义：只有槽位里存在 `kind=skill` 的行才会应用。这些行全部禁用时按空列表应用，清掉该类型已配置的源，只留各扩展 `default_source_config()` 的默认源。槽位里没有技能源时不调用应用，注册表保持不动。扩展配置中的 `skill_sources` 不读取。
 
 预置 Skill 填写：`source_id` + 市场 `skill_id` + `version_id`（不填 URL）。操作见[预置 Skill](../../../核心功能/统一管理平台/Agent资源/技能.md)。
 
@@ -452,7 +450,7 @@ extensions:
 ## 7. 验收
 
 - [ ] AgentServer 加载扩展后，`corp-hub` 工厂已注册  
-- [ ] `skill_sources` 下发成功，可对 `source_id=corp-hub` 调用 `get_artifact`  
+- [ ] 技能源槽位下发成功，可对 `source_id=corp-hub` 调用 `get_artifact`  
 - [ ] `search` 返回至少一条含 `skill_id` / `version_id` 的结果  
 - [ ] 默认下载路径下，`download_url` 主机在白名单内且为 ZIP 直链；或自定义 `download_artifact` 能返回合法 ZIP  
 - [ ] 预置 Skill 绑定 Agent 后，用户侧「预置」可见且不可卸载  
@@ -496,20 +494,16 @@ extensions:
 
 响应信封：`{ "code": 200, "message": "...", "data": { ... } }`。
 
-市场已实现上述契约时，直接下发即可：
+市场已实现上述契约时，在「技能源」页签建一条 `provider_type=swarmskillhub` 的源并绑定到 Agent 模板即可，不必写扩展。`source_entry` 示例：
 
 ```json
 {
-  "skill_sources": [
-    {
-      "source_id": "corp-skillhub",
-      "provider_type": "swarmskillhub",
-      "endpoint_ref": "https://skillhub.corp.example.com",
-      "download_policy": {
-        "allowed_hosts": ["skillhub.corp.example.com", "artifacts.corp.example.com"]
-      }
-    }
-  ]
+  "source_id": "corp-skillhub",
+  "provider_type": "swarmskillhub",
+  "endpoint_ref": "https://skillhub.corp.example.com",
+  "download_policy": {
+    "allowed_hosts": ["skillhub.corp.example.com", "artifacts.corp.example.com"]
+  }
 }
 ```
 

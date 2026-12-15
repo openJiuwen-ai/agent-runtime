@@ -7,7 +7,7 @@ _DEPLOY_COMMON_SH=1
 
 # ---------- 结构化进度（程序化调用） ----------
 # DEPLOY_JSON_PROGRESS=1 时，主流程经 progress_json 向 stdout 输出机器可读进度行：
-#   @@DEPLOY_JSON@@{"event":"phase",    "phase":"validate|render|preflight|apply",  "state":"start|ok|fail"}
+#   @@DEPLOY_JSON@@{"event":"phase",    "phase":"validate|render|preflight|apply|import_defaults",  "state":"start|ok|fail"}
 #   @@DEPLOY_JSON@@{"event":"component","component":"gateway","index":"3","total":"5","state":"start|ok|fail"}
 #   @@DEPLOY_JSON@@{"event":"summary",  "status":"success|failed","elapsed":"123"}
 # 键值一律字符串（调用方自行转数值）；值经 JSON 转义，保证单行可解析

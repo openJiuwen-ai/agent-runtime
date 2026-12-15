@@ -1,0 +1,31 @@
+# jiuwenswarm-ee-lite 预置镜像:构建期就完成 克隆+uv venv/sync+前端构建,
+# 容器启动时只做「拉起全部服务 + 配置绑定」(≈ ./deploy.sh up + manager up + bind),
+# 数分钟内进入可用状态,无需运行期下载任何代码/依赖。
+#
+# 构建(必须先构建 base;构建期即联网克隆三仓并同步依赖,串行执行):
+#   docker build -f docker/Dockerfile.base -t jiuwenswarm-ee-lite-base .
+#   docker build -f docker/Dockerfile.lite -t jiuwenswarm-ee-lite:lite .
+#
+# 运行(启动即拉服务+绑定,数分钟内可用):
+#   docker run -d --name lite --init \
+#     -p 19003:19003 -p 19012:19012 -p 19000:19000 -p 19001:19001 \
+#     -p 8770:8770 -p 8765:8765 -p 8091:8091 -p 65501:65501 \
+#     -v lite-run:/opt/jiuwenswarm-ee-lite/run \
+#     jiuwenswarm-ee-lite:lite
+#   docker logs -f lite        # 观察「启动服务+绑定」进度
+#
+# 说明:
+# - 构建期产物(run/repos 三仓克隆、五个 venv、前端 dist)随镜像层分发;
+#   首次运行时 Docker 会把它们拷入 lite-run 卷(空卷自动初始化)
+# - 运行命令无需 --dns(构建期已固化代码与依赖;运行期不再访问 gitcode)
+# - 代码更新 = 重新构建此镜像并重建容器(卷上的库状态保留,seed 幂等重建绑定)
+
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+
+# 构建期:克隆三仓 + 五个 venv(uv venv/uv sync,串行)+ 前端 dist
+RUN ./00-repos.sh && ./10-sync.sh && ./01-build-web.sh
+
+# 运行期:拉起全部服务 + 配置绑定(管理面↔运行面集群/mock 模型/cluster_identity),
+# 成功后常驻待命(pod 按需拉起/空闲回收)
+CMD ["./deploy.sh up && ./deploy.sh manager up && ./deploy.sh bind && exec sleep infinity"]

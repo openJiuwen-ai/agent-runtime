@@ -225,7 +225,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
   const { user } = useAuth();
   const canWrite = hasPermission(user, 'quota:write');
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSize] = useState(5);
   const { searchInput, setSearchInput, searchQuery } = useListSearch();
   const [enabledFilter, setEnabledFilter] = useState('');
   const [sortBy, setSortBy] = useState<WorkspaceQuotaSortField>(DEFAULT_SORT_FIELD);
@@ -462,7 +462,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
           </div>
         </div>
 
-        <div className="card manager-page-table !p-0">
+        <div className="quota-section__table">
           {loading ? (
             <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
           ) : error ? (
@@ -519,7 +519,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                         onChange={(value) => handleSortChange('limit_bytes', value)}
                       />
                     </th>
-                    <th>
+                    <th className="w-[1%] whitespace-nowrap">
                       <div className="th-filter">
                         <span className="th-filter__label inline-flex items-center gap-1">
                           {t('instanceDetail.workspaceQuota.softPercent')}
@@ -534,7 +534,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                         />
                       </div>
                     </th>
-                    <th>
+                    <th className="w-[1%] whitespace-nowrap">
                       <div className="th-filter">
                         <span className="th-filter__label inline-flex items-center gap-1">
                           {t('instanceDetail.workspaceQuota.hardPercent')}
@@ -572,7 +572,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                         }}
                       />
                     </th>
-                    <th>
+                    <th className="w-[1%] whitespace-nowrap">
                       <TableColumnSort
                         label={t('instanceDetail.workspaceQuota.updatedAt')}
                         value={sortBy === 'updated_at' ? sortOrder : ''}
@@ -602,11 +602,14 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                           );
                       return (
                         <tr key={row.policy_id}>
-                          <td className="align-top">
-                            <div className="text-text-strong font-medium break-words">
+                          <td className="align-top max-w-[10rem]">
+                            <div
+                              className="text-text-strong font-medium truncate"
+                              title={row.policy_name || undefined}
+                            >
                               {row.policy_name || '—'}
                             </div>
-                            <div className="text-[11px] text-muted mono break-all" title={row.policy_id}>
+                            <div className="text-[11px] text-muted mono truncate" title={row.policy_id}>
                               {row.policy_id}
                             </div>
                           </td>
@@ -619,8 +622,8 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                           <td className="whitespace-nowrap">
                             <span className="pill accent mono text-[11px] tabular-nums">{row.priority}</span>
                           </td>
-                          <td className="mono text-[11px] max-w-[18rem] break-all" title={scope}>
-                            {full ? scope : truncate(scope, 64)}
+                          <td className="mono text-[11px] max-w-[8rem]" title={scope}>
+                            <div className="truncate">{full ? scope : truncate(scope, 32)}</div>
                           </td>
                           <td className="whitespace-nowrap">
                             {formatQuota(
@@ -630,15 +633,17 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                           </td>
                           <td className="whitespace-nowrap tabular-nums">{row.soft_percent}</td>
                           <td className="whitespace-nowrap tabular-nums">{row.hard_percent}</td>
-                          <td className="mono text-[11px] whitespace-nowrap">
+                          <td className="mono text-[11px] max-w-[10rem]">
                             {row.source === 'approval' || row.locked ? (
                               <span
-                                className="inline-flex flex-col gap-0.5"
+                                className="inline-flex max-w-full flex-col gap-0.5"
                                 title={row.source_order_num || undefined}
                               >
-                                <span className="badge">{t('instanceDetail.workspaceQuota.sourceApproval')}</span>
+                                <span className="badge w-fit">{t('instanceDetail.workspaceQuota.sourceApproval')}</span>
                                 {row.source_order_num ? (
-                                  <span className="text-muted break-all">{row.source_order_num}</span>
+                                  <span className="text-muted truncate" title={row.source_order_num}>
+                                    {row.source_order_num}
+                                  </span>
                                 ) : null}
                               </span>
                             ) : (
@@ -660,7 +665,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                               }}
                             />
                           </td>
-                          <td className="mono text-[11px] text-muted whitespace-nowrap">
+                          <td className="w-[1%] mono text-[11px] text-muted whitespace-nowrap">
                             {formatTime(row.updated_at)}
                           </td>
                           <td className="whitespace-nowrap min-w-[9.5rem]">
@@ -702,18 +707,20 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
           )}
         </div>
 
-        {data && (
-          <Pagination
-            page={page}
-            pageSize={pageSize}
-            total={data.total ?? rows.length}
-            loading={loading}
-            error={error}
-            onChange={(nextPage, nextPageSize) => {
-              setPage(nextPage);
-              setPageSize(nextPageSize);
-            }}
-          />
+        {data && (data.total ?? rows.length) > 0 && (
+          <div className="quota-section__footer">
+            <Pagination
+              page={page}
+              pageSize={pageSize}
+              total={data.total ?? rows.length}
+              loading={loading}
+              error={error}
+              onChange={(nextPage, nextPageSize) => {
+                setPage(nextPage);
+                setPageSize(nextPageSize);
+              }}
+            />
+          </div>
         )}
       </div>
 

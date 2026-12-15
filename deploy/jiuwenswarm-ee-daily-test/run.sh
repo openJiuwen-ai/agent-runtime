@@ -144,16 +144,22 @@ fi
 check_web_deps() {
   local need_syslibs=0
   # 1. chromium 系统库（任一关键库缺失即视为未装）
+  # Ubuntu 24.04+ 部分包名带 t64 后缀（libcups2t64 等），22.04 及更早用原名。
+  # os-release 里也有 VERSION 变量，必须在子 shell 里取值，避免污染本脚本的部署版本号
+  local t64=""
+  local os_major
+  os_major="$(. /etc/os-release 2>/dev/null && printf '%s' "${VERSION_ID%%.*}")"
+  [ "${os_major:-0}" -ge 24 ] 2>/dev/null && t64="t64"
   for lib in libnss3 libnspr4 libdrm2 libgbm1 libxkbcommon0 libxcomposite1 libxfixes3 libxrandr2 \
-             libcups2t64 libxdamage1 libpango-1.0-0 libcairo2 libasound2t64 libatspi2.0-0t64 \
-             libatk1.0-0t64 libatk-bridge2.0-0t64; do
+             "libcups2${t64}" "libasound2${t64}" "libatspi2.0-0${t64}" "libxdamage1" "libpango-1.0-0" "libcairo2" \
+             "libatk1.0-0${t64}" "libatk-bridge2.0-0${t64}"; do
     if ! dpkg -l "$lib" 2>/dev/null | grep -q '^ii'; then need_syslibs=1; break; fi
   done
   if [ $need_syslibs -ne 0 ]; then
     c_info "安装 chromium 系统依赖（一次性，长期复用）..."
     sudo apt-get install -y --no-install-recommends \
-      libcups2t64 libxdamage1 libpango-1.0-0 libcairo2 libasound2t64 libatspi2.0-0t64 \
-      libnss3 libnspr4 libatk1.0-0t64 libatk-bridge2.0-0t64 libdrm2 libgbm1 libxkbcommon0 \
+      "libcups2${t64}" "libxdamage1" "libpango-1.0-0" "libcairo2" "libasound2${t64}" "libatspi2.0-0${t64}" \
+      libnss3 libnspr4 "libatk1.0-0${t64}" "libatk-bridge2.0-0${t64}" libdrm2 libgbm1 libxkbcommon0 \
       libxcomposite1 libxfixes3 libxrandr2 >/dev/null 2>&1 \
       || { c_err "apt 安装系统库失败（可能源问题）"; return 1; }
   fi
@@ -163,9 +169,21 @@ check_web_deps() {
     ( cd web && npm install --no-audit --no-fund ) || { c_err "npm install 失败"; return 1; }
   fi
   # 3. chromium 浏览器（在 ~/.cache/ms-playwright/，全局缓存，不跟项目走）
-  if ! ls ~/.cache/ms-playwright/chromium-*/INSTALLATION_COMPLETE >/dev/null 2>&1; then
-    c_info "下载 chromium 浏览器（一次性，约 160MB 到 ~/.cache/ms-playwright/）..."
-    ( cd web && npx playwright install chromium ) || { c_err "chromium 下载失败"; return 1; }
+  #    用与 web/lib/helpers.mjs 一致的参数实际启动验证：缓存构建号与 playwright 包
+  #    版本不匹配时旧目录检查发现不了。仅当报错为「浏览器可执行文件不存在」时才触发
+  #    重新下载；其余启动失败（沙箱/共享内存等环境问题）只告警不中止——与旧目录检查
+  #    行为一致，且重装解决不了环境类问题
+  local launch_err=""
+  launch_err="$( cd web && timeout 60 node -e \
+      "import('playwright').then(async ({chromium}) => { const b = await chromium.launch({ headless: true, args: ['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-software-rasterizer'] }); await b.close(); }).catch(e => { console.error(e && e.message ? e.message.split('\n')[0] : String(e)); process.exit(1); });" \
+    2>&1 )"
+  if [ $? -ne 0 ]; then
+    if printf '%s' "$launch_err" | grep -qi "Executable doesn't exist\|download new browsers"; then
+      c_info "下载/更新 chromium 浏览器（约 160MB 到 ~/.cache/ms-playwright/）..."
+      ( cd web && npx playwright install chromium ) || { c_err "chromium 下载失败"; return 1; }
+    else
+      c_warn "chromium 预检启动失败（跳过重装，真实步骤会给出完整报错）：${launch_err}"
+    fi
   fi
   # 4. 中文字体（缺失则截图里中文全是方块乱码）
   if ! fc-list :lang=zh 2>/dev/null | grep -q .; then

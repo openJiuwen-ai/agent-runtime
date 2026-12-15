@@ -46,6 +46,8 @@ interface FormState {
   template_ref: TemplateRefMap;
   custom_config_json: string;
   upload_local_skill: boolean;
+  allow_skill_publish: boolean;
+  allow_custom_connector: boolean;
 }
 
 const empty: FormState = {
@@ -54,6 +56,8 @@ const empty: FormState = {
   template_ref: {},
   custom_config_json: '',
   upload_local_skill: false,
+  allow_skill_publish: false,
+  allow_custom_connector: false,
 };
 
 function customConfigText(data: AgentTemplate['data']): string {
@@ -99,6 +103,8 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
           template_ref: normalizeTemplateRefFromApi(sourceTemplate.template_ref),
           custom_config_json: customConfigText(sourceTemplate.data),
           upload_local_skill: sourceTemplate.data?.upload_local_skill === true,
+          allow_skill_publish: sourceTemplate.data?.allow_skill_publish === true,
+          allow_custom_connector: sourceTemplate.data?.allow_custom_connector === true,
         }
       : empty;
     if (!template && copyFrom) next.template_name = `${next.template_name.slice(0, 117)} - copy`;
@@ -143,8 +149,8 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
       nextData.custom_config = customConfig.value;
     }
     nextData.upload_local_skill = form.upload_local_skill;
-    // 企业场景不提供该开关，固定关闭。用户面据此不展示自定义连接器入口。
-    nextData.allow_custom_connector = false;
+    nextData.allow_skill_publish = form.allow_skill_publish;
+    nextData.allow_custom_connector = form.allow_custom_connector;
 
     return {
       template_name: form.template_name.trim(),
@@ -218,7 +224,11 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
             requiredSlots={['default_model']}
             value={form.template_ref}
             onChange={(v) => update('template_ref', v)}
-            optionalSelectedCount={form.upload_local_skill ? 1 : 0}
+            optionalSelectedCount={
+              (form.upload_local_skill ? 1 : 0)
+              + (form.allow_skill_publish ? 1 : 0)
+              + (form.allow_custom_connector ? 1 : 0)
+            }
             optionalContent={(
               <>
                 <section className="agent-capability-card" data-testid="agent-template-upload-local-skill">
@@ -232,6 +242,34 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
                       onChange={(value) => update('upload_local_skill', value)}
                       disabled={busy}
                       aria-label={t('agentTemplate.uploadLocalSkill')}
+                    />
+                  </div>
+                </section>
+                <section className="agent-capability-card" data-testid="agent-template-allow-skill-publish">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="agent-capability-card__heading">
+                      <strong>{t('agentTemplate.allowSkillPublish')}</strong>
+                      <p>{t('agentTemplate.allowSkillPublishHint')}</p>
+                    </div>
+                    <Switch
+                      checked={form.allow_skill_publish}
+                      onChange={(value) => update('allow_skill_publish', value)}
+                      disabled={busy}
+                      aria-label={t('agentTemplate.allowSkillPublish')}
+                    />
+                  </div>
+                </section>
+                <section className="agent-capability-card" data-testid="agent-template-allow-custom-connector">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="agent-capability-card__heading">
+                      <strong>{t('agentTemplate.allowCustomConnector')}</strong>
+                      <p>{t('agentTemplate.allowCustomConnectorHint')}</p>
+                    </div>
+                    <Switch
+                      checked={form.allow_custom_connector}
+                      onChange={(value) => update('allow_custom_connector', value)}
+                      disabled={busy}
+                      aria-label={t('agentTemplate.allowCustomConnector')}
                     />
                   </div>
                 </section>

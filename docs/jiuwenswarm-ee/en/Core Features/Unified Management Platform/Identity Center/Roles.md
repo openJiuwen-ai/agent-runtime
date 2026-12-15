@@ -34,33 +34,33 @@ Select **New Role** and fill in the following fields on the **Basics** tab.
 | **Description** | Optional. Describe the role's purpose or intended users. Up to 512 characters. |
 | **Role Type** | Required. The current version offers `admin` and `user`. The default is `admin`. The permission list changes with the role type. |
 
-**An effective assignment to an `admin` role grants platform administrator access, even if the role only includes View Roles.** Before assigning it, verify that the user needs access to platform administrator features such as user and organization management.
+**An effective assignment to an `admin` role grants platform administrator access, even if the role only includes View roles.** Before assigning it, verify that the user needs access to platform administrator features such as user and organization management.
 
 ### Configure Permissions
 
 Open the **Permissions** tab, select the required permissions, and select **Save**. Search by permission ID, name, or description. Clear the search box to see every permission visible for the current role type. The number beside the tab shows how many permissions are selected. After changing the role type, review the selected permissions.
 
-The screenshot shows all eight permissions available for the `admin` role type in the current version when workspace quota is enabled. Manager currently displays the built-in permission names and descriptions in Chinese in the English interface. Use the permission IDs to match the screenshot to the English names below. For the `user` role type, refer to the list shown after switching types.
+The screenshot shows all eight permissions available for the `admin` role type in the current version when workspace quota is enabled. For the `user` role type, refer to the list shown after switching types.
 
 ![All permissions for the admin role type with workspace quota enabled](../../../assets/Core%20Features/Unified%20Management%20Platform/Identity%20Center/Roles/role-03-permissions.png)
 
 | Group | Permission | Purpose |
 | ---- | ---- | ---- |
-| Quota | **View Quota** `quota:read` | View quota policies, effective limits, and usage. |
-| Quota | **Manage Quota** `quota:write` | Create, edit, disable, or delete quota policies. |
-| Approvals | **View Approvals** `approval:read` | View the approval list and individual requests. |
-| Approvals | **Process Approvals** `approval:act` | Approve or reject requests. |
-| Role Management | **View Roles** `iam:role:read` | View roles, permissions, and user assignments. |
-| Role Management | **Manage Roles** `iam:role:write` | Create, edit, disable, or delete custom roles, and configure permissions and user assignments. |
-| Other | **View Deployment Tasks** `deployment:read` | Reserved for permission-based access to deployment tasks and logs. |
-| Other | **Start Deployments** `deployment:execute` | Reserved for permission-based control of starting or canceling deployments and changing default parameters. |
+| Quota | **View quotas** `quota:read` | View quota policies, effective limits, and usage. |
+| Quota | **Manage quotas** `quota:write` | Create, edit, disable, or delete quota policies. |
+| Approvals | **View approvals** `approval:read` | View the approval list and individual requests. |
+| Approvals | **Handle approvals** `approval:act` | Approve or reject requests. |
+| Role Management | **View roles** `iam:role:read` | View roles, permissions, and user assignments. |
+| Role Management | **Manage roles** `iam:role:write` | Create, edit, disable, or delete custom roles, and configure permissions and user assignments. |
+| Other | **View deployments** `deployment:read` | Reserved for permission-based access to deployment tasks and logs. |
+| Other | **Run deployments** `deployment:execute` | Reserved for permission-based control of starting or canceling deployments and changing default parameters. |
 
 Access to **Deployments** currently requires platform administrator access. The two deployment permissions are reserved for future permission-based authorization.
 
 #### How Feature Flags Affect Permissions
 
-- **Workspace quota**. `WORKSPACE_QUOTA_ENABLED` is off by default. When it is off, the role page hides **View Quota** and **Manage Quota**, and clearing the search box shows the six remaining `admin` permissions. The workspace quota APIs are disabled as well. To enable quota, set `WORKSPACE_QUOTA_ENABLED=true` in `.env.custom` in the enterprise deployment directory and apply the configuration through the deployment process. See section **18. Workspace Quota** in the [Manager API Reference (Chinese)](../../../../zh/开发文档/接口文档/管理面接口文档.md) for the flag requirement and the [Cluster Deployment Guide](../../../Getting%20Started/Cluster%20Deployment%20Guide.md) for deployment steps.
-- **Approvals**. **View Approvals** and **Process Approvals** remain available when workspace quota is off. Their respective permissions still control approval lists, details, and actions. Requests to expand workspace quotas require the quota feature to be enabled. See **Workspace Quota** and **Approvals** in the [Manager API Reference (Chinese)](../../../../zh/开发文档/接口文档/管理面接口文档.md) for API permissions and flag requirements.
+- **Workspace quota**. `WORKSPACE_QUOTA_ENABLED` is off by default. When it is off, the role page hides **View quotas** and **Manage quotas**, and clearing the search box shows the six remaining `admin` permissions. The workspace quota APIs are disabled as well. To enable quota, set `WORKSPACE_QUOTA_ENABLED=true` in `.env.custom` in the enterprise deployment directory and apply the configuration through the deployment process. See section **18. Workspace Quota** in the [Manager API Reference (Chinese)](../../../../zh/开发文档/接口文档/管理面接口文档.md) for the flag requirement and the [Cluster Deployment Guide](../../../Getting%20Started/Cluster%20Deployment%20Guide.md) for deployment steps.
+- **Approvals**. **View approvals** and **Handle approvals** remain available when workspace quota is off. Their respective permissions still control approval lists, details, and actions. Requests to expand workspace quotas require the quota feature to be enabled. See **Workspace Quota** and **Approvals** in the [Manager API Reference (Chinese)](../../../../zh/开发文档/接口文档/管理面接口文档.md) for API permissions and flag requirements.
 
 ### Assign a Role to Users
 

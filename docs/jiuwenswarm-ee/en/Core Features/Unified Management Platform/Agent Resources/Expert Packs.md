@@ -76,7 +76,7 @@ An Expert Pack must be bound to the **Expert Pack** slot of an **Agent template*
 
    ![Bind Expert Pack to an Agent template](../../../assets/Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Expert%20Packs/expert-package-03-agent-template.png)
 
-2. **Assign to a cluster**: Follow the **Add Agent** section in [Agent Resources](../Cluster%20Management/Cluster%20Configuration/Agent%20Resources.md#add-agent) to add the Agent template to a cluster and grant access.
+2. **Assign to a cluster**: Follow the **Add Agent** section in [Agent Resources](../Cluster%20Management/Agent%20Resources.md#add-agent) to add the Agent template to a cluster and grant access.
 
 ## User plane usage
 

@@ -85,4 +85,5 @@ async def chat_completions(request: Request):
 
 if __name__ == "__main__":
     port = int(os.environ.get("PORT_MOCK_LLM", "65501"))
-    uvicorn.run(app, host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(app, host=os.environ.get("PORT_MOCK_HOST", "127.0.0.1"),
+                port=port, log_level="warning")

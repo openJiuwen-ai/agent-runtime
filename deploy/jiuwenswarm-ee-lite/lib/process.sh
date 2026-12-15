@@ -4,6 +4,26 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 # shellcheck source=../config/env.sh
 source "$ROOT/config/env.sh"
 
+# 宿主环境检测(MSYS/Git Bash = Windows 侧;Linux 容器直接 POSIX 路径)
+case "$(uname -s)" in
+  MINGW*|MSYS*|CYGWIN*) _SHELL_WINDOWS=1 ;;
+  *) _SHELL_WINDOWS=0 ;;
+esac
+# 路径转原生格式(Windows 下转混合斜杠,Linux 原样)
+_to_native() {
+  if (( _SHELL_WINDOWS )); then cygpath -m "$1"; else printf '%s' "$1"; fi
+}
+
+# venv 解释器路径:Windows venv 布局 = Scripts/python.exe,Linux = bin/python。
+# 以实际存在优先(卷跨平台复用时自适应),都没有则按平台缺省(供"不存在"报错)。
+venv_python() {
+  local dir="$1" p
+  for p in "$dir/bin/python" "$dir/Scripts/python.exe"; do
+    [[ -f "$p" ]] && { printf '%s' "$p"; return 0; }
+  done
+  if (( _SHELL_WINDOWS )); then printf '%s/Scripts/python.exe' "$dir"; else printf '%s/bin/python' "$dir"; fi
+}
+
 LOG_DIR="$LOG_DIR"; PID_DIR="$PID_DIR"; DATA_DIR="$DATA_DIR"
 mkdir -p "$LOG_DIR" "$PID_DIR" "$DATA_DIR"
 
@@ -42,6 +62,16 @@ par_wait() {
   return $rc
 }
 
+# 串行执行变体(与 par_run 同签名):立即执行并汇报,失败计入 PAR_FAILED
+run_sync() {
+  local name="$1" log="$2"; shift 2
+  if "$@" >>"$log" 2>&1; then
+    info "[$name] 完成"
+  else
+    fail "[$name] 失败 (日志: $log)"; PAR_FAILED+=("$name")
+  fi
+}
+
 par_has_failed() { ((${#PAR_FAILED[@]} > 0)); }
 
 # ---- 服务进程:spawn <name> <pidfile> <logfile> <cmd...> ----
@@ -70,23 +100,21 @@ wait_http() {
   return 1
 }
 
-# ---- 按服务名停进程(读 pidfile;可选端口列表做原生进程树杀) ----
-# pidfile 记录的是 MSYS pid(包装层)。MSYS kill 只对包装层生效,原生
-# python 子进程会存活并继续占端口(MSYS kill 语义)——所以每个服务把
-# 自己的监听端口传进来:先按端口找到真实 WINPID,taskkill //T //F 把
-# 该服务整棵进程树(runtime 连同它 spawn 的 pod、mock 等)杀干净,再补
-# 一刀 MSYS pid。
+# ---- 按服务名停进程(读 pidfile + 按命令行签名树杀) ----
+# pidfile 记录的是 MSYS/包装层 pid,对原生 python 进程不可靠(Windows 上
+# kill 只达包装层,Linux 上也无树杀语义)——统一走 psutil 树杀
+# (tools/kill_tree.py,按命令行签名匹配服务进程,连同子孙一起终止,
+# Windows Git Bash 与 Linux 容器通用),再补一刀 pidfile 清理。
+# 第 3 参数 = 该服务的命令行签名(见 tools/status_data.py SIGS 表)。
 kill_pidfile() {
-  local name="$1" pidfile="$2"; shift 2
-  local port wpid
-  for port in "$@"; do
-    wpid=$(netstat -ano 2>/dev/null | awk -v p=":$port" '$2 ~ p"$" && $4=="LISTENING" {print $NF; exit}')
-    if [[ -n "$wpid" ]]; then
-      if taskkill //PID "$wpid" //T //F >/dev/null 2>&1; then
-        info "[$name] 已树杀原生进程 WINPID=$wpid(端口 $port 及其子树)"
-      fi
-    fi
-  done
+  local name="$1" pidfile="$2" sig="$3"
+  if [[ -n "${sig:-}" && -n "${VENV_JIUWENCLAW_PY:-}" && -f "${VENV_JIUWENCLAW_PY}" \
+        && -f "$ROOT/tools/kill_tree.py" ]]; then
+    "$VENV_JIUWENCLAW_PY" "$ROOT/tools/kill_tree.py" "$sig" \
+      | while IFS= read -r line; do info "[$name] $line"; done
+  else
+    warn "[$name] psutil 树杀不可用(venv 未同步),仅清 pidfile——如有原生残留请手动处理"
+  fi
   local pid
   pid=$(cat "$pidfile" 2>/dev/null) || return 0
   [[ -z "$pid" ]] && return 0

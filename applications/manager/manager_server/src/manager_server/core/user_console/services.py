@@ -244,6 +244,11 @@ class UserConsoleService:
                                     template_flags.get(agent_template_id) or {}
                                 ).get("allow_local_skill_upload")
                             ),
+                            "allow_skill_publish": bool(
+                                (
+                                    template_flags.get(agent_template_id) or {}
+                                ).get("allow_skill_publish")
+                            ),
                             "allow_custom_connector": bool(
                                 (
                                     template_flags.get(agent_template_id) or {}
@@ -286,6 +291,7 @@ class UserConsoleService:
             payload = data if isinstance(data, dict) else {}
             flags[template_id] = {
                 "allow_local_skill_upload": payload.get("upload_local_skill") is True,
+                "allow_skill_publish": payload.get("allow_skill_publish") is True,
                 "allow_custom_connector": payload.get("allow_custom_connector") is True,
             }
         return flags

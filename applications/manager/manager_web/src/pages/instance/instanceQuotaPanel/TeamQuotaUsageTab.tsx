@@ -1,6 +1,7 @@
-import { Fragment, useState } from 'react';
+import { Fragment, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { Empty } from '../../../components/Empty';
+import { Pagination } from '../../../components/Pagination';
 import { useAsync } from '../../../hooks/useAsync';
 import { TeamQuotaApi } from '../../../services/api';
 import type { TeamQuotaUsage } from '../../../types';
@@ -11,6 +12,24 @@ export function TeamQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanceId: 
   const items = data?.items ?? [];
   const orgs = data?.orgs ?? [];
   const [open, setOpen] = useState<Record<string, boolean>>({});
+  const [orgPage, setOrgPage] = useState(1);
+  const [orgPageSize, setOrgPageSize] = useState(5);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(5);
+
+  const pagedOrgs = useMemo(() => {
+    const totalPages = Math.max(1, Math.ceil(orgs.length / orgPageSize));
+    const safePage = Math.min(orgPage, totalPages);
+    const offset = (safePage - 1) * orgPageSize;
+    return orgs.slice(offset, offset + orgPageSize);
+  }, [orgs, orgPage, orgPageSize]);
+
+  const pagedItems = useMemo(() => {
+    const totalPages = Math.max(1, Math.ceil(items.length / pageSize));
+    const safePage = Math.min(page, totalPages);
+    const offset = (safePage - 1) * pageSize;
+    return items.slice(offset, offset + pageSize);
+  }, [items, page, pageSize]);
 
   const rowKey = (row: TeamQuotaUsage) => `${row.user_id}/${row.group_id}/${row.bot_id}`;
 
@@ -29,32 +48,45 @@ export function TeamQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanceId: 
       </div>
 
       {!loading && !error && orgs.length > 0 ? (
-        <div className="card manager-page-table !p-0">
-          <div className="px-4 py-3 text-sm font-medium">{t('instanceDetail.teamQuota.usage.orgsTitle')}</div>
-          <div className="overflow-x-auto">
-            <table className="table w-max min-w-full">
-              <thead>
-                <tr>
-                  <th>{t('instanceDetail.teamQuota.usage.groupId')}</th>
-                  <th>{t('instanceDetail.teamQuota.usage.used')}</th>
-                  <th>{t('instanceDetail.teamQuota.usage.limit')}</th>
-                </tr>
-              </thead>
-              <tbody>
-                {orgs.map((org) => (
-                  <tr key={org.group_id}>
-                    <td>{org.group_id}</td>
-                    <td>{org.used}</td>
-                    <td>{org.limit > 0 ? org.limit : t('instanceDetail.teamQuota.usage.orgUnlimited')}</td>
+        <>
+          <div className="quota-section__table !rounded-none border-b border-[var(--border)]">
+            <div className="px-4 py-3 text-sm font-medium">{t('instanceDetail.teamQuota.usage.orgsTitle')}</div>
+            <div className="overflow-x-auto">
+              <table className="table w-max min-w-full">
+                <thead>
+                  <tr>
+                    <th>{t('instanceDetail.teamQuota.usage.groupId')}</th>
+                    <th>{t('instanceDetail.teamQuota.usage.used')}</th>
+                    <th>{t('instanceDetail.teamQuota.usage.limit')}</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
+                </thead>
+                <tbody>
+                  {pagedOrgs.map((org) => (
+                    <tr key={org.group_id}>
+                      <td>{org.group_id}</td>
+                      <td>{org.used}</td>
+                      <td>{org.limit > 0 ? org.limit : t('instanceDetail.teamQuota.usage.orgUnlimited')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
+          <div className="quota-section__footer !rounded-none border-b border-[var(--border)]">
+            <Pagination
+              page={orgPage}
+              pageSize={orgPageSize}
+              total={orgs.length}
+              onChange={(nextPage, nextPageSize) => {
+                setOrgPage(nextPage);
+                setOrgPageSize(nextPageSize);
+              }}
+            />
+          </div>
+        </>
       ) : null}
 
-      <div className="card manager-page-table !p-0">
+      <div className="quota-section__table">
         {loading ? (
           <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
         ) : error ? (
@@ -80,7 +112,7 @@ export function TeamQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanceId: 
                     </td>
                   </tr>
                 ) : (
-                  items.map((row) => {
+                  pagedItems.map((row) => {
                     const key = rowKey(row);
                     const expanded = Boolean(open[key]);
                     return (
@@ -124,6 +156,22 @@ export function TeamQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanceId: 
           </div>
         )}
       </div>
+
+      {items.length > 0 && (
+        <div className="quota-section__footer">
+          <Pagination
+            page={page}
+            pageSize={pageSize}
+            total={items.length}
+            loading={loading}
+            error={error}
+            onChange={(nextPage, nextPageSize) => {
+              setPage(nextPage);
+              setPageSize(nextPageSize);
+            }}
+          />
+        </div>
+      )}
     </div>
   );
 }

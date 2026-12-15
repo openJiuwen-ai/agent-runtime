@@ -1,0 +1,63 @@
+# jiuwenswarm-ee-lite 基础镜像(工具链 + 工程文件;由 tool/lite 子镜像继承)
+# 构建:docker build -f docker/Dockerfile.base -t jiuwenswarm-ee-lite-base .
+#
+# 构建(lite 目录下执行):
+#   docker build -f docker/Dockerfile -t jiuwenswarm-ee-lite .
+#
+# 运行(容器启动即自动 ./deploy.sh init:克隆→同步→构建→全栈→绑定→聊天验证):
+#   docker run -d --name lite --init \
+#     -p 19003:19003 -p 19012:19012 -p 19000:19000 -p 19001:19001 \
+#     -p 8770:8770 -p 8765:8765 -p 8091:8091 -p 65501:65501 \
+#     -v lite-run:/opt/jiuwenswarm-ee-lite/run \
+#     jiuwenswarm-ee-lite
+#   docker logs -f lite          # 观察 init 进度(首跑约 10 分钟)
+#   docker exec -it lite bash    # 进入容器操作
+#
+# 浏览器(宿主机):
+#   管理面前端 http://localhost:19003 (admin/admin)
+#   用户面前端 http://localhost:19012 (user1/user1,mock 模型可聊天)
+#
+# 停止/清理:
+#   docker exec lite ./deploy.sh down && docker exec lite ./deploy.sh manager down
+#   docker rm -f lite && docker volume rm lite-run
+
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+ARG VERSION
+ARG INDEX_URL
+
+
+# 前端构建(node 20,版本钉死,官方镜像 COPY)+ tini(bookworm main 稳定包)
+# COPY,不走 apt:基础镜像残留 deb822 源(sources.list.d/debian.sources)
+# 与用户源混用会让 nodejs 版本索引与 .deb 实际存储脱节(404),apt 不可靠。
+# node 二进制自包含;npm 在 node 官方镜像的 /usr/local/lib/node_modules 下。
+COPY --from=node:20-bookworm-slim /usr/local/bin/node /usr/local/bin/node
+COPY --from=node:20-bookworm-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -sf /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm &&     ln -sf /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx &&     node --version && npm --version
+# tini:bookworm main 的稳定包(不轮换;上次 404 的只是 security 池的 nodejs)。
+# 运行命令同时保留 --init 兜底(见上方运行说明)。
+RUN apt-get install -y --no-install-recommends tini     && rm -rf /var/lib/apt/lists/*
+
+# uv(固定为验证过的 0.7.20)
+RUN pip install uv==0.8.13 -i https://repo.huaweicloud.com/repository/pypi/simple
+
+# 镜像内固化部署环境:
+#   镜像源与宿主机 10-sync.sh 一致(清华主源 + PyPI 补充源,unsafe-best-match);
+#   UV_PYTHON_PREFERENCE=system 强制 uv 使用基础镜像自带的 python3.11;
+#   BIND_HOST=0.0.0.0 使服务监听容器网卡,docker -p 才能从宿主机访问。
+ENV UV_DEFAULT_INDEX=https://repo.huaweicloud.com/repository/pypi/simple     UV_INDEX_URL=https://repo.huaweicloud.com/repository/pypi/simple     UV_INDEX=https://repo.huaweicloud.com/repository/pypi/simple    UV_INDEX_STRATEGY=unsafe-best-match     UV_PYTHON_PREFERENCE=system     UV_HTTP_TIMEOUT=300 UV_CONCURRENT_DOWNLOADS=4     UV_CACHE_DIR=/opt/uv-cache     SYNC_SERIAL=1     GIT_LFS_SKIP_SMUDGE=1     BIND_HOST=0.0.0.0     ADMIN_PASSWORD=admin     USER1_PASSWORD=user1
+
+WORKDIR /opt/jiuwenswarm-ee-lite
+COPY . /opt/jiuwenswarm-ee-lite/
+RUN chmod +x deploy.sh *.sh
+
+# 运行产物层(三仓克隆/venv/库/日志/pid)全部落在卷上:
+# 容器可弃,run/ 持久;整层删掉后 ./deploy.sh init 可完整重建
+VOLUME ["/opt/jiuwenswarm-ee-lite/run", "/opt/uv-cache"]
+
+EXPOSE 8770 8765 8091 19000 19001 65501 19003 19012 19013
+
+# PID1 由 tini 兜底转发信号(docker stop 会树杀全部服务);
+# 默认命令为状态一览,tool/lite 子镜像各自覆盖 CMD。
+ENTRYPOINT ["/usr/bin/tini", "--", "bash", "-c"]
+CMD ["./deploy.sh status"]

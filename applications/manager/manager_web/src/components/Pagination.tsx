@@ -13,7 +13,7 @@ export interface PaginationProps {
   onChange: PagerChangeHandler;
 }
 
-const DEFAULT_PAGE_SIZE_OPTIONS = [10, 20, 30, 40, 50];
+const DEFAULT_PAGE_SIZE_OPTIONS = [5, 10, 20, 30, 40, 50];
 
 function getVisiblePages(current: number, total: number): Array<number | 'ellipsis'> {
   if (total <= 7) {

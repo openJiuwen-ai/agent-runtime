@@ -180,6 +180,9 @@ declare -A DEPLOY_VARS=(
     # 阶段返回明确 403）；下方凭证名配置被忽略，存量凭证 Secret 不受影响（down 时
     # 按名回收）
     ["MANAGER_DEPLOY_ENABLED"]="true"
+    # 管理面默认运行时模板导入开关：true（默认）时 up 成功后将 conf/agentserver.json
+    # 直连写入管理面 DB（幂等）；false 时跳过，改由管理台手动导入
+    ["MANAGER_RUNTIME_DEFAULTS_ENABLED"]="true"
     # 默认开（开箱即用）：manager up 自动从部署机 kubeconfig 创建同名 Secret 并注入；
     # 显式置空（MANAGER_DEPLOY_KUBECONFIG_SECRET=）可禁用（回落 pod SA，零 RBAC）
     ["MANAGER_DEPLOY_KUBECONFIG_SECRET"]="manager-deploy-kubeconfig"

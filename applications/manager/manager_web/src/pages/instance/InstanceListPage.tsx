@@ -374,29 +374,29 @@ export function InstanceListPage() {
     <>
       <div className="cluster-management-workspace flex min-w-0 flex-col gap-4">
         <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
-          <div className="min-w-0 max-w-full flex-[1_1_28rem] sm:max-w-[46rem]">
-            <div className="page-title">
+          <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
+            <div className="page-title truncate" title={t('redesign.clusterManagement')}>
               {t('redesign.clusterManagement')}
             </div>
-            <div className="page-subtitle">
+            <div className="page-subtitle truncate" title={t('redesign.clusterManagementSubtitle')}>
               {t('redesign.clusterManagementSubtitle')}
             </div>
           </div>
-          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2 sm:flex-nowrap">
             <ListSearchInput
               value={searchInput}
               onChange={setSearchInput}
               placeholder={t('topology.searchPlaceholder')}
-              className="basis-full sm:basis-auto"
+              className="min-w-0 basis-full max-w-full sm:basis-auto sm:flex-1 sm:max-w-[22rem]"
             />
             <ViewModeToggle value={viewMode} onChange={handleViewModeChange} />
-            <button className="btn sm" disabled={refreshing} onClick={() => void handleRefresh()}>
+            <button className="btn sm shrink-0" disabled={refreshing} onClick={() => void handleRefresh()}>
               {refreshing ? t('common.loading') : t('common.refresh')}
             </button>
-            <button className="btn sm" onClick={() => setImportOpen(true)}>
+            <button className="btn sm shrink-0" onClick={() => setImportOpen(true)}>
               {t('topology.import')}
             </button>
-            <button className="btn primary sm" onClick={() => navigate('/configuration-wizard?from=cluster')}>
+            <button className="btn primary sm shrink-0" onClick={() => navigate('/configuration-wizard?from=cluster')}>
               + {t('redesign.createCluster')}
             </button>
           </div>

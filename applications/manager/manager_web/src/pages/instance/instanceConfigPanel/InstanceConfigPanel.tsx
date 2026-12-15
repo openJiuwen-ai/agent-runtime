@@ -16,7 +16,7 @@ export function InstanceConfigPanel({ instanceId }: Props) {
   const { path, params, navigate } = useRouter();
   const requestedTabRaw = params.get('configTab');
   // 旧链接：advanced → 其他配置；cronPolicy（入口暂隐藏）→ 日志脱敏
-  // contentMasking（入口暂隐藏）由路由规范化到 /manager/overview，不在此落到日志脱敏
+  // contentMasking 旧书签由路由规范化到 other-settings?setting=content-masking
   const requestedTab =
     requestedTabRaw === 'advanced'
       ? 'other'
@@ -36,7 +36,7 @@ export function InstanceConfigPanel({ instanceId }: Props) {
 
   const tabs: { key: ConfigTabKey; label: string }[] = [
     { key: 'logMasking', label: t('instanceConfig.tabs.logMasking') },
-    // 内容脱敏 UI 暂隐藏：后端 content-masking 仍保留，恢复时加回 contentMasking + ContentMaskingTab
+    // 内容脱敏入口在「其他设置」区段（ClusterOtherSettingsPanel），不在本页签组
     { key: 'logging', label: t('instanceConfig.tabs.logging') },
     { key: 'auditLog', label: t('instanceConfig.tabs.auditLog') },
     { key: 'other', label: t('instanceConfig.tabs.other') },

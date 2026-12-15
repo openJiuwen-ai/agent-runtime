@@ -75,7 +75,7 @@ Volumes 示例：
 
 - **导出**：点击行内 **导出**，下载该模板的实例池定义 JSON
 - **导入**：点击列表页 **导入**，选择此前导出的文件重建模板。文件中含容器模板时会一并创建，含多个运行时模板时只导入第一个
-- **默认配置入库**：运行面部署完成后，在部署机执行 `./deploy.sh init -n <运行面ns> [-mn <管理面ns>]`，将 `conf/agentserver.json`（含容器模板）写入管理面数据库
+- **默认配置入库**：若 `MANAGER_RUNTIME_DEFAULTS_ENABLED=true`（默认），产品面 `./deploy.sh up` 成功后，部署工具会将 `conf/agentserver.json`（含容器模板）写入管理面数据库（`manager up` 不导入）
 
 ## 注意事项
 

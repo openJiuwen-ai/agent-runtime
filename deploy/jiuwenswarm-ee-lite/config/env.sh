@@ -1,10 +1,13 @@
-# jiuwenswarm-ee-lite-shell 运行时配置(全部可被外部环境变量覆盖)
+# jiuwenswarm-ee-lite 运行时配置(全部可被外部环境变量覆盖)
 
 # ---- 运行产物层(全部可再生成,整体入 .gitignore) ----
 # run/ 聚合四类运行产物:repos(三仓克隆)、data(库/工作区/pod)、
 # logs、pids。工程本身(config/lib/tools/*.sh)不在其中;整层删掉后
 # 00-repos → 10-sync → 30-start 可完整重建。
 : "${RUN_DIR:=$ROOT/run}"
+
+# ---- 服务监听地址(单机默认回环;容器内设 0.0.0.0 才能被 docker -p 发布) ----
+: "${BIND_HOST:=127.0.0.1}"
 
 # ---- 仓库路径(服务代码所在目录) ----
 # 四类服务全部取 agent-runtime / agent-gateway / jiuwenswarm 三仓:00-repos.sh

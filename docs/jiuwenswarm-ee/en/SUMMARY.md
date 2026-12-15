@@ -23,13 +23,12 @@
       - [Container Templates](Core%20Features/Unified%20Management%20Platform/Runtime%20Resources/Container%20Templates.md)
     - Cluster Management
       - [Cluster Admission](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Admission.md)
-      - [Runtime Resources](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Runtime%20Resources.md)
-      - [Agent Resources](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Agent%20Resources.md)
+      - [Agent Resources](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Agent%20Resources.md)
+      - [Runtime Resources](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Runtime%20Resources.md)
       - Log Configuration
-        - [Log Masking](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Log%20Masking.md)
-        - [Content Masking](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Content%20Masking.md)
-        - [Log Levels](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Log%20Levels.md)
-        - [Advanced Audit Log](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Cluster%20Configuration/Advanced%20Audit%20Log.md)
+        - [Log Masking](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Log%20Configuration/Log%20Masking.md)
+        - [Log Levels](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Log%20Configuration/Log%20Levels.md)
+        - [Advanced Audit Log](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Log%20Configuration/Advanced%20Audit%20Log.md)
       - Quota Management
         - [User Space Quota](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Quota%20Management/User%20Space%20Quota.md)
         - [Team Quota](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Quota%20Management/Team%20Quota.md)

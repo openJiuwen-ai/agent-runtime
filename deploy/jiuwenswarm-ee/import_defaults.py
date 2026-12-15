@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Build and apply deployment-default rows from agentserver.json into Manager DB.
 
-Used by ``./deploy.sh init``. Content-addressed IDs, scopes skipped, idempotent
+Used by ``./deploy.sh up`` when ``MANAGER_RUNTIME_DEFAULTS_ENABLED=true``.
+Content-addressed IDs, scopes skipped, idempotent
 insert by container_id / template_id. Stdlib only; SQL runs via an external
 mysql/psql command provided by the deploy shell wrapper.
 """
@@ -474,6 +475,28 @@ def _preview(plan: dict[str, Any]) -> None:
         )
 
 
+# 管理面库/表尚未由 manager up 初始化时的客户端报错（软跳过，不阻断产品面 up）
+_MANAGER_DB_NOT_READY_MARKERS = (
+    "doesn't exist",
+    "does not exist",
+    "no such table",
+    "unknown database",  # MariaDB/MySQL：客户端以库名为默认库连接时（ERROR 1049）
+    "unknown schema",
+    "3d000",  # SQLSTATE invalid_catalog_name（PG：database does not exist）
+    "3f000",  # SQLSTATE invalid_schema_name
+)
+
+
+def _manager_db_not_ready(err: str) -> bool:
+    lowered = err.lower()
+    return any(marker in lowered for marker in _MANAGER_DB_NOT_READY_MARKERS)
+
+
+_MANAGER_DB_NOT_READY_MSG = (
+    "管理面库或模板表尚未就绪：请先 ./deploy.sh manager up 初始化后再导入"
+)
+
+
 def _run_sql(sql: str, command: list[str]) -> str:
     try:
         proc = subprocess.run(
@@ -487,9 +510,8 @@ def _run_sql(sql: str, command: list[str]) -> str:
         _die(f"无法执行 SQL 客户端: {command[0]}")
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "").strip()
-        lowered = err.lower()
-        if "doesn't exist" in lowered or "does not exist" in lowered or "no such table" in lowered:
-            _die("管理面模板表不存在：请先 ./deploy.sh manager up 初始化库表后再 init")
+        if _manager_db_not_ready(err):
+            _die(_MANAGER_DB_NOT_READY_MSG)
         _die(f"SQL 执行失败 (exit {proc.returncode}): {err or 'no stderr'}")
     return proc.stdout or ""
 
@@ -560,7 +582,7 @@ def main() -> None:
     dialect = "postgresql" if args.dialect == "postgresql" else "mysql"
     probe_out = _run_sql(build_probe_sql(dialect, schema=args.schema), command)
     if "IMPORT_DEFAULTS_TABLES_OK" not in probe_out:
-        _die("管理面模板表不存在：请先 ./deploy.sh manager up 初始化库表后再 init")
+        _die(_MANAGER_DB_NOT_READY_MSG)
     sql = build_sql(plan, dialect, schema=args.schema)
     output = _run_sql(sql, command)
     stats = _parse_result(output)
