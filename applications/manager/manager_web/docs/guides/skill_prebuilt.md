@@ -149,7 +149,7 @@ SPI（Skill Source Provider）是运行面的技能源扩展接口：把远端�
 - `provider_type`：工厂类型（一类市场协议/实现）；同一工厂可绑定多个源实例
 - `source_id`：具体源实例 ID；预置 Skill 的「技能源 ID」填此值，运行时据此选择 Provider
 - 同一协议可复用同一工厂，用不同 `source_id`、endpoint 等配置区分多个源
-- 管理面还可通过 `skill_sources` 下发额外源；`provider_type` 未注册时无法使用
+- 管理面在「技能源」页签配置源，并绑定到 Agent 模板的技能源槽位后下发；扩展配置里的 `skill_sources` 不生效。`provider_type` 未注册时无法使用
 
 配置示例：
 
@@ -195,7 +195,7 @@ Get-FileHash .\your-skill.zip -Algorithm SHA256   # Windows
 
 ## 下载域名白名单
 
-预置 Skill 安装时会从远端拉取技能包 ZIP。运行面（AgentServer）对下载 URL 的**主机名**做白名单校验，未命中则拒绝下载（SSRF 防护）。管理面「预置Skill」页本身没有单独的白名单字段，需按安装方式在部署侧或扩展配置中设置。
+预置 Skill 安装时会从远端拉取技能包 ZIP。运行面（AgentServer）对下载 URL 的**主机名**做白名单校验，未命中则拒绝下载（SSRF 防护）。管理面「预置Skill」页本身没有单独的白名单字段，需按安装方式在部署侧或技能源上设置。
 
 | 安装方式 | 白名单配在哪里 | 说明 |
 | -------- | -------------- | ---- |
@@ -229,24 +229,20 @@ IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS="cdn.example.com,*.obs.*.myhuaweicloud.com"
 
 SPI 安装使用技能源上的下载策略，**不回落**到上一节的环境变量：
 
-1. 优先：管理面扩展配置里 `custom_config.skill_sources[].download_policy.allowed_hosts`
+1. 优先：技能源 `source_entry.download_policy.allowed_hosts`（在「技能源」页签配置，经 Agent 模板槽位下发）
 2. 其次：SPI Provider 声明的默认白名单（如内置 `swarmskillhub` 扩展包 `config.yaml` 的 `allowed_download_hosts`）
 3. 两者皆空：安装失败（fail-closed）
 
-`skill_sources` 配置片段示例（写入扩展配置模板的自定义配置）：
+技能源 `source_entry` 片段示例：
 
 ```json
 {
-  "skill_sources": [
-    {
-      "source_id": "customer-hub",
-      "provider_type": "customerhub",
-      "enabled": true,
-      "download_policy": {
-        "allowed_hosts": ["cdn.acme.com", "*.obs.*.myhuaweicloud.com"]
-      }
-    }
-  ]
+  "source_id": "customer-hub",
+  "provider_type": "customerhub",
+  "enabled": true,
+  "download_policy": {
+    "allowed_hosts": ["cdn.acme.com", "*.obs.*.myhuaweicloud.com"]
+  }
 }
 ```
 

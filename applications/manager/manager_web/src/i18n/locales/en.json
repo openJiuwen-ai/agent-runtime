@@ -1320,7 +1320,7 @@
     "sourceId": "Skill source",
     "sourceIdHint": "e.g. swarmskillhub",
     "sourceIdBuiltin": "{{id}} (built-in)",
-    "sourceIdFromExtension": "{{id}} (from extension)",
+    "sourceIdFromSkillSource": "{{id}} (skill source)",
     "sourceIdFromUsed": "{{id}} (in use)",
     "sourceIdComboboxHint": "Pick from the list or type a skill source ID",
     "sourceIdShowOptions": "Show skill source list",

@@ -1320,7 +1320,7 @@
     "sourceId": "技能源",
     "sourceIdHint": "如 swarmskillhub",
     "sourceIdBuiltin": "{{id}}（内置）",
-    "sourceIdFromExtension": "{{id}}（扩展配置）",
+    "sourceIdFromSkillSource": "{{id}}（技能源）",
     "sourceIdFromUsed": "{{id}}（已使用）",
     "sourceIdComboboxHint": "可从列表选择，也可直接输入技能源 ID",
     "sourceIdShowOptions": "显示技能源列表",

@@ -13,8 +13,8 @@ import { ConfigRefreshCostHint } from '../../components/ConfigRefreshCostHint';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import { useFormDirty } from '../../hooks/useFormDirty';
 import {
-  ExtensionTemplateApi,
   SkillPrebuiltTemplateApi,
+  SourceConfigTemplateApi,
   ApiError,
 } from '../../services/api';
 import { toast } from '../../stores/uiStore';
@@ -48,7 +48,7 @@ const FIELD_MAX_LENGTH = {
 const BUILTIN_SOURCE_ID = 'swarmskillhub';
 
 type InstallMode = 'spi' | 'url';
-type SourceKind = 'builtin' | 'extension' | 'used';
+type SourceKind = 'builtin' | 'source' | 'used';
 
 type SourceOption = {
   id: string;
@@ -129,21 +129,14 @@ function buildTemplateData(
   return Object.keys(next).length ? next : undefined;
 }
 
-function collectSourceIdsFromCustomConfig(custom: Record<string, unknown> | null | undefined): string[] {
-  if (!custom || typeof custom !== 'object') return [];
-  const raw = custom.skill_sources;
-  if (!Array.isArray(raw)) return [];
-  const ids: string[] = [];
-  for (const entry of raw) {
-    if (!entry || typeof entry !== 'object') continue;
-    const sid = (entry as { source_id?: unknown }).source_id;
-    if (typeof sid === 'string' && sid.trim()) ids.push(sid.trim());
-  }
-  return ids;
+function sourceIdFromEntry(entry: Record<string, unknown> | null | undefined): string {
+  if (!entry) return '';
+  const sid = entry.source_id;
+  return typeof sid === 'string' ? sid.trim() : '';
 }
 
 function preferSourceKind(current: SourceKind | undefined, next: SourceKind): SourceKind {
-  const rank: Record<SourceKind, number> = { builtin: 3, extension: 2, used: 1 };
+  const rank: Record<SourceKind, number> = { builtin: 3, source: 2, used: 1 };
   if (!current) return next;
   return rank[next] > rank[current] ? next : current;
 }
@@ -151,20 +144,19 @@ function preferSourceKind(current: SourceKind | undefined, next: SourceKind): So
 async function loadSkillSourceOptions(): Promise<SourceOption[]> {
   const kinds = new Map<string, SourceKind>([[BUILTIN_SOURCE_ID, 'builtin']]);
   try {
-    const [skills, extensions] = await Promise.all([
+    const [skills, sources] = await Promise.all([
       SkillPrebuiltTemplateApi.list({ page: 1, page_size: 200 }),
-      ExtensionTemplateApi.list({
+      SourceConfigTemplateApi.list({
         page: 1,
-        page_size: 100,
+        page_size: 200,
         enabled: true,
-        component: 'agent_server',
+        kind: 'skill',
       }),
     ]);
-    for (const ext of extensions.items ?? []) {
-      for (const sid of collectSourceIdsFromCustomConfig(ext.custom_config ?? undefined)) {
-        if (sid === BUILTIN_SOURCE_ID) continue;
-        kinds.set(sid, preferSourceKind(kinds.get(sid), 'extension'));
-      }
+    for (const row of sources.items ?? []) {
+      const sid = sourceIdFromEntry(row.source_entry);
+      if (!sid || sid === BUILTIN_SOURCE_ID) continue;
+      kinds.set(sid, preferSourceKind(kinds.get(sid), 'source'));
     }
     for (const row of skills.items ?? []) {
       const sid = (row.source_id || '').trim();
@@ -178,7 +170,7 @@ async function loadSkillSourceOptions(): Promise<SourceOption[]> {
     .map(([id, kind]) => ({ id, kind }))
     .sort((a, b) => {
       if (a.kind !== b.kind) {
-        const rank: Record<SourceKind, number> = { builtin: 0, extension: 1, used: 2 };
+        const rank: Record<SourceKind, number> = { builtin: 0, source: 1, used: 2 };
         return rank[a.kind] - rank[b.kind];
       }
       return a.id.localeCompare(b.id);
@@ -192,8 +184,8 @@ function sourceOptionLabel(
   if (option.kind === 'builtin') {
     return t('skillWhitelistTemplate.sourceIdBuiltin', { id: option.id });
   }
-  if (option.kind === 'extension') {
-    return t('skillWhitelistTemplate.sourceIdFromExtension', { id: option.id });
+  if (option.kind === 'source') {
+    return t('skillWhitelistTemplate.sourceIdFromSkillSource', { id: option.id });
   }
   return t('skillWhitelistTemplate.sourceIdFromUsed', { id: option.id });
 }
