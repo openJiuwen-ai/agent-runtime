@@ -1,32 +1,30 @@
-"""Codex 适配器：三个钩子 + 中断。
+"""Codex app-server 适配器：三个钩子 + JSON-RPC 控制通道。
 
-和 claudecode 的根本差异（决定了本模块的形状）：
+和 claudecode 的对称设计（长驻子进程 + 双向通信协议）。根本差异见 :mod:`.options`
+和 :mod:`.mapping` 的文档。
 
-- **一次性进程模型**：codex exec 每轮跑完退出。``_open_session`` 不拉进程，
-  只做准备；``_execute_turn`` 每轮拉一个新进程；``_close_session`` 无进程可关。
-  续跑靠 ``codex exec resume <thread_id>``，不是 ``--resume`` 参数。
-- **prompt 走 stdin**：已验证（Codex 0.175.0）：非 TTY 环境下 codex exec 忽略
-  命令行位置参数，改从 stdin 读 prompt（打印 "Reading additional input from
-  stdin..."）。所以 prompt 写到子进程 stdin 后立即关闭，命令行只放 flag。
-  这意味着不需要 ``NdjsonProcess`` 的双向通信——codex 是单向的：写一次 stdin，
-  关 stdin，读 stdout 直到 EOF。
-- **无 stdin 控制通道**：codex exec 不接收 stdin 上的控制帧。审批由 config 的
-  ``approval_policy`` 控制（默认 ``never``），中断只能 terminate 进程。
-  所以不需要 claudecode 的 ``_handle_control_request`` / 宽限期 / 残余帧排干。
-- **thread_id 由 codex 生成**：不像 claude 可以 ``--session-id`` 指定新会话 id。
-  ``_open_session`` 返回 None（或 checkpoint 里的 thread_id），第一轮从
-  ``thread.started`` 事件取真值，存检查点。
-- **第三方端点走 config.toml**：已验证 codex 不认 ``OPENAI_BASE_URL`` 环境变量，
-  必须在 config.toml 里定义 ``[model_providers.<id>]``。harness 在
-  ``_open_session`` 时创建临时 ``CODEX_HOME`` 写好 config.toml，``_close_session``
-  时清理。
+**已验证的关键事实**（Codex 0.175.0 app-server，决定了本模块的形状）：
 
-和 claudecode 相比，本模块**显著更简单**，原因全在一次性进程模型：
+- app-server 是长驻子进程，跨轮存活。``_open_session`` 拉起进程并做 initialize →
+  thread/start 握手；``_execute_turn`` 发 turn/start 读到终态；``_close_session``
+  关进程。
+- JSON-RPC 2.0 双向通信：stdin 写请求，stdout 读通知/响应/请求。
+  NdjsonProcess 的按行 JSON 正好匹配 JSON-RPC 的消息格式。
+- approval 是 Server → Client 的 JSON-RPC request（有 method + id），
+  harness 必须发 response。这是 HITL 的基础。
+- 中断是 Client → Server 的 turn/interrupt 请求，codex 会发 turn/completed
+  （status: interrupted）收尾。
+- steer 是 Client → Server 的 turn/steer 请求，往正在进行的 turn 注入新输入。
+- thread_id 由 codex 生成（thread/start 返回 result.thread.id），harness 存检查点，
+  续跑用 thread/resume。
+- 第三方端点走 config.toml（和 exec 模式一样）。
 
-- 不需要 ``_pending_read`` 持久化（每轮新进程，无跨轮取帧任务）
-- 不需要 ``_drain_stale``（每轮进程跑完退出，无跨轮残余帧）
-- 不需要 ``_handle_control_request``（无审批通道）
-- 不需要 ``ABORT_GRACE_SECONDS`` 宽限期（中断直接 kill）
+和 exec 模式的根本差异（决定了本模块的形状）：
+
+- **长驻进程**：NdjsonProcess 管理双向通信，不再每轮拉新进程。
+- **双向 JSON-RPC**：stdin 持续接收控制帧（approval 响应、steer、interrupt）。
+- **approval 可交互**：on-request 策略下 codex 发 ServerRequest，harness 转发给前端。
+- **steer 支持**：app-server 有 turn/steer，exec 模式无此能力。
 """
 
 from __future__ import annotations
@@ -37,34 +35,57 @@ import os
 import re
 import shutil
 import tempfile
-from collections import deque
+import time
 from typing import Any, Mapping
 
 from ...contract.card import Capability, HarnessCard, HostCapability, ResourceProfile
-from ...contract.errors import ProtocolError, ProviderError
-from ...contract.events import TurnPhase
+from ...contract.errors import HarnessStateError, ProtocolError, ProviderError
+from ...contract.events import (
+    DiagnosticEvent,
+    DiagnosticLevel,
+    TurnPhase,
+)
+from ...contract.interactions import (
+    ApprovalDecision,
+    ToolApprovalRequest,
+    ToolApprovalResponse,
+)
 from ...contract.protocol import AbortMode, HarnessContext, ResumePolicy
 from ...contract.results import TerminationKind, TurnResult
 from ...kit.accumulator import TurnAccumulator
+from ...kit.ndjson import DEFAULT_MAX_LINE_BYTES, NdjsonProcess
 from ...kit.turn_runtime import PendingTurn, SerialTurnHarness
 from . import mapping as wire
-from .options import CodexConfig, build_argv, build_config_toml, build_env, mcp_overrides_for
+from .options import (
+    CodexConfig,
+    build_approval_response,
+    build_argv,
+    build_config_toml,
+    build_env,
+    build_initialize_request,
+    build_thread_resume_request,
+    build_thread_start_request,
+    build_turn_interrupt_request,
+    build_turn_start_request,
+    build_turn_steer_request,
+    mcp_overrides_for,
+)
 
-__all__ = ["CodexHarness", "CARD"]
+__all__ = ["CodexHarness", "CARD", "ABORT_GRACE_SECONDS"]
 
 CARD = HarnessCard(
     name="codex",
-    implementation_version="0.1.0",
+    implementation_version="0.2.0",
     capabilities=frozenset(
         {
-            # 注意：不声明 PERSISTENT_SESSION——codex exec 每轮新进程，会话不跨轮
-            # 存活在进程层面。但 thread_id 可续跑，所以逻辑上会话是持久的（靠检查点）。
+            # app-server 是长驻子进程，会话跨轮存活。
+            Capability.PERSISTENT_SESSION,
             Capability.CHECKPOINT,
-            # GRACEFUL_ABORT：中断后能给出终态结果（acc 里已累计的输出），
-            # 虽然实现上是 kill 进程——但从框架角度，用户看到的是部分输出 + 中断状态，
-            # 不是硬错误。这与 claudecode 的"往 stdin 写 interrupt 帧让 CLI 自己收尾"
-            # 实现不同，但框架语义一致。
+            # GRACEFUL_ABORT：发 turn/interrupt 后 codex 会发 turn/completed
+            # （status: interrupted）收尾，给用户已输出的部分内容。
             Capability.GRACEFUL_ABORT,
+            # STEER：app-server 有 turn/steer，往正在进行的 turn 注入新输入。
+            Capability.STEER,
             Capability.MCP_TOOLS,
             Capability.ENDPOINT_MODELS,
             Capability.MODEL_SELECTION,
@@ -72,21 +93,25 @@ CARD = HarnessCard(
     ),
     optional_host_capabilities=frozenset(
         {
+            # TOOL_APPROVAL：app-server 模式下 approval_policy=on-request 让 codex
+            # 发 approval ServerRequest，harness 转发给前端（ToolApprovalRequest）。
+            HostCapability.TOOL_APPROVAL,
             HostCapability.CHECKPOINT_SINK,
             HostCapability.MCP_SERVERS,
-            # 注意：不声明 TOOL_APPROVAL——codex exec 模式默认 approval_policy=never，
-            # 不走交互审批通道。需要审批的部署方自己改配置。
         }
     ),
-    # 每轮一个 codex exec 子进程。但不像 claudecode 是一个长驻进程，
-    # 这里是 N 个短命进程（每轮一个）。资源闸门按"并发轮次"计。
-    resource_profile=ResourceProfile(subprocesses=1, rss_mb=300),
+    # 一个 app-server 子进程跨轮存活。和 claudecode 一样按"会话数"计量的
+    # 资源闸门看不见并发轮次这件事。
+    resource_profile=ResourceProfile(subprocesses=1, rss_mb=350),
     accepted_manifest_sections=frozenset({"prompt", "skills", "mcps", "model"}),
 )
 
-#: 中断后 terminate 前等进程退出的宽限时间。codex exec 不读 stdin，关 stdin 没用，
-#: 所以直接 terminate/kill。
-KILL_GRACE_SECONDS = 2.0
+#: 发出中断后给 codex 多长时间自己收尾。超时就不等了：这一轮按中断结算，
+#: codex 随后吐出的残余帧在下一轮开始前排干。实测中断到终态帧是几十毫秒。
+ABORT_GRACE_SECONDS = 5.0
+
+#: 下一轮开始前，等上一轮残余帧排干的时限。
+DRAIN_TIMEOUT_SECONDS = 15.0
 
 #: stdout 关闭之后等进程退出、读完 stderr 的时限。
 SETTLE_TIMEOUT_SECONDS = 3.0
@@ -97,35 +122,44 @@ _STDERR_TAIL_CHARS = 800
 #: 临时 CODEX_HOME 目录名前缀。
 _CODEX_HOME_PREFIX = "codex-harness-"
 
-#: StreamReader 单行上限默认值。codex 的 command_execution 单条 JSON 行可达 64KiB+，
-#: 默认 64KiB 会抛 ValueError。1 MiB 足够覆盖。可被 config.max_line_bytes 覆盖。
-_DEFAULT_LINE_LIMIT = 1024 * 1024
-
-#: stderr 脱敏正则：API key（sk-...）、Bearer token、URL 内嵌凭据。
+#: stderr 脱敏正则：API key（sk-...）、Bearer token、URL 内嵌凭证。
 _SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9_\-]{20,}"),
     re.compile(r"Bearer\s+[A-Za-z0-9_\-\.]+", re.IGNORECASE),
     re.compile(r"(https?://)[^:/\s]+:[^@/\s]+@", re.IGNORECASE),
 )
 
+#: stderr 里表示"thread 不存在"（续跑目标丢失）的模式。
+#: codex 在 thread/resume 找不到 thread 时的报错信息。
+_RESUME_NOT_FOUND_PATTERNS = (
+    re.compile(r"thread.*not\s+found", re.IGNORECASE),
+    re.compile(r"no\s+such\s+thread", re.IGNORECASE),
+    re.compile(r"thread.*does\s+not\s+exist", re.IGNORECASE),
+    re.compile(r"session.*not\s+found", re.IGNORECASE),
+    re.compile(r"no\s+rollout\s+found", re.IGNORECASE),
+    re.compile(r"rollout.*not\s+found", re.IGNORECASE),
+)
+
 
 def _sanitize_stderr(text: str) -> str:
-    """脱敏 stderr 尾巴：移除 API key、Bearer token、URL 内嵌凭据。
-
-    stderr 是非结构化输出，可能包含调试日志里的凭据（如 ``sk-...`` key、
-    ``Authorization: Bearer ...`` header）。外发给用户前必须过这道筛。
-    """
+    """脱敏 stderr 尾巴：移除 API key、Bearer token、URL 内嵌凭证。"""
     text = _SECRET_PATTERNS[0].sub("sk-***", text)
     text = _SECRET_PATTERNS[1].sub("Bearer ***", text)
     text = _SECRET_PATTERNS[2].sub(r"\1***:***@", text)
     return text
 
 
+def _resume_not_found(stderr_tail: str) -> bool:
+    """检查 stderr 尾巴是否表示续跑目标不存在。"""
+    return any(p.search(stderr_tail) for p in _RESUME_NOT_FOUND_PATTERNS)
+
+
 class _ProcessGone(Exception):
     """子进程在轮次中途退出了。
 
     Attributes:
-        resume_lost: 续跑目标丢失（resume 后没收到 thread.started 就退出）。
+        stderr_tail: 进程退出时的 stderr 尾巴。
+        resume_lost: 续跑目标丢失（resume 后没收到 thread_id 就退出）。
             True 时 _execute_turn 会兜底新开会话；False 时只标记本轮失败，
             保留会话身份供下一轮续跑。
     """
@@ -137,26 +171,33 @@ class _ProcessGone(Exception):
         *,
         resume_lost: bool = False,
     ) -> None:
-        super().__init__("codex exited mid-turn")
+        super().__init__("codex app-server exited mid-turn")
         self.stderr_tail = stderr_tail
         self.returncode = returncode
         self.resume_lost = resume_lost
 
 
+_NO_FRAME = object()
+
+
+def _consume_exception(task: "asyncio.Future[Any]") -> None:
+    """没人取结果的取帧任务不留"异常未读取"的告警。"""
+    if not task.cancelled():
+        task.exception()
+
+
 class CodexHarness(SerialTurnHarness):
-    """驱动 Codex CLI 的适配器。
+    """驱动 Codex app-server 的适配器。
 
-    直接驱动 ``codex exec --json``，不经过 SDK。每轮一个新进程：prompt 写到
-    子进程 stdin 后关闭，JSONL 事件从 stdout 读。续跑用
-    ``codex exec resume <thread_id>``。
+    直接驱动 ``codex app-server --stdio``，通过 JSON-RPC 2.0 双向通信。
+    和 claudecode 对称：长驻子进程 + NdjsonProcess 管理双向通信。
 
-    与 claudecode 的根本差异：codex exec 是**一次性进程**（每轮跑完退出），
-    不是长驻子进程跨轮存活。所以 ``_open_session`` 不拉进程、``_close_session``
-    无进程可关，每轮的进程在 ``_execute_turn`` 里拉起和清理。
+    与 exec 模式的根本差异：app-server 是长驻进程，跨轮存活。
+    ``_open_session`` 拉起进程并做 initialize → thread/start 握手；
+    ``_execute_turn`` 发 turn/start 读到终态；``_close_session`` 关进程。
 
     第三方端点：``_open_session`` 时若 ``config.api_key`` 非空，创建临时
-    ``CODEX_HOME`` 写好 config.toml（含 ``[model_providers.<id>]``），让 codex
-    连接第三方 OpenAI-compatible 端点。``_close_session`` 时清理。
+    ``CODEX_HOME`` 写好 config.toml（含 ``[model_providers.<id>]``）。
     """
 
     card = CARD
@@ -164,19 +205,27 @@ class CodexHarness(SerialTurnHarness):
     def __init__(self, config: CodexConfig | None = None, **kwargs: Any) -> None:
         super().__init__(**kwargs)
         self._config = config or CodexConfig()
-        # 本轮的子进程（每轮拉起、跑完退出、清理）。
-        self._proc: asyncio.subprocess.Process | None = None
-        # stdout 异步行读取器。每轮拉进程时建，清理时关。
-        self._stdout_lines: asyncio.StreamReader | None = None
-        # stderr 后台读取任务 + 累积缓冲（用于诊断 _ProcessGone）。
-        self._stderr_task: asyncio.Task[None] | None = None
-        self._stderr_buf: deque[str] = deque(maxlen=200)
-        # harness 管理的临时 CODEX_HOME（_open_session 建，_close_session 删）。
+        # NdjsonProcess 双向通信进程（长驻，跨轮存活）。
+        self._proc: NdjsonProcess | None = None
+        self._frames: Any = None
+        # harness 管理的临时 CODEX_HOME。
         self._codex_home: str | None = None
-        # 续跑目标 + 已取到的 thread_id。
-        self._thread_id: str | None = None
-        self._resumed_from: str | None = None
+        # MCP 配置覆盖串。
         self._mcp_overrides: tuple[str, ...] = ()
+        # 续跑目标 + 已取到的 thread_id / turn_id。
+        self._thread_id: str | None = None
+        self._turn_id: str | None = None
+        self._resumed_from: str | None = None
+        # 本会话内已批准的工具（ALLOW_FOR_SESSION 时加入，后续不再追问）。
+        self._session_allow: set[str] = set()
+        # 宿主是否装备了审批通道。
+        self._host_approval = False
+        # 上一轮没等到终态就放弃了，CLI 那边可能还在跑。
+        self._stale = False
+        # 跨调用的取帧任务（和 claudecode 同构：同一时刻只有一个在途的取帧）。
+        self._pending_read: "asyncio.Future[Any] | None" = None
+        # 永不触发的事件，用作 wait_next 的"永不超时"占位。
+        self._never = asyncio.Event()
 
     # ---------- 钩子一：开会话 ----------
 
@@ -189,40 +238,30 @@ class CodexHarness(SerialTurnHarness):
                 )
 
     async def _open_session(self, context: HarnessContext) -> str | None:
-        """准备会话。不拉进程——codex exec 每轮一个新进程，在 _execute_turn 里拉。
+        """拉起 app-server 进程，做 initialize → thread/start 握手。
 
-        返回 checkpoint 里的 thread_id（续跑时）或 None（新开时）。
-        thread_id 的真值在第一轮从 ``thread.started`` 事件取。
+        和 exec 模式的根本差异：这里拉起一个长驻子进程并做 JSON-RPC 握手，
+        exec 模式不拉进程（每轮拉一个新的一次性进程）。
 
-        和 claudecode 不同：claudecode 这里拉起一个长驻子进程并返回确定性派生的
-        session_id；codex 不拉进程，返回的也不是"新会话 id"（codex 不接受外部指定
-        thread_id），而是续跑目标（从检查点取）或 None。
-
-        若 ``config.api_key`` 非空，创建临时 ``CODEX_HOME`` 写好 config.toml——
-        codex 不认 ``OPENAI_BASE_URL`` 环境变量，第三方端点必须走 config.toml 的
-        ``[model_providers.<id>]``。rollout 文件也落在 CODEX_HOME 下，所以同一个
-        harness 实例的续跑能找到 rollout；跨实例（Pod 重建）找不到则续跑失败兜底新开。
+        返回 thread_id（续跑时从 checkpoint 取，新开时从 thread/start 响应取）。
         """
+        self._host_approval = HostCapability.TOOL_APPROVAL in context.host_capabilities
         resume_id = self._resume_target(context)
-        self._resumed_from = resume_id
 
         if context.mcp_servers:
             self._mcp_overrides = mcp_overrides_for(context.mcp_servers)
 
         # 第三方端点：建临时 CODEX_HOME 写 config.toml。
-        # 即使没有 api_base，有 api_key 也建一个——保证环境干净、不继承宿主的 ~/.codex。
         if self._config.api_key or self._config.api_base:
             self._codex_home = self._create_codex_home()
 
-        return resume_id
+        await self._launch(context, resume_id)
+        self._resumed_from = resume_id
 
-    def _create_codex_home(self) -> str:
-        """建临时 CODEX_HOME 并写 config.toml。"""
-        home = tempfile.mkdtemp(prefix=_CODEX_HOME_PREFIX)
-        toml = build_config_toml(self._config)
-        with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as f:
-            f.write(toml)
-        return home
+        # 握手：initialize → thread/start（或 thread/resume）
+        await self._handshake(context, resume_id)
+
+        return self._thread_id
 
     def _resume_target(self, context: HarnessContext) -> str | None:
         if context.resume_policy is ResumePolicy.NEW:
@@ -239,45 +278,174 @@ class CodexHarness(SerialTurnHarness):
         value = checkpoint.data.get("thread_id")
         return str(value) if value else None
 
+    def _create_codex_home(self) -> str:
+        """建临时 CODEX_HOME 并写 config.toml。"""
+        home = tempfile.mkdtemp(prefix=_CODEX_HOME_PREFIX)
+        toml = build_config_toml(self._config, mcp_overrides=self._mcp_overrides)
+        with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as f:
+            f.write(toml)
+        return home
+
+    async def _launch(self, context: HarnessContext, resume_id: str | None) -> None:
+        """拉起 app-server 子进程。开会话、续不上重试共用这一段。"""
+        argv = build_argv(self._config, cwd=context.cwd)
+        env = build_env(self._config, context.env, codex_home=self._codex_home)
+        self._proc = NdjsonProcess(
+            argv,
+            cwd=context.cwd,
+            env=env,
+            max_line_bytes=self._config.max_line_bytes or DEFAULT_MAX_LINE_BYTES,
+        )
+        await self._proc.start()
+        self._frames = self._proc.frames()
+        self._stale = False
+        self._pending_read = None
+
+    async def _handshake(self, context: HarnessContext, resume_id: str | None) -> None:
+        """JSON-RPC 握手：initialize → thread/start（或 thread/resume）。
+
+        已验证（Codex 0.175.0）：app-server 启动后第一个请求必须是 initialize。
+        握手期间可能有 notification 交错（configWarning 等），需要跳过。
+        """
+        proc = self._proc
+        if proc is None:
+            raise ProviderError("codex: process not started", category="provider_crash")
+
+        # 1. initialize
+        init_req = build_initialize_request(
+            client_name="multi-harness",
+            client_version="0.1.0",
+            host_approval=self._host_approval,
+        )
+        await proc.send(init_req)
+        init_resp = await self._read_response(init_req["id"], timeout=10.0)
+        if init_resp is None:
+            raise ProviderError(
+                "codex: initialize handshake timed out", category="provider_crash"
+            )
+
+        # 2. thread/start 或 thread/resume
+        if resume_id:
+            thread_req = build_thread_resume_request(
+                resume_id, self._config, cwd=context.cwd
+            )
+        else:
+            thread_req = build_thread_start_request(
+                self._config,
+                cwd=context.cwd,
+                base_instructions=context.system_prompt,
+            )
+        await proc.send(thread_req)
+        thread_resp = await self._read_response(thread_req["id"], timeout=10.0)
+        if thread_resp is None:
+            raise ProviderError(
+                "codex: thread/start handshake timed out", category="provider_crash"
+            )
+
+        # 从响应取 thread_id
+        thread_id = wire.thread_id_of(thread_resp)
+        if thread_id is None:
+            # 可能是 error response
+            if "error" in thread_resp:
+                error = thread_resp.get("error") or {}
+                msg = str(error.get("message") or "thread/start failed")
+                if resume_id and _resume_not_found(msg):
+                    # 续跑目标不存在，兜底新开
+                    await self._reopen_fresh()
+                    return
+                raise ProviderError(
+                    f"codex: thread/start failed: {msg}", category="provider_crash"
+                )
+            raise ProviderError(
+                "codex: thread/start returned no thread_id", category="provider_crash"
+            )
+
+        self._thread_id = thread_id
+        self.set_provider_session_id(thread_id)
+        await self._publish_checkpoint()
+
+    async def _read_response(
+        self, expected_id: int | str, *, timeout: float = 10.0
+    ) -> Mapping[str, Any] | None:
+        """读帧直到拿到指定 id 的 JSON-RPC response。
+
+        握手期间 notification 会交错（configWarning 等），需要跳过。
+        超时返回 None。
+        """
+        proc = self._proc
+        if proc is None or self._frames is None:
+            return None
+        deadline = time.monotonic() + timeout
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            frame = await self._read_frame_with_timeout(remaining)
+            if frame is None:
+                return None
+            # JSON-RPC response（有 id 无 method）
+            if wire.is_jsonrpc_response(frame) and frame.get("id") == expected_id:
+                return frame
+            # notification 或其他 response，跳过（握手期间不处理事件）
+
+    async def _read_frame_with_timeout(self, timeout: float) -> Any:
+        """带超时地读一帧。超时返回 None。"""
+        if self._frames is None:
+            return None
+        try:
+            frame = await asyncio.wait_for(
+                self._frames.__anext__(), timeout=timeout
+            )
+            return frame
+        except (asyncio.TimeoutError, StopAsyncIteration):
+            return None
+
     # ---------- 钩子二：关会话 ----------
 
     async def _close_session(self) -> None:
-        """无长驻进程可关。每轮的进程在 _execute_turn 结束时已经清理了。
-
-        清理临时 CODEX_HOME（含 rollout 文件）。
-        """
-        await self._cleanup_proc()
+        """关掉长驻子进程，清理临时 CODEX_HOME。"""
+        if self._proc is not None:
+            await self._proc.close()
+            self._proc = None
+        self._frames = None
+        self._pending_read = None
         await self._cleanup_codex_home()
 
     async def _cleanup_codex_home(self) -> None:
         if self._codex_home is not None:
             path = self._codex_home
             self._codex_home = None
-            # 在线程池里删，避免阻塞事件循环（目录里可能有大的 rollout 文件）。
             await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
 
     # ---------- 钩子三：跑一轮 ----------
 
     async def _execute_turn(self, turn: PendingTurn) -> tuple[TurnPhase, TurnResult]:
-        """每轮拉一个新 codex exec 进程，读 JSONL 到终态。
+        """发 turn/start，读事件流到终态。
 
-        和 claudecode 的根本差异：这里每轮都 ``_launch`` 一个新进程，
-        而不是复用一个长驻子进程。进程在 turn 结束时自然退出（codex exec 跑完即退出）。
+        和 exec 模式的根本差异：这里复用长驻子进程发 JSON-RPC turn/start，
+        exec 模式每轮拉一个新进程。approval ServerRequest 在读帧循环里处理。
         """
+        if self._proc is None or self._frames is None:
+            raise ProviderError("codex: session is not open", category="provider_crash")
+
+        if self._stale:
+            # 上一轮没等到终态就放弃了，CLI 那边可能还在跑。先把残余帧读到终态帧
+            # 为止，否则那个迟到的 turn/completed 会被当成本轮的终态——本轮会瞬间"结束"。
+            self._stale = False
+            if not await self._drain_stale():
+                raise ProviderError(
+                    "codex did not settle after an abort", category="provider_crash"
+                )
+
         acc = TurnAccumulator(turn.turn_id, started_at=turn.started_at)
         try:
             return await self._run_turn(turn, acc, wire.TurnState())
         except _ProcessGone as exc:
+            resumed = self._resumed_from
             self._resumed_from = None
-            if exc.resume_lost:
-                # 续跑目标丢失（resume 后没收到 thread.started 就退出）：
-                # 可能是 thread 不存在（Pod 重建后 rollout 丢失）。
-                # 新开一个会话，把这一轮原样重跑。代价是之前的上下文没了，但比这个
-                # 会话从此每次发消息都以同样方式失败强。
-                #
-                # 其他崩溃（mid-turn 进程退出、网络断开）不走这里——它们保留会话
-                # 身份，避免白白丢掉一个还能续上的 thread。已落盘的副作用（写文件、
-                # 执行命令）不会被重复执行。
+            if exc.resume_lost or (resumed is not None and _resume_not_found(exc.stderr_tail)):
+                # 续跑目标丢失（Pod 重建后 rollout 不在了）。丢掉旧身份，
+                # 新开一个会话，把这一轮原样重跑。
                 await self._reopen_fresh()
                 retry = TurnAccumulator(turn.turn_id, started_at=turn.started_at)
                 try:
@@ -287,7 +455,7 @@ class CodexHarness(SerialTurnHarness):
                     acc = retry
             return TurnPhase.FAILED, acc.build_failed(
                 message=(
-                    f"codex exited mid-turn; stderr tail: "
+                    f"codex app-server exited mid-turn; stderr tail: "
                     f"{_sanitize_stderr(exc.stderr_tail[-_STDERR_TAIL_CHARS:])}"
                 ),
                 category="provider_crash",
@@ -296,228 +464,129 @@ class CodexHarness(SerialTurnHarness):
     async def _run_turn(
         self, turn: PendingTurn, acc: TurnAccumulator, state: wire.TurnState
     ) -> tuple[TurnPhase, TurnResult]:
-        """拉起一个 codex exec 进程，读 JSONL 到终态。"""
-        context = self.context
-        if context is None:
-            raise ProviderError("codex: session context is missing", category="provider_crash")
+        """发 turn/start，读帧到终态。"""
+        assert self._proc is not None
+        assert self._thread_id is not None
 
-        got_thread_id = False
-        # 进程退出时的诊断信息（在 finally 清理前保存）。
-        exit_stderr = ""
-        exit_returncode: int | None = None
-        try:
-            # _launch 在 try 块内：如果启动后立即退出（BrokenPipeError），
-            # _ProcessGone 会带着诊断信息抛出，finally 里的 _cleanup_proc 负责清理。
-            await self._launch(turn, context)
+        # 发 turn/start
+        turn_req = build_turn_start_request(
+            self._thread_id,
+            turn.content.text or "",
+            approval_policy=self._config.approval_policy,
+        )
+        await self._proc.send(turn_req)
 
-            while True:
-                if turn.stop_requested:
-                    await self._kill_proc()
+        abort_deadline: float | None = None
+        while True:
+            if turn.stop_requested:
+                return self._abort_result(turn, acc)
+
+            if turn.abort_requested and abort_deadline is None:
+                abort_deadline = time.monotonic() + ABORT_GRACE_SECONDS
+
+            frame = await self._next_frame(turn.abort_event, abort_deadline)
+            if frame is _NO_FRAME:
+                if (
+                    turn.abort_requested
+                    and abort_deadline is not None
+                    and time.monotonic() >= abort_deadline
+                ):
+                    # 中断发出后 codex 没在宽限期内收尾。不再等，这一轮按中断结算。
+                    self._stale = True
                     return self._abort_result(turn, acc)
+                continue
 
-                frame = await self._next_frame(turn)
-                if frame is None:
-                    if turn.abort_event.is_set():
-                        # 用户中止：abort 信号先于 stdout EOF 到达。
-                        await self._kill_proc()
-                        return self._abort_result(turn, acc)
-                    # stdout 关闭（进程退出）。在清理前保存诊断信息。
-                    exit_returncode = await self._settle_proc()
-                    exit_stderr = self._stderr_tail()
-                    break
+            # turn/start 的 response：取 turn_id
+            reported_turn = wire.turn_id_of(frame)
+            if reported_turn is not None:
+                self._turn_id = reported_turn
 
-                # thread.started：取 thread_id（codex 内部生成，不可外部指定）。
-                reported = wire.thread_id_of(frame)
-                if reported is not None:
-                    got_thread_id = True
-                    self._thread_id = reported
-                    self.set_provider_session_id(reported)
-                    await self._publish_checkpoint()
+            # thread_id 可能在某些 notification 里更新（一般不会，但防御性处理）
+            reported_thread = wire.thread_id_of(frame)
+            if reported_thread is not None and reported_thread != self._thread_id:
+                self._thread_id = reported_thread
+                self.set_provider_session_id(reported_thread)
+                await self._publish_checkpoint()
 
-                mapped = wire.apply_event(frame, acc, state)
+            mapped = wire.apply_frame(frame, acc, state)
 
-                for payload in mapped.events:
-                    await self.emit(payload, turn_id=turn.turn_id)
+            # approval ServerRequest
+            if mapped.control_request is not None:
+                await self._handle_control_request(mapped.control_request, turn)
 
-                if mapped.terminal:
-                    # 成功后保留 thread_id 供下一轮 resume。codex exec 每轮新进程，
-                    # 不像 claudecode 复用长驻子进程——所以每轮都要 resume 上一轮的
-                    # thread_id 才能续上上下文。
-                    self._resumed_from = self._thread_id
-                    return self._finish(turn, acc, frame)
-        finally:
-            await self._cleanup_proc()
+            for payload in mapped.events:
+                await self.emit(payload, turn_id=turn.turn_id)
 
-        # 进程退出但没收到终态事件（turn.completed/turn.failed）。
-        # 续跑且没收到 thread.started → 续跑目标丢失（resume_lost=True 触发兜底新开）。
-        # 其他情况 → 普通崩溃（resume_lost=False，保留会话身份）。
-        if self._resumed_from is not None and not got_thread_id:
-            raise _ProcessGone(exit_stderr, exit_returncode, resume_lost=True)
-        raise _ProcessGone(exit_stderr, exit_returncode)
+            if mapped.terminal:
+                if self._resumed_from is not None and wire.is_turn_failed(frame):
+                    # 续跑后的第一轮就失败：看看是不是因为"要续的会话不存在"
+                    # 退出的。
+                    if self._proc is not None:
+                        await self._proc.settle(SETTLE_TIMEOUT_SECONDS)
+                    if _resume_not_found(self._stderr_tail()):
+                        raise _ProcessGone(self._stderr_tail())
+                self._resumed_from = None
+                return self._finish(turn, acc, frame)
 
-    async def _launch(self, turn: PendingTurn, context: HarnessContext) -> None:
-        """拉起一个 codex exec 子进程，prompt 写 stdin 后关闭。
+    async def _next_frame(
+        self, abort_event: asyncio.Event, deadline: float | None
+    ) -> Any:
+        """取下一帧；中断信号或超时先到时返回 :data:`_NO_FRAME`。
 
-        和 claudecode 的根本差异：claudecode 拉起长驻子进程后双向 NDJSON 通信；
-        codex 是一次性进程——写 prompt 到 stdin、关 stdin、读 stdout 直到进程退出。
-        所以用 ``asyncio.create_subprocess_exec`` 而非 ``NdjsonProcess``。
+        取帧任务在放弃等待后**保留**：异步生成器同一时刻只能有一个在途的取帧，
+        下一轮（或排干残余帧时）接着等它，而不是另起一个。
         """
-        prompt = turn.content.text or ""
-        codex_home = self._codex_home
-        argv = build_argv(
-            self._config,
-            resume_thread_id=self._resumed_from,
-            cwd=context.cwd,
-            mcp_overrides=self._mcp_overrides,
-            codex_home_managed=codex_home is not None,
-        )
-        env = build_env(self._config, context.env, codex_home=codex_home)
+        if self._pending_read is None:
+            if self._frames is None:
+                raise _ProcessGone("")
+            self._pending_read = asyncio.ensure_future(self._frames.__anext__())
+            self._pending_read.add_done_callback(_consume_exception)
+        read = self._pending_read
 
-        # max_line_bytes 控制 StreamReader 单行上限。默认 64KiB 太小（codex 的
-        # command_execution 单条 JSON 行可达 64KiB+），会抛 ValueError。
-        limit = (
-            self._config.max_line_bytes
-            if self._config.max_line_bytes is not None
-            else _DEFAULT_LINE_LIMIT
-        )
-        self._proc = await asyncio.create_subprocess_exec(
-            *argv,
-            cwd=context.cwd,
-            env=env,
-            stdin=asyncio.subprocess.PIPE,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
-            limit=limit,
-        )
-        self._stdout_lines = self._proc.stdout
-
-        # 先启动 stderr 读取器，即使进程立即退出也能捕获 stderr 诊断。
-        self._stderr_buf.clear()
-        self._stderr_task = asyncio.create_task(self._read_stderr())
-
-        # 写 prompt 到 stdin 后关闭——codex exec 读完 stdin 的 prompt 就开始干活。
-        # 进程可能在读 stdin 前就退出（如参数错误、resume 目标不存在），
-        # 此时 write/drain 抛 BrokenPipeError。转为 _ProcessGone 让 _execute_turn 处理。
-        assert self._proc.stdin is not None
-        try:
-            self._proc.stdin.write(prompt.encode("utf-8"))
-            await self._proc.stdin.drain()
-            self._proc.stdin.close()
-            # 等 stdin 关闭完成，避免某些平台上的 race。
-            try:
-                await self._proc.stdin.wait_closed()
-            except (AttributeError, RuntimeError):
-                # wait_closed 在旧 Python 版本或非 Linux 平台可能不可用。
-                pass
-        except (BrokenPipeError, ConnectionResetError):
-            # 进程在读 stdin 前就退出了。续跑时可能是 thread 不存在。
-            returncode = await self._settle_proc()
-            raise _ProcessGone(
-                self._stderr_tail(),
-                returncode,
-                resume_lost=self._resumed_from is not None,
+        if deadline is None:
+            ready = await self.wait_next(read, abort_event)
+        else:
+            ready = await self.wait_next(
+                read, self._never, timeout=max(0.0, deadline - time.monotonic())
             )
-
-    async def _read_stderr(self) -> None:
-        """后台读 stderr 到 deque，避免 stderr 缓冲区满导致子进程阻塞。"""
-        if self._proc is None or self._proc.stderr is None:
-            return
-        try:
-            while True:
-                line = await self._proc.stderr.readline()
-                if not line:
-                    break
-                self._stderr_buf.append(line.decode("utf-8", errors="replace").rstrip("\n"))
-        except Exception:
-            # 读 stderr 失败不致命——诊断信息丢了就丢了，主流程靠 stdout。
-            pass
-
-    async def _next_frame(self, turn: PendingTurn) -> Any:
-        """取下一帧 JSON 事件。中止信号先到时返回 None。
-
-        和 claudecode 不同：claudecode 用 NdjsonProcess.frames()（async generator）；
-        codex 直接 readline + json.loads，因为进程模型是一次性的，不需要 NDJSON
-        协议层的复杂度。
-
-        调用方据 ``turn.abort_event`` 区分中止（None 但 abort 已 set）与 stdout EOF。
-        """
-        if self._stdout_lines is None:
-            return None
-        read = asyncio.ensure_future(self._stdout_lines.readline())
-        ready = await self.wait_next(read, turn.abort_event)
         if not ready:
-            read.cancel()
-            return None
-        try:
-            raw = read.result()
-        except (StopAsyncIteration, asyncio.IncompleteReadError):
-            return None
-        except ValueError:
-            # 行超过 StreamReader limit（max_line_bytes）。当诊断事件透传，
-            # 不让一条超长行毁掉整轮。
-            return {"type": "error", "message": "stdout line exceeded max_line_bytes limit"}
-        if not raw:
-            # readline 返回空 bytes = EOF（stdout 关闭）。
-            return None
-        try:
-            return json.loads(raw)
-        except json.JSONDecodeError as e:
-            # 非 JSON 行：codex 偶尔在 stdout 打印非 JSON 噪音。当诊断事件透传，
-            # 不让一条坏行毁掉整轮。
-            return {"type": "error", "message": f"non-JSON stdout line: {e}: {raw[:200]!r}"}
+            return _NO_FRAME
 
-    async def _kill_proc(self) -> None:
-        """terminate 子进程。codex exec 无优雅中止通道，直接 kill。
+        self._pending_read = None
+        try:
+            return read.result()
+        except StopAsyncIteration as exc:
+            # stdout 关闭不等于 stderr 读完，而且为什么退出往往写在 stderr 的最后几行。
+            proc = self._proc
+            if proc is not None:
+                await proc.settle(SETTLE_TIMEOUT_SECONDS)
+            raise _ProcessGone(self._stderr_tail()) from exc
 
-        和 claudecode 不同：claude 往 stdin 写 interrupt 帧让 CLI 自己收尾；
-        codex 只能直接 kill（先 SIGTERM，宽限期后 SIGKILL）。
+    async def _drain_stale(self) -> bool:
+        """把上一轮的残余帧读到终态帧为止。
+
+        Returns:
+            是否读到了终态帧。进程已经退出也算——那种情况下一轮会以进程退出收尾。
         """
-        if self._proc is None or self._proc.returncode is not None:
-            return
-        try:
-            self._proc.terminate()
-        except ProcessLookupError:
-            return
-        try:
-            await asyncio.wait_for(self._proc.wait(), timeout=KILL_GRACE_SECONDS)
-        except asyncio.TimeoutError:
+        deadline = time.monotonic() + DRAIN_TIMEOUT_SECONDS
+        while True:
+            frame = await self._next_frame(self._never, deadline)
+            if frame is _NO_FRAME:
+                return False
             try:
-                self._proc.kill()
-            except ProcessLookupError:
-                pass
-
-    async def _settle_proc(self) -> int | None:
-        """等子进程退出并返回退出码。stdout EOF 后调。"""
-        if self._proc is None:
-            return None
-        try:
-            await asyncio.wait_for(self._proc.wait(), timeout=SETTLE_TIMEOUT_SECONDS)
-        except asyncio.TimeoutError:
-            # 进程还没退，强制 kill。
-            try:
-                self._proc.kill()
-            except ProcessLookupError:
-                pass
-            await self._proc.wait()
-        # 等 stderr 读取完毕（进程退出后 stderr 也 EOF）。
-        if self._stderr_task is not None:
-            try:
-                await asyncio.wait_for(self._stderr_task, timeout=1.0)
-            except asyncio.TimeoutError:
-                self._stderr_task.cancel()
-        return self._proc.returncode
-
-    async def _cleanup_proc(self) -> None:
-        """清理本轮的进程引用。每轮结束时调（finally 里），幂等。"""
-        if self._proc is not None:
-            if self._proc.returncode is None:
-                await self._kill_proc()
-            self._proc = None
-        self._stdout_lines = None
-        if self._stderr_task is not None:
-            if not self._stderr_task.done():
-                self._stderr_task.cancel()
-            self._stderr_task = None
+                if wire.is_turn_terminal(frame):
+                    return True
+                # 残余帧里夹着审批请求：会话暂在被中断，不能放行。
+                if wire.is_approval_request(frame):
+                    req_id = frame.get("id")
+                    if req_id is not None and self._proc is not None:
+                        await self._proc.send(
+                            build_approval_response(
+                                req_id, decision="deny", reason="turn aborted"
+                            )
+                        )
+            except _ProcessGone:
+                return True
 
     def _finish(
         self,
@@ -525,21 +594,22 @@ class CodexHarness(SerialTurnHarness):
         acc: TurnAccumulator,
         frame: Mapping[str, Any],
     ) -> tuple[TurnPhase, TurnResult]:
-        """根据终态帧判定轮次结果。
+        """根据终态帧判定轮次结果。"""
+        kind, detail = wire.result_to_outcome(frame)
 
-        codex 的终态是 ``turn.completed``（成功）或 ``turn.failed``（失败），
-        不像 claudecode 的 ``result`` 帧需要先判中断再判 error（codex 的中断靠
-        kill 进程，不走 turn.failed 路径）。
-        """
-        if wire.is_turn_failed(frame):
-            _, detail = wire.outcome_of_turn_failed(frame, acc)
-            return TurnPhase.FAILED, acc.build_failed(
-                message=str(detail.get("message") or "codex failed"),
-                category=str(detail.get("category") or "unknown"),
-                code=detail.get("code"),
+        if kind == "completed":
+            return TurnPhase.FINISHED, acc.build_completed()
+        if kind == "interrupted":
+            return TurnPhase.ABORTED, acc.build_interrupted(
+                kind=TerminationKind.USER_ABORT,
+                reason=detail.get("reason"),
             )
-        # turn.completed
-        return TurnPhase.FINISHED, acc.build_completed()
+        # failed
+        return TurnPhase.FAILED, acc.build_failed(
+            message=str(detail.get("message") or "codex failed"),
+            category=str(detail.get("category") or "unknown"),
+            code=detail.get("code"),
+        )
 
     def _abort_result(
         self, turn: PendingTurn, acc: TurnAccumulator
@@ -549,46 +619,179 @@ class CodexHarness(SerialTurnHarness):
         )
         return TurnPhase.ABORTED, acc.build_interrupted(kind=kind)
 
-    # ---------- 可选能力：中止 ----------
+    # ---------- 可选能力：中断 ----------
 
     async def _interrupt_turn(self, turn: PendingTurn, mode: AbortMode) -> None:
-        """中断 = kill 进程。codex exec 无优雅中止通道。
+        """请求中断（已验证）。
 
-        和 claudecode 不同：claude 往 stdin 写 interrupt 帧让 CLI 自己收尾，
-        然后在宽限期内等 result 帧；codex 只能直接 kill。进程退出后
-        _run_turn 的取帧循环以 None 收尾，然后按中断结算。
+        发 turn/interrupt JSON-RPC，codex 会在几十毫秒内发 turn/completed
+        （status: interrupted）收尾。读循环随后在宽限期内等终态帧。
         """
-        await self._kill_proc()
+        proc = self._proc
+        if proc is None or self._thread_id is None or self._turn_id is None:
+            return
+        try:
+            await proc.send(
+                build_turn_interrupt_request(self._thread_id, self._turn_id)
+            )
+        except ProviderError:
+            # 进程已经没了。这一轮会以"进程中途退出"收尾，不用再做什么。
+            return
+
+    # ---------- 可选能力：STEER ----------
+
+    async def _steer(
+        self, turn: PendingTurn, content: Any, *, message_id: str
+    ) -> None:
+        """执行中插话（已验证）。
+
+        发 turn/steer JSON-RPC，往正在进行的 turn 注入新输入。
+        codex 会把新输入并入当前 turn 的上下文，不会中断当前 turn。
+
+        送不出去就抛错，**不能静默返回**：宿主看到这里正常返回，就会给前端回"已
+        接收"；悄悄丢掉的话，页面上那句插话永远等不到下文。codex 还没报 turn/started
+        的那个窗口里 ``_turn_id`` 是空的，按"这一轮已经结束"处理，宿主会改把它排到
+        下一轮。
+        """
+        proc = self._proc
+        if proc is None or self._thread_id is None or self._turn_id is None:
+            raise HarnessStateError("codex: the turn is not ready to take a steer")
+        text = ""
+        if hasattr(content, "text"):
+            text = content.text or ""
+        elif isinstance(content, str):
+            text = content
+        if not text:
+            raise ProviderError("codex: steer needs text", category="invalid_request")
+        await proc.send(
+            build_turn_steer_request(self._thread_id, self._turn_id, text)
+        )
+
+    # ---------- 控制通道：工具审批 ----------
+
+    async def _handle_control_request(
+        self, frame: Mapping[str, Any], turn: PendingTurn
+    ) -> None:
+        """接住 codex 的 approval ServerRequest 并回答（帧形状已验证）。
+
+        codex 问的是"这个工具/命令能不能用"，宿主的答案是允许、拒绝或"本会话内都放行"。
+        认不出的控制请求一律拒绝并产出一个诊断事件：没认出帧就默认放行，等于绕过
+        宿主的全部权限治理。
+        """
+        proc = self._proc
+        if proc is None:
+            return
+
+        request_id = frame.get("id")
+        if request_id is None:
+            return
+
+        parsed = wire.parse_approval_request(frame)
+        tool_name = str(parsed.get("tool_name") or "")
+        arguments = parsed.get("arguments") or {}
+        kind = str(parsed.get("kind") or "unknown")
+
+        # 本会话已批准的工具，直接放行
+        if tool_name and tool_name in self._session_allow:
+            await proc.send(
+                build_approval_response(request_id, decision="allow")
+            )
+            return
+
+        # 构造 ToolApprovalRequest 转发给宿主
+        response = await self.request_interaction(
+            ToolApprovalRequest(
+                request_id=str(request_id),
+                turn_id=turn.turn_id,
+                tool_name=tool_name,
+                arguments=dict(arguments) if isinstance(arguments, Mapping) else {},
+                call_id=None,
+                title=str(parsed.get("title") or tool_name),
+                description=str(parsed.get("description") or ""),
+                provider_data={
+                    "kind": kind,
+                    "method": parsed.get("method"),
+                    "raw_params": parsed.get("raw_params"),
+                },
+            )
+        )
+
+        if response is None:
+            # 宿主没装审批通道。不能当成批准——这正是治理被旁路的根因。
+            await self.emit(
+                DiagnosticEvent(
+                    level=DiagnosticLevel.WARNING,
+                    message=f"no host approval channel; denying {kind} {tool_name!r}",
+                ),
+                turn_id=turn.turn_id,
+            )
+            await proc.send(
+                build_approval_response(
+                    request_id, decision="deny", reason="no host approval channel"
+                )
+            )
+            return
+
+        assert isinstance(response, ToolApprovalResponse)
+        decision = response.decision
+
+        # 映射 ApprovalDecision → codex 的 decision 字符串
+        if decision in (ApprovalDecision.ALLOW, ApprovalDecision.ALLOW_FOR_SESSION):
+            if decision is ApprovalDecision.ALLOW_FOR_SESSION and tool_name:
+                self._session_allow.add(tool_name)
+            await proc.send(
+                build_approval_response(request_id, decision="allow")
+            )
+            return
+
+        # DENY 或 ABORT
+        await proc.send(
+            build_approval_response(
+                request_id,
+                decision="deny",
+                reason=response.reason or "denied by host policy",
+            )
+        )
+        if decision is ApprovalDecision.ABORT:
+            # "拒绝并中止整轮"：先回拒绝，再让 codex 把这一轮收尾。
+            turn.abort_requested = True
+            turn.abort_mode = AbortMode.GRACEFUL
+            turn.abort_event.set()
+            await self._interrupt_turn(turn, AbortMode.GRACEFUL)
 
     # ---------- 续跑兜底 ----------
 
     async def _reopen_fresh(self) -> None:
-        """丢掉续不上的旧 thread_id，新开一个会话。
+        """丢掉续不上的旧身份，新开一个会话。
 
-        和 claudecode 的 _reopen_fresh 不同：claudecode 要重新拉起一个长驻子进程；
-        codex 不需要——下一轮 _execute_turn 会以新开模式（_resumed_from=None）
-        拉一个新进程。新 thread_id 从那一轮的 thread.started 事件取。
+        和 exec 模式不同：app-server 要重新拉起进程 + 重新握手。
         """
+        context = self.context
+        if context is None:
+            raise ProviderError("codex: session context is missing", category="provider_crash")
+        await self._close_session()
         self._resumed_from = None
         self._thread_id = None
-        await self._cleanup_proc()
+        self._turn_id = None
+        # 重新建 CODEX_HOME（旧的可能已经不在了）
+        if self._config.api_key or self._config.api_base:
+            self._codex_home = self._create_codex_home()
+        await self._launch(context, None)
+        await self._handshake(context, None)
 
     # ---------- 检查点 ----------
 
     def _checkpoint_data(self) -> Mapping[str, Any] | None:
         """只存 thread_id——codex 的对话状态在 rollout 文件里。
 
-        和 claudecode 存 session_id 同理：thread_id 是续跑的唯一凭据。
         rollout 文件在 CODEX_HOME 下，Pod 重建后可能丢失——这时续跑会失败，
-        _execute_turn 会兜底新开一个会话。
-
-        这也意味着**会话亲和是硬要求**：换了副本就找不到 rollout 文件，
-        续跑会退化成新开。和 claudecode 一样。
+        _execute_turn 会兜底新开一个会话。这也意味着**会话亲和是硬要求**：
+        换了副本就找不到 rollout 文件，续跑会退化成新开。和 claudecode 一样。
         """
         if self._thread_id is None:
             return None
         return {"thread_id": self._thread_id}
 
     def _stderr_tail(self) -> str:
-        """stderr 尾巴。**外发给用户前必须脱敏**——子进程环境里有凭据。"""
-        return "".join(self._stderr_buf)[-_STDERR_TAIL_CHARS:]
+        """stderr 尾巴。*外发给用户前必须脱敏**——子进程环境里有凭证。"""
+        return self._proc.stderr_tail()[-_STDERR_TAIL_CHARS:] if self._proc is not None else ""

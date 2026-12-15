@@ -1,33 +1,48 @@
-"""Codex CLI 适配器的配置与命令行拼装。
+"""Codex app-server 适配器的配置与 JSON-RPC 请求构造。
 
-和 Claude Code 一样，这一层是"不可压缩的核心差异"：codex CLI 的参数、配置来源、
-环境变量名都和 claude 不同，必须各写一份。
+和 Claude Code 一样，这一层是"不可压缩的核心差异"：codex app-server 的命令行、
+JSON-RPC 协议、环境变量名都和 claude 不同，必须各写一份。
 
 命令行形态（已验证 Codex 0.175.0）::
 
-    # prompt 走 stdin（非 TTY 下 codex exec 忽略命令行位置参数）
-    echo "<prompt>" | codex exec --json --sandbox <mode> --ask-for-approval <policy> \\
-                   [-c key=value]... [--model <m>] [-C <dir>] [--add-dir <dir>]...
+    codex app-server --stdio
 
-    # 续跑
-    echo "<prompt>" | codex exec resume <thread_id> --json ...
+app-server 是一个长驻子进程，通过 stdin/stdout 上的 JSON-RPC 2.0 消息双向通信。
+和 claudecode 的 stream-json 双向流式协议对称。
 
-    # 第三方端点：必须用 config.toml 的 [model_providers.<id>]，codex 不认
-    # OPENAI_BASE_URL 环境变量。harness 建临时 CODEX_HOME 写好 config.toml。
+协议握手::
 
-关键差异（与 claudecode 对照）：
+    Client → Server: initialize          (声明 client 能力，含 requiredHumanApproval)
+    Server → Client: InitializeResponse   (返回 codexHome / platformFamily)
+    Client → Server: thread/start         (开始会话，返回 threadId)
+    或 thread/resume                      (续跑已有会话)
+    Client → Server: turn/start            (开始一轮，prompt 在 input 里)
+    Server → Client: turn/started         (turn 启动确认)
+    Server → Client: item/started ...     (事件流：reasoning/agentMessage/commandExecution)
+    Server → Client: item/completed
+    Server → Client: turn/completed       (turn 终态，带 usage)
 
-- **一次性进程**：codex exec 每轮跑完退出，不像 claude 的长驻子进程跨轮存活。
-  续跑靠 ``codex exec resume <thread_id>``，不是 ``--resume`` 参数。
-- **prompt 走 stdin**：非 TTY 下 codex exec 忽略命令行位置参数，改从 stdin 读。
-- **无 stdin 控制通道**：codex exec 不接收 stdin 上的控制帧（审批/中断）。
-  审批由 ``approval_policy`` 配置控制；中断只能 terminate 进程。
-- **配置覆盖用 -c**：codex 的配置在 config.toml 里，用 ``-c key=value`` 单次覆盖。
-  harness 管理临时 CODEX_HOME 时，主要配置走 config.toml，-c 只用于 MCP servers。
-- **thread_id 由 codex 生成**：不像 claude 可以 ``--session-id`` 指定新会话 id，
-  codex 的 thread_id 内部生成，从首个 ``thread.started`` 事件取。
-- **第三方端点走 config.toml**：codex 不认 ``OPENAI_BASE_URL``，必须在
-  config.toml 里定义 ``[model_providers.<id>]``。
+审批（Server → Client 的 JSON-RPC request，需要 Client 响应）::
+
+    item/commandExecution/requestApproval   命令执行审批
+    item/fileChange/requestApproval        文件修改审批
+    item/permissions/requestApproval       权限审批
+    item/tool/requestUserInput             HITL 用户输入
+    applyPatchApproval                      应用补丁审批
+    execCommandApproval                     执行命令审批
+
+关键差异（与 exec 模式对照）：
+
+- **长驻进程**：app-server 是一个长驻子进程，跨轮存活。和 claudecode 一样用
+  NdjsonProcess 管理双向通信。不再需要每轮拉新进程。
+- **双向 JSON-RPC**：stdin 持续接收控制帧（approval 响应、steer、interrupt），
+  不再是"写一次 prompt 关 stdin"的单向模型。
+- **approval 可交互**：app-server 模式下 approval_policy 可以是 on-request，
+  codex 在需要审批时发 ServerRequest，harness 转发给前端（ToolApprovalRequest）。
+- **thread_id 由 codex 生成**：thread/start 返回 thread.id（UUID 格式），
+  harness 存检查点，续跑用 thread/resume。
+- **第三方端点走 config.toml**：和 exec 模式一样，codex 不认 OPENAI_BASE_URL，
+  必须在 config.toml 里定义 [model_providers.<id>]。
 """
 
 from __future__ import annotations
@@ -48,13 +63,20 @@ __all__ = [
     "build_env",
     "mcp_overrides_for",
     "config_from_choice",
+    "build_initialize_request",
+    "build_thread_start_request",
+    "build_thread_resume_request",
+    "build_turn_start_request",
+    "build_turn_steer_request",
+    "build_turn_interrupt_request",
+    "build_approval_response",
 ]
 
 #: 已验证的 sandbox 取值（官方 config-reference）。
 SANDBOX_MODES = ("read-only", "workspace-write", "danger-full-access")
 
-#: 已验证的 approval_policy 取值。exec 模式下 ``never`` 是唯一不阻塞的取值——
-#: 其他值会让 codex 在需要审批时拒绝执行（exec 模式无交互审批通道）。
+#: 已验证的 approval_policy 取值。app-server 模式下 ``on-request`` 让 codex
+#: 在需要审批时发 ServerRequest（不阻塞、不自动批准），harness 转发给前端。
 APPROVAL_POLICIES = ("untrusted", "on-request", "never")
 
 #: 已验证的 model_reasoning_effort 取值（官方 config-reference）。
@@ -81,7 +103,7 @@ def _toml_escape_multiline(value: str) -> str:
 
 @dataclass(frozen=True, slots=True)
 class CodexConfig:
-    """Codex CLI 的私有配置。
+    """Codex app-server CLI 的私有配置。
 
     和 :class:`~.claudecode.options.ClaudeCodeConfig` 一样，宿主不直接填这些字段——
     宿主给的是抽象的 :class:`ModelChoice`，由
@@ -93,9 +115,9 @@ class CodexConfig:
         model_reasoning_effort: 推理强度（none/minimal/low/medium/high/xhigh）。
         api_base / api_key: 外部端点。见 :func:`build_env`。
         sandbox_mode: 沙箱级别。**默认 ``workspace-write``**：可在工作目录内读写。
-        approval_policy: 审批策略。**默认 ``never``**：exec 模式下不审批。
-            这与 claudecode 默认 ``manual`` 不同——codex exec 无交互审批通道，
-            ``never`` 是唯一不阻塞的策略。
+        approval_policy: 审批策略。**默认 ``on-request``**：app-server 模式下
+            codex 在需要审批时发 ServerRequest，harness 转发给前端（ToolApprovalRequest）。
+            这与 exec 模式默认 ``never`` 不同——app-server 有交互审批通道。
         developer_instructions: 开发者指令（对应 config.toml 的同名字段，
             注入为 developer 角色消息）。这是 codex 接收系统提示的方式——
             相当于 claudecode 的 ``--append-system-prompt``。
@@ -113,7 +135,7 @@ class CodexConfig:
     api_base: str | None = None
     api_key: str | None = None
     sandbox_mode: str = "workspace-write"
-    approval_policy: str = "never"
+    approval_policy: str = "on-request"
     developer_instructions: str | None = None
     add_dirs: tuple[str, ...] = ()
     ignore_user_config: bool = True
@@ -161,98 +183,19 @@ class CodexConfig:
 def build_argv(
     config: CodexConfig,
     *,
-    resume_thread_id: str | None = None,
     cwd: str | None = None,
-    mcp_overrides: tuple[str, ...] = (),
-    codex_home_managed: bool = False,
 ) -> list[str]:
-    """拼出完整命令行（**不含 prompt**——prompt 走 stdin）。
+    """拼出 app-server 启动命令行。
 
-    已验证（Codex 0.175.0）的两个关键行为：
-
-    1. **prompt 走 stdin**：非 TTY 下 codex exec 忽略命令行位置参数，改从 stdin
-       读 prompt（打印 "Reading additional input from stdin..."）。
-    2. **resume 子命令标志集不同**：``codex exec resume`` 只接受 ``--json``、
-       ``-c``、``--last`` 等少数标志，**不接受** ``--sandbox``/``--model``/``-C``/
-       ``--add-dir``。这些设置必须走 config.toml（harness 管理 CODEX_HOME 时
-       已经写好了）。
-
-    另一个已验证的坑：``--ask-for-approval`` 在 0.175.0 **不存在**。approval_policy
-    只能走 config.toml 或 ``-c approval_policy="never"``。
+    app-server 是长驻进程，命令行只有 ``codex app-server --stdio``。
+    所有配置（model/sandbox/approval/端点）都走 config.toml（harness 管理
+    CODEX_HOME 时已写好）。MCP servers 也走 config.toml 的 [mcp_servers]。
 
     Args:
-        resume_thread_id: 续跑目标。非空时用 ``resume`` 子命令。
-        cwd: 工作目录。非空时用 ``-C``（仅 regular exec）。
-        mcp_overrides: MCP 配置覆盖串列表（每个是一段 ``-c`` 参数的值）。
-        codex_home_managed: harness 是否自己管 CODEX_HOME。True 时 sandbox/
-            approval/model 等已在 config.toml 里，不重复加命令行标志。
+        cwd: 工作目录（传给子进程的 cwd，不是 -C 参数）。
     """
-    argv: list[str] = [config.cli_path, "exec"]
-
-    if resume_thread_id:
-        # resume 子命令：只接受 --json + thread_id + 少数标志。
-        # --sandbox/--model/-C/--add-dir 不被 resume 接受，必须走 config.toml
-        # 或 -c 覆盖。codex_home_managed 时配置已在 config.toml 里；否则用 -c 传递，
-        # 避免 resume 丢掉 model/sandbox/approval 等配置导致第 2 轮起配置回落。
-        argv += ["resume", "--json", "--skip-git-repo-check", resume_thread_id]
-        overrides = list(mcp_overrides)
-        if not codex_home_managed:
-            if config.model:
-                overrides.append(f'model="{_toml_escape_basic(config.model)}"')
-            if config.model_reasoning_effort:
-                overrides.append(
-                    f'model_reasoning_effort="{_toml_escape_basic(config.model_reasoning_effort)}"'
-                )
-            if config.developer_instructions:
-                text = _toml_escape_multiline(config.developer_instructions)
-                overrides.append(f'developer_instructions="""{text}"""')
-            overrides.append(f'approval_policy="{_toml_escape_basic(config.approval_policy)}"')
-        for override in overrides:
-            argv += ["-c", override]
-        argv += list(config.extra_args)
-        return argv
-
-    # regular exec
-    # --disable plugins: 禁用 codex 官方插件市场同步（git ls-remote
-    #   github.com/openai/plugins.git），避免 pod 网络不通 github.com 导致
-    #   启动卡 TCP 超时。MCP 不受影响（走 -c mcp_servers.* 注入）。
-    argv += ["--json", "--skip-git-repo-check", "--disable", "plugins"]
-
-    if not codex_home_managed and config.ignore_user_config:
-        argv.append("--ignore-user-config")
-
-    # --sandbox 对 regular exec 有效（对 resume 无效）。
-    # codex_home_managed 时已在 config.toml 里，不重复（命令行会覆盖 config.toml，
-    # 但值相同所以无害；省略是为了让 config.toml 成为唯一真相源）。
-    if not codex_home_managed:
-        argv += ["--sandbox", config.sandbox_mode]
-
-    if config.model:
-        argv += ["--model", config.model]
-
-    if cwd:
-        argv += ["-C", cwd]
-
-    for directory in config.add_dirs:
-        argv += ["--add-dir", directory]
-
-    # -c 覆盖：MCP servers 始终走 -c（config.toml 的 [mcp_servers] 表未验证）。
-    # developer_instructions / model_reasoning_effort / approval_policy：
-    #   codex_home_managed 时在 config.toml 里；否则走 -c。
-    overrides = list(mcp_overrides)
-    if not codex_home_managed:
-        if config.model_reasoning_effort:
-            overrides.append(f'model_reasoning_effort="{config.model_reasoning_effort}"')
-        if config.developer_instructions:
-            text = _toml_escape_multiline(config.developer_instructions)
-            overrides.append(f'developer_instructions="""{text}"""')
-        # approval_policy 不能用 --ask-for-approval（0.175.0 无此标志），走 -c。
-        overrides.append(f'approval_policy="{config.approval_policy}"')
-    for override in overrides:
-        argv += ["-c", override]
-
+    argv: list[str] = [config.cli_path, "app-server", "--stdio"]
     argv += list(config.extra_args)
-
     return argv
 
 
@@ -262,50 +205,53 @@ def build_config_toml(
     model_provider_id: str = "codex",
     model_provider_base_url: str | None = None,
     model_provider_env_key: str = "OPENAI_API_KEY",
+    mcp_overrides: tuple[str, ...] = (),
 ) -> str:
-    """生成临时 config.toml 内容，用于配置第三方 model provider。
+    """生成临时 config.toml 内容，用于配置第三方 model provider + sandbox/approval。
 
-    已验证（Codex 0.175.0）：codex exec 不认 ``OPENAI_BASE_URL`` 环境变量，
-    必须在 config.toml 里定义 ``[model_providers.<id>]``。宿主调用时：
-
-    1. 用本函数生成 config.toml 内容
-    2. 写到临时目录的 ``config.toml``，设 ``CODEX_HOME`` 指向该目录
-    3. 把 API key 放到 ``model_provider_env_key`` 指定的环境变量里
-    4. **不要**加 ``--ignore-user-config``——那会跳过我们刚写的 config.toml。
-       ``build_argv`` 的 ``codex_home_managed=True`` 参数就是干这个的。
+    已验证（Codex 0.175.0）：codex app-server 不认 ``OPENAI_BASE_URL`` 环境变量，
+    必须在 config.toml 里定义 ``[model_providers.<id>]``。app-server 和 exec
+    共用 config.toml，配置项完全相同。
 
     Args:
         model_provider_id: provider 的 ID（不能是 ``openai``/``ollama``/``lmstudio``
             等保留名）。默认 ``codex``。
         model_provider_base_url: provider 的 base URL。None 时用 config.api_base。
         model_provider_env_key: 存 API key 的环境变量名。
+        mcp_overrides: MCP 配置覆盖串列表（每个是一段 ``[mcp_servers.<name>]`` TOML）。
     """
     base_url = model_provider_base_url or config.api_base or ""
     # TOML 表一旦开始（[model_providers.<id>]），后续键都归该表，直到下一个 [table] 头。
-    # 所以 top-level 键（sandbox_mode / approval_policy / developer_instructions 等）
-    # 必须在 [model_providers.<id>] 表**之前**。写反了会被 codex 当作
-    # model_providers.<id>.sandbox_mode 等忽略掉（已验证 0.175.0 的报错行为）。
+    # 所以 top-level 键必须放在 [model_providers.<id>] 表**之前**。
     lines: list[str] = []
     if config.model:
-        lines.append(f'model = "{config.model}"')
-    lines.append(f'model_provider = "{model_provider_id}"')
+        lines.append(f'model = "{_toml_escape_basic(config.model)}"')
+    lines.append(f'model_provider = "{_toml_escape_basic(model_provider_id)}"')
     if config.sandbox_mode:
-        lines.append(f'sandbox_mode = "{config.sandbox_mode}"')
+        lines.append(f'sandbox_mode = "{_toml_escape_basic(config.sandbox_mode)}"')
     if config.approval_policy:
-        lines.append(f'approval_policy = "{config.approval_policy}"')
+        lines.append(f'approval_policy = "{_toml_escape_basic(config.approval_policy)}"')
     if config.model_reasoning_effort:
-        lines.append(f'model_reasoning_effort = "{config.model_reasoning_effort}"')
+        lines.append(f'model_reasoning_effort = "{_toml_escape_basic(config.model_reasoning_effort)}"')
     if config.developer_instructions:
-        # TOML 三引号字符串，安全嵌入多行文本（转义反斜杠和三引号）。
         text = _toml_escape_multiline(config.developer_instructions)
         lines.append(f'developer_instructions = """{text}"""')
-    # [model_providers.<id>] 表放最后。
+    for directory in config.add_dirs:
+        lines.append(f'add_dirs = ["{_toml_escape_basic(directory)}"]')
+
+    # [model_providers.<id>] 表
     lines.append("")
     lines.append(f"[model_providers.{model_provider_id}]")
-    lines.append(f'name = "{model_provider_id} gateway"')
-    lines.append(f'base_url = "{base_url}"')
-    lines.append(f'env_key = "{model_provider_env_key}"')
+    lines.append(f'name = "{_toml_escape_basic(model_provider_id)} gateway"')
+    lines.append(f'base_url = "{_toml_escape_basic(base_url)}"')
+    lines.append(f'env_key = "{_toml_escape_basic(model_provider_env_key)}"')
     lines.append('wire_api = "responses"')
+
+    # MCP servers（每段是一段完整的 [mcp_servers.<name>] TOML）
+    for override in mcp_overrides:
+        lines.append("")
+        lines.append(override)
+
     return "\n".join(lines) + "\n"
 
 
@@ -348,51 +294,48 @@ def build_env(
     return env
 
 
-def mcp_overrides_for(
-    servers: Sequence[McpServerConfig],
-) -> tuple[str, ...]:
-    """把 MCP 配置翻成 ``-c`` 覆盖串列表。
+def mcp_overrides_for(servers: Sequence[McpServerConfig]) -> tuple[str, ...]:
+    """把宿主给的 MCP servers 翻译成 config.toml 的 [mcp_servers.<name>] TOML 段。
 
-    codex 的 MCP 配置在 config.toml 里是 ``[mcp_servers.<name>]`` 表。
-    用 ``-c`` 内联表语法覆盖::
-
-        -c 'mcp_servers.foo={command="npx",args=["-y","@upstash/context7-mcp"],env={KEY="val"}}'
-
-    **未验证**：``-c`` 对嵌套内联表的支持需真机确认。如不支持，改为写临时
-    config.toml 并设置 ``CODEX_HOME`` 指向临时目录（注意认证文件也要复制）。
+    和 claudecode 不同：claudecode 走 ``--mcp-config <file>``，codex 走
+    config.toml 的 ``[mcp_servers.<name>]`` 表。每段是一段完整的 TOML 表头 + 键。
     """
-    overrides: list[str] = []
+    out: list[str] = []
     for server in servers:
+        lines: list[str] = []
+        lines.append(f"[mcp_servers.{server.name}]")
         if server.transport is McpTransport.STDIO:
-            parts: list[str] = [f'command="{_toml_escape_basic(str(server.command[0]))}"']
-            if len(server.command) > 1:
-                args_str = ",".join(
-                    f'"{_toml_escape_basic(str(a))}"' for a in server.command[1:]
-                )
-                parts.append(f"args=[{args_str}]")
-            if server.env:
-                env_str = ",".join(
-                    f'{k}="{_toml_escape_basic(str(v))}"' for k, v in server.env.items()
-                )
-                parts.append(f"env={{{env_str}}}")
-            overrides.append(f"mcp_servers.{server.name}={{{','.join(parts)}}}")
-        else:
-            # HTTP transport
-            parts = [f'url="{_toml_escape_basic(str(server.url))}"']
+            cmd = server.command[0] if server.command else ""
+            args = list(server.command[1:]) if len(server.command) > 1 else []
+            lines.append(f'command = "{_toml_escape_basic(cmd)}"')
+            if args:
+                # TOML 数组
+                args_str = ", ".join(f'"{_toml_escape_basic(a)}"' for a in args)
+                lines.append(f"args = [{args_str}]")
+        elif server.transport is McpTransport.HTTP:
+            lines.append(f'url = "{_toml_escape_basic(server.url)}"')
             if server.headers:
-                headers_str = ",".join(
-                    f'{k}="{_toml_escape_basic(str(v))}"' for k, v in server.headers.items()
+                # TOML 内联表
+                headers_str = ", ".join(
+                    f'"{_toml_escape_basic(k)}" = "{_toml_escape_basic(v)}"'
+                    for k, v in server.headers.items()
                 )
-                parts.append(f"http_headers={{{headers_str}}}")
-            overrides.append(f"mcp_servers.{server.name}={{{','.join(parts)}}}")
-    return tuple(overrides)
+                lines.append(f"headers = {{ {headers_str} }}")
+        if server.env:
+            env_lines: list[str] = []
+            for k, v in server.env.items():
+                env_lines.append(f'{k} = "{_toml_escape_basic(str(v))}"')
+            if env_lines:
+                lines.append(f"[mcp_servers.{server.name}.env]")
+                lines.extend(env_lines)
+        out.append("\n".join(lines))
+    return tuple(out)
 
 
 def config_from_choice(choice: ModelChoice) -> dict[str, Any]:
-    """把宿主的抽象模型选择翻成本家私有字段。
+    """从抽象的 ModelChoice 提取 codex 的私有配置字段。
 
-    宿主永远不知道 ``api_base`` 在这家要变成哪个环境变量、``effort`` 要变成哪个
-    配置项——这层间接是整套设计里最值钱的解耦。
+    宿主给的是抽象的 :class:`ModelChoice`，provider 翻译成 codex 的私有配置。
     """
     out: dict[str, Any] = {}
     if choice.model:
@@ -404,3 +347,215 @@ def config_from_choice(choice: ModelChoice) -> dict[str, Any]:
     if choice.api_key:
         out["api_key"] = choice.api_key
     return out
+
+
+# ---------------------------------------------------------------------------
+# JSON-RPC 请求构造（app-server 协议）
+# ---------------------------------------------------------------------------
+
+#: JSON-RPC 版本固定 2.0。
+_JSONRPC = "2.0"
+
+#: 请求 id 计数器（模块级，简单递增）。每个 harness 实例用自己的计数器，
+#: 但 JSON-RPC 只要求 id 在单个连接内唯一，模块级也安全。
+_request_id = 0
+
+
+def _next_id() -> int:
+    global _request_id
+    _request_id += 1
+    return _request_id
+
+
+def build_initialize_request(
+    *,
+    client_name: str = "multi-harness",
+    client_version: str = "0.1.0",
+    host_approval: bool = False,
+) -> dict[str, Any]:
+    """构造 JSON-RPC initialize 请求。
+
+    已验证（Codex 0.175.0）：app-server --stdio 启动后第一个请求必须是 initialize。
+    ``requiredHumanApproval: true`` 声明客户端能处理 approval ServerRequest。
+
+    Args:
+        host_approval: True 时声明 requiredHumanApproval（harness 有审批通道时）。
+    """
+    capabilities: dict[str, Any] = {
+        "experimentalApi": True,
+    }
+    if host_approval:
+        capabilities["requiredHumanApproval"] = True
+    return {
+        "jsonrpc": _JSONRPC,
+        "id": _next_id(),
+        "method": "initialize",
+        "params": {
+            "clientInfo": {"name": client_name, "version": client_version},
+            "capabilities": capabilities,
+        },
+    }
+
+
+def build_thread_start_request(
+    config: CodexConfig,
+    *,
+    cwd: str | None = None,
+    base_instructions: str | None = None,
+    approval_policy: str | None = None,
+) -> dict[str, Any]:
+    """构造 JSON-RPC thread/start 请求。
+
+    已验证（Codex 0.175.0）：thread/start 创建新会话，返回 result.thread.id。
+    ``permissionProfile`` 已废弃，用 ``approvalPolicy`` + ``sandbox`` 代替。
+
+    Args:
+        cwd: 工作目录。
+        base_instructions: 系统提示（对应 config.toml 的 baseInstructions）。
+        approval_policy: 覆盖 approval 策略。None 时用 config.approval_policy。
+    """
+    params: dict[str, Any] = {}
+    if cwd:
+        params["cwd"] = cwd
+    policy = approval_policy or config.approval_policy
+    if policy:
+        params["approvalPolicy"] = policy
+    if config.sandbox_mode:
+        # app-server 用 sandbox（不是 sandbox_mode），取值是 kebab-case
+        params["sandbox"] = config.sandbox_mode
+    if config.model:
+        params["model"] = config.model
+    instructions = base_instructions or config.developer_instructions
+    if instructions:
+        params["baseInstructions"] = instructions
+    return {
+        "jsonrpc": _JSONRPC,
+        "id": _next_id(),
+        "method": "thread/start",
+        "params": params,
+    }
+
+
+def build_thread_resume_request(
+    thread_id: str,
+    config: CodexConfig,
+    *,
+    cwd: str | None = None,
+    approval_policy: str | None = None,
+) -> dict[str, Any]:
+    """构造 JSON-RPC thread/resume 请求。
+
+    已验证（Codex 0.175.0）：thread/resume 续跑已有会话，需要 threadId。
+    """
+    params: dict[str, Any] = {"threadId": thread_id}
+    if cwd:
+        params["cwd"] = cwd
+    policy = approval_policy or config.approval_policy
+    if policy:
+        params["approvalPolicy"] = policy
+    if config.sandbox_mode:
+        params["sandbox"] = config.sandbox_mode
+    if config.model:
+        params["model"] = config.model
+    return {
+        "jsonrpc": _JSONRPC,
+        "id": _next_id(),
+        "method": "thread/resume",
+        "params": params,
+    }
+
+
+def build_turn_start_request(
+    thread_id: str,
+    prompt: str,
+    *,
+    approval_policy: str | None = None,
+    cwd: str | None = None,
+) -> dict[str, Any]:
+    """构造 JSON-RPC turn/start 请求。
+
+    已验证（Codex 0.175.0）：turn/start 开始一轮，需要 threadId + input 数组。
+    input 是 UserInput 数组，每个是 {type: "text", text: "..."}。
+    """
+    params: dict[str, Any] = {
+        "threadId": thread_id,
+        "input": [{"type": "text", "text": prompt}],
+    }
+    if approval_policy:
+        params["approvalPolicy"] = approval_policy
+    if cwd:
+        params["cwd"] = cwd
+    return {
+        "jsonrpc": _JSONRPC,
+        "id": _next_id(),
+        "method": "turn/start",
+        "params": params,
+    }
+
+
+def build_turn_steer_request(
+    thread_id: str,
+    turn_id: str,
+    text: str,
+) -> dict[str, Any]:
+    """构造 JSON-RPC turn/steer 请求（执行中插话）。
+
+    已验证（Codex 0.175.0 TS schema）：steer 往正在进行的 turn 注入新输入。
+    需要 expectedTurnId 做乐观并发控制。
+    """
+    return {
+        "jsonrpc": _JSONRPC,
+        "id": _next_id(),
+        "method": "turn/steer",
+        "params": {
+            "threadId": thread_id,
+            "expectedTurnId": turn_id,
+            "input": [{"type": "text", "text": text}],
+        },
+    }
+
+
+def build_turn_interrupt_request(
+    thread_id: str,
+    turn_id: str,
+) -> dict[str, Any]:
+    """构造 JSON-RPC turn/interrupt 请求（中断当前 turn）。
+
+    已验证（Codex 0.175.0 TS schema）：interrupt 中断正在进行的 turn，
+    codex 会发 turn/completed（status: interrupted）收尾。
+    """
+    return {
+        "jsonrpc": _JSONRPC,
+        "id": _next_id(),
+        "method": "turn/interrupt",
+        "params": {
+            "threadId": thread_id,
+            "turnId": turn_id,
+        },
+    }
+
+
+def build_approval_response(
+    request_id: int | str,
+    decision: str = "allow",
+    *,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """构造 approval 的 JSON-RPC response。
+
+    已验证（Codex 0.175.0 TS schema）：approval ServerRequest 需要 response。
+    decision 取值：``allow`` / ``deny`` / ``allow_for_session``。
+
+    Args:
+        request_id: ServerRequest 的 id（JSON-RPC id）。
+        decision: 审批决定。
+        reason: 拒绝原因（deny 时可选）。
+    """
+    result: dict[str, Any] = {"decision": decision}
+    if reason:
+        result["reason"] = reason
+    return {
+        "jsonrpc": _JSONRPC,
+        "id": request_id,
+        "result": result,
+    }

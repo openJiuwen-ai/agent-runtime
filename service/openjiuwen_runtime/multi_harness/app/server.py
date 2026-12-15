@@ -307,12 +307,20 @@ def build_app() -> Any:
             )
         return sse_response(service.chat_stream(body, headers=dict(request.headers)))
 
-    async def interrupt(request: Request) -> StreamingResponse:
+    async def interrupt(request: Request) -> Response:
+        """停止端点。**回 SSE 还是 JSON 看 ``Accept`` 头**：gateway 以 ``use_sse=False``
+        调用时等的是 ``{request_id, ok, data}`` 信封，curl 调试同理；带
+        ``Accept: text/event-stream`` 时回 SSE。"""
         session_id = str(request.path_params["session_id"])
         body = await json_body(request)
-        return sse_response(
-            service.interrupt_stream(session_id, headers=dict(request.headers), body=body)
+        if wants_sse(request):
+            return sse_response(
+                service.interrupt_stream(session_id, headers=dict(request.headers), body=body)
+            )
+        data = await service.interrupt_data(
+            session_id, headers=dict(request.headers), body=body
         )
+        return JSONResponse(ok_body(request_id_of(request), data))
 
     async def history(request: Request) -> Response:
         session_id = str(request.path_params["session_id"])

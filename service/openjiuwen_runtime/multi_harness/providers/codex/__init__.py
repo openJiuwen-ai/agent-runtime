@@ -1,11 +1,14 @@
 """Codex 适配器（Tier A）。
 
-通过 CLI 的 ``codex exec --json`` JSONL 事件流驱动，不依赖语言 SDK。事件映射依据
-对官方源码（``codex-rs/exec/src/exec_events.rs``）的核对，见 :mod:`.mapping` 的
-模块文档。
+走 ``codex app-server --stdio`` 的 JSON-RPC 2.0：一个会话对应一个长驻子进程，各轮
+共用。不依赖 SDK——协议帧按 codex 自带的 TS schema 手写翻译，见 :mod:`.mapping`。
 
-与 claudecode 的根本差异：codex exec 是**一次性进程**（每轮跑完退出），
-不是长驻子进程跨轮存活。续跑靠 ``codex exec resume <thread_id>``。
+与 claudecode 的差别在于事件形状不同，能力集合也不完全一样：
+
+- PERSISTENT_SESSION：app-server 长驻
+- GRACEFUL_ABORT：turn/interrupt
+- STEER：turn/steer
+- TOOL_APPROVAL：approval ServerRequest（HITL）
 """
 
 from __future__ import annotations

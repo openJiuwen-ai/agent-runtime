@@ -56,7 +56,7 @@ from ..contract.results import (
 )
 from ..kit.turn_runtime import PendingTurn, SerialTurnHarness
 
-__all__ = ["FakeHarness", "FakeProvider", "FakeCrashingHarness"]
+__all__ = ["FakeHarness", "FakeProvider", "FakeCrashingHarness", "FakeNoSteerHarness"]
 
 
 class FakeHarness(SerialTurnHarness):
@@ -270,6 +270,25 @@ class FakeCrashingHarness(FakeHarness):
 
     async def _execute_turn(self, turn: PendingTurn) -> tuple[TurnPhase, TurnResult]:
         raise RuntimeError("vendor process died")
+
+
+class FakeNoSteerHarness(FakeHarness):
+    """与 :class:`FakeHarness` 行为完全相同，只是不声明 STEER。
+
+    用来验证"调用方想插话、harness 却不会"时的降级：消息不能丢，要排到下一轮。
+    """
+
+    card = HarnessCard(
+        name="fake-no-steer",
+        implementation_version="0.1.0",
+        capabilities=frozenset(
+            capability
+            for capability in FakeHarness.card.capabilities
+            if capability is not Capability.STEER
+        ),
+        optional_host_capabilities=FakeHarness.card.optional_host_capabilities,
+        resource_profile=FakeHarness.card.resource_profile,
+    )
 
 
 class FakeProvider:

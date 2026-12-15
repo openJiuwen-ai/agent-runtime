@@ -21,6 +21,7 @@ from ..contract import (
     HarnessState,
     HarnessStateError,
     HostCapability,
+    InputEvent,
     InteractionRequest,
     InteractionResponse,
     ItemEvent,
@@ -251,7 +252,9 @@ async def test_steer_merges_into_active_turn() -> None:
     first = await harness.send(HarnessInput(text="原始任务"))
     await wait_running(harness)
 
-    steer = await harness.send(HarnessInput(text="顺便看下依赖"), mode=DeliveryMode.STEER)
+    steer = await harness.send(
+        HarnessInput(text="顺便看下依赖", request_id="req-9"), mode=DeliveryMode.STEER
+    )
     assert steer.turn_id == first.turn_id
     assert steer.accepted_mode is DeliveryMode.STEER
 
@@ -259,6 +262,11 @@ async def test_steer_merges_into_active_turn() -> None:
     events = await drain(harness)
     result = [e for e in events if isinstance(e.payload, TurnEvent) and e.payload.result][0].payload.result
     assert "顺便看下依赖" in result.messages[0].blocks[0].content
+    # 插话在这一轮的事件流里留了痕：读这一轮的人据此知道"用户在这里插了一句话"。
+    merged = [e for e in events if isinstance(e.payload, InputEvent)]
+    assert [(e.turn_id, e.payload.input_request_id, e.payload.content) for e in merged] == [
+        (first.turn_id, "req-9", "顺便看下依赖")
+    ]
     await harness.stop()
 
 

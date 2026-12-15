@@ -12,6 +12,7 @@ from .chat_events import (
     history_message_frame,
     interrupt_result_frame,
     project_event,
+    runtime_accepted_frame,
     user_record,
 )
 from .envelope import error_body, ok_body
@@ -22,6 +23,7 @@ __all__ = [
     "final_frame",
     "error_frame",
     "interrupt_result_frame",
+    "runtime_accepted_frame",
     "history_message_frame",
     "history_done_frame",
     "user_record",

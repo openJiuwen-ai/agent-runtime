@@ -19,6 +19,9 @@
   加失败信封（信封的拼装在 :mod:`..wire.envelope`，端点的包装在 :mod:`.server`）。
 - 流式请求无论中途发生什么都要以一个 ``is_complete`` 的帧收尾，否则页面会一直转圈。
 
+对话端点同时承担"插话"：请求体带 ``input_mode: "steer"`` 时，这句话并进正在执行的那
+一轮，回执与通知的形状见 :func:`..wire.chat_events.runtime_accepted_frame`。
+
 SSE 帧是 ``data: <json>\\n\\n``，帧体形状见 :mod:`..wire.chat_events`。
 """
 
@@ -31,7 +34,8 @@ import logging
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping
 
-from ..contract.errors import HarnessError
+from ..contract.card import Capability
+from ..contract.errors import HarnessError, HarnessStateError
 from ..contract.interactions import ApprovalDecision, ToolApprovalRequest
 from ..contract.protocol import DeliveryMode, HarnessInput
 from ..contract.state import HarnessState
@@ -48,6 +52,7 @@ from ..wire.chat_events import (
     interrupt_result_frame,
     project_event,
     queued_frame,
+    runtime_accepted_frame,
     user_record,
 )
 from .interaction_bridge import PendingInteraction, SessionInteractionBridge
@@ -245,6 +250,35 @@ class ChatService:
 
         text = _extract_text(body)
         is_answer = _is_permission_answer(body, text)
+
+        # 明确要求插话、harness 又支持：并进正在执行的那一轮，不排队。其余情形
+        # （会话空闲、这一轮刚好结束、harness 不支持）都按普通新消息走下面的路，
+        # 与 agentserver 一致：排到下一轮，照常得到回答。审批答复永远不算插话。
+        # 一轮挂起等待审批时会话锁是放开的，这时的插话请求同样走下面的路：按上游的
+        # 规则，新消息取代挂起的那一轮。
+        if not is_answer and _wants_steer(body) and entry.harness.card.supports(Capability.STEER):
+            steered = False
+            if entry.lock.locked():
+                try:
+                    entry.touch()
+                    await entry.harness.send(
+                        HarnessInput(text=text, request_id=ident.request_id),
+                        mode=DeliveryMode.STEER,
+                    )
+                    steered = True
+                except HarnessStateError:
+                    pass  # 这一轮在 provider 接手之前结束了
+                except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
+                    logger.warning("steer failed for session %s", ident.session_id, exc_info=True)
+                    yield encode(error_frame(message=self._error(exc), category="provider_crash"))
+                    return
+            if steered:
+                # 这句话进了模型的上文，历史上也得有它。记在当前轮的回答之前——那一条
+                # 要等这一轮结束才写。"已并入"的通知由正在跑的那条流发出（见 _run_turn）。
+                await self._record(ident.session_id, user_record(self._mask(text)))
+                yield encode(runtime_accepted_frame(request_id=ident.request_id))
+                return
+
         outcome = _TurnOutcome()
         if entry.lock.locked():
             yield encode(queued_frame())
@@ -314,7 +348,8 @@ class ChatService:
     ) -> AsyncIterator[bytes]:
         """跑一轮并投影事件，直到终态或因交互审批挂起。
 
-        只读**这一轮**的事件：更早的轮次里没人看到底的残留事件不归这次请求。
+        只读**这一轮**的事件：更早的轮次里没人看到底的残留事件不归这次请求。中途
+        并进来的插话也在这条流里通知出去，所以要带上 ``session_id``。
         """
         if harness.state is HarnessState.TERMINATED:
             outcome.finished = True
@@ -419,7 +454,7 @@ class ChatService:
                         break
                     finally:
                         event_task = None
-                    frame = project_event(event)
+                    frame = project_event(event, session_id=session_id)
                     if frame is None:
                         continue
                     if frame.is_complete and frame.event_type == "chat.final":
@@ -531,6 +566,48 @@ class ChatService:
         yield encode(interrupt_result_frame(session_id, success=True))
 
     # ---------- 历史 ----------
+
+
+    async def interrupt_data(
+        self,
+        session_id: str,
+        *,
+        headers: Mapping[str, str] | None = None,
+        body: Mapping[str, Any] | None = None,
+    ) -> dict[str, Any]:
+        """停止当前这一轮，按 JSON 返回。
+
+        与 :meth:`interrupt_stream` 做的是同一件事，只是把结果收成一个 dict：gateway
+        用 ``use_sse=False`` 调用时等的是 ``{request_id, ok, data}`` 信封（由 ``server.py``
+        包），``data`` 的形状与 agentserver 的一致——gateway 据此判断这次停止是否成功::
+
+            {"event_type": "chat.interrupt_result", "session_id": ..., "success": ..., "todos": []}
+        """
+        entry = self._registry.get(session_id)
+        if entry is None or entry.harness.state is HarnessState.TERMINATED:
+            return {
+                "event_type": "chat.interrupt_result",
+                "session_id": session_id,
+                "success": True,
+                "todos": [],
+            }
+        try:
+            await entry.harness.abort()
+        except Exception as exc:  # noqa: BLE001 - 边界必须收敛
+            logger.warning("abort failed for session %s", session_id, exc_info=True)
+            return {
+                "event_type": "chat.interrupt_result",
+                "session_id": session_id,
+                "success": False,
+                "todos": [],
+                "error": self._error(exc),
+            }
+        return {
+            "event_type": "chat.interrupt_result",
+            "session_id": session_id,
+            "success": True,
+            "todos": [],
+        }
 
     async def history_stream(
         self,
@@ -732,3 +809,17 @@ def _parse_approval_answer(
         decision = ApprovalDecision.DENY
         reason = custom_input or "denied by user"
     return req_id, card_id, decision, reason
+
+
+def _wants_steer(body: Mapping[str, Any]) -> bool:
+    """这次请求是不是要把话插进正在执行的那一轮。
+
+    gateway 把归一化后的 ``input_mode`` 放在请求体里（``"steer"`` / ``"follow_up"``）；
+    没带就是普通发送。``runtime_mode`` 是它的旧名，gateway 那边两个都认。
+    """
+    params = body.get("params") if isinstance(body.get("params"), Mapping) else {}
+    for source in (params, body):
+        mode = source.get("input_mode") or source.get("runtime_mode")
+        if mode:
+            return str(mode).strip().lower() == "steer"
+    return False

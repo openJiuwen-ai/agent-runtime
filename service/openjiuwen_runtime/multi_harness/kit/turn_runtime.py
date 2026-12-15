@@ -34,6 +34,7 @@ from ..contract.errors import (
 from ..contract.events import (
     EventPayload,
     HarnessEvent,
+    InputEvent,
     OverflowPolicy,
     StateEvent,
     TurnEvent,
@@ -248,26 +249,39 @@ class SerialTurnHarness:
                 if active is None:
                     raise HarnessStateError(f"{self.card.name}: no active turn to steer")
                 await self._steer(active, content, message_id=message_id)
-                return SendReceipt(
+                receipt = SendReceipt(
                     turn_id=active.turn_id,
                     message_id=message_id,
                     accepted_mode=DeliveryMode.STEER,
                 )
+            else:
+                # 判定依据必须含"队列里还有没被取走的轮次"。只看 _active 的话，在
+                # supervisor 还没起跑的那个窗口里会把排队轮次报成 AUTO，回执就说了谎。
+                queued = self._active is not None or not self._queue.empty()
+                accepted = DeliveryMode.FOLLOW_UP if queued else DeliveryMode.AUTO
+                turn = PendingTurn(
+                    content=content,
+                    message_id=message_id,
+                    turn_id=uuid.uuid4().hex,
+                    accepted_mode=accepted,
+                )
+                await self._queue.put(turn)
+                receipt = SendReceipt(
+                    turn_id=turn.turn_id, message_id=message_id, accepted_mode=accepted
+                )
 
-            # 判定依据必须含"队列里还有没被取走的轮次"。只看 _active 的话，在
-            # supervisor 还没起跑的那个窗口里会把排队轮次报成 AUTO，回执就说了谎。
-            queued = self._active is not None or not self._queue.empty()
-            accepted = DeliveryMode.FOLLOW_UP if queued else DeliveryMode.AUTO
-            turn = PendingTurn(
-                content=content,
-                message_id=message_id,
-                turn_id=uuid.uuid4().hex,
-                accepted_mode=accepted,
+        if mode is DeliveryMode.STEER:
+            # provider 已经收下了这句插话：在这一轮的事件流里记一笔，读这一轮的人才能
+            # 按顺序看到"用户在这里插了一句话"。放在锁外——缓冲区背压时不连带卡住
+            # 同样要拿这把锁的 abort()/stop()。
+            await self.emit(
+                InputEvent(
+                    input_request_id=content.request_id or message_id,
+                    content=content.text,
+                ),
+                turn_id=receipt.turn_id,
             )
-            await self._queue.put(turn)
-            return SendReceipt(
-                turn_id=turn.turn_id, message_id=message_id, accepted_mode=accepted
-            )
+        return receipt
 
     async def abort(self, *, mode: AbortMode = AbortMode.GRACEFUL) -> None:
         """中止当前这一轮。"""

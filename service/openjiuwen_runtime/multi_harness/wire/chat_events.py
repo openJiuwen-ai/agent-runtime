@@ -15,7 +15,13 @@ OutputEvent(reason)   ``chat.reasoning``
 ItemEvent(工具)        ``chat.processing_status``（"正在做什么"）
 TurnEvent(终态)        ``chat.final`` / ``chat.error``
 DiagnosticEvent        ``chat.processing_status``（仅 warning 及以上）
+InputEvent             ``chat.input_received``
 =====================  ========================================
+
+"发消息，但不打断模型运行"要两帧配合，形状都是对着前端源码核过的：
+
+- 插话请求自己的响应流回一帧 ``runtime.accepted``（:func:`runtime_accepted_frame`）。
+- 插话并入了哪一轮，"已并入"的通知（``chat.input_received``）就出现在那一轮的流里。
 
 工具的完整卡片（``chat.tool_call`` / ``chat.tool_result``）、待办、子任务**先不映射**：
 那几个形状字段多、前端分支细，宁可先少显示，不能映射错。
@@ -41,6 +47,7 @@ from ..contract.events import (
     DiagnosticEvent,
     DiagnosticLevel,
     HarnessEvent,
+    InputEvent,
     ItemEvent,
     ItemPhase,
     OutputChannel,
@@ -58,6 +65,7 @@ __all__ = [
     "final_frame",
     "error_frame",
     "interrupt_result_frame",
+    "runtime_accepted_frame",
     "queued_frame",
     "history_message_frame",
     "history_done_frame",
@@ -114,11 +122,13 @@ class ChatFrame:
         }
 
 
-def project_event(event: HarnessEvent) -> ChatFrame | None:
+def project_event(event: HarnessEvent, *, session_id: str = "") -> ChatFrame | None:
     """把一个协议事件翻成对外事件；不需要外发的返回 ``None``。
 
     返回 ``None`` 是正常路径而不是错误：状态迁移、用量更新这些是给宿主看的，
     不该推给浏览器。
+
+    ``session_id`` 只有用在 ``chat.input_received`` 上：前端靠它找到该画的那个会话。
     """
     payload = event.payload
 
@@ -127,6 +137,9 @@ def project_event(event: HarnessEvent) -> ChatFrame | None:
 
     if isinstance(payload, TurnEvent):
         return _project_turn(payload)
+
+    if isinstance(payload, InputEvent):
+        return input_received_frame(payload, session_id=session_id, at=event.timestamp)
 
     if isinstance(payload, ItemEvent) and payload.phase is ItemPhase.STARTED:
         return ChatFrame(
@@ -287,6 +300,23 @@ def interrupt_result_frame(session_id: str, *, success: bool, error: str | None 
     return ChatFrame("chat.interrupt_result", payload, is_complete=True)
 
 
+def runtime_accepted_frame(*, request_id: str, input_boundary: str = "stream") -> ChatFrame:
+    """一条插话被运行时收下的回执（已核对前端的等待条件）。
+
+    前端为"发消息，但不打断模型运行"的请求专门等这一帧，而且只认两个键：
+    ``request_id`` 必须是**这次请求自己的**请求号（gateway 不会替这一事件补它），
+    ``input_boundary`` 必须是 ``"stream"``。等不到这一帧，前端会在流结束时判定这次
+    发送异常，并顺手中断整个会话——所以送不出去时宁可回 ``chat.error``，也不能不回。
+
+    正文不在这条流里：它并进了正在执行的那一轮，由那一轮的流输出。
+    """
+    return ChatFrame(
+        "runtime.accepted",
+        {"request_id": request_id, "input_boundary": input_boundary},
+        is_complete=True,
+    )
+
+
 def history_message_frame(
     record: Mapping[str, Any], *, session_id: str, page_idx: int = 1, total_pages: int = 1
 ) -> ChatFrame:
@@ -323,6 +353,25 @@ def history_done_frame(*, session_id: str, page_idx: int = 1, total_pages: int =
 def user_record(content: str, *, at: float | None = None) -> dict[str, Any]:
     """历史里的一条用户消息：没有 ``event_type``，正文放在 ``content``。"""
     return {"role": "user", "content": content, "timestamp": _iso(at)}
+
+
+def input_received_frame(
+    payload: InputEvent, *, session_id: str = "", at: float | None = None
+) -> ChatFrame:
+    """一条输入并入了正在执行的这一轮（已核对前端的处理函数）。
+
+    前端拿 ``input_request_id`` 认领"消息队列"里的那条消息，再把它画成用户气泡。
+    四个键缺一不可：``session_id`` 用于找到会话，``input_request_id`` 与 ``content``
+    必须是字符串，``timestamp`` 是**毫秒**——前端直接拿它构造时间，缺了这一帧就白发。
+    """
+    frame: dict[str, Any] = {
+        "input_request_id": payload.input_request_id,
+        "content": payload.content,
+        "timestamp": int((at if at is not None else time.time()) * 1000),
+    }
+    if session_id:
+        frame["session_id"] = session_id
+    return ChatFrame("chat.input_received", frame)
 
 
 def assistant_record(content: str, *, at: float | None = None) -> dict[str, Any]:
