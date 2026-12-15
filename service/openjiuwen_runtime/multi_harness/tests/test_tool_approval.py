@@ -320,6 +320,39 @@ async def test_new_query_supersedes_pending_approval(make_app: Any) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_steer_request_while_a_turn_is_suspended_is_answered_as_a_new_message(
+    make_app: Any,
+) -> None:
+    """挂起等待审批时会话锁是放开的，插话没有可以并入的那一轮。
+
+    这时的插话请求与普通新消息一样取代挂起的那一轮：不回 ``runtime.accepted``，
+    新一轮照常发出审批请求。
+    """
+    app = make_app("t-approve-1")
+    r1 = await request(
+        app,
+        "POST",
+        "/api/v1/chat/completions",
+        headers=_headers("s-sup-steer", "r1"),
+        json_body={"query": "first"},
+    )
+    assert r1.sse()[-1]["payload"]["event_type"] == "chat.ask_user_question"
+
+    r2 = await request(
+        app,
+        "POST",
+        "/api/v1/chat/completions",
+        headers=_headers("s-sup-steer", "r2"),
+        json_body={"query": "second", "input_mode": "steer"},
+    )
+    frames = r2.sse()
+    assert all(frame["payload"]["event_type"] != "runtime.accepted" for frame in frames)
+    prompt2 = frames[-1]["payload"]
+    assert prompt2["event_type"] == "chat.ask_user_question"
+    assert prompt2["request_id"] != r1.sse()[-1]["payload"]["request_id"]
+
+
+@pytest.mark.asyncio
 async def test_tool_args_redaction(make_app: Any, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("DEMO_API_TOKEN", LEAK)
     app = make_app("t-approve-leak")

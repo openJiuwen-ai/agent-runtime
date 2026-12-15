@@ -34,4 +34,18 @@ def _claudecode() -> "HarnessProvider":
     return ClaudeCodeProvider()
 
 
+def _codex() -> "HarnessProvider":
+    from .codex import CodexProvider
+
+    return CodexProvider()
+
+
+def _dsh() -> "HarnessProvider":
+    from .dsh import DshProvider
+
+    return DshProvider()
+
+
 register("claudecode", _claudecode)
+register("codex", _codex)
+register("dsh", _dsh)

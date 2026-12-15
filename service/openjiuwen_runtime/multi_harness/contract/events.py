@@ -40,6 +40,7 @@ __all__ = [
     "TurnEvent",
     "StateEvent",
     "DiagnosticEvent",
+    "InputEvent",
     "ProviderEvent",
     "UnknownEvent",
     "EventPayload",
@@ -223,6 +224,20 @@ class DiagnosticEvent:
 
 
 @dataclass(frozen=True, slots=True)
+class InputEvent:
+    """一条输入并入了正在执行的那一轮（插话）。
+
+    与其余事件不同，它由宿主产出而不是 provider：插话被 provider 接受后，框架在
+    这一轮的事件流里记一笔，读这一轮的人才能按顺序看到"用户在这里插了一句话"。
+    ``input_request_id`` 是这次输入自己的请求号，前端靠它认领"消息队列"里的那条
+    消息；``content`` 是用户原话。
+    """
+
+    input_request_id: str
+    content: str
+
+
+@dataclass(frozen=True, slots=True)
 class ProviderEvent:
     """provider 特有事件，带命名空间。
 
@@ -252,10 +267,10 @@ EventPayload = Union[
     TurnEvent,
     StateEvent,
     DiagnosticEvent,
+    InputEvent,
     ProviderEvent,
     UnknownEvent,
 ]
-
 
 @dataclass(frozen=True, slots=True)
 class HarnessEvent:

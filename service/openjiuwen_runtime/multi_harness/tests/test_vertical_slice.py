@@ -24,6 +24,7 @@ from ..contract import (
     HarnessContext,
     HarnessEvent,
     HarnessState,
+    InputEvent,
     OutputChannel,
     OutputEvent,
     OutputOperation,
@@ -39,8 +40,8 @@ from ..host import (
     SessionLimits,
     SessionRegistry,
 )
-from ..wire import PUSH_READY, project_event
-from .fake_harness import FakeHarness
+from ..wire import PUSH_READY, project_event, runtime_accepted_frame
+from .fake_harness import FakeHarness, FakeNoSteerHarness
 
 
 # --------------------------------------------------------------------------
@@ -117,9 +118,9 @@ def test_sse_encoding() -> None:
 # 会话层
 # --------------------------------------------------------------------------
 
-def make_factory(**harness_kwargs: Any):
+def make_factory(*, harness_cls: type[FakeHarness] = FakeHarness, **harness_kwargs: Any):
     async def factory(session_id: str):
-        harness = FakeHarness(**harness_kwargs)
+        harness = harness_cls(**harness_kwargs)
         context = HarnessContext(
             agent_id="demo", host_session_id=session_id, host_capabilities=frozenset()
         )
@@ -464,3 +465,142 @@ def test_frame_shape_is_what_the_gateway_parser_accepts() -> None:
     # 不能被误判成 E2A 响应形：那条路要求 protocol_version + 非空 response_kind。
     assert "response_kind" not in wire
     assert "protocol_version" not in wire
+
+
+# --------------------------------------------------------------------------
+# 插话（"发消息，但不打断模型运行"）
+#
+# 这一组同样是对外契约，两头都要对上：gateway 把 ``input_mode: "steer"`` 原样放在请求
+# 体里；前端只认 ``runtime.accepted{input_boundary: "stream"}`` 这一种回执，并且靠正在
+# 跑的那条流里的 ``chat.input_received`` 把"消息队列"里的消息画成气泡。
+# --------------------------------------------------------------------------
+
+
+def test_input_event_becomes_chat_input_received() -> None:
+    frame = project_event(
+        envelope(InputEvent(input_request_id="req_1", content="顺便看下依赖")), session_id="s-1"
+    )
+    assert frame is not None and frame.event_type == "chat.input_received"
+    assert not frame.is_complete  # 插话不结束这一轮
+    assert frame.payload["session_id"] == "s-1"
+    assert frame.payload["input_request_id"] == "req_1"
+    assert frame.payload["content"] == "顺便看下依赖"
+    # 前端直接拿它 new Date(...)：缺了、或者不是毫秒，这一帧就等于没发。
+    assert isinstance(frame.payload["timestamp"], int)
+
+
+def test_steer_receipt_is_the_frame_the_frontend_waits_for() -> None:
+    frame = runtime_accepted_frame(request_id="req_1")
+    assert frame.is_complete  # 插话请求的流到回执为止
+    payload = frame.to_wire(request_id="req_1", channel_id="web", sequence=1)["payload"]
+    assert payload["event_type"] == "runtime.accepted"
+    assert payload["request_id"] == "req_1"  # gateway 不会替这一事件补 request_id
+    assert payload["input_boundary"] == "stream"
+
+
+async def _frames_of(
+    service: ChatService, body: dict[str, Any], request_id: str
+) -> list[dict[str, Any]]:
+    return decode([
+        chunk
+        async for chunk in service.chat_stream(
+            body, headers={"X-Session-Id": "s-1", "X-Request-Id": request_id}
+        )
+    ])
+
+
+async def _wait_until_running(registry: SessionRegistry) -> None:
+    deadline = asyncio.get_running_loop().time() + 3
+    while asyncio.get_running_loop().time() < deadline:
+        entry = registry.get("s-1")
+        if entry is not None and entry.harness.turn_started.is_set():
+            return
+        await asyncio.sleep(0.01)
+    raise AssertionError("the first turn never started")
+
+
+@pytest.mark.asyncio
+async def test_steer_request_is_merged_into_the_running_turn() -> None:
+    """插话请求自己只收回执；"已并入"的通知出现在正在跑的那条流里。"""
+    gate = asyncio.Event()
+    registry = SessionRegistry(make_factory(tool_name=None, gate=gate))
+    service = ChatService(registry)
+
+    first_task = asyncio.ensure_future(
+        _frames_of(service, {"query": "原始任务"}, "req_first")
+    )
+    await _wait_until_running(registry)
+
+    second = await asyncio.wait_for(
+        _frames_of(service, {"query": "顺便看下依赖", "input_mode": "steer"}, "req_steer"),
+        timeout=3,
+    )
+    assert [f["payload"]["event_type"] for f in second] == ["runtime.accepted"]
+    assert second[0]["payload"]["request_id"] == "req_steer"
+    assert second[0]["payload"]["input_boundary"] == "stream"
+    assert second[0]["is_complete"] is True
+
+    gate.set()
+    first = await asyncio.wait_for(first_task, timeout=3)
+    kinds = [f["payload"]["event_type"] for f in first]
+    assert "chat.input_received" in kinds
+    assert kinds.index("chat.input_received") < kinds.index("chat.final")
+    notice = next(f["payload"] for f in first if f["payload"]["event_type"] == "chat.input_received")
+    assert notice["session_id"] == "s-1"
+    assert notice["input_request_id"] == "req_steer"
+    assert notice["content"] == "顺便看下依赖"
+    assert isinstance(notice["timestamp"], int)
+    assert "顺便看下依赖" in first[-1]["payload"]["content"]
+
+    # 历史里两句用户输入都在，插话那句排在助手回答之前。
+    history = await service.history_data("s-1")
+    assert [m["role"] for m in history["messages"]] == ["user", "user", "assistant"]
+    assert [m["content"] for m in history["messages"]][:2] == ["原始任务", "顺便看下依赖"]
+    await registry.close()
+
+
+@pytest.mark.asyncio
+async def test_steer_request_on_an_idle_session_is_answered_as_a_new_message() -> None:
+    """没有正在执行的轮次就插不进去：按普通消息照常回答，不报错（与 agentserver 一致）。"""
+    registry = SessionRegistry(make_factory(tool_name=None))
+    service = ChatService(registry)
+
+    frames = await _frames_of(service, {"query": "插一句", "input_mode": "steer"}, "req_steer")
+
+    kinds = [f["payload"]["event_type"] for f in frames]
+    assert "runtime.accepted" not in kinds
+    assert "chat.input_received" not in kinds
+    assert kinds[-1] == "chat.final" and frames[-1]["is_complete"] is True
+    await registry.close()
+
+
+@pytest.mark.asyncio
+async def test_steer_request_on_a_harness_without_steer_queues() -> None:
+    """harness 不会插话时不能把消息弄丢：排到当前这一轮后面，照常回答。"""
+    gate = asyncio.Event()
+    registry = SessionRegistry(
+        make_factory(harness_cls=FakeNoSteerHarness, tool_name=None, gate=gate)
+    )
+    service = ChatService(registry)
+
+    first_task = asyncio.ensure_future(
+        _frames_of(service, {"query": "原始任务"}, "req_first")
+    )
+    await _wait_until_running(registry)
+
+    second_task = asyncio.ensure_future(
+        _frames_of(service, {"query": "排在我后面", "input_mode": "steer"}, "req_steer")
+    )
+    gate.set()
+    first, second = await asyncio.wait_for(asyncio.gather(first_task, second_task), timeout=3)
+
+    for frames in (first, second):
+        assert frames[-1]["payload"]["event_type"] == "chat.final"
+        assert frames[-1]["is_complete"] is True
+    # 第二条先是"已排队"，等前一轮结束才轮到它——两条流的帧各归各的请求号。
+    assert second[0]["payload"]["event_type"] == "chat.processing_status"
+    assert second[0]["payload"]["current_task"] == "queued"
+    assert {f["request_id"] for f in first} == {"req_first"}
+    assert {f["request_id"] for f in second} == {"req_steer"}
+    assert "chat.input_received" not in [f["payload"]["event_type"] for f in first]
+    await registry.close()

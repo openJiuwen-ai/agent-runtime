@@ -290,6 +290,53 @@ async def test_a_second_message_on_a_busy_session_queues_instead_of_interleaving
 
 
 @pytest.mark.asyncio
+async def test_a_steer_request_on_a_busy_session_is_merged_into_the_running_turn(make_app: Any) -> None:
+    """带 ``input_mode: "steer"`` 的请求并进正在跑的那一轮，不排队。
+
+    回执必须是 ``runtime.accepted`` 且 ``input_boundary`` 为 ``"stream"``，还要带**它自己
+    的**请求号（gateway 不会替这一事件补）；"已并入"的通知则走正在跑的那条流。这两
+    个形状都是前端写死的，错一个页面上的"消息队列"就点不动。
+    """
+    app = make_app("t-gated")
+    first = open_request(app, "POST", "/api/v1/chat/completions", **chat("web_s1", "一", "a"))
+    harness = await wait_for_harness(app, "web_s1")
+    await asyncio.wait_for(harness.turn_started.wait(), timeout=3)
+
+    steer = open_request(
+        app,
+        "POST",
+        "/api/v1/chat/completions",
+        headers={"X-Request-Id": "b", "X-Channel-Id": "web", "X-Session-Id": "web_s1", **SSE},
+        json_body={"query": "插一句", "input_mode": "steer"},
+    )
+    await asyncio.wait_for(steer.done.wait(), timeout=3)
+    assert len(steer.sse()) == 1
+    receipt = steer.sse()[0]
+    assert receipt["payload"]["event_type"] == "runtime.accepted"
+    assert receipt["payload"]["request_id"] == "b"
+    assert receipt["payload"]["input_boundary"] == "stream"
+    assert receipt["is_complete"] is True
+    assert receipt["request_id"] == "b"
+
+    # 正在跑的那条流不等这一轮结束就通知出去：前端据此把消息从队列里拿掉、画成气泡。
+    await wait_until(lambda: "chat.input_received" in [f["payload"]["event_type"] for f in first.sse()])
+    notice = next(f["payload"] for f in first.sse() if f["payload"]["event_type"] == "chat.input_received")
+    assert notice["session_id"] == "web_s1"
+    assert notice["input_request_id"] == "b"
+    assert notice["content"] == "插一句"
+    assert isinstance(notice["timestamp"], int)
+
+    assert harness.gate is not None
+    harness.gate.set()
+    await asyncio.wait_for(first.done.wait(), timeout=3)
+    frames = first.sse()
+    kinds = [f["payload"]["event_type"] for f in frames]
+    assert kinds.index("chat.input_received") < kinds.index("chat.final")
+    assert "插一句" in frames[-1]["payload"]["content"]
+    assert {f["request_id"] for f in frames} == {"a"}
+
+
+@pytest.mark.asyncio
 async def test_a_client_that_disconnects_mid_turn_does_not_poison_the_next_request(make_app: Any) -> None:
     """中途断开的那一轮要被停掉，它的残留事件不能出现在下一轮的流里。
 

@@ -121,10 +121,15 @@ class HarnessInput:
     ``blocks`` 承载结构化内容（图片、文件引用等）。多数 SDK 只吃字符串，降级由
     框架统一处理——关键是**绝不允许**静默退化成 ``str(dict)``，那会让模型读到一堆
     Python 字面量。
+
+    ``request_id`` 是调用方给这次输入起的请求号（gateway 的 ``X-Request-Id``）。
+    它不参与投递，provider 不必读；插话被接受后会原样出现在
+    :class:`~.events.InputEvent` 里，供前端对账。
     """
 
     text: str = ""
     blocks: tuple[Mapping[str, Any], ...] = ()
+    request_id: str = ""
 
 
 @dataclass(frozen=True, slots=True)
