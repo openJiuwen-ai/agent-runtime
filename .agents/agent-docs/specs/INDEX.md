@@ -15,7 +15,9 @@ generated: true
 | 模块 |
 |---|
 | [applications/agent_runtime](#module-applications-agent_runtime) |
+| [deploy](#module-deploy) |
 | [evaluation](#module-evaluation) |
+| [jiuwenswarm/channels/web/enterprise_web_server](#module-jiuwenswarm-channels-web-enterprise_web_server) |
 | [resource_manager](#module-resource_manager) |
 | [session_manager](#module-session_manager) |
 | [tests](#module-tests) |
@@ -32,6 +34,14 @@ generated: true
 | [link-mtls-contract](agent_runtime/link-mtls-contract.md) | S | HTTP/SSE 链路 mTLS 接口契约 | u010240195 | — |
 | [service-core](agent_runtime/service-core.md) | S | service-core 规格(组装 / 配置 / 错误码 / 字段分类 / 部署) | wangmingqi | — |
 
+<a id="module-deploy"></a>
+
+## deploy
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [S_01_lite-user-plane-view-contract](deploy/S_01_lite-user-plane-view-contract.md) | S | lite 部署工具与用户面 Catalog 的视图契约(强耦合) | caoyuzhe | — |
+
 <a id="module-evaluation"></a>
 
 ## evaluation
@@ -39,6 +49,14 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [evaluation](agent_runtime/evaluation.md) | S | evaluation —— 系统自评估(观测补齐 + 规则引擎 + LLM 分析) | wangmingqi | — |
+
+<a id="module-jiuwenswarm-channels-web-enterprise_web_server"></a>
+
+## jiuwenswarm/channels/web/enterprise_web_server
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [S_01_lite-user-plane-view-contract](deploy/S_01_lite-user-plane-view-contract.md) | S | lite 部署工具与用户面 Catalog 的视图契约(强耦合) | caoyuzhe | — |
 
 <a id="module-resource_manager"></a>
 

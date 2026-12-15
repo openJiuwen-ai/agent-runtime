@@ -73,63 +73,12 @@ sync_repo gateway    "$REPO_GATEWAY"      "$REPO_DEV_GATEWAY"  "--extra enterpri
 sync_repo workswarm  "$REPO_JIUWENCLAW"   "$REPO_DEV_JIUWENCLAW"
 
 par_wait || true
+# 设计原则:各仓只用自己 pyproject/uv.lock 定义的依赖,部署工具不做任何
+# 跨仓顶升/补偿——上游 tip 代码与自身 lock 不一致(缺模块/缺列)属于上游
+# bug,必须在上游仓库修复(升级 lock 或修正 import),本工具只负责把失败
+# 信息完整暴露(chat.error/日志转储会带出缺失模块名)。
+#
 par_has_failed && fail "存在失败的 venv 同步" && exit 1
-
-# runtime venv 补装 tzdata:Windows 无系统时区库,zoneinfo 解析
-# Asia/Shanghai(session_manager 默认周期刷新时区)必需——上游 pyproject
-# 未按 win32 marker 声明。uv sync 会还原,每次 sync 后幂等补装。
-if ! "$UV" pip install --python "$(venv_python "$VENV_RUNTIME_DIR/.venv")" \
-    tzdata >>"$LOG_DIR/sync-runtime.log" 2>&1; then
-  fail "runtime venv 补装 tzdata 失败(见 $LOG_DIR/sync-runtime.log)"
-  exit 1
-fi
-info "runtime venv 已补装 tzdata"
-
-# jiuwenswarm venv 顶升 agent-gateway(pod 内 sdk 与运行面 gateway 代码对齐):
-# jiuwenswarm 的 uv.lock 钉的 agent-gateway 落后于其 develop tip 对 sdk 的
-# 字段预期(ConnectorSourceConfig.allow_insecure_http 等),pod 内扩展工厂
-# 读新字段即 AttributeError → profile_prewarm 失败 → 聊天 chat.error。
-# --no-deps 避免依赖雪崩;uv sync 会还原锁定版本,故每次 sync 后幂等顶升。
-# dev 模式:jiuwenswarm 是开发检出时完全跳过(开发者的 venv 自己管);
-# 仅 gateway 是开发检出时,改为 editable 安装开发检出(pod sdk 实时跟随)。
-if (( REPO_DEV_JIUWENCLAW )); then
-  info "[jiuwenswarm] dev 模式:跳过 agent-gateway 顶升(venv 由开发者管理)"
-elif (( REPO_DEV_GATEWAY )); then
-  if ! "$UV" pip install --python "$(venv_python "$REPO_JIUWENCLAW/.venv")" \
-      --no-deps -e "$REPO_GATEWAY" >>"$LOG_DIR/sync-workswarm.log" 2>&1; then
-    fail "jiuwenswarm venv editable 挂载 dev gateway 失败(见 $LOG_DIR/sync-workswarm.log)"
-    exit 1
-  fi
-  info "jiuwenswarm venv agent-gateway 已 editable 挂向 dev 检出 ($REPO_GATEWAY)"
-else
-  JGW_TIP="$(git -C "$REPO_GATEWAY" rev-parse HEAD 2>/dev/null || echo '')"
-  if [[ -z "$JGW_TIP" ]]; then
-    fail "无法解析 gateway clone tip(git rev-parse 失败)"
-    exit 1
-  fi
-  if ! "$UV" pip install --python "$(venv_python "$REPO_JIUWENCLAW/.venv")" \
-      --no-deps "agent-gateway @ git+https://gitcode.com/openJiuwen/agent-gateway.git@$JGW_TIP" \
-      >>"$LOG_DIR/sync-workswarm.log" 2>&1; then
-    fail "jiuwenswarm venv 顶升 agent-gateway 失败(见 $LOG_DIR/sync-workswarm.log)"
-    exit 1
-  fi
-  info "jiuwenswarm venv agent-gateway 已顶至 gateway clone tip ($JGW_TIP)"
-fi
-
-# jiuwenswarm venv 顶升 foundation 到 0.1.2b3(同样 skew 类:tip 代码 import
-# openjiuwen_runtime.foundation.db.schema_migration,b1 里没有 → gateway 配置
-# 读取层(memory/model 等 reload_from_gateway)静默失败 → 聊天 model_not_
-# configured。PyPI b3 含该模块;uv sync 会还原 b1,每次 sync 后幂等顶升。
-# dev 模式(jiuwenswarm dev)跳过,理由同上。
-if ! (( REPO_DEV_JIUWENCLAW )); then
-  if ! "$UV" pip install --python "$(venv_python "$REPO_JIUWENCLAW/.venv")" \
-      --no-deps "openjiuwen-runtime-foundation==0.1.2b3" \
-      >>"$LOG_DIR/sync-workswarm.log" 2>&1; then
-    fail "jiuwenswarm venv 顶升 foundation 0.1.2b3 失败(见 $LOG_DIR/sync-workswarm.log)"
-    exit 1
-  fi
-  info "jiuwenswarm venv foundation 已顶至 0.1.2b3"
-fi
 
 # venv python 路径写盘,供后续脚本取用
 cat > "$PID_DIR/venvs.env" <<EOF

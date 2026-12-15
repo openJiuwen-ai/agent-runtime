@@ -24,6 +24,17 @@ import urllib.request
 
 import httpx
 
+# 上游用户面代码(经 jiuwenswarm venv 运行;路径随 tip 迁移,当前=
+# enterprise_web_server/ 子包)
+from jiuwenswarm.channels.web.enterprise_web_server.enterprise_backend import (  # noqa: E402
+    Catalog,
+)
+
+# GBK 等传统控制台打不出 ⓪/① 以外的新符号——统一 UTF-8 输出,缺字替换
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
 PASS, FAIL = "[PASS]", "[FAIL]"
 failures = []
 
@@ -64,6 +75,7 @@ def main() -> int:
     ap.add_argument("--manager-web", required=True)
     ap.add_argument("--mock", required=True)
     ap.add_argument("--gateway-db", required=True)
+    ap.add_argument("--manager-db", required=True)
     ap.add_argument("--seed-env", required=True)
     ap.add_argument("--user", default="user1")
     ap.add_argument("--user-password", required=True)
@@ -82,6 +94,32 @@ def main() -> int:
     if not jid:
         print(f"{FAIL} seed.env 缺 SEED_JID —— 先跑 60-seed.sh / deploy.sh bind")
         return 1
+
+    # ⓪ 视图契约校验:Catalog(上游代码)列集合 vs manager.db 视图实际列集合。
+    # 不一致 = 上游 tip 演化而 provision_views 未同步——直接列出缺失/多余列名,
+    # 比 /ready 503 的 no such column 可定位得多。
+    ok0, detail0 = False, ""
+    try:
+        import sqlite3 as _sq
+        conn = _sq.connect(a.manager_db)
+        catalog = Catalog(None)   # 仅取 Table 列定义,不连库
+        mismatches, checked = [], 0
+        for table in catalog.tables():
+            expected = [c.name for c in table.columns]
+            actual = [r[1] for r in conn.execute(f"PRAGMA table_info({table.name})")]
+            checked += 1
+            missing = [c for c in expected if c not in actual]
+            extra = [c for c in actual if c not in expected]
+            if missing or extra:
+                mismatches.append(f"{table.name}: 缺{missing} 多{extra}")
+        conn.close()
+        # 校验范围以 Catalog.tables() 为准(上游可能将某些视图移出契约,
+        # 如 agent_definitions;数量随之变化,不做硬编码)
+        ok0 = checked > 0 and not mismatches
+        detail0 = f"校验 {checked} 个视图; " + ("; ".join(mismatches) if mismatches else "列集合一致")
+    except Exception as exc:
+        detail0 = f"{type(exc).__name__}: {str(exc)[:140]}"
+    check("⓪ 视图契约校验(Catalog 列 vs 视图列)", ok0, detail0)
 
     # ① 8 服务存活(连接拒绝/超时一律判停止,不抛异常)
     def _alive(url: str) -> bool:

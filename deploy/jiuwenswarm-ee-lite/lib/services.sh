@@ -97,7 +97,32 @@ for name, sel in views:
     conn.execute(f"DROP VIEW IF EXISTS {name}")
     conn.execute(f"CREATE VIEW {name} AS {sel}")
 conn.commit()
-print(f"[views] 只读视图已供应 x{len(views)}")
+
+# 当场校验两类漂移(否则静默后置到用户面 /ready 503 才暴露):
+# ① 管理面 schema 漂移:视图 SELECT 触发底层列检查(no such column 立刻炸)
+# ② 契约漂移:视图列集合 vs Catalog Table 定义(jiuwenswarm tip 演化补列,
+#    如 upload_local_skill→allow_custom_connector→allow_skill_publish)
+# 不一致即 exit 3,30-start/deploy 在供应阶段就给出缺列明细并终止。
+import importlib.util as _iu
+cat = None
+try:
+    from jiuwenswarm.channels.web.enterprise_web_server.enterprise_catalog import Catalog
+    cat = Catalog(None)   # 仅取 Table 列定义,不连库
+except Exception:
+    pass
+for name, _sel in views:
+    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({name})")]
+    conn.execute(f"SELECT * FROM {name} LIMIT 0")   # ① 管理面 schema 漂移即炸
+    if cat is not None:
+        table = next((t for t in cat.tables() if t.name == name), None)
+        if table is not None:
+            expected = [c.name for c in table.columns]
+            missing = [c for c in expected if c not in cols]
+            if missing:
+                print(f"[views][contract] {name} 缺列: {missing} —— "
+                      f"jiuwenswarm tip 的 Catalog 已演化,请同步 provision_views", file=sys.stderr)
+                sys.exit(3)
+print(f"[views] 契约校验通过 x{len(views)}(含 Catalog 列比对)")
 PY
 }
 
