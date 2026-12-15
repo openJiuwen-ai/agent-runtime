@@ -773,9 +773,6 @@ async def _build_sync_payloads(
     handler: DBHandler,
     kind: str,
     template_ids: set[str],
-    *,
-    cluster_id: str | None = None,
-    runtime_resources: list | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, str]]:
     """构建同步载荷，返回 ``(payloads, skipped)``。
 
@@ -790,15 +787,6 @@ async def _build_sync_payloads(
         row = await handler.get(spec.table_name, {spec.id_field: template_id})
         if row is not None:
             payload = row_to_sync(row)
-            if _normalize_kind(kind) == AGENT_TEMPLATES_KIND:
-                from manager_server.core.agent_definition.keycloak_client import gateway_agent_data
-
-                if not cluster_id:
-                    raise ValueError("cluster_id is required for Agent credential dispatch")
-                payload["data"] = await gateway_agent_data(
-                    handler, template_id, payload.get("data"), cluster_id=cluster_id,
-                    runtime_resources=runtime_resources,
-                )
             if _normalize_kind(kind) == "a2a_outbound_templates":
                 payload = await _with_a2a_network_policy(handler, payload)
             if _normalize_kind(kind) == "react_templates":
@@ -868,7 +856,7 @@ async def sync_referenced_templates_to_gateway(
         normalized = _normalize_kind(kind)
         referenced_ids = await collect_referenced_template_ids_for_gateway(handler, jid, normalized)
         templates, skipped = await _build_sync_payloads(
-            handler, normalized, referenced_ids, cluster_id=jid
+            handler, normalized, referenced_ids
         )
         result = await _sync_templates_on_gateway(jid, normalized, templates)
         if skipped:
@@ -907,7 +895,6 @@ async def update_template_on_referencing_gateways(
     *,
     network_policy: dict[str, bool] | None = None,
     continue_on_error: bool = False,
-    agent_client_overrides: dict | None = None,
 ) -> None:
     """向引用了该模板的可达 Gateway PATCH 更新。
 
@@ -996,14 +983,7 @@ async def update_template_on_referencing_gateways(
                 removed=set(),
             )
         try:
-            gateway_updates = push_updates
-            if normalized == AGENT_TEMPLATES_KIND and "data" in updates:
-                from manager_server.core.agent_definition.keycloak_client import gateway_agent_data
-
-                gateway_updates = {**push_updates, "data": await gateway_agent_data(
-                    handler, tid, updates["data"], cluster_id=jid, overrides=agent_client_overrides,
-                )}
-            await _update_template_on_gateway(jid, normalized, tid, gateway_updates)
+            await _update_template_on_gateway(jid, normalized, tid, push_updates)
         except Exception as exc:
             # The Manager row is still unchanged. Roll back the provisional dependency
             # references so a retry cannot double-count them.
@@ -1494,16 +1474,13 @@ async def upsert_agent_template_on_gateway(
     handler: DBHandler,
     cluster_id: str,
     template_id: str,
-    *,
-    runtime_resources: list | None = None,
 ) -> None:
     """将单个 agent 模板 POST 到 Gateway（create/upsert 语义）。"""
     tid = str(template_id or "").strip()
     if not tid:
         raise ValueError("template_id is required")
     payloads, skipped = await _build_sync_payloads(
-        handler, AGENT_TEMPLATES_KIND, {tid}, cluster_id=cluster_id,
-        runtime_resources=runtime_resources,
+        handler, AGENT_TEMPLATES_KIND, {tid},
     )
     if not payloads:
         if skipped:

@@ -117,13 +117,6 @@ class Settings(BaseSettings):
         validation_alias="WORKSPACE_QUOTA_ENABLED",
     )
 
-    agent_client_registration_enabled: bool = Field(
-        default=False, validation_alias="MANAGER_AGENT_CLIENT_REGISTRATION_ENABLED"
-    )
-    agent_client_registration_config_file: str = Field(
-        default="", validation_alias="MANAGER_AGENT_CLIENT_REGISTRATION_CONFIG_FILE"
-    )
-
     # Hub 平台包清单。与用户面同一变量，不跟某个集群走。
     team_skills_hub_base_url: str = Field(
         default="https://swarmskills.openjiuwen.com",

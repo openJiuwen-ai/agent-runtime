@@ -188,12 +188,12 @@ def normalize_model_template_data(value: Any) -> dict[str, Any] | None:
 
 
 
-MANAGED_AGENT_CLIENT_KEY = "keycloak_client"
+PRIVATE_AGENT_TEMPLATE_KEYS = ("keycloak_client", "managed_agent_clients")
 AGENT_TEMPLATE_OPERATION_KEY = "_jiuwen_template_operation"
 
 
 def validate_agent_template_data(data: dict[str, Any] | None) -> dict[str, Any] | None:
-    for key in (MANAGED_AGENT_CLIENT_KEY, AGENT_TEMPLATE_OPERATION_KEY, "managed_agent_clients"):
+    for key in (*PRIVATE_AGENT_TEMPLATE_KEYS, AGENT_TEMPLATE_OPERATION_KEY):
         if data is not None and key in data:
             raise ValueError(f"data.{key} is managed by the server")
     if data is not None and "custom_config" in data:

@@ -9,7 +9,6 @@ from manager_server.core.authz import AuthzService
 from manager_server.core.import_export.cluster import ClusterImportExportAdapter
 from manager_server.core.import_export.registry import ImportExportContext, WorkbookData
 from manager_server.core.import_export.workbook import dump_workbook, load_workbook_data
-from manager_server.core.user_console.agent_identity import build_agent_id
 from manager_server.infrastructure.utils import utc_now
 from manager_server.models.authz_models import AUTHZ_ROLE_USER_TABLE_DEF
 
@@ -19,7 +18,7 @@ def _sheet_map(workbook: WorkbookData):
 
 
 @pytest.mark.asyncio
-async def test_cluster_snapshot_restores_agent_definition_and_checks_dependencies(manager_api):
+async def test_cluster_snapshot_restores_advanced_config_and_checks_dependencies(manager_api):
     handler = manager_api.handler
     cluster_id = await manager_api.create_instance(name="agent-definition-snapshot")
     now = utc_now()
@@ -49,23 +48,15 @@ async def test_cluster_snapshot_restores_agent_definition_and_checks_dependencie
             **audit, "resource_id": table, "resource_name": table, "cluster_id": cluster_id,
             "ref_template_id": template_id,
         })
-    definition_id = build_agent_id(runtime_id, agent_template_id)
-    definition = {"agent_id": definition_id, "agent_name": "Test Agent",
-                  "agent_config_template_id": agent_template_id, "runtime_template_id": runtime_id}
-    await handler.create("agent_definition", {
-        **audit, **definition, "data": {"keycloak_client": {"secret": "never-export"}},
-    })
 
     adapter = ClusterImportExportAdapter()
     context = ImportExportContext(handler)
     payload = dump_workbook(await adapter.export(context, cluster_id))
     workbook = load_workbook_data(payload, expected_resource_type="cluster")
     sheets = _sheet_map(workbook)
-    assert sheets["26_AgentDefinitions"].rows == [definition]
+    assert "26_AgentDefinitions" not in sheets
     assert [row["template_id"] for row in sheets["24_AdvancedConfigs"].rows] == [advanced_id]
-    assert all(row["object_type"] != "agent_definition" for row in sheets["90_ExtraFields"].rows)
 
-    await handler.delete("agent_definition", {"agent_id": definition_id})
     await handler.delete("advanced_config_template", {"template_id": advanced_id})
     missing = load_workbook_data(payload, expected_resource_type="cluster")
     missing_sheets = _sheet_map(missing)
@@ -78,10 +69,7 @@ async def test_cluster_snapshot_restores_agent_definition_and_checks_dependencie
     report = await adapter.preflight(context, workbook)
     assert report["can_import"], [a for a in report["actions"] if a["action"] not in {"create", "reuse"}]
     outcome = await adapter.apply(context, workbook)
-    assert outcome["created_manager_objects"] == 2
-    restored = await handler.get("agent_definition", {"agent_id": definition_id})
-    assert restored.agent_name == "Test Agent"
-    assert restored.data is None
+    assert outcome["created_manager_objects"] == 1
 
 
 @pytest.mark.asyncio
