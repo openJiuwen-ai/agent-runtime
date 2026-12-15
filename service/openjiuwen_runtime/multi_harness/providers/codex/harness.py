@@ -12,8 +12,13 @@
   NdjsonProcess 的按行 JSON 正好匹配 JSON-RPC 的消息格式。
 - approval 是 Server → Client 的 JSON-RPC request（有 method + id），
   harness 必须发 response。这是 HITL 的基础。
+- 答复里的 decision 要用 codex 自己的词（accept / decline / …），新旧协议各一套；
+  宿主内部的 allow / deny 不能直接发出去（见 :func:`.options.build_approval_response`）。
+- 另外四种 ServerRequest（申请额外权限、向用户提问、MCP 表单、动态工具调用）不是审批，
+  宿主不支持，harness 直接回一个格式正确的拒绝（见 :func:`.options.build_refusal_response`）。
 - 中断是 Client → Server 的 turn/interrupt 请求，codex 会发 turn/completed
   （status: interrupted）收尾。
+- 审批答复里的 cancel（旧协议 abort）同样让 codex 把这一轮收尾，harness 不必再发中断。
 - steer 是 Client → Server 的 turn/steer 请求，往正在进行的 turn 注入新输入。
 - thread_id 由 codex 生成（thread/start 返回 result.thread.id），harness 存检查点，
   续跑用 thread/resume。
@@ -59,6 +64,7 @@ from . import mapping as wire
 from .options import (
     CodexConfig,
     build_approval_response,
+    build_refusal_response,
     build_argv,
     build_config_toml,
     build_env,
@@ -576,15 +582,9 @@ class CodexHarness(SerialTurnHarness):
             try:
                 if wire.is_turn_terminal(frame):
                     return True
-                # 残余帧里夹着审批请求：会话暂在被中断，不能放行。
-                if wire.is_approval_request(frame):
-                    req_id = frame.get("id")
-                    if req_id is not None and self._proc is not None:
-                        await self._proc.send(
-                            build_approval_response(
-                                req_id, decision="deny", reason="turn aborted"
-                            )
-                        )
+                # 残余帧里夹着待答复的请求：会话正在被中断，不能放行，也不能不回。
+                if wire.is_control_request(frame):
+                    await self._refuse_without_host(frame, reason="turn aborted")
             except _ProcessGone:
                 return True
 
@@ -669,14 +669,37 @@ class CodexHarness(SerialTurnHarness):
 
     # ---------- 控制通道：工具审批 ----------
 
+    async def _refuse_without_host(self, frame: Mapping[str, Any], *, reason: str) -> None:
+        """不经过宿主，直接回绝一个 ServerRequest（审批，或宿主不支持的交互）。
+
+        用于两种情形：这一轮正在中止，以及上一轮遗留下来、还没答复的请求。两种情形下都
+        不能放行，也不能不回——codex 还在等这一条。
+        """
+        proc = self._proc
+        request_id = frame.get("id")
+        if proc is None or request_id is None:
+            return
+        method = str(frame.get("method") or "")
+        if wire.is_approval_request(frame):
+            response = build_approval_response(
+                request_id, ApprovalDecision.DENY, method=method, reason=reason
+            )
+        else:
+            response = build_refusal_response(request_id, method=method, message=reason)
+        await proc.send(response)
+
     async def _handle_control_request(
         self, frame: Mapping[str, Any], turn: PendingTurn
     ) -> None:
-        """接住 codex 的 approval ServerRequest 并回答（帧形状已验证）。
+        """接住 codex 的 ServerRequest 并回答。
 
-        codex 问的是"这个工具/命令能不能用"，宿主的答案是允许、拒绝或"本会话内都放行"。
-        认不出的控制请求一律拒绝并产出一个诊断事件：没认出帧就默认放行，等于绕过
-        宿主的全部权限治理。
+        审批请求（命令执行、文件修改）转给宿主：codex 问的是"这个工具/命令能不能用"，
+        宿主的答案是允许、拒绝或"本会话内都放行"。答复必须翻译成 codex 认得的词
+        （见 :func:`build_approval_response`）。
+
+        其余四种（申请额外权限、向用户提问、MCP 表单、动态工具调用）不是审批，宿主的
+        审批卡片回答不了。它们同样必须回——不回 codex 就一直等——所以按各自的格式
+        回一个拒绝，并产出一条诊断事件。
         """
         proc = self._proc
         if proc is None:
@@ -684,6 +707,25 @@ class CodexHarness(SerialTurnHarness):
 
         request_id = frame.get("id")
         if request_id is None:
+            return
+
+        method = str(frame.get("method") or "")
+
+        # 这一轮已经在中止：不再打扰宿主（用户点了停止之后，不该再冒出一张审批卡片），直接回绝。
+        if turn.abort_requested or turn.stop_requested:
+            await self._refuse_without_host(frame, reason="turn aborted")
+            return
+
+        if not wire.is_approval_request(frame):
+            await self.emit(
+                DiagnosticEvent(
+                    level=DiagnosticLevel.WARNING,
+                    message=f"codex {method}: this host cannot answer it; declining",
+                    data={"request_id": request_id},
+                ),
+                turn_id=turn.turn_id,
+            )
+            await proc.send(build_refusal_response(request_id, method=method))
             return
 
         parsed = wire.parse_approval_request(frame)
@@ -694,7 +736,7 @@ class CodexHarness(SerialTurnHarness):
         # 本会话已批准的工具，直接放行
         if tool_name and tool_name in self._session_allow:
             await proc.send(
-                build_approval_response(request_id, decision="allow")
+                build_approval_response(request_id, ApprovalDecision.ALLOW, method=method)
             )
             return
 
@@ -727,7 +769,10 @@ class CodexHarness(SerialTurnHarness):
             )
             await proc.send(
                 build_approval_response(
-                    request_id, decision="deny", reason="no host approval channel"
+                    request_id,
+                    ApprovalDecision.DENY,
+                    method=method,
+                    reason="no host approval channel",
                 )
             )
             return
@@ -735,29 +780,27 @@ class CodexHarness(SerialTurnHarness):
         assert isinstance(response, ToolApprovalResponse)
         decision = response.decision
 
-        # 映射 ApprovalDecision → codex 的 decision 字符串
+        # 把宿主的决定翻译成 codex 认得的词（按请求的 method 选新旧协议）
         if decision in (ApprovalDecision.ALLOW, ApprovalDecision.ALLOW_FOR_SESSION):
             if decision is ApprovalDecision.ALLOW_FOR_SESSION and tool_name:
                 self._session_allow.add(tool_name)
-            await proc.send(
-                build_approval_response(request_id, decision="allow")
-            )
+            await proc.send(build_approval_response(request_id, decision, method=method))
             return
 
         # DENY 或 ABORT
         await proc.send(
             build_approval_response(
-                request_id,
-                decision="deny",
-                reason=response.reason or "denied by host policy",
+                request_id, decision, method=method, reason=response.reason
             )
         )
         if decision is ApprovalDecision.ABORT:
-            # "拒绝并中止整轮"：先回拒绝，再让 codex 把这一轮收尾。
+            # "拒绝并中止整轮"。答复里的 cancel（旧协议是 abort）本身就会让 codex 把这一轮
+            # 以 interrupted 收尾，这里不再补发 turn/interrupt：那一轮可能已经结束，codex 会对
+            # 多余的中断回一个错误响应，这条响应没人读，会被下一轮当成自己的第一帧。
+            # 只记下"这一轮在中止"，读循环据此留出宽限期；codex 没在宽限期内收尾就按中断结算。
             turn.abort_requested = True
             turn.abort_mode = AbortMode.GRACEFUL
             turn.abort_event.set()
-            await self._interrupt_turn(turn, AbortMode.GRACEFUL)
 
     # ---------- 续跑兜底 ----------
 

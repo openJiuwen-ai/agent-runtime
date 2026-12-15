@@ -22,14 +22,23 @@ app-server 是一个长驻子进程，通过 stdin/stdout 上的 JSON-RPC 2.0 �
     Server → Client: item/completed
     Server → Client: turn/completed       (turn 终态，带 usage)
 
-审批（Server → Client 的 JSON-RPC request，需要 Client 响应）::
+审批（Server → Client 的 JSON-RPC request，需要 Client 响应）。答复里的 ``decision``
+必须用 codex 自己的词——新旧两套协议各有一套，和宿主内部的决定（allow / deny）不同。
+取值见 :func:`build_approval_response`::
 
-    item/commandExecution/requestApproval   命令执行审批
-    item/fileChange/requestApproval        文件修改审批
-    item/permissions/requestApproval       权限审批
-    item/tool/requestUserInput             HITL 用户输入
-    applyPatchApproval                      应用补丁审批
-    execCommandApproval                     执行命令审批
+    item/commandExecution/requestApproval   命令执行审批（新协议）
+    item/fileChange/requestApproval         文件修改审批（新协议）
+    applyPatchApproval                      应用补丁审批（旧协议）
+    execCommandApproval                     执行命令审批（旧协议）
+
+另外四种 ServerRequest 不是审批：codex 要的是一段内容或一项授权，不是"允许 / 拒绝"，
+答复格式各不相同。宿主目前不支持这四类交互，统一回一个格式正确的拒绝
+（见 :func:`build_refusal_response`）::
+
+    item/permissions/requestApproval        申请额外的文件系统 / 网络权限
+    item/tool/requestUserInput              向用户提问
+    mcpServer/elicitation/request           MCP 服务器要用户填一张表单
+    item/tool/call                          调用由客户端实现的动态工具
 
 关键差异（与 exec 模式对照）：
 
@@ -51,6 +60,7 @@ from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 from ...contract.errors import ProtocolError
+from ...contract.interactions import ApprovalDecision
 from ...contract.protocol import McpServerConfig, McpTransport, ModelChoice
 
 __all__ = [
@@ -58,6 +68,8 @@ __all__ = [
     "SANDBOX_MODES",
     "APPROVAL_POLICIES",
     "REASONING_EFFORTS",
+    "APPROVAL_METHODS",
+    "UNSUPPORTED_INTERACTION_METHODS",
     "build_argv",
     "build_config_toml",
     "build_env",
@@ -70,6 +82,7 @@ __all__ = [
     "build_turn_steer_request",
     "build_turn_interrupt_request",
     "build_approval_response",
+    "build_refusal_response",
 ]
 
 #: 已验证的 sandbox 取值（官方 config-reference）。
@@ -535,27 +548,129 @@ def build_turn_interrupt_request(
     }
 
 
+#: 新协议的审批请求。客户端在 ``initialize`` 里声明了 ``experimentalApi`` 之后，codex 发这一套。
+_NEW_APPROVAL_METHODS = frozenset(
+    {"item/commandExecution/requestApproval", "item/fileChange/requestApproval"}
+)
+
+#: 旧协议的审批请求。客户端没有声明 ``experimentalApi`` 时，codex 发这一套。
+_LEGACY_APPROVAL_METHODS = frozenset({"execCommandApproval", "applyPatchApproval"})
+
+#: 答复是一个"审批决定"的 ServerRequest（新旧协议都在内）。
+APPROVAL_METHODS: frozenset[str] = _NEW_APPROVAL_METHODS | _LEGACY_APPROVAL_METHODS
+
+#: 不是审批、但同样要客户端答复的 ServerRequest：codex 要的是一段内容或一项授权，
+#: 不是"允许 / 拒绝"。宿主目前不支持这四类交互，按 :func:`build_refusal_response` 回绝。
+UNSUPPORTED_INTERACTION_METHODS: frozenset[str] = frozenset(
+    {
+        "item/permissions/requestApproval",
+        "item/tool/requestUserInput",
+        "mcpServer/elicitation/request",
+        "item/tool/call",
+    }
+)
+
+#: 旧协议的拒绝必须带原因；宿主没给时用这一句。
+_DEFAULT_REJECTION = "denied by host policy"
+
+#: 动态工具调用被回绝时给模型看的说明。
+_DYNAMIC_TOOL_UNSUPPORTED = "dynamic tools are not supported by this host"
+
+
+def _approval_decision(
+    decision: ApprovalDecision | str, *, method: str, reason: str | None
+) -> Any:
+    """把宿主的审批决定翻译成 ``method`` 这类请求认得的 ``decision``。"""
+    if method not in APPROVAL_METHODS:
+        raise ProtocolError(f"codex: {method!r} is not an approval request")
+    value = decision.value if isinstance(decision, ApprovalDecision) else str(decision)
+    legacy = method in _LEGACY_APPROVAL_METHODS
+
+    if value == ApprovalDecision.ALLOW.value:
+        return "approved" if legacy else "accept"
+    if value == ApprovalDecision.ALLOW_FOR_SESSION.value:
+        return "approved_for_session" if legacy else "acceptForSession"
+    if value == ApprovalDecision.DENY.value:
+        if legacy:
+            # 旧协议的拒绝是一个对象，rejection 必须有
+            return {"denied": {"rejection": reason or _DEFAULT_REJECTION}}
+        return "decline"
+    if value == ApprovalDecision.ABORT.value:
+        return "abort" if legacy else "cancel"
+    raise ProtocolError(f"codex: unknown approval decision {value!r}")
+
+
 def build_approval_response(
     request_id: int | str,
-    decision: str = "allow",
+    decision: ApprovalDecision | str,
     *,
+    method: str,
     reason: str | None = None,
 ) -> dict[str, Any]:
-    """构造 approval 的 JSON-RPC response。
+    """构造审批 ServerRequest 的 JSON-RPC response。
 
-    已验证（Codex 0.175.0 TS schema）：approval ServerRequest 需要 response。
-    decision 取值：``allow`` / ``deny`` / ``allow_for_session``。
+    宿主的决定（:class:`ApprovalDecision`）要翻译成 codex 认得的取值。新旧两套协议的词
+    不同，所以必须按请求的 ``method`` 查。下表来自 Codex 0.175.0 自己导出的协议定义
+    （``codex app-server generate-json-schema``）::
+
+        宿主的决定          新协议                         旧协议
+        allow             accept                        approved
+        allow_for_session acceptForSession              approved_for_session
+        deny              decline                       {"denied": {"rejection": "<原因>"}}
+        abort             cancel                        abort
+
+    新协议的拒绝没有放原因的字段，``reason`` 只在旧协议的拒绝里发出。
+
+    发了 codex 不认的词，它读不懂这条答复：命令不会执行，模型只会再问一遍。
 
     Args:
         request_id: ServerRequest 的 id（JSON-RPC id）。
-        decision: 审批决定。
-        reason: 拒绝原因（deny 时可选）。
+        decision: 宿主的审批决定。
+        method: 被答复的 ServerRequest 的 method，决定用哪套词。
+        reason: 拒绝原因，只在旧协议的拒绝里发出。
     """
-    result: dict[str, Any] = {"decision": decision}
-    if reason:
-        result["reason"] = reason
     return {
         "jsonrpc": _JSONRPC,
         "id": request_id,
-        "result": result,
+        "result": {
+            "decision": _approval_decision(decision, method=method, reason=reason)
+        },
     }
+
+
+def build_refusal_response(
+    request_id: int | str,
+    *,
+    method: str,
+    message: str | None = None,
+) -> dict[str, Any]:
+    """给宿主不支持的 ServerRequest 回一个格式正确的拒绝。
+
+    这四类请求的答复不是一个"允许 / 拒绝"，各有各的形状。下面是 codex 协议定义里
+    表示"不授予 / 没有答案 / 不接受 / 调用失败"的写法（同样取自 Codex 0.175.0 导出的
+    协议定义）::
+
+        item/permissions/requestApproval   {"permissions": {"fileSystem": null, "network": null}}
+        item/tool/requestUserInput         {"answers": {}}
+        mcpServer/elicitation/request      {"action": "decline"}
+        item/tool/call                     {"success": false, "errorMessage": "<说明>"}
+
+    不回，codex 就一直等着这一条；回了但格式不对，codex 读不懂。格式对了，模型拿到的
+    是一次明确的失败，可以换一种做法继续。
+
+    Args:
+        request_id: ServerRequest 的 id（JSON-RPC id）。
+        method: 被答复的 ServerRequest 的 method。
+        message: 动态工具调用失败时给模型看的说明，省略时用一句固定的话。
+    """
+    if method == "item/permissions/requestApproval":
+        result: dict[str, Any] = {"permissions": {"fileSystem": None, "network": None}}
+    elif method == "item/tool/requestUserInput":
+        result = {"answers": {}}
+    elif method == "mcpServer/elicitation/request":
+        result = {"action": "decline"}
+    elif method == "item/tool/call":
+        result = {"success": False, "errorMessage": message or _DYNAMIC_TOOL_UNSUPPORTED}
+    else:
+        raise ProtocolError(f"codex: no refusal defined for {method!r}")
+    return {"jsonrpc": _JSONRPC, "id": request_id, "result": result}

@@ -22,14 +22,21 @@
 
     turn/failed                 **轮次失败终态**（params.error.message）
 
-审批（Server → Client 的 JSON-RPC request，需要 Client 响应）::
+需要 Client 响应的 ServerRequest 有两组（答复的取值见 :mod:`.options`）。
 
-    item/commandExecution/requestApproval  命令执行审批
-    item/fileChange/requestApproval        文件修改审批
-    item/permissions/requestApproval       权限审批
-    item/tool/requestUserInput             HITL 用户输入
-    applyPatchApproval                      应用补丁审批
-    execCommandApproval                     执行命令审批
+审批——答复是一个审批决定::
+
+    item/commandExecution/requestApproval  命令执行审批（新协议）
+    item/fileChange/requestApproval        文件修改审批（新协议）
+    applyPatchApproval                     应用补丁审批（旧协议）
+    execCommandApproval                    执行命令审批（旧协议）
+
+宿主不支持的其他交互——不是审批，由 harness 直接回绝::
+
+    item/permissions/requestApproval       申请额外权限
+    item/tool/requestUserInput             向用户提问
+    mcpServer/elicitation/request          MCP 表单
+    item/tool/call                         动态工具调用
 
 和 exec 模式的根本差异（决定了本模块的形状）：
 
@@ -56,6 +63,7 @@ from ...contract.events import (
 from ...contract.results import TerminationKind
 from ...kit.accumulator import TurnAccumulator
 from ...kit.failures import classify
+from .options import APPROVAL_METHODS, UNSUPPORTED_INTERACTION_METHODS
 
 __all__ = [
     "is_jsonrpc_response",
@@ -66,6 +74,7 @@ __all__ = [
     "thread_id_of",
     "turn_id_of",
     "is_approval_request",
+    "is_control_request",
     "parse_approval_request",
     "TurnState",
     "apply_frame",
@@ -80,8 +89,9 @@ class MappedFrame:
     Attributes:
         events: 要 emit 的事件元组（可为空）。
         terminal: 这一帧是不是轮次终态（turn/completed 或 turn/failed）。
-        control_request: 如果是 approval ServerRequest，这里放原始帧，
-            供 harness 的 _handle_control_request 处理。None 表示不是 approval。
+        control_request: 需要 harness 答复的 ServerRequest（审批，或宿主不支持的
+            其他交互），这里放原始帧，供 harness 的 _handle_control_request 处理。
+            None 表示不是。
     """
 
     __slots__ = ("events", "terminal", "control_request")
@@ -175,39 +185,36 @@ def turn_id_of(frame: Mapping[str, Any]) -> str | None:
 
 
 # ---------------------------------------------------------------------------
-# approval ServerRequest 解析
+# ServerRequest 分类
 # ---------------------------------------------------------------------------
-
-#: 所有 approval ServerRequest 的 method 名。
-_APPROVAL_METHODS = frozenset(
-    {
-        "item/commandExecution/requestApproval",
-        "item/fileChange/requestApproval",
-        "item/permissions/requestApproval",
-        "item/tool/requestUserInput",
-        "mcpServer/elicitation/request",
-        "item/tool/call",
-        "applyPatchApproval",
-        "execCommandApproval",
-    }
-)
 
 
 def is_approval_request(frame: Mapping[str, Any]) -> bool:
-    """这帧是不是 approval ServerRequest（需要 harness 转发给前端并响应）。"""
-    return is_jsonrpc_request(frame) and str(frame.get("method") or "") in _APPROVAL_METHODS
+    """这帧是不是审批 ServerRequest（harness 转给宿主，由宿主决定放行还是拒绝）。"""
+    return is_jsonrpc_request(frame) and str(frame.get("method") or "") in APPROVAL_METHODS
+
+
+def is_control_request(frame: Mapping[str, Any]) -> bool:
+    """这帧是不是需要 harness 答复的 ServerRequest。
+
+    包括审批请求，以及宿主不支持、要由 harness 直接回绝的那几种交互请求。
+    """
+    method = str(frame.get("method") or "")
+    return is_jsonrpc_request(frame) and (
+        method in APPROVAL_METHODS or method in UNSUPPORTED_INTERACTION_METHODS
+    )
 
 
 def parse_approval_request(frame: Mapping[str, Any]) -> dict[str, Any]:
-    """解析 approval ServerRequest，提取 tool_name / arguments / 标题等。
+    """解析审批 ServerRequest，提取 tool_name / arguments / 标题等。
 
     返回字典的 key：
-        - tool_name: 工具名（commandExecution → 命令，fileChange → 文件路径等）
+        - tool_name: 工具名（commandExecution → 命令，fileChange → 文件修改等）
         - arguments: 参数（命令/文件路径等）
         - title: 审批标题（给前端展示）
         - description: 审批描述
         - raw_params: 原始 params（供 harness 构造 response 时用）
-        - kind: 审批类型（command/file/permission/user_input/patch）
+        - kind: 审批类型（command/file/patch）
     """
     method = str(frame.get("method") or "")
     params = frame.get("params") or {}
@@ -241,36 +248,12 @@ def parse_approval_request(frame: Mapping[str, Any]) -> dict[str, Any]:
         result["arguments"] = {"path": params.get("path") or params.get("filePath") or ""}
         result["title"] = str(params.get("reason") or "Modify file")
         result["description"] = str(params.get("reason") or "")
-    elif method == "item/permissions/requestApproval":
-        result["kind"] = "permission"
-        result["tool_name"] = "permission"
-        result["arguments"] = dict(params.get("request") or {})
-        result["title"] = "Permission request"
-        result["description"] = str(params.get("reason") or "")
-    elif method == "item/tool/requestUserInput":
-        result["kind"] = "user_input"
-        result["tool_name"] = "user_input"
-        result["arguments"] = dict(params.get("prompt") or params)
-        result["title"] = str(params.get("prompt") or "User input required")
-        result["description"] = str(params.get("prompt") or "")
     elif method == "applyPatchApproval":
         result["kind"] = "patch"
         result["tool_name"] = "apply_patch"
         result["arguments"] = {"patch": params.get("patch") or ""}
         result["title"] = "Apply patch"
         result["description"] = str(params.get("reason") or "")
-    elif method == "item/tool/call":
-        result["kind"] = "dynamic_tool"
-        result["tool_name"] = str(params.get("name") or "dynamic_tool")
-        result["arguments"] = dict(params.get("input") or params.get("arguments") or {})
-        result["title"] = str(params.get("description") or result["tool_name"])
-        result["description"] = str(params.get("description") or "")
-    elif method == "mcpServer/elicitation/request":
-        result["kind"] = "elicitation"
-        result["tool_name"] = "mcp_elicitation"
-        result["arguments"] = dict(params)
-        result["title"] = str(params.get("message") or "MCP elicitation")
-        result["description"] = str(params.get("message") or "")
 
     return result
 
@@ -322,11 +305,11 @@ def apply_frame(
     if is_jsonrpc_response(frame):
         return _apply_response(frame, acc)
 
-    # JSON-RPC request（Server → Client 的 approval 请求）
+    # JSON-RPC request（Server → Client 的审批等请求）
     if is_jsonrpc_request(frame):
-        if is_approval_request(frame):
+        if is_control_request(frame):
             return MappedFrame(control_request=frame)
-        # 非 approval 的 ServerRequest，忽略（不处理 attestation/auth 等）
+        # 其他 ServerRequest，忽略（不处理 attestation/auth 等）
         return MappedFrame()
 
     # JSON-RPC notification（Server → Client 的单向通知）
