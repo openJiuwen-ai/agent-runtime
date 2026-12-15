@@ -374,7 +374,7 @@ export function TemplateRefEditor({
     vision_model: tr('为图像理解任务选择模型。', 'Choose a model for image understanding.'),
     image_gen_model: tr('为图片生成任务选择模型。', 'Choose a model for image generation.'),
     skill_prebuilt: tr('选择 Agent 可使用的预置技能，可选择多个。', 'Select one or more prebuilt skills for this Agent.'),
-    source_config: tr('选择技能广场使用的技能源，可选择多个。已绑定的其他源仅保留显示。', 'Select one or more skill marketplace sources. Other sources that are already bound stay visible only.'),
+    source_config: tr('选择技能源、连接器源等 SPI 源配置，可选择多个。已绑定的插件源仅保留显示。', 'Select skill and connector SPI source configs; multiple allowed. Bound plugin sources stay visible only.'),
     mcp: tr('选择 Agent 可调用的预置连接器，可选择多个。', 'Select one or more preset connectors for this Agent.'),
     permissions: tr('设置 Agent 调用工具时遵循的工具安全策略。', 'Set the tool safety policy for Agent tool calls.'),
     embedding_model: tr('选择文本向量化使用的模型。', 'Choose a model for text embeddings.'),

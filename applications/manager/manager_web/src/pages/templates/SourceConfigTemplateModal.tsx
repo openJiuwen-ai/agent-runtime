@@ -41,7 +41,7 @@ const FIELD_MAX_LENGTH = {
   endpoint_ref: 2048,
 } as const;
 
-const KIND_OPTIONS: SourceConfigKind[] = ['skill', 'plugin'];
+const KIND_OPTIONS: SourceConfigKind[] = ['skill', 'connector', 'plugin'];
 
 interface FormState {
   template_name: string;
@@ -164,7 +164,7 @@ function parseCapabilities(raw: string): string[] {
 export function SourceConfigTemplateModal({
   open,
   template,
-  defaultKind = 'skill',
+  defaultKind = 'connector',
   lockKind = false,
   onClose,
   onSaved,
