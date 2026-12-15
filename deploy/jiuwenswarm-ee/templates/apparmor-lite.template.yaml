@@ -1,0 +1,98 @@
+# jiuwenbox-lite AppArmor profile node distributor (rendered/deployed with the
+# jiuwenbox-lite workload). A privileged DaemonSet writes the profile into
+# /etc/apparmor.d on every node and loads it with apparmor_parser -r.
+# This is a node-management component: its privilege is used only to load the
+# profile and never enters any business container, so it does not conflict with
+# the constraint of not granting SYS_ADMIN to the jiuwenbox sidecar.
+# Single rule source: apparmor/jiuwenbox-lite.profile. render_templates injects
+# its bytes into the ConfigMap and its SHA-256 into the DaemonSet annotation;
+# the loader refuses to load a stale ConfigMap volume and waits for kubelet sync.
+# Readiness is checked from DaemonSet status (all target nodes, current generation)
+# before the Lite workload is rolled out; no silent fallback to unconfined.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: jiuwenbox-lite-apparmor-profile
+  namespace: <<NAMESPACE>>
+  labels:
+    app: jiuwenbox-lite-apparmor
+data:
+  # Content replaced from the single source file during rendering.
+  jiuwenbox-lite.profile: ""
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: jiuwenbox-lite-apparmor
+  namespace: <<NAMESPACE>>
+  labels:
+    app: jiuwenbox-lite-apparmor
+spec:
+  selector:
+    matchLabels:
+      app: jiuwenbox-lite-apparmor
+  template:
+    metadata:
+      labels:
+        app: jiuwenbox-lite-apparmor
+      annotations:
+        # Written from the profile SHA-256 during rendering; changing the rule
+        # changes this annotation and rolls every node loader.
+        apparmor.jiuwen/profile-sha256: ""
+    spec:
+      hostPID: true
+      containers:
+        - name: loader
+          image: <<APPARMOR_LOADER_IMAGE>>
+          imagePullPolicy: IfNotPresent
+          command: ["/bin/sh", "-c"]
+          args:
+            - |
+              set -e
+              expected="$EXPECTED_PROFILE_SHA"
+              profile=/profile/jiuwenbox-lite.profile
+              # ConfigMap volume refresh is asynchronous; never load a stale rule.
+              while :; do
+                actual=$(sha256sum "$profile" | awk '{print $1}')
+                [ "$actual" = "$expected" ] && break
+                echo "waiting for profile volume sync ($actual != $expected)"
+                sleep 2
+              done
+              install -m 0644 "$profile" /host/etc/apparmor.d/jiuwenbox-lite
+              apparmor_parser -r /host/etc/apparmor.d/jiuwenbox-lite
+              aa-status 2>/dev/null | grep -q 'jiuwenbox-lite' || {
+                echo 'ERROR: jiuwenbox-lite profile not loaded'; exit 1; }
+              echo "jiuwenbox-lite apparmor profile loaded ($expected)"
+              exec sleep infinity
+          env:
+            - name: EXPECTED_PROFILE_SHA
+              valueFrom:
+                fieldRef:
+                  fieldPath: "metadata.annotations['apparmor.jiuwen/profile-sha256']"
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: profile-src
+              mountPath: /profile
+              readOnly: true
+            - name: host-apparmor-d
+              mountPath: /host/etc/apparmor.d
+            - name: host-security
+              mountPath: /sys/kernel/security
+          readinessProbe:
+            exec:
+              command: ["sh", "-c", "aa-status 2>/dev/null | grep -q 'jiuwenbox-lite'"]
+            initialDelaySeconds: 2
+            periodSeconds: 10
+      volumes:
+        - name: profile-src
+          configMap:
+            name: jiuwenbox-lite-apparmor-profile
+        - name: host-apparmor-d
+          hostPath:
+            path: /etc/apparmor.d
+            type: Directory
+        - name: host-security
+          hostPath:
+            path: /sys/kernel/security
+            type: Directory

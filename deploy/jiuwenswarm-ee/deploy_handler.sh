@@ -144,6 +144,33 @@ resolve_targets() {
 filter_targets_by_deploy_mode() {
   local mode="${DEPLOY_VARS["AGENT_RUNTIME_DEPLOY_MODE"]}" comp
   [ "${SCOPE:-}" = manager ] && return 0
+  # jiuwenbox-lite：sidecar 绑定命名 AppArmor profile，需先把 profile 下发并
+  # 加载到承载 Lite 的节点。仅当本次 up（非 render-only）确实包含 Lite 工作负载
+  # 时加入安装目标：routing/off 看 agentserver；full 看 runtime（默认目标含
+  # runtime，显式目标必须点名 runtime），因为 full 的 AgentServer 由 runtime 与
+  # 默认模板激活后创建。只更新 gateway/redis/secret、管理面、普通 JiuwenBox、
+  # 沙箱关闭、down、render-only 都不安装节点级特权组件。
+  if [ "${CMD}" = up ] && [ "${DEPLOY_VARS["RENDER_ONLY"]}" != true ] \
+     && [ "${SCOPE:-}" != manager ] \
+     && [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox-lite ]; then
+    local need_profile=0
+    case "$mode" in
+      routing|off) in_array agentserver "${TARGETS[@]}" && need_profile=1 ;;
+      full) if [ "${TARGETS_EXPLICIT}" = 0 ]; then
+              need_profile=1   # 默认目标随后必然补齐 runtime 并激活模板
+            else
+              in_array runtime "${TARGETS[@]}" && need_profile=1
+            fi ;;
+    esac
+    if [ "$need_profile" = 1 ] && ! in_array apparmor-lite "${TARGETS[@]}"; then
+      # 只有本次确需安装规则时才校验 Lite 专属镜像；空覆盖值沿用发布默认。
+      local aa_img="${DEPLOY_VARS["APPARMOR_LOADER_IMAGE"]:-}"
+      { [ -n "$aa_img" ] && [[ "$aa_img" =~ ^[A-Za-z0-9._:@/-]+$ ]] \
+        && [ "$aa_img" != "harbor.example.com/base/apparmor-loader:1.0" ]; } \
+        || error "本次需要安装 apparmor-lite，但发布包未提供可拉取的 APPARMOR_LOADER_IMAGE（占位值或空值）；请联系发布方提供配套镜像，勿在部署侧填写"
+      TARGETS+=("apparmor-lite")
+    fi
+  fi
   if [ "${TARGETS_EXPLICIT}" = 0 ]; then
     if [ "$CMD" = up ]; then
       local -a adjusted=()
@@ -184,6 +211,9 @@ filter_targets_by_deploy_mode() {
         error "AGENT_RUNTIME_DEPLOY_MODE=off：不部署 agent-runtime（请从目标剔除 runtime，或改用 routing/full）";;
     esac
   done
+  # 安装目标可能在上面追加，显式目标分支也必须统一按依赖序重排，
+  # 保证 apparmor-lite 位于 agentserver / runtime 之前。
+  sort_targets
 }
 
 # k8s 形态：业务 ns 部署基础服务放行并提示（本 ns 实例优先于 default 共享实例被消费）；
@@ -404,6 +434,48 @@ wait_ready() { # $1=组件
     sleep 10
   done
   error "$comp 就绪等待超时（mode=$mode），人工检查: kubectl get pod -n $KCTL_NS -l '$label'"
+}
+
+# apparmor-lite 是节点级 DaemonSet：Pod 级 ready 计数会把「3 个节点只出现 1 个 Pod」
+# 误判为 1/1 就绪。这里按 DaemonSet status 判定：期望节点非零、本次配置代次已观测、
+# 更新与就绪节点数都追平期望；失败时给出节点状态与原因。
+wait_ready_apparmor_lite() {
+  local name=jiuwenbox-lite-apparmor path resp code i iters
+  local desired updated ready observed generation reasons
+  local tmp; tmp=$(kctl_tmpdir)
+  resp="$tmp/apparmor-lite-ds.json"
+  path=$(kctl_kind_path DaemonSet "$KCTL_NS") \
+    || error "未收录 DaemonSet API 路径，无法检查 apparmor-lite 节点覆盖"
+  iters=$(( ${WAIT_TIMEOUT_SECS:-300} / 10 ))
+  (( iters >= 1 )) || iters=1
+  for ((i = 1; i <= iters; i++)); do
+    code=$(kctl_http GET "$path/$name" "$resp")
+    if [ "$code" = 200 ]; then
+      desired=$(yq '.status.desiredNumberScheduled // 0' "$resp" 2>/dev/null)
+      updated=$(yq '.status.updatedNumberScheduled // 0' "$resp" 2>/dev/null)
+      ready=$(yq '.status.numberReady // 0' "$resp" 2>/dev/null)
+      observed=$(yq '.status.observedGeneration // 0' "$resp" 2>/dev/null)
+      generation=$(yq '.metadata.generation // 0' "$resp" 2>/dev/null)
+      if [ "${desired:-0}" -gt 0 ] 2>/dev/null \
+        && [ "$updated" = "$desired" ] && [ "$ready" = "$desired" ] \
+        && [ "$observed" = "$generation" ]; then
+        success "apparmor-lite 就绪（$ready/$desired 节点，generation=$generation）"
+        return 0
+      fi
+      [ $((i % 3)) -eq 1 ] && info "等 AppArmor 规则加载…（更新 ${updated:-0}/${desired:-0}，就绪 ${ready:-0}/${desired:-0}，代次 ${observed:-0}/${generation:-0}）"
+    else
+      [ $((i % 3)) -eq 1 ] && info "等 apparmor-lite DaemonSet 状态…（HTTP $code）"
+    fi
+    sleep 10
+  done
+  reasons=$(yq -r '
+    (.status.conditions[]? | select(.status != "True") | .type + ": " + (.message // "")),
+    (.status.desiredNumberScheduled // 0 | "desired=" + tostring),
+    (.status.updatedNumberScheduled // 0 | "updated=" + tostring),
+    (.status.numberReady // 0 | "ready=" + tostring),
+    (.status.observedGeneration // 0 | "observedGeneration=" + tostring)
+  ' "$resp" 2>/dev/null | head -20)
+  error "apparmor-lite 就绪等待超时（节点规则未全部加载，禁止放行业务）: ${reasons:-无 DaemonSet 状态}；人工检查: kubectl describe ds -n $KCTL_NS $name"
 }
 
 # ---------- 部署 / 卸载 ----------
@@ -646,7 +718,11 @@ deploy_component() { # $1=组件 $2=序号 $3=总数
     manager-server) sync_manager_server_sa_pull_secrets;;
   esac
   ensure_workload "${paths[@]}"
-  wait_ready "$comp"
+  if [ "$comp" = apparmor-lite ]; then
+    wait_ready_apparmor_lite
+  else
+    wait_ready "$comp"
+  fi
   KCTL_NS="$saved_ns"
   progress_json component component="$comp" index="$idx" total="$n" state=ok
   _CURRENT_COMPONENT=""

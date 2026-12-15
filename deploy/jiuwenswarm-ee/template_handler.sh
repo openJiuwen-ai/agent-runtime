@@ -148,6 +148,26 @@ render_component_files() { # $1=组件 → stdout: 渲染的清单文件名（�
   printf '%s\n' "${files[*]}"
 }
 
+# apparmor-lite 规则只有一份源文件：apparmor/jiuwenbox-lite.profile。
+# 渲染时注入 ConfigMap，并把同一文件的 SHA-256 写入 DaemonSet annotation；
+# 规则升级时 annotation 变化触发滚动更新，容器侧校验卷内容摘要后才加载。
+apply_apparmor_profile_extras() {
+  in_array apparmor-lite.yaml "$@" || return 0
+  local f="$CONF_DIR/apparmor-lite.yaml" src="$SCRIPT_DIR/apparmor/jiuwenbox-lite.profile" sha
+  [ -f "$f" ] && [ -f "$src" ] \
+    || error "apparmor-lite 规则源文件缺失: $src（清单 $f）"
+  sha=$(sha256sum "$src" | awk '{print $1}')
+  PROFILE_CONTENT="$(cat "$src")" PROFILE_SHA="$sha" yq -i '
+    (select(.kind == "ConfigMap") | .data["jiuwenbox-lite.profile"]) = strenv(PROFILE_CONTENT) |
+    (select(.kind == "DaemonSet") | .spec.template.metadata.annotations["apparmor.jiuwen/profile-sha256"]) = strenv(PROFILE_SHA)
+  ' "$f" || error "apparmor-lite 规则注入失败: $f"
+  [ "$(yq -r 'select(.kind == "ConfigMap") | .data["jiuwenbox-lite.profile"]' "$f")" = "$(cat "$src")" ] \
+    || error "apparmor-lite ConfigMap 规则与源文件不一致: $f"
+  [ "$(yq -r 'select(.kind == "DaemonSet") | .spec.template.metadata.annotations["apparmor.jiuwen/profile-sha256"]' "$f")" = "$sha" ] \
+    || error "apparmor-lite 规则摘要注入失败: $f"
+  info "apparmor-lite 规则已注入（sha256=$sha）"
+}
+
 render_templates() {
   local comp out f
   local -a wanted=()
@@ -167,6 +187,7 @@ render_templates() {
   apply_runtime_mode_extras "${wanted[@]}"
   apply_sandbox_type_extras "${wanted[@]}"
   apply_jiuwenbox_extras "${wanted[@]}"
+  apply_apparmor_profile_extras "${wanted[@]}"
   apply_run_as_extras "${wanted[@]}"
   apply_dev_code_mounts "${wanted[@]}"
   render_link_mtls "${wanted[@]}"

@@ -1664,3 +1664,43 @@ async def test_template_empty_namespace_roundtrip(runtime):
     t = await runtime.config_store.get_template("tpl-1")
     assert t.namespace == ""
     assert t.deploy_subset()["namespace"] == ""
+
+
+# ------------------------------- R1 具名 profile 全量导入/读回（隔离测试库）
+@requires_lua
+async def test_config_sync_roundtrips_named_profile(runtime):
+    """完整载荷导入后读回：目标 sidecar 恰一个、名称完整；非法配置失败无写入。"""
+    store = runtime.config_store
+    lite_sc = {
+        "runAsUser": 0, "runAsGroup": 0,
+        "capabilities": {"add": ["SETUID", "SETGID", "SETFCAP"]},
+        "seccompProfile": {"type": "Unconfined"},
+        "appArmorProfile": {"type": "Localhost", "localhostProfile": "jiuwenbox-lite"},
+    }
+    sc = _sidecar("box", 8321)
+    payload = _payload([_tpl("tpl-lite", sidecars=[sc])], [_scope(SCOPE, "tpl-lite")])
+    # split_sync_payload 助手只识别 legacy 布尔字段，直接写三段式 wire 载荷
+    sc_container = next(c for c in payload["containers"] if c["name"] == "box")
+    sc_container["securityContext"] = lite_sc
+    await store.config_sync(payload)
+    tpl = await store.get_template("tpl-lite")
+    assert tpl is not None
+    assert [s["name"] for s in tpl.sidecars] == ["box"]
+    box = tpl.sidecars[0]
+    assert box["security_context"]["apparmor_profile"] == "jiuwenbox-lite"
+    assert box["security_context"]["seccomp_unconfined"] is True
+    assert box["security_context"]["apparmor_unconfined"] is False
+    before_rows = deepcopy(tpl.sidecars)
+    before_ver = tpl.deploy_ver()
+
+    # 失败无写入：非法具名（带 localhost/ 前缀）同步被拒，前后表内容和模板版本均不变
+    bad = deepcopy(payload)
+    bad_container = next(c for c in bad["containers"] if c["name"] == "box")
+    bad_container["securityContext"]["appArmorProfile"][
+        "localhostProfile"] = "localhost/jiuwenbox-lite"
+    with pytest.raises(InvalidParams, match="box"):
+        await store.config_sync(bad)
+    after = await store.get_template("tpl-lite")
+    assert after is not None
+    assert after.sidecars == before_rows
+    assert after.deploy_ver() == before_ver

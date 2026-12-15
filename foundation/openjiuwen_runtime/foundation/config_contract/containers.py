@@ -349,11 +349,12 @@ def _canonical_secctx(value: Any, where: str) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise fail(
             f"{where}.security_context must be an object, got {value!r}")
-    unknown = set(value) - _SECCTX_KEYS
+    optional = {"apparmor_profile"}
+    unknown = set(value) - (_SECCTX_KEYS | optional)
     if unknown:
         raise fail(
             f"{where}.security_context unknown keys {sorted(unknown)}; "
-            f"allowed: {sorted(_SECCTX_KEYS)}")
+            f"allowed: {sorted(_SECCTX_KEYS | optional)}")
     out = dict(SECCTX_DEFAULT)
     for key in ("run_as_user", "run_as_group"):
         if value.get(key) is not None:
@@ -368,6 +369,22 @@ def _canonical_secctx(value: Any, where: str) -> dict[str, Any]:
     for key in ("seccomp_unconfined", "apparmor_unconfined"):
         out[key] = _bool(
             value.get(key, False), f"{where}.security_context", key)
+    profile = value.get("apparmor_profile")
+    if profile is not None:
+        if not isinstance(profile, str) or not profile.strip():
+            raise fail(
+                f"{where}.security_context.apparmor_profile must be a "
+                f"non-empty string or null, got {profile!r}")
+        profile = profile.strip()
+        if profile.startswith("localhost/"):
+            raise fail(
+                f"{where}.security_context.apparmor_profile must be a bare "
+                f"name without 'localhost/' prefix, got {profile!r}")
+        out["apparmor_profile"] = profile
+    if out.get("apparmor_profile") and out["apparmor_unconfined"]:
+        raise fail(
+            f"{where}.security_context cannot set both apparmor_unconfined "
+            f"and apparmor_profile")
     return out
 
 
@@ -819,6 +836,10 @@ def _fill_defaults(item: dict[str, Any], role: str) -> Optional[dict[str, Any]]:
     out["security_context"] = {
         key: secctx.get(key, default)
         for key, default in SECCTX_DEFAULT.items()}
+    # 具名 AppArmor profile 为可选第 8 键：仅在确有值时复制，避免给旧配置
+    # 注入空键（指纹伪变化）或在 normalize_pod_spec 中丢失具名策略。
+    if secctx.get("apparmor_profile") is not None:
+        out["security_context"]["apparmor_profile"] = secctx["apparmor_profile"]
     probe = out.get("readiness_probe")
     if not isinstance(probe, dict):
         probe = {}

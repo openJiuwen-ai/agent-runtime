@@ -203,6 +203,13 @@ prepare_manager_defaults_db_vars() {
     || DEPLOY_VARS["MANAGER_DB_PASSWORD"]="${DEPLOY_VARS["DB_ROOT_PASSWORD"]}"
 }
 
+# Lite + full 模式的模板生效还依赖管理面实例资源绑定 ref_template_id 指向本次
+# 导入的新模板。导入缺失/跳过/失败时不能让 up 看起来「Lite 已启用」，必须点名。
+lite_defaults_skip_notice() { # $1=原因
+  [ "${DEPLOY_VARS["SANDBOX_TYPE"]:-}" = jiuwenbox-lite ] || return 0
+  warning "Lite 未启用：$1；full 模式请确认管理面实例资源已绑定本次导入的 Lite 模板（ref_template_id）"
+}
+
 # 产品面 up 成功后调用：按开关导入默认容器/运行时模板（幂等）
 # manager up 不导入——源文件与运行面绑定，管理面只提供落库表
 # 仅当本次 TARGETS 含 runtime（本次确实渲染了 agentserver.json）才导入，
@@ -230,11 +237,13 @@ maybe_import_runtime_defaults() {
 
   if [ ! -f "$src" ]; then
     warning "MANAGER_RUNTIME_DEFAULTS_ENABLED=true 但缺少 $src：跳过默认运行时模板导入（本次含 runtime，请检查渲染是否成功）"
+    lite_defaults_skip_notice "缺少 $src"
     return 0
   fi
 
   if ! command -v python3 >/dev/null 2>&1; then
     warning "跳过默认运行时模板导入：部署机缺少 python3"
+    lite_defaults_skip_notice "部署机缺少 python3"
     return 0
   fi
   dialect="${DEPLOY_VARS["DB_TYPE"]}"
@@ -247,6 +256,7 @@ maybe_import_runtime_defaults() {
   resolve_builtin_svc_locations
   if ! resolve_defaults_endpoint; then
     warning "跳过默认运行时模板导入：${DEFAULTS_SKIP_REASON:-无法解析管理面库连接}"
+    lite_defaults_skip_notice "${DEFAULTS_SKIP_REASON:-管理面库连接不可用}"
     return 0
   fi
   if ! build_defaults_sql_cmd; then
@@ -271,10 +281,16 @@ maybe_import_runtime_defaults() {
       || [[ "${out,,}" == *"does not exist"* ]] \
       || [[ "${out,,}" == *"no such table"* ]]; then
       warning "跳过默认运行时模板导入：管理面库或模板表尚未就绪"
+      lite_defaults_skip_notice "管理面库或模板表尚未就绪"
     else
       warning "默认运行时模板导入失败，已跳过（不影响本次 up）${out:+: $out}"
+      lite_defaults_skip_notice "默认运行时模板导入失败"
     fi
     return 0
   fi
   success "$out"
+  if [ "${DEPLOY_VARS["SANDBOX_TYPE"]:-}" = jiuwenbox-lite ] \
+     && [ "${DEPLOY_VARS["AGENT_RUNTIME_DEPLOY_MODE"]}" = full ]; then
+    info "Lite/full：模板已导入；请确认管理面实例资源绑定 ref_template_id 指向本次导入的 Lite 模板，否则仍下发旧配置"
+  fi
 }

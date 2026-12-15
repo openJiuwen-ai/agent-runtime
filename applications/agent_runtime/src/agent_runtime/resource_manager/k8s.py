@@ -31,7 +31,7 @@ from ..containers import (
     main_sse_port,
     normalize_pod_spec,
 )
-from ..errors import DeployFailed
+from ..errors import DeployFailed, InvalidParams
 from ..link_mtls import LinkMTLSConfig
 from ..mounts import normalize_mounts
 from .models import POD_LABEL_KEY, POD_LABEL_VALUE, PodDeployInfo, PodInfo
@@ -658,9 +658,28 @@ class RealK8sPodClient(K8sPodClient):
         container_kwargs["security_context"] = self._build_security_context(
             c, secctx)
         container = c.V1Container(**container_kwargs, **cmd_kwargs)
-        # apparmor unconfined 只能以 Pod annotation 表达(老 SDK 同款)
-        annotations = ({f"container.apparmor.security.beta.kubernetes.io/{cont['name']}":
-                        "unconfined"} if secctx.get("apparmor_unconfined") else {})
+        # AppArmor 以 Pod annotation 表达(老 SDK 同款);具名 Localhost
+        # profile 需带 localhost/ 前缀,Unconfined 保持旧值兼容。
+        aa_key = (f"container.apparmor.security.beta.kubernetes.io/"
+                  f"{cont['name']}")
+        aa_profile = secctx.get("apparmor_profile")
+        if aa_profile is not None:
+            # 缓存可能是脏数据：具名策略须为非空裸名，且不能与 unconfined 冲突。
+            # 不静默降级，直接 fail（沿用契约层的 InvalidParams）。
+            if not isinstance(aa_profile, str) or not aa_profile.strip() \
+                    or aa_profile.strip().startswith("localhost/"):
+                raise InvalidParams(
+                    f"container {cont['name']!r} cached apparmor_profile must be "
+                    f"a non-empty bare name, got {aa_profile!r}")
+            if secctx.get("apparmor_unconfined"):
+                raise InvalidParams(
+                    f"container {cont['name']!r} cannot set both "
+                    f"apparmor_unconfined and apparmor_profile")
+            annotations = {aa_key: f"localhost/{aa_profile.strip()}"}
+        elif secctx.get("apparmor_unconfined"):
+            annotations = {aa_key: "unconfined"}
+        else:
+            annotations = {}
         return container, volumes, annotations
 
     def build_pod_body(self, pod_id: str, spec: dict[str, Any]) -> Any:

@@ -4,6 +4,8 @@ normalize_pod_spec 指纹承重(2026-09 统一重构的新基线)。"""
 
 from __future__ import annotations
 
+from copy import deepcopy
+
 import pytest
 
 from agent_runtime.containers import (
@@ -652,3 +654,29 @@ def test_sidecars_empty_list_normalized_to_none():
     assert t_empty.sidecars is None
     assert t_empty == t_none
     assert t_empty.deploy_ver() == t_none.deploy_ver()
+
+
+# ------------------------------- R1 具名 profile 指纹承重
+def test_normalization_keeps_profile_and_fingerprint():
+    """连续两次 normalize 幂等保名；无名称旧指纹不变；只改名指纹必变。"""
+    named = _spec(sidecars=[{
+        "name": "box", "image": "j:1",
+        "security_context": {"apparmor_unconfined": False,
+                             "apparmor_profile": "jiuwenbox-lite"},
+    }])
+    once = normalize_pod_spec(named)
+    twice = normalize_pod_spec(once)
+    assert once == twice
+    assert twice["sidecars"][0]["security_context"]["apparmor_profile"] == "jiuwenbox-lite"
+
+    # 无名称：旧规范形与指纹黄金不变
+    no_name = _spec(sidecars=[{"name": "box", "image": "j:1"}])
+    assert "apparmor_profile" not in normalize_pod_spec(no_name)["sidecars"][0][
+        "security_context"]
+    assert _ver(named) != _ver(no_name)          # 具名策略改变部署指纹
+    assert _ver(named) == _ver(deepcopy(named))  # 同一规范形指纹稳定
+
+    # 只改策略名：指纹必须不同
+    renamed = deepcopy(named)
+    renamed["sidecars"][0]["security_context"]["apparmor_profile"] = "other-profile"
+    assert _ver(named) != _ver(renamed)
