@@ -82,6 +82,8 @@ class TurnAccumulator:
         self._tools: dict[str, _ToolItem] = {}
         self._usage = TurnUsage()
         self._provider_data: dict[str, Any] = {}
+        #: 最后一次“用户输入并入当前轮”时的回答进度（见 mark_input_boundary）。
+        self._input_boundary: int = 0
 
     # ---------- 输出 ----------
 
@@ -164,6 +166,24 @@ class TurnAccumulator:
         return "".join(
             b.text for b in self._blocks.values() if b.channel is OutputChannel.ANSWER
         )
+
+    def mark_input_boundary(self) -> None:
+        """记录一次“用户输入并入当前轮”的位置。
+
+        插话并入正在跑的轮次后，此地产出的回答属于插话气泡之后的那条回复；
+        而 ``chat.final`` 整体替换的正是那一条。终态文本若把插话前累计的
+        回答也拼进来，用户就会看到插话前的回复出现在插话后的回复里。
+        ``build_completed`` / ``build_interrupted`` 取终态文本时只取最后一次
+        边界之后的回答，见 :meth:`final_answer_text`。
+        """
+        self._input_boundary = len(self.answer_text())
+
+    def final_answer_text(self) -> str:
+        """终态回答文本：最后一次输入边界之后的回答（没有边界时是全部）。"""
+        text = self.answer_text()
+        if self._input_boundary:
+            text = text[self._input_boundary :]
+        return text
 
     # ---------- 工具条目 ----------
 
@@ -310,7 +330,7 @@ class TurnAccumulator:
         )
 
     def _common(self, final_text: str | None) -> dict[str, Any]:
-        text = final_text if final_text is not None else self.answer_text()
+        text = final_text if final_text is not None else self.final_answer_text()
         messages: tuple[TurnMessage, ...] = ()
         if text:
             messages = (
