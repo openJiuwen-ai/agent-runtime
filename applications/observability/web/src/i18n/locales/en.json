@@ -35,6 +35,8 @@
     "placeholderHint": "Content of this tab is to be determined.",
     "audit": {
       "filterTitle": "Filters",
+      "search": "Search",
+      "invalidDateRange": "Invalid date range",
       "allResults": "All",
       "ua": "Normal (UA)",
       "evt": "Abnormal (EVT)",

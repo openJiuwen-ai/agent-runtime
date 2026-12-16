@@ -28,6 +28,79 @@ component_probe_code() { # $1=组件
 # 外挂 Redis（REDIS_HOST 已配置）时从部署目标剔除内置 redis：
 # 默认目标 UP_TARGETS 写死了 redis，若不剔除，up 会无条件重新拉起内置实例。
 # 放在 check_vars 之后调用，渲染与部署两条路径（--render-only / 完整 up）行为一致。
+# 观测栈：
+#   OBSERVABILITY_ENABLED=false  → 默认 up 去掉 loki/otel/observability；显式指定则报错
+#   ENABLE_EXTERNAL_OTEL=true    → 不部署内置 Collector 与 Loki（界面可留）
+#   ENABLE_EXTERNAL_LOKI=true    → 只去掉 Loki，Collector 导出到 LOKI_URL
+#   OBSERVABILITY_IMAGE 为空     → 默认 up 跳过界面；显式 up observability 报错
+# down：conf/ 有上次渲染产物则保留目标以便卸载；无清单说明上次 up 未部署，跳过，
+# 避免「up 因镜像为空跳过 observability，down 却强校验 observability.yaml」死路。
+filter_targets_by_observability() {
+  local comp cf has_conf
+  local -a kept=()
+  for comp in "${TARGETS[@]}"; do
+    if [ "$CMD" = up ] && [ "${DEPLOY_VARS[OBSERVABILITY_ENABLED]}" != true ]; then
+      case "$comp" in
+        loki|otel|observability)
+          if [ "${TARGETS_EXPLICIT:-0}" = 1 ]; then
+            error "OBSERVABILITY_ENABLED=false：不能部署 ${comp}。请改为 true，或从目标中移除 loki/otel/observability"
+          fi
+          info "OBSERVABILITY_ENABLED=false，跳过 ${comp}"
+          continue
+          ;;
+      esac
+    fi
+    if [ "$CMD" = up ] && [ "${DEPLOY_VARS[ENABLE_EXTERNAL_OTEL]}" = true ]; then
+      case "$comp" in
+        loki|otel)
+          info "ENABLE_EXTERNAL_OTEL=true，跳过内置 ${comp}"
+          continue
+          ;;
+      esac
+    fi
+    if [ "$CMD" = up ] && [ "${DEPLOY_VARS[ENABLE_EXTERNAL_LOKI]}" = true ] && [ "$comp" = loki ]; then
+      info "ENABLE_EXTERNAL_LOKI=true，跳过内置 loki"
+      continue
+    fi
+    if [ "$CMD" = up ] && [ "$comp" = observability ]; then
+      if [ -z "${DEPLOY_VARS[OBSERVABILITY_IMAGE]:-}" ]; then
+        if [ "${TARGETS_EXPLICIT:-0}" = 1 ]; then
+          error "OBSERVABILITY_IMAGE 未设置（检查 $CUSTOM_ENV_FILE）。观测界面镜像由出版本流水线构建后填入"
+        fi
+        info "OBSERVABILITY_IMAGE 未设置，跳过观测界面（loki / otel 仍部署）"
+        continue
+      fi
+      [[ "${DEPLOY_VARS[OBSERVABILITY_IMAGE]}" =~ ^[A-Za-z0-9._:@/-]+$ ]] \
+        || error "OBSERVABILITY_IMAGE 含非法字符（仅允许字母数字._:@/-）: ${DEPLOY_VARS[OBSERVABILITY_IMAGE]}"
+    fi
+    if [ "$CMD" = down ]; then
+      case "$comp" in
+        loki|otel|observability)
+          has_conf=0
+          for cf in $(component_files "$comp"); do
+            case "$cf" in *.json) continue;; esac
+            if [ -f "$CONF_DIR/$cf" ]; then
+              has_conf=1
+              break
+            fi
+          done
+          if [ "$has_conf" = 0 ]; then
+            info "conf/ 无 ${comp} 清单（上次 up 未部署），跳过卸载"
+            continue
+          fi
+          ;;
+      esac
+    fi
+    kept+=("$comp")
+  done
+  if [ ${#kept[@]} -eq 0 ]; then
+    TARGETS=()
+  else
+    TARGETS=("${kept[@]}")
+  fi
+  sort_targets
+}
+
 filter_targets_by_external_mode() {
   [ "${DEPLOY_VARS["ENABLE_EXTERNAL_REDIS"]}" = "true" ] || return 0
   local comp
@@ -284,7 +357,7 @@ list_workload_resources() { # $1=yaml 清单（单文件）
   kctl_split_resources "$1" "$(kctl_tmpdir)" || return 0
   for res in "${KCTL_RESOURCES[@]}"; do
     kctl_resource_fields "$res"
-    [ "$KCTL_KIND" = Deployment ] || [ "$KCTL_KIND" = StatefulSet ] || continue
+    [ "$KCTL_KIND" = Deployment ] || [ "$KCTL_KIND" = StatefulSet ] || [ "$KCTL_KIND" = DaemonSet ] || continue
     printf '%s\n' "$res"
   done
 }

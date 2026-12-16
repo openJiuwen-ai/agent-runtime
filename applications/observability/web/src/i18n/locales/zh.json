@@ -35,6 +35,8 @@
     "placeholderHint": "该 Tab 内容待规划，敬请期待。",
     "audit": {
       "filterTitle": "筛选搜索",
+      "search": "搜索",
+      "invalidDateRange": "日期范围无效",
       "allResults": "全部结果",
       "ua": "正常 (UA)",
       "evt": "异常 (EVT)",

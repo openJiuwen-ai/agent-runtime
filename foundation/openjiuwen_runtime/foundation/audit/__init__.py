@@ -3,8 +3,9 @@
 
 """安全审计日志（foundation.audit）。
 
-本阶段：字段清单 format + ContextVar 合并 + OTEL Logs emit（复用 telemetry LoggerProvider）。
+本阶段：字段清单 format + ContextVar 合并 + OTEL Logs emit（复用进程 LoggerProvider）。
 otel endpoint/开关由部署 env 配置，不由 Manager 下发驱动。
+进程启动时调用 install_log_provider_from_env 安装 Logs Provider。
 不做：本地审计文件、管道行、NTP 同步、脱敏、SIEM。
 """
 
@@ -70,6 +71,7 @@ from .facade import (
     log_event,
     reset_audit_manager,
 )
+from .provider import install_log_provider_from_env
 from .models import AuditSnapshot, RuntimeIdentity
 from .schema import FormatSpec, default_format, is_semver
 from .validator import canonicalize_fields, validate_config, validate_format, validate_otel
@@ -127,6 +129,7 @@ __all__ = (
     "format_timestamp",
     "get_audit_context",
     "get_audit_manager",
+    "install_log_provider_from_env",
     "is_semver",
     "log_audit",
     "log_event",

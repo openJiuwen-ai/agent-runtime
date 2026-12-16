@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Fragment, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   LokiApi,
@@ -29,6 +29,44 @@ function formatTime(ms: number): string {
     minute: '2-digit',
     second: '2-digit',
   });
+}
+
+/** Calendar date in the browser's local timezone (not UTC via toISOString). */
+function formatLocalDate(d: Date): string {
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/** Local midnight for a ``YYYY-MM-DD`` date input value. */
+function parseLocalDateInput(value: string): Date | null {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const local = new Date(year, month - 1, day);
+  if (
+    local.getFullYear() !== year
+    || local.getMonth() !== month - 1
+    || local.getDate() !== day
+  ) {
+    return null;
+  }
+  return local;
+}
+
+/** Inclusive Unix-second range for local calendar days [startDate, endDate]. */
+function localDayRangeSeconds(startDate: string, endDate: string): { start: number; end: number } | null {
+  const startLocal = parseLocalDateInput(startDate);
+  const endLocal = parseLocalDateInput(endDate);
+  if (!startLocal || !endLocal) return null;
+  const endExclusive = new Date(endLocal.getFullYear(), endLocal.getMonth(), endLocal.getDate() + 1);
+  return {
+    start: Math.floor(startLocal.getTime() / 1000),
+    end: Math.floor(endExclusive.getTime() / 1000) - 1,
+  };
 }
 
 /** HTTP / 非安全上下文下 clipboard API 常不可用，回退到 textarea + execCommand。 */
@@ -175,49 +213,48 @@ export function AuditLogTab() {
   const { t } = useTranslation();
   const defaultEnd = new Date();
   const defaultStart = new Date(defaultEnd.getTime() - 24 * 3600 * 1000);
-  const [startDate, setStartDate] = useState(defaultStart.toISOString().slice(0, 10));
-  const [endDate, setEndDate] = useState(defaultEnd.toISOString().slice(0, 10));
+  const [startDate, setStartDate] = useState(formatLocalDate(defaultStart));
+  const [endDate, setEndDate] = useState(formatLocalDate(defaultEnd));
   const [eventType, setEventType] = useState('');
   const [userId, setUserId] = useState('');
   const [entries, setEntries] = useState<AuditLogEntry[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const requestSeq = useRef(0);
 
-  const logql = useMemo(() => {
+  const search = async () => {
+    const range = localDayRangeSeconds(startDate, endDate);
+    if (!range || range.end < range.start) {
+      setError(t('observability.audit.invalidDateRange'));
+      setEntries([]);
+      setLoading(false);
+      return;
+    }
+    const seq = ++requestSeq.current;
     let q = '{service_name=~"jiuwenclaw-(agentserver|gateway)"}';
     const filters: string[] = [];
     if (eventType) {
       filters.push(`event_type="${escapeLogqlValue(eventType)}"`);
     }
-    if (userId) filters.push(`UID="${escapeLogqlValue(userId)}"`);
+    if (userId.trim()) filters.push(`UID="${escapeLogqlValue(userId.trim())}"`);
     if (filters.length > 0) {
       q += ` | ${filters.join(' | ')}`;
     }
-    return q;
-  }, [eventType, userId]);
-
-  useEffect(() => {
-    let cancelled = false;
-    (async () => {
-      setLoading(true);
-      setError(null);
-      try {
-        const s = Math.floor(new Date(startDate).getTime() / 1000);
-        const e = Math.floor(new Date(endDate).getTime() / 1000) + 86399;
-        const resp = await LokiApi.queryRange(logql, s, e, 500);
-        if (cancelled) return;
-        setEntries(parseLokiAuditStreams(resp));
-      } catch (err) {
-        if (!cancelled) setError(err instanceof Error ? err.message : String(err));
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
-  }, [logql, startDate, endDate]);
+    setLoading(true);
+    setError(null);
+    setExpanded(null);
+    try {
+      const resp = await LokiApi.queryRange(q, range.start, range.end, 500);
+      if (seq !== requestSeq.current) return;
+      setEntries(parseLokiAuditStreams(resp));
+    } catch (err) {
+      if (seq !== requestSeq.current) return;
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      if (seq === requestSeq.current) setLoading(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -225,7 +262,13 @@ export function AuditLogTab() {
         <div className="flex items-center justify-between">
           <div className="text-sm font-semibold">{t('observability.audit.filterTitle')}</div>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
+        <form
+          className="flex items-center gap-2 flex-wrap"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void search();
+          }}
+        >
           <select
             className="input"
             style={{ width: '140px' }}
@@ -257,7 +300,10 @@ export function AuditLogTab() {
             value={userId}
             onChange={(e) => setUserId(e.target.value)}
           />
-        </div>
+          <button type="submit" className="btn primary" disabled={loading}>
+            {t('observability.audit.search')}
+          </button>
+        </form>
       </div>
 
       {error && <div className="card p-4 text-danger">{error}</div>}

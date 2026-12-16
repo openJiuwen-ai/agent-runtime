@@ -17,7 +17,7 @@
 # .env.custom；up 前渲染到 conf/（渲染产物即部署清单）；down 不渲染，直接消费
 # conf/ 现有清单（按部署时资源名卸载），缺失时提示先 down --render-only 补齐。
 #
-# 约束：agentserver 先于 gateway 部署（gateway 启动依赖 agentserver），脚本已保证；
+# 约束：loki → otel → observability（镜像已填时）先于 agentserver，agentserver 先于 gateway；
 # 命令幂等，可重复执行，已存在资源跳过；副本/镜像与配置不一致时自动 PATCH 对齐。
 # 环境变量：WAIT_TIMEOUT_SECS —— Pod 就绪等待预算，默认 300s（首次拉取镜像建议调大）
 #
@@ -53,6 +53,7 @@ main() {
   progress_json phase phase=validate state=ok
   filter_targets_by_external_mode
   filter_targets_by_deploy_mode   # 三模式目标派生（up 专属；down 模式无关）
+  filter_targets_by_observability # loki/otel/observability：开关、外挂、镜像是否已填
   KCTL_NS="${DEPLOY_VARS["NAMESPACE"]}"   # 全部组件的 namespace 由 .env.custom / -n 统一控制
 
   # --render-only：只渲染清单（纯本地 awk，不需要集群连接与 oc token）
