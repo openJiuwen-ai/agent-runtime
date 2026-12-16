@@ -56,9 +56,3 @@ The system classifies users without any organization membership as **No org**. T
 3. On the target environment's **Org Management** page, select **Import**, choose the workbook, and review the preflight results. Once preflight passes, select **Import** in the dialog and verify the new organization's member list.
 
 Preflight matches organizations by group ID. If that ID already exists in the target environment, the system reuses the organization and its existing memberships. To merge members, add them on the target organization's **Members** tab. After import, review admission and resource access on the target cluster.
-
-## Use the User Console
-
-After signing in, users can choose from their enabled organizations. To use an Agent under an organization, the target cluster must admit the user or their organization and grant the user access to the Agent and runtime.
-
-If the user console still shows the previous organization after membership changes, sign out and sign back in, then check the user's organizations and cluster access.

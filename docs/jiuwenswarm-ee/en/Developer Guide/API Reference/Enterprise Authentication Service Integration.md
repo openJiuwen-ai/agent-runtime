@@ -1,5 +1,7 @@
 # Enterprise Authentication Service Integration
 
+> This guide uses Keycloak as an example to illustrate federated authentication in JiuwenSwarm Enterprise Edition. Configuration varies by identity provider framework and deployment environment. Before deploying, confirm your integration plan with the JiuwenSwarm development team.
+
 JiuwenSwarm Enterprise Edition supports single sign-on (SSO) with an enterprise identity provider over OpenID Connect (OIDC). This guide uses Keycloak and the authorization code flow with PKCE (S256). After an employee signs in to Keycloak, JiuwenSwarm Identity Center validates the Keycloak access token and issues tokens for the platform session. Administrators assign platform roles and resource permissions in JiuwenSwarm.
 
 ## Prerequisites
@@ -36,7 +38,9 @@ Under **Client scopes > Evaluate**, select a test user and inspect the generated
 
 ## Configure JiuwenSwarm Identity Center
 
-Set the following three variables in the deployment tool's `.env.custom` file.
+We recommend configuring federated authentication with a [JSON file](#customize-connections). When you set `IDENTITY_FEDERATION_CONFIG_FILE`, Identity Center loads connections exclusively from that file and ignores all three `IDENTITY_SSO_*` variables below.
+
+If you do not specify a JSON file, you can set the following three variables in the deployment tool's `.env.custom` file.
 
 ```dotenv
 IDENTITY_SSO_SERVER_URL=https://sso.example.com/realms/company
@@ -56,7 +60,7 @@ By default, these variables enable enterprise sign-in for the user console. The 
 
 ### Customize Connections
 
-Use `IDENTITY_FEDERATION_CONFIG_FILE` to register separate connections for multiple realms or to customize button labels, target organizations, or claim mappings. Mount the JSON file in the Identity container and set the variable to its path inside the container. Identity Center gives this file precedence over the three variables. A connection's `surface` defaults to `user`. To enable enterprise sign-in for Manager, configure a separate connection with `surface` set to `manager` and register the Manager callback URLs and **Web origins**. The following example places employees in the `company-employees` organization.
+Use `IDENTITY_FEDERATION_CONFIG_FILE` to register separate connections for multiple realms or to customize button labels, target organizations, or claim mappings. Mount the JSON file in the Identity container and set the variable to its path inside the container. A connection's `surface` defaults to `user`. To enable enterprise sign-in for Manager, configure a separate connection with `surface` set to `manager` and register the Manager callback URLs and **Web origins**. The following example places employees in the `company-employees` organization.
 
 ```json
 {
@@ -75,9 +79,12 @@ Use `IDENTITY_FEDERATION_CONFIG_FILE` to register separate connections for multi
 }
 ```
 
-Use this configuration for a new connection. Once employees start using it, keep the connection ID, issuer, and target organization stable to preserve existing account links. If Keycloak uses a private CA, specify the CA file inside the container with `ca_bundle` and configure employees' browsers to trust the CA.
+Use this configuration for a new connection.
 
-Browser PKCE connections enable silent renewal by default. To disable it for a connection, set `"automatic_silent_renew": false`. When renewal is enabled, also register the full URL ending in `/auth/federation/<connection_id>/silent-callback` under **Valid redirect URIs** for that connection. If a network issue interrupts early renewal, the current token remains usable until it expires. If renewal still has not succeeded by then, the user console returns to the sign-in page and displays “Your login authorization has expired. Please sign in again.” The notice disappears when the user clicks the page.
+- **Account links.** Once employees start using the connection, keep the connection ID, issuer, and target organization stable to preserve existing account links.
+- **Private CA.** If Keycloak uses a private CA, specify the CA file inside the container with `ca_bundle` and configure employees' browsers to trust the CA.
+- **Silent renewal.** Browser PKCE connections enable silent renewal by default. When enabled, register the full URL ending in `/auth/federation/<connection_id>/silent-callback` under **Valid redirect URIs** in Keycloak for that connection. To disable renewal, set `"automatic_silent_renew": false` for the connection.
+- **Renewal failures.** If a network issue interrupts early renewal, the current token remains usable until it expires. If renewal still has not succeeded by then, the user console returns to the sign-in page and displays “Your login authorization has expired. Please sign in again.” The notice disappears when the user clicks the page.
 
 ## Verify Sign-In and Permissions
 
