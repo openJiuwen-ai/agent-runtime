@@ -22,6 +22,7 @@ import pytest
 from ..contract import (
     ApprovalDecision,
     CancelReason,
+    DeliveryMode,
     Capability,
     Checkpoint,
     HarnessContext,
@@ -815,7 +816,55 @@ def test_card_declares_the_capabilities_that_were_verified() -> None:
     assert CARD.supports(Capability.PERSISTENT_SESSION)  # 抓包验证：跨轮存活
     assert CARD.supports(Capability.CHECKPOINT)
     assert CARD.supports(Capability.GRACEFUL_ABORT)  # 抓包验证：带内中断
-    # 没有验证过带内插话和强制中止的通道，所以不声明。
-    assert not CARD.supports(Capability.STEER)
+    # 没有验证过强制中止的通道，所以不声明
+    # 伪 steer：CLI 不支持带内插话，用"先停再发"模拟（_steer 里 interrupt
+    # 当前轮 + 把插话排队成新轮）。声明 STEER 是为了让 chat_service 走 steer
+    # 分支、基类 send(STEER) 在 _steer 返回后 emit InputEvent 让插话进气泡。
+    assert CARD.supports(Capability.STEER)
     assert not CARD.supports(Capability.FORCE_ABORT)
     assert CARD.resource_profile.subprocesses == 1
+
+
+@pytest.mark.asyncio
+async def test_pseudosteer_interrupts_the_current_turn_and_queues_the_steer_text(fake_cli: Path) -> None:
+    """steer on claudecode is a pseudo-steer: the CLI cannot take inline input,
+    so _steer interrupts the running turn and queues the steer text as a new turn.
+    The current turn must end INTERRUPTED, the steer text must run as the next turn,
+    and the current turn's event stream must carry an InputEvent (chat.input_received).
+    """
+    # turn 1: a text turn whose last frame is the interrupted result (honors interrupt)
+    # turn 2: the steer text runs as a fresh turn (a normal text turn)
+    harness = make_harness(
+        fake_cli,
+        turns=[TEXT_TURN[:-1] + [INTERRUPTED_RESULT], TEXT_TURN[1:]],
+        interrupt="honor",
+    )
+    await harness.start(make_context(host_capabilities=frozenset()))
+
+    # start the first turn and wait until the fake CLI is ready
+    first_task = asyncio.ensure_future(run_one_turn(harness, "original task"))
+    await wait_for_stderr(harness, "FAKE-READY")
+
+    # read the first turns events concurrently so the steer can happen while it runs
+    # send the steer while the first turn is still active
+    await harness.send(HarnessInput(text="steer text", request_id="req_steer"), mode=DeliveryMode.STEER)
+
+    # the first turn should now be interrupted by the steer
+    first_events = await asyncio.wait_for(first_task, timeout=5)
+    assert "FAKE-GOT-INTERRUPT" in harness._proc.stderr_tail()  # noqa: SLF001
+    result = terminal_of(first_events)
+    assert result.status is TurnStatus.INTERRUPTED
+    assert result.termination.kind is TerminationKind.USER_ABORT
+
+    # the current turn must carry an InputEvent for the steer text
+    input_events = [
+        e for e in first_events
+        if hasattr(e.payload, "input_request_id") and e.payload.input_request_id == "req_steer"
+    ]
+    assert input_events, "the interrupted turns event stream must carry an InputEvent for the steer"
+
+    # the steer text was queued as a new turn; run it and verify it completes
+    second_events = await asyncio.wait_for(run_one_turn(harness), timeout=5)
+    assert terminal_of(second_events).status is TurnStatus.COMPLETED
+    await harness.stop()
+

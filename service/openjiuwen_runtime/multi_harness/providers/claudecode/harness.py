@@ -23,6 +23,7 @@ import json
 import os
 import tempfile
 import time
+import uuid
 from typing import Any, Mapping
 
 from ...contract.card import Capability, HarnessCard, HostCapability, ResourceProfile
@@ -38,7 +39,7 @@ from ...contract.interactions import (
     ToolApprovalRequest,
     ToolApprovalResponse,
 )
-from ...contract.protocol import AbortMode, HarnessContext, ResumePolicy
+from ...contract.protocol import AbortMode, DeliveryMode, HarnessContext, HarnessInput, ResumePolicy
 from ...contract.results import TerminationKind, TurnResult
 from ...kit.accumulator import TurnAccumulator
 from ...kit.ndjson import DEFAULT_MAX_LINE_BYTES, NdjsonProcess
@@ -62,6 +63,7 @@ CARD = HarnessCard(
             Capability.PERSISTENT_SESSION,
             Capability.CHECKPOINT,
             Capability.GRACEFUL_ABORT,
+            Capability.STEER,  # 伪 steer：先停再发
             Capability.MCP_TOOLS,
             Capability.ENDPOINT_MODELS,
             Capability.MODEL_SELECTION,
@@ -416,6 +418,55 @@ class ClaudeCodeHarness(SerialTurnHarness):
             TerminationKind.HARNESS_STOP if turn.stop_requested else TerminationKind.USER_ABORT
         )
         return TurnPhase.ABORTED, acc.build_interrupted(kind=kind)
+
+    # ---------- 可选能力：STEER（伪 steer：先停再发）----------
+
+    async def _steer(
+        self, turn: PendingTurn, content: HarnessInput, *, message_id: str
+    ) -> None:
+        """执行中插话（伪 steer）。
+
+        Claude Code CLI 不支持往进行中的 turn 注入输入（实测确认：第二帧
+        ``user_input`` 被排队成下一个 turn，不会并入当前 turn）。这里用"先停再发"
+        模拟 steer 的用户可见效果：
+
+        1. 优雅中断当前轮——CLI 自己收尾，给已生成的部分输出（interrupted 终态）。
+        2. 把插话作为新轮排队，supervisor 在当前轮结束后立即取出执行。
+
+        基类 ``send(STEER)`` 在本方法返回后会 ``emit InputEvent(turn_id=turn.turn_id)``
+        ——也就是当前轮的事件流。所以插话会以 ``chat.input_received`` 帧出现在当前轮
+        的 SSE 流里（在 interrupted 终态帧之前），前端据此把插话画成用户气泡。
+
+        与 codex 真 steer 的差异：codex 不中断当前轮（插话并入上下文，当前轮继续跑），
+        伪 steer 会中断当前轮（插话作为新轮，当前轮的部分输出被保留）。但"插话进气泡 +
+        立即被处理"的效果一致。
+
+        送不出去就抛错，不能静默返回：宿主看到正常返回就会给前端回"已接收"。
+        """
+        text = ""
+        if hasattr(content, "text"):
+            text = content.text or ""
+        elif isinstance(content, str):
+            text = content
+        if not text:
+            raise ProviderError("claudecode: steer needs text", category="invalid_request")
+
+        # 1. 优雅中断当前轮：设状态 + 往 stdin 写 interrupt 帧。
+        #    _interrupt_turn 不需要 _lock（只写一帧 stdin），在 _steer（持锁）里调它是安全的。
+        turn.abort_requested = True
+        turn.abort_mode = AbortMode.GRACEFUL
+        turn.abort_event.set()
+        await self._interrupt_turn(turn, AbortMode.GRACEFUL)
+
+        # 2. 把插话作为新轮排队。_steer 在 self._lock 内，可以安全访问 _queue。
+        #    用 FOLLOW_UP：当前轮还没正式结束（_active 仍指向它），新轮排在其后。
+        new_turn = PendingTurn(
+            content=HarnessInput(text=text, request_id=content.request_id),
+            message_id=message_id,
+            turn_id=uuid.uuid4().hex,
+            accepted_mode=DeliveryMode.FOLLOW_UP,
+        )
+        await self._queue.put(new_turn)
 
     # ---------- 可选能力：中止 ----------
 
