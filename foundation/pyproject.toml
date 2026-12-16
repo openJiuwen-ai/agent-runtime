@@ -21,6 +21,7 @@ dependencies = [
     "pydantic>=2.11.7",
     "pydantic-settings>=2.5.2",
     "aiomysql==0.2.0",
+    "asyncpg>=0.29",
     "aiosqlite>=0.21.0",
     "redis==8.0.0",
     # audit_v2: OTEL Logs emit（Batch + OTLP/HTTP）

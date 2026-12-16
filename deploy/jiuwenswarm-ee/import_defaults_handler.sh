@@ -61,10 +61,46 @@ _defaults_db_pod() { # $1=db_type → stdout: ns/pod；找不到 return 1
   echo "${ns}/${pod}"
 }
 
+_defaults_sql_bin() { # $1=db_type → stdout: 客户端可执行名（本机或 Pod 内）
+  case "$1" in
+    mariadb)
+      # MariaDB 11+ 官方镜像通常只有 mariadb，不再提供 mysql 软链
+      if command -v mariadb >/dev/null 2>&1; then
+        echo mariadb
+      elif command -v mysql >/dev/null 2>&1; then
+        echo mysql
+      else
+        return 1
+      fi
+      ;;
+    mysql)
+      if command -v mysql >/dev/null 2>&1; then
+        echo mysql
+      elif command -v mariadb >/dev/null 2>&1; then
+        echo mariadb
+      else
+        return 1
+      fi
+      ;;
+    postgresql) echo psql;;
+    *) return 1;;
+  esac
+}
+
 _defaults_local_sql_client() { # $1=db_type → 本机有对应客户端则 0
   case "$1" in
-    mariadb|mysql) command -v mysql >/dev/null 2>&1;;
+    mariadb|mysql) _defaults_sql_bin "$1" >/dev/null;;
     postgresql)    command -v psql >/dev/null 2>&1;;
+    *) return 1;;
+  esac
+}
+
+# exec 进 DB Pod 时用的客户端名（不依赖部署机 PATH）
+_defaults_pod_sql_bin() { # $1=db_type → stdout: mysql|mariadb|psql
+  case "$1" in
+    mariadb) echo mariadb;;  # MariaDB 11 镜像无 /usr/bin/mysql
+    mysql)   echo mysql;;
+    postgresql) echo psql;;
     *) return 1;;
   esac
 }
@@ -141,9 +177,11 @@ build_defaults_sql_cmd() {
   if [ "$DEFAULTS_MODE" = direct ]; then
     case "$db_type" in
       mariadb|mysql)
+        local sql_bin
+        sql_bin=$(_defaults_sql_bin "$db_type") || return 1
         export MYSQL_PWD="$pass"
         DEFAULTS_SQL_CMD=(
-          mysql -h "$DEFAULTS_HOST" -P "$DEFAULTS_PORT"
+          "$sql_bin" -h "$DEFAULTS_HOST" -P "$DEFAULTS_PORT"
           -u "$user" --protocol=TCP --batch --raw --skip-column-names
           "$dbname"
         );;
@@ -160,9 +198,11 @@ build_defaults_sql_cmd() {
   cli=$(_defaults_cli) || return 1
   case "$db_type" in
     mariadb|mysql)
+      local pod_bin
+      pod_bin=$(_defaults_pod_sql_bin "$db_type") || return 1
       DEFAULTS_SQL_CMD=(
         "$cli" exec -i -n "$DEFAULTS_POD_NS" "$DEFAULTS_POD"
-        -- env MYSQL_PWD="$pass" mysql -u "$user" --batch --raw --skip-column-names "$dbname"
+        -- env MYSQL_PWD="$pass" "$pod_bin" -u "$user" --batch --raw --skip-column-names "$dbname"
       );;
     postgresql)
       DEFAULTS_SQL_CMD=(
@@ -257,8 +297,8 @@ maybe_import_runtime_defaults() {
   [ "$dialect" = postgresql ] && schema="${DEPLOY_VARS["MANAGER_PG_SCHEMA"]:-$DEFAULTS_MANAGER_NS}"
 
   info "导入默认运行时模板：$src → ${DEPLOY_VARS["MANAGER_DB_NAME"]}（运行面=${DEPLOY_VARS["NAMESPACE"]} 管理面=${DEFAULTS_MANAGER_NS} mode=${DEFAULTS_MODE}）"
-  # 注意：--sql-command 用 argparse.REMAINDER，其后不能再插单独的 "--"，
-  # 否则会被当成未识别参数（见 import_defaults.py）
+  # --sql-command 必须放在最后：其后整段 argv（含 kubectl/oc exec 的 "--"）
+  # 由 import_defaults.py 手动截取，避免 argparse 在裸 "--" 处截断。
   # import_defaults.py 经 logging 输出到 stderr；2>&1 以便汇总成功摘要
   if ! out=$(python3 "$SCRIPT_DIR/import_defaults.py" \
     --from "$src" --dialect "$dialect" --schema "$schema" \

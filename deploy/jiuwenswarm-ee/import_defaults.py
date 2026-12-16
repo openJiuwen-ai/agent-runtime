@@ -91,8 +91,17 @@ def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _sql_dt(value: datetime) -> str:
-    return value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+def _sql_dt(value: datetime, dialect: str) -> str:
+    """Format a datetime for SQL literals.
+
+    MySQL/MariaDB use naive DATETIME (UTC-by-convention wall clock).
+    PostgreSQL columns are TIMESTAMPTZ: a bare naive literal is interpreted in
+    the session TimeZone (often Asia/Shanghai), so append an explicit UTC offset.
+    """
+    utc = value.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+    if dialect == "postgresql":
+        return f"{utc}+00"
+    return utc
 
 
 def _validate_fields(wire: dict[str, Any], allowed: set[str], aliases: dict[str, str]) -> None:
@@ -314,7 +323,9 @@ def _sql_quote(value: Any, dialect: str) -> str:
     if isinstance(value, (int, float)) and not isinstance(value, bool):
         return str(value)
     if isinstance(value, datetime):
-        literal = _sql_dt(value)
+        literal = _sql_dt(value, dialect)
+        if dialect == "postgresql":
+            return f"'{literal}'::timestamptz"
         return f"'{literal}'"
     if isinstance(value, (dict, list)):
         text = json.dumps(value, ensure_ascii=False, separators=(",", ":"))
@@ -435,17 +446,40 @@ def build_sql(plan: dict[str, Any], dialect: str, *, schema: str = "") -> str:
                 f"SELECT 1 FROM service_config_template WHERE template_id = {tid});"
             )
 
-    lines.append(
-        "SELECT 'IMPORT_DEFAULTS_RESULT' AS tag, "
-        "GREATEST(("
-        f"SELECT COUNT(*) FROM service_config_container WHERE container_id IN ({cid_list})"
-        ") - (SELECT COUNT(*) FROM _import_defaults_before WHERE kind = 'container'), 0) AS created_c, "
-        "(SELECT COUNT(*) FROM _import_defaults_before WHERE kind = 'container') AS skipped_c, "
-        "GREATEST(("
-        f"SELECT COUNT(*) FROM service_config_template WHERE template_id IN ({tid_list})"
-        ") - (SELECT COUNT(*) FROM _import_defaults_before WHERE kind = 'template'), 0) AS created_t, "
-        "(SELECT COUNT(*) FROM _import_defaults_before WHERE kind = 'template') AS skipped_t;"
-    )
+    if dialect == "postgresql":
+        lines.append(
+            "SELECT 'IMPORT_DEFAULTS_RESULT' AS tag, "
+            "GREATEST(("
+            f"SELECT COUNT(*) FROM service_config_container WHERE container_id IN ({cid_list})"
+            ") - (SELECT COUNT(*) FROM _import_defaults_before WHERE kind = 'container'), 0) AS created_c, "
+            "(SELECT COUNT(*) FROM _import_defaults_before WHERE kind = 'container') AS skipped_c, "
+            "GREATEST(("
+            f"SELECT COUNT(*) FROM service_config_template WHERE template_id IN ({tid_list})"
+            ") - (SELECT COUNT(*) FROM _import_defaults_before WHERE kind = 'template'), 0) AS created_t, "
+            "(SELECT COUNT(*) FROM _import_defaults_before WHERE kind = 'template') AS skipped_t;"
+        )
+    else:
+        # MySQL/MariaDB: a TEMPORARY table cannot be opened more than once in the
+        # same statement (ERROR 1137 Can't reopen table). Snapshot counts first.
+        lines.append(
+            "SELECT COUNT(*) INTO @import_defaults_before_c "
+            "FROM _import_defaults_before WHERE kind = 'container';"
+        )
+        lines.append(
+            "SELECT COUNT(*) INTO @import_defaults_before_t "
+            "FROM _import_defaults_before WHERE kind = 'template';"
+        )
+        lines.append(
+            "SELECT 'IMPORT_DEFAULTS_RESULT' AS tag, "
+            "GREATEST(("
+            f"SELECT COUNT(*) FROM service_config_container WHERE container_id IN ({cid_list})"
+            ") - @import_defaults_before_c, 0) AS created_c, "
+            "@import_defaults_before_c AS skipped_c, "
+            "GREATEST(("
+            f"SELECT COUNT(*) FROM service_config_template WHERE template_id IN ({tid_list})"
+            ") - @import_defaults_before_t, 0) AS created_t, "
+            "@import_defaults_before_t AS skipped_t;"
+        )
     lines.append("COMMIT;")
     return "\n".join(lines) + "\n"
 
@@ -549,9 +583,31 @@ def _parse_result(output: str) -> dict[str, int]:
     return result
 
 
+def _split_sql_command_argv(argv: list[str]) -> tuple[list[str], list[str] | None]:
+    """Split ``--sql-command`` and everything after it out of argv.
+
+    ``argparse.REMAINDER`` stops at a bare ``--``, which breaks
+    ``kubectl/oc exec ... -- env MYSQL_PWD=... mysql ...``.  Pull the client
+    argv out before argparse so kubectl's option terminator is preserved.
+    """
+    try:
+        idx = argv.index("--sql-command")
+    except ValueError:
+        return argv, None
+    return argv[:idx], argv[idx + 1:]
+
+
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(message)s", stream=sys.stderr)
-    parser = argparse.ArgumentParser(description="Init Manager DB defaults from agentserver.json")
+    argv_rest, sql_command = _split_sql_command_argv(sys.argv[1:])
+    parser = argparse.ArgumentParser(
+        description="Init Manager DB defaults from agentserver.json",
+        epilog=(
+            "Apply mode: pass --sql-command <argv...> as the final option; "
+            "everything after it is the SQL client command (may include a bare --)."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     parser.add_argument("--from", dest="source", required=True, help="agentserver.json path")
     parser.add_argument(
         "--dialect",
@@ -565,18 +621,20 @@ def main() -> None:
         help="Runtime plane namespace written into templates[].namespace",
     )
     parser.add_argument("--dry-run", action="store_true")
+    # Declared for --help only; real values are taken from _split_sql_command_argv.
     parser.add_argument(
         "--sql-command",
-        nargs=argparse.REMAINDER,
-        help="External SQL client command (reads SQL on stdin); required unless --dry-run",
+        nargs="*",
+        default=None,
+        help="External SQL client argv (must be last; reads SQL on stdin); required unless --dry-run",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv_rest)
     runtime_ns = (args.runtime_namespace or "").strip() or None
     plan = load_plan(Path(args.source), runtime_namespace=runtime_ns)
     if args.dry_run:
         _preview(plan)
         return
-    command = list(args.sql_command or [])
+    command = list(sql_command if sql_command is not None else (args.sql_command or []))
     if not command:
         _die("apply 模式需要 --sql-command ...")
     dialect = "postgresql" if args.dialect == "postgresql" else "mysql"
