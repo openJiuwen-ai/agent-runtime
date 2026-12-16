@@ -47,7 +47,7 @@
     - [Workspace](Core%20Features/User%20Guide/Workspace.md)
     - [Team and Cluster Mode](Core%20Features/User%20Guide/Team%20and%20Cluster%20Mode.md)
     - [Skills](Core%20Features/User%20Guide/Skills.md)
-    - [Skill Generation](Core%20Features/User%20Guide/Skill%20Generation.md)
+    - [Skill Creator User Guide](Core%20Features/User%20Guide/Skill%20Creator%20User%20Guide.md)
     - [SwarmSkill vs SwarmFlow Selection Guide](Core%20Features/User%20Guide/SwarmSkill%20vs%20SwarmFlow%20Selection%20Guide.md)
   - [Multi-Tenant Isolation](Core%20Features/Multi-Tenant%20Isolation.md)
   - [Resource Elasticity](Core%20Features/Resource%20Elasticity.md)

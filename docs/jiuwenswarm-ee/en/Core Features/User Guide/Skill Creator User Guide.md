@@ -1,12 +1,12 @@
-# Skill Generation
+# Skill Creator User Guide
 
 ---
 
 ## Feature Overview
 
-**Skill Generation** turns existing standard operating procedures (SOPs) into skills that AI can execute: describe the business scenario, the processing steps, and the expected output in a conversation, and the system writes the skill files, validates them, and packages the result automatically — no coding required.
+**Skill Creator** turns existing standard operating procedures (SOPs) into skills that AI can execute: describe the business scenario, the processing steps, and the expected output in a conversation, and the system writes the skill files, validates them, and packages the result automatically — no coding required.
 
-The enterprise edition ships with two built-in skill generation capabilities. They are installed automatically in the background; no manual import is needed:
+The enterprise edition ships with two built-in Skill Creator capabilities. They are installed automatically in the background; no manual import is needed:
 
 | Capability | Interface Name | Internal Skill Name | What It Generates |
 | ---------- | -------------- | -------------------- | ----------------- |
@@ -75,7 +75,7 @@ The Skills page in the enterprise edition does not provide a Create button; skil
 4. Search for **Skill Creator** in the skill list; its internal name is `skill-creator`;
 5. Describe your requirement in the input area and send it.
 
-![Skill generation entry via "+ → Skill" in the conversation input area](../../assets/Core%20Features/User%20Guide/Skill%20Generation/enterprise-skill-creator-entry.png)
+![Skill generation entry via "+ → Skill" in the conversation input area](../../assets/Core%20Features/User%20Guide/Skill%20Creator%20User%20Guide/enterprise-skill-creator-entry.png)
 
 > **Tip**
 >
@@ -136,7 +136,7 @@ When generation finishes, show the skill file card in the chat so that I can sav
 4. **Validation and packaging**: after validation passes, the skill is packaged as `.zip` / `.skill`;
 5. **File card delivery**: the package is sent to the conversation as a file card and is **not installed automatically**.
 
-![Skill file card with the Save button after generation](../../assets/Core%20Features/User%20Guide/Skill%20Generation/skill-package-card.png)
+![Skill file card with the Save button after generation](../../assets/Core%20Features/User%20Guide/Skill%20Creator%20User%20Guide/skill-package-card.png)
 
 > **Tip**: `skill_display.md` carries the names and descriptions shown in the client. If it is missing, the skill list or detail page may display incorrectly. `skill-creator` fills it in automatically; if the package you receive lacks this file, ask for it to be added and the package rebuilt.
 
@@ -147,7 +147,7 @@ When generation finishes, click **Save** on the skill file card:
 1. If a skill with the same name already exists, you are asked whether to overwrite it; confirm to install the new version;
 2. After saving, find the skill under **Skills → My Skills**.
 
-![Saved Skills, Swarm Skills, and SwarmFlow skills in My Skills](../../assets/Core%20Features/User%20Guide/Skill%20Generation/skills-saved-list.png)
+![Saved Skills, Swarm Skills, and SwarmFlow skills in My Skills](../../assets/Core%20Features/User%20Guide/Skill%20Creator%20User%20Guide/skills-saved-list.png)
 
 Installation location (only needed for troubleshooting): `<data root>/profile/profile_<tenant>/agent/workspace/skills/<skill name>/`. The data root defaults to `~/.jiuwenswarm` and can be relocated with `JIUWENSWARM_DATA_DIR`. Daily use does not require this path; saving through the interface is enough.
 
@@ -158,7 +158,7 @@ Installation location (only needed for troubleshooting): `<data root>/profile/pr
 3. Choose the saved skill;
 4. Type the specifics of the task and send it.
 
-![Selecting a Skill in Agent mode](../../assets/Core%20Features/User%20Guide/Skill%20Generation/agent-mode-skill-picker.png)
+![Selecting a Skill in Agent mode](../../assets/Core%20Features/User%20Guide/Skill%20Creator%20User%20Guide/agent-mode-skill-picker.png)
 
 Usage notes:
 
@@ -331,15 +331,15 @@ Usage notes:
 
 ### Mode Selection Reference
 
-| Dimension | Agent mode (Skill) | Cluster mode (Swarm Skill) |
-| --------- | ------------------ | --------------------------- |
-| Executor | A single Agent | One Leader plus multiple roles |
-| Skill type | `skill` / `skillpack` / `multimodal_skill` | `swarm_skill` (optionally with `scripts/workflow.py`) |
-| Suitable tasks | Clear steps, completable from a single viewpoint | Multiple viewpoints, parallel splits, or serial quality gates |
-| Generation entry | **+ → Skill**, choose `skill-creator` | **+ → Skill**, choose `swarmskill-creator`, save, then switch to Cluster mode |
-| Selection entry | **+ → Skill** | **+ → Skill** |
-| Cost | Lower | Higher |
-| Typical examples | Complaint triage, contract summarization, report generation | Complaint-handling pipeline, multi-angle research, proposal review |
+| Dimension | Agent mode (Skill) | Cluster mode (Swarm Skill) | Cluster mode (SwarmFlow) |
+| --------- | ------------------ | -------------------------- | ------------------------ |
+| Executor | A single Agent | One Leader plus multiple roles | The cluster orchestrates stages, parallelism, and consolidation following `scripts/workflow.py` |
+| Skill type | `skill` / `skillpack` / `multimodal_skill` | `swarm_skill` (organized ad hoc via `workflow.md`) | `swarm_skill` (with `scripts/workflow.py`; either the minimal form or added on top of the full Swarm Skill) |
+| Suitable tasks | Clear steps, completable from a single viewpoint | Multiple viewpoints, live discussion, cross-examination, parallel splits, or serial quality gates | Fixed processes: the execution order, parallelism, and consolidation points can be specified in advance |
+| Generation entry | **+ → Skill**, choose `skill-creator` | **+ → Skill**, choose `swarmskill-creator`, save, then switch to Cluster mode | **+ → Skill**, choose `swarmskill-creator`, explicitly request a SwarmFlow, save, then switch to Cluster mode |
+| Selection entry | **+ → Skill** (Agent mode) | **+ → Skill** (Cluster mode) | **+ → Skill** (Cluster mode; the list shows only Swarm Skills) |
+| Cost | Lower | Higher | Higher; executes reliably from a script with more predictable results |
+| Typical examples | Complaint triage, contract summarization, report generation | Complaint-handling pipeline, multi-angle research, proposal review | Batch paper analysis, multi-dimensional research, report generation with fixed steps |
 
 A practical strategy: validate the flow with a Skill first, then decide whether to upgrade to a Swarm Skill. To upgrade, ask `swarmskill-creator` to convert (CONVERT) the existing Skill; it explains the differences between the single-agent and team forms.
 
@@ -351,51 +351,51 @@ Swarm Skills come in two forms: use the plain Swarm Skill when the flow needs li
 
 ### FAQ
 
-**Q1: There is no Create button on the Skills page?**
-
-The Skills page in the enterprise edition does not provide a creation entry. Always generate skills via **+ → Skill** in the conversation input area, choosing `skill-creator` or `swarmskill-creator`.
-
-**Q2: `swarmskill-creator` cannot be found in Cluster mode?**
+**Q1: `swarmskill-creator` cannot be found in Cluster mode?**
 
 Both generation capabilities are themselves Skills, and the skill list in Cluster mode shows only Swarm Skills. Go back to Agent mode, generate the skill, save it, then switch to Cluster mode to use it.
 
-**Q3: After saving, the current session cannot be switched to Cluster mode?**
+![Selecting Swarm Skill Creator via "+ → Skill" in Agent mode](../../assets/Core%20Features/User%20Guide/Skill%20Creator%20User%20Guide/agent-mode-swarm-skill-creator.png)
 
-The mode is locked once the session has messages or is processing. Select **New Task** on the left to start a new session, switch it to Cluster mode, and select the Swarm Skill there.
+**Q2: After saving, the current session cannot be switched to Cluster mode?**
 
-**Q4: Generation takes too long?**
+The mode is locked once the session has messages or is processing, so it cannot be switched in the current session. Select **New Task** on the left to open a new session; only then can you switch to Cluster mode and select a Swarm Skill / SwarmFlow skill.
+
+**Q3: Generation takes too long?**
 
 By default, the community skill search or the evaluation may be running. Explicitly ask to skip both and produce a usable first version.
 
-**Q5: After saving, the Swarm Skill does not appear in Agent mode (or the Skill does not appear in Cluster mode)?**
+**Q4: After saving, the Swarm Skill does not appear in Agent mode (or the Skill does not appear in Cluster mode)?**
 
 This is mode-based filtering: Swarm Skills appear only in Cluster mode, Skills only in Agent mode.
 
-**Q6: I asked for a workflow but got only role documents?**
+**Q5: I asked for a workflow but got only role documents?**
 
 The requirement did not mention SwarmFlow / `workflow.py`. Explicitly ask to "generate a SwarmFlow with `scripts/workflow.py`".
 
-**Q7: The SwarmFlow has only a script and no role files?**
+**Q6: The SwarmFlow has only a script and no role files?**
 
 That is the minimal executable form. Ask for the "full Swarm Skill + SwarmFlow" when role documents are needed.
 
-**Q8: Saving asks about a name conflict or whether to overwrite?**
+**Q7: Saving asks about a name conflict or whether to overwrite?**
 
 A skill with the same name already exists. Confirm the new version before overwriting; export and rename the old skill first if you need to keep it.
 
-**Q9: The skill detail shows no name or description?**
+**Q8: The skill detail shows no name or description?**
 
 The package is missing `skill_display.md`. Ask `skill-creator` to add `skill_display.md`, repackage, and save again.
 
-**Q10: The skill is never triggered?**
+**Q9: The skill is never triggered?**
 
 Common causes: the `description` is too narrow, or the task is too simple. Ask `skill-creator` to broaden the trigger and cover the phrasings users actually use; simple one-step tasks may never trigger a skill.
 
-**Q11: The Swarm Skill behaves inconsistently?**
+**Q10: The Swarm Skill behaves inconsistently?**
 
 Common causes: overlapping role boundaries or missing quality gates. Enter through **Edit** on the skill detail page, tighten the role boundaries, and add quality gates and failure handling.
 
-**Q12: My Skills did not refresh after saving?**
+![Edit entry in the skill card action menu](../../assets/Core%20Features/User%20Guide/Skill%20Creator%20User%20Guide/skill-card-edit-menu.png)
+
+**Q11: My Skills did not refresh after saving?**
 
 Usually page caching. Refresh the page or re-enter **My Skills**.
 
