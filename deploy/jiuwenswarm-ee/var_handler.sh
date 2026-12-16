@@ -650,6 +650,74 @@ resolve_web_tls_mode() {
   esac
 }
 
+# 审计日志观测栈派生。内置 Collector 地址保持 http://<OTEL_NAME>:4318；
+# LOKI_URL 留空时指向内置 Loki。外部 Collector / 外部 Loki 且仍要导出或打开界面时，LOKI_URL 必填。
+resolve_observability_vars() {
+  [ "${CMD:-}" = down ] && return 0
+  case "${DEPLOY_VARS[OBSERVABILITY_ENABLED]}" in
+    true|false) ;;
+    *) error "OBSERVABILITY_ENABLED 非法（仅支持 true | false）: ${DEPLOY_VARS[OBSERVABILITY_ENABLED]}";;
+  esac
+  case "${DEPLOY_VARS[ENABLE_EXTERNAL_OTEL]}" in
+    true|false) ;;
+    *) error "ENABLE_EXTERNAL_OTEL 非法（仅支持 true | false）: ${DEPLOY_VARS[ENABLE_EXTERNAL_OTEL]}";;
+  esac
+  case "${DEPLOY_VARS[ENABLE_EXTERNAL_LOKI]}" in
+    true|false) ;;
+    *) error "ENABLE_EXTERNAL_LOKI 非法（仅支持 true | false）: ${DEPLOY_VARS[ENABLE_EXTERNAL_LOKI]}";;
+  esac
+  [[ "${DEPLOY_VARS[LOKI_STORAGE_SIZE]}" =~ ^[1-9][0-9]*(Ki|Mi|Gi|Ti)$ ]] \
+    || error "LOKI_STORAGE_SIZE 非法（如 4Gi）: ${DEPLOY_VARS[LOKI_STORAGE_SIZE]}"
+
+  local endpoint="${DEPLOY_VARS[OTEL_EXPORTER_OTLP_ENDPOINT]:-}"
+  if [ "${DEPLOY_VARS[ENABLE_EXTERNAL_OTEL]}" = true ]; then
+    [ -n "$endpoint" ] \
+      || error "ENABLE_EXTERNAL_OTEL=true：请在 $CUSTOM_ENV_FILE 设置 OTEL_EXPORTER_OTLP_ENDPOINT"
+    DEPLOY_VARS[OTEL_ENABLED]=true
+  elif [ "${DEPLOY_VARS[OBSERVABILITY_ENABLED]}" != true ]; then
+    DEPLOY_VARS[OTEL_ENABLED]=false
+    [ -n "$endpoint" ] || endpoint="http://${DEPLOY_VARS[OTEL_NAME]}:4318"
+  else
+    DEPLOY_VARS[OTEL_ENABLED]=true
+    [ -n "$endpoint" ] || endpoint="http://${DEPLOY_VARS[OTEL_NAME]}:4318"
+  fi
+  [[ "$endpoint" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] \
+    || error "OTEL_EXPORTER_OTLP_ENDPOINT 非法（须为 http(s) URL）: $endpoint"
+  DEPLOY_VARS[OTEL_EXPORTER_OTLP_ENDPOINT]="$endpoint"
+
+  local loki_url="${DEPLOY_VARS[LOKI_URL]:-}"
+  loki_url="${loki_url%/}"
+  local need_loki_url=0
+  if [ "${DEPLOY_VARS[ENABLE_EXTERNAL_LOKI]}" = true ] || [ "${DEPLOY_VARS[ENABLE_EXTERNAL_OTEL]}" = true ]; then
+    if [ "${DEPLOY_VARS[OBSERVABILITY_ENABLED]}" = true ]; then
+      if [ "${DEPLOY_VARS[ENABLE_EXTERNAL_OTEL]}" != true ] && in_array otel "${TARGETS[@]:-}"; then
+        need_loki_url=1
+      fi
+      if [ -n "${DEPLOY_VARS[OBSERVABILITY_IMAGE]:-}" ] && in_array observability "${TARGETS[@]:-}"; then
+        need_loki_url=1
+      fi
+    fi
+  fi
+  if [ -z "$loki_url" ]; then
+    if [ "$need_loki_url" = 1 ]; then
+      error "请在 $CUSTOM_ENV_FILE 设置 LOKI_URL（外部 Loki，或外部 Collector 时观测界面的查询地址）"
+    fi
+    loki_url="http://${DEPLOY_VARS[LOKI_NAME]}:3100"
+    if [ "${DEPLOY_VARS[OBSERVABILITY_ENABLED]}" = true ] && [ "${DEPLOY_VARS[ENABLE_EXTERNAL_OTEL]}" != true ]; then
+      info "LOKI_URL → ${loki_url}"
+    fi
+  fi
+  [[ "$loki_url" =~ ^https?://[A-Za-z0-9._:/-]+$ ]] \
+    || error "LOKI_URL 非法（须为 http(s) URL）: $loki_url"
+  DEPLOY_VARS[LOKI_URL]="$loki_url"
+  local otlp="$loki_url"
+  case "$otlp" in
+    */otlp) ;;
+    *) otlp="${otlp}/otlp";;
+  esac
+  DEPLOY_VARS[LOKI_OTLP_ENDPOINT]="$otlp"
+}
+
 check_vars() {
   resolve_web_tls_mode
   check_cluster_type_var
@@ -662,6 +730,7 @@ check_vars() {
   resolve_web_server_db_vars
   resolve_redis_vars
   resolve_obs_vars                 # OBS_URL 空=内置 MinIO 自动派生；外部校验必填项
+  resolve_observability_vars       # 审计日志：OTEL 开关/endpoint、LOKI_URL、Collector→Loki 导出地址
   resolve_manager_web_resolver     # MANAGER_WEB_RESOLVER 为空时按形态/环境自动解析
   resolve_manager_plane_urls       # 管理面服务跨 ns 定位（MANAGER_PLANE_NS 注入时改写 IDP/manager 上游地址）
   check_image_vars

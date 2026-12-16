@@ -16,14 +16,18 @@ CUSTOM_ENV_FILE="${DEPLOY_ENV_FILE:-$SCRIPT_DIR/.env.custom}"
 # 全部组件的规范依赖序（up 按此序排列；down 倒序）。
 # secret 必须在最前：基础服务与产品组件的密码统一经 jiuwenswarm-secret-configmap 注入；
 # nfs 紧随其后：k8s 形态下 mariadb/mysql/postgresql/minio/agentserver 的数据卷直连挂载 NFS
-ALL_COMPONENTS=(secret nfs nfs-sc mariadb mysql postgresql minio redis runtime agentserver gateway web-server web identity manager-server manager-web)
+ALL_COMPONENTS=(secret nfs nfs-sc mariadb mysql postgresql minio redis loki otel observability runtime agentserver gateway web-server web identity manager-server manager-web)
 
-UP_TARGETS=(secret redis agentserver gateway)              # up 默认目标（规范依赖序）；用户面 web/web-server 由 manager 组部署
+# loki → otel → observability 在产品进程之前。observability 镜像未填时默认 up 会跳过界面，loki/otel 仍拉起。
+# 用户面 web/web-server 由 manager 组部署。
+UP_TARGETS=(secret redis loki otel observability agentserver gateway)
 MANAGER_TARGETS=(web-server web identity manager-server manager-web) # manager 组（用户面 + 管理套件）
 
 
 # 镜像名变量清单，与 templates/ 下 <<XXX_IMAGE>> 占位符一一对应
-IMAGE_VARS=(AGENTSERVER_IMAGE GATEWAY_IMAGE WEB_IMAGE IDENTITY_IMAGE MANAGER_SERVER_IMAGE MANAGER_WEB_IMAGE MARIADB_IMAGE MYSQL_IMAGE POSTGRESQL_IMAGE REDIS_IMAGE MINIO_IMAGE NFS_IMAGE NFS_SC_IMAGE)
+# OBSERVABILITY_IMAGE 无默认值，不放进 IMAGE_VARS（否则每次 up 都会因空值失败）。
+# 只在显式部署 observability 时校验，见 filter_targets_by_observability。
+IMAGE_VARS=(AGENTSERVER_IMAGE GATEWAY_IMAGE WEB_IMAGE IDENTITY_IMAGE MANAGER_SERVER_IMAGE MANAGER_WEB_IMAGE MARIADB_IMAGE MYSQL_IMAGE POSTGRESQL_IMAGE REDIS_IMAGE MINIO_IMAGE NFS_IMAGE NFS_SC_IMAGE OTEL_IMAGE LOKI_IMAGE)
 
 # 副本数变量清单，与 templates/ 下 <<XXX_REPLICAS>> 占位符一一对应
 REPLICAS_VARS=(AGENT_SERVER_REPLICAS GATEWAY_REPLICAS WEB_REPLICAS IDENTITY_REPLICAS MANAGER_SERVER_REPLICAS MANAGER_WEB_REPLICAS AGENT_RUNTIME_REPLICAS)
@@ -223,6 +227,22 @@ declare -A DEPLOY_VARS=(
     ["POSTGRESQL_IMAGE"]="postgres:16"
     ["REDIS_IMAGE"]="redis:7-alpine"
     ["MINIO_IMAGE"]="quay.io/minio/minio:RELEASE.2025-04-22T22-12-26Z"
+    # 审计日志：Collector / Loki 用公共镜像；观测界面镜像由流水线构建后写入 .env.custom
+    ["OTEL_IMAGE"]="otel/opentelemetry-collector-contrib:0.104.0"
+    ["LOKI_IMAGE"]="grafana/loki:3.0.0"
+    ["OBSERVABILITY_IMAGE"]=""
+    ["OTEL_NAME"]="jiuwenswarm-otel-collector"
+    ["LOKI_NAME"]="jiuwenswarm-loki"
+    ["OBSERVABILITY_NAME"]="jiuwenswarm-observability"
+    ["LOKI_STORAGE_SIZE"]="4Gi"
+    ["LOKI_URL"]=""
+    ["LOKI_OTLP_ENDPOINT"]=""
+    ["OTEL_ENABLED"]="true"
+    ["OTEL_EXPORTER_OTLP_ENDPOINT"]=""
+    ["OBSERVABILITY_NODE_PORT"]=""
+    ["OBSERVABILITY_ENABLED"]="true"
+    ["ENABLE_EXTERNAL_OTEL"]="false"
+    ["ENABLE_EXTERNAL_LOKI"]="false"
 
 
     # ⛔⛔⛔ k8s 形态专属配置区（本行以下、直至文末「到此结束」标记）            ⛔⛔⛔
@@ -257,12 +277,13 @@ declare -A DEPLOY_VARS=(
     ["MODE"]="product"                   # product | dev
     ["SWARM_CODE_PATH"]=""                # jiuwenswarm 仓库路径（挂载到 agentserver/web）
     ["GATEWAY_CODE_PATH"]=""             # agent-gateway 仓库路径（挂载到 gateway）
-    ["RUNTIME_CODE_PATH"]=""             # agent-runtime 仓库路径（挂载到 runtime/identity/manager-server/manager-web）
+    ["RUNTIME_CODE_PATH"]=""             # agent-runtime 仓库路径（挂载到 runtime/identity/manager-server/manager-web/observability）
     ["CORE_CODE_PATH"]=""                # agent-core 仓库路径（openjiuwen 包挂载到 agentserver/gateway）
     ["PROTOCOL_CODE_PATH"]=""            # agent-protocol 仓库路径（e2a 包挂载到 agentserver/gateway/web-server）
     ["COMPUTER_USE_CODE_PATH"]=""        # computer-use 仓库路径（computer_use* 包挂载到 agentserver）
     ["IS_MOUNT_WEB_CODE"]="false"        # dev 模式下 web 是否挂载代码
     ["IS_MOUNT_MANAGER_WEB_CODE"]="false" # dev 模式下 manager-web 是否挂载代码
+    ["IS_MOUNT_OBSERVABILITY_CODE"]="false" # dev 模式下 observability 是否挂载代码
     ["CURRENT_NODE_NAME"]=""             # 代码所在节点；留空=按本机 hostname/IP 自动识别
     # Pod 侧代码路径（按镜像内布局，一般无需修改）
     ["SWARM_POD_CODE_PATH"]="/app/jiuwenswarm"

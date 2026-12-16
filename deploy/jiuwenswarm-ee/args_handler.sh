@@ -74,9 +74,10 @@ usage() {
   cat <<'EOF'
 用法: deploy.sh [manager] [组件...] <up|down> [-n NAMESPACE] [-mn MANAGER_NS] [--render-only] [-y]
   up                拉起产品组件（按 AGENT_RUNTIME_DEPLOY_MODE 派生，见 .env.example）:
-                    off:     secret → redis → agentserver → gateway
+                    off:     secret → redis → loki → otel → agentserver → gateway
+                             （OBSERVABILITY_IMAGE 已填时，otel 之后再拉起 observability）
                     routing: 同上 + runtime（会话粘性路由，零 K8s 权限）
-                    full:    secret → redis → runtime → gateway
+                    full:    secret → redis → loki → otel → runtime → gateway
                              （AgentServer 由 runtime 按需创建，自动注入 Pod 操作 RBAC）
                     若 MANAGER_RUNTIME_DEFAULTS_ENABLED=true（默认）且本次目标含runtime，将本次渲染的
                      conf/agentserver.json中的运行时模板写入管理面 DB

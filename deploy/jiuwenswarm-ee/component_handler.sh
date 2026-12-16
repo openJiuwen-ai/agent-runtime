@@ -33,6 +33,9 @@ component_files() {
     minio)          echo "minio.yaml";;
     secret)         echo "configmap-secret.yaml";;
     redis)          echo "redis.yaml";;
+    loki)           echo "loki.yaml";;
+    otel)           echo "otel.yaml";;
+    observability)  echo "observability.yaml";;
     runtime)        if [ "${DEPLOY_VARS["AGENT_RUNTIME_DEPLOY_MODE"]}" = full ]; then
                       # full：AgentServer 由 runtime 按需创建——预创建其 env ConfigMap 与
                       # 工作区存储（openshift 形态与 k8s+sc 模式为 PVC；k8s+nfs 模式走
@@ -77,6 +80,9 @@ component_label() {
     postgresql)     echo "app=postgresql";;
     minio)          echo "app=minio";;
     redis)          echo "app=jiuwenswarm-redis";;
+    loki)           echo "app=${DEPLOY_VARS["LOKI_NAME"]}";;
+    otel)           echo "app=${DEPLOY_VARS["OTEL_NAME"]}";;
+    observability)  echo "app=${DEPLOY_VARS["OBSERVABILITY_NAME"]}";;
     runtime)        echo "app=jiuwenswarm-agent-runtime";;
     agentserver)    echo "app=jiuwenswarm-agentserver";;
     gateway)        echo "app=jiuwenswarm-gateway";;
@@ -127,6 +133,16 @@ component_deps() {
     identity)       echo "secret ${DEPLOY_VARS["DB_TYPE"]}";;
     manager-server) echo "secret ${DEPLOY_VARS["DB_TYPE"]} redis";;
     runtime)        echo "secret ${DEPLOY_VARS["DB_TYPE"]} redis";;
+    otel)           if [ "${DEPLOY_VARS["ENABLE_EXTERNAL_LOKI"]}" = true ]; then
+                      echo ""
+                    else
+                      echo "loki"
+                    fi;;
+    observability)  if [ "${DEPLOY_VARS["ENABLE_EXTERNAL_LOKI"]}" = true ] || [ "${DEPLOY_VARS["ENABLE_EXTERNAL_OTEL"]}" = true ]; then
+                      echo ""
+                    else
+                      echo "loki"
+                    fi;;
   esac
 }
 
@@ -196,6 +212,9 @@ component_probe() {
     postgresql)     echo "StatefulSet/postgresql";;
     minio)          echo "StatefulSet/minio";;
     redis)          echo "Deployment/jiuwenswarm-redis";;
+    loki)           echo "StatefulSet/${DEPLOY_VARS["LOKI_NAME"]}";;
+    otel)           echo "DaemonSet/${DEPLOY_VARS["OTEL_NAME"]}";;
+    observability)  echo "Deployment/${DEPLOY_VARS["OBSERVABILITY_NAME"]}";;
     runtime)        echo "Deployment/jiuwenswarm-agent-runtime";;
     agentserver)    echo "StatefulSet/jiuwenswarm-agentserver";;
     gateway)        echo "Deployment/jiuwenswarm-gateway";;

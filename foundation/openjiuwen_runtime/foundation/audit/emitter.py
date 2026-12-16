@@ -1,10 +1,10 @@
 # coding: utf-8
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
 
-"""审计事件写出：复用进程内 LoggerProvider（由 telemetry 安装），否则 Noop。
+"""审计事件写出：复用进程内 LoggerProvider，否则 Noop。
 
-写出端不再由 Manager ``body.otel`` / ``AuditLogConfig.otel`` 驱动；
-OTLP endpoint 与开关由部署 env + TelemetryRuntime 负责。
+写出端不再由 Manager ``body.otel`` / ``AuditLogConfig.otel`` 驱动。
+OTLP endpoint 与开关由部署 env 决定，Provider 由 install_log_provider_from_env 安装。
 """
 
 from __future__ import annotations
@@ -182,7 +182,7 @@ class SharedProviderEmitter:
 
     @staticmethod
     def shutdown() -> None:
-        # Provider 由 telemetry 拥有，此处不 shutdown。
+        # Provider 由 install_log_provider_from_env 安装，此处不 shutdown。
         return None
 
 

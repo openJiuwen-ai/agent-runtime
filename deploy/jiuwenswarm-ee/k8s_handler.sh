@@ -388,6 +388,10 @@ apply_k8s_extras() { # $@=本次渲染的清单文件名
     # k8s 形态无 Route 资源（openshift 独有）：剥离清单中残留的 Route 文档（幂等）
     yq -i 'select(.kind != "Route")' "$CONF_DIR/$f"
     case "$f" in
+      observability.yaml)
+        ensure_node_port OBSERVABILITY_NODE_PORT jiuwenswarm-observability-nodeport
+        append_nodeport_svc "$CONF_DIR/observability.yaml" jiuwenswarm-observability-nodeport \
+          "${DEPLOY_VARS["OBSERVABILITY_NAME"]}" "${DEPLOY_VARS["OBSERVABILITY_NODE_PORT"]}" http 5274;;
       manager-web.yaml)
         ensure_node_port MANAGER_WEB_NODE_PORT
         append_nodeport_svc "$CONF_DIR/manager-web.yaml" jiuwenswarm-manager-web-nodeport \
@@ -949,6 +953,12 @@ mount_manager_web_nginx_template() { # manager-web：仓库 nginx 模板同上
     "/etc/nginx/templates/default.conf.template" "File"
 }
 
+mount_observability_nginx_template() { # observability：仓库 nginx 模板盖到启动脚本读取路径
+  add_code_mount "$1" "observability-nginx-template" \
+    "${DEPLOY_VARS["RUNTIME_CODE_PATH"]}/docker/jiuwenswarm-ee/observability.nginx.conf.template" \
+    "/etc/nginx/templates/default.conf.template" "File"
+}
+
 # 自动识别当前节点（hostPath 是节点本地的，Pod 必须固定到代码所在节点）：
 # 优先 .env.custom 的 CURRENT_NODE_NAME；否则按本机 hostname、再按本机 IP 匹配集群节点
 fetch_current_node_name() {
@@ -1026,6 +1036,9 @@ apply_dev_code_mounts() { # $@=本次渲染的清单文件名
       manager-web)
         [ "${DEPLOY_VARS["IS_MOUNT_MANAGER_WEB_CODE"]}" = "true" ] || continue
         mount_runtime_code "$CONF_DIR/$f"; mount_manager_web_nginx_template "$CONF_DIR/$f";;
+      observability)
+        [ "${DEPLOY_VARS["IS_MOUNT_OBSERVABILITY_CODE"]}" = "true" ] || continue
+        mount_runtime_code "$CONF_DIR/$f"; mount_observability_nginx_template "$CONF_DIR/$f";;
       *) continue;;   # mariadb/minio/redis/secret 等基础服务不挂代码
     esac
     # 节点识别惰性执行：仅存在需挂载组件时才解析（纯基础服务渲染不依赖节点）
@@ -1064,7 +1077,7 @@ resolve_dev_mode_vars() {
     local comp
     for comp in "${TARGETS[@]}"; do
       case "$comp" in
-        agentserver|gateway|web|identity|manager-server|manager-web|runtime)
+        agentserver|gateway|web|identity|manager-server|manager-web|observability|runtime)
           error "MODE=dev + --render-only 渲染含 dev 挂载组件（目标: ${TARGETS[*]}），需在 .env.custom 显式配置 CURRENT_NODE_NAME";;
         web-server)
           [ -z "${DEPLOY_VARS["SWARM_CODE_PATH"]}" ] && [ -z "${DEPLOY_VARS["PROTOCOL_CODE_PATH"]}" ] ||
