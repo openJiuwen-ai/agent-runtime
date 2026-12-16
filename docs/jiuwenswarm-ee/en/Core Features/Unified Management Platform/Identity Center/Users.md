@@ -72,12 +72,6 @@ Use **Export** and **Import** at the top of the user list to migrate user profil
 
    ![User profile import preflight](../../../assets/Core%20Features/Unified%20Management%20Platform/Identity%20Center/Users/user-05-import.png)
 
-## Use the User Console
-
-Users enter their user ID and password on the user console sign-in page. Cluster admission and resource access determine which Agents they can use. If the deployment integrates an enterprise authentication service, users with enterprise accounts sign in through the enterprise option on the sign-in page. Their passwords are managed by the enterprise authentication service.
-
-If an enabled account has no accessible clusters, check whether the target cluster admits the user or their organization and whether an admission rule has expired or a deny rule applies. If the user can access the cluster but cannot start a conversation, check whether the Agent and runtime access rules include that user.
-
 ## Notes
 
 - Batch creation files and import files with a filled `initial_password` column contain plaintext initial passwords. Restrict access to these files and handle them after import according to your organization's credential management requirements.
