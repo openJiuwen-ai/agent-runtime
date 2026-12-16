@@ -265,7 +265,9 @@ async def delete_team_quota_policy(
     try:
         await _team_quota_svc(handler).delete(policy_id, cluster_id=cluster_id)
     except ValueError as exc:
-        raise HTTPException(status_code=400, detail=str(exc)) from exc
+        message = str(exc)
+        status = 404 if message == "policy not found" else 400
+        raise HTTPException(status_code=status, detail=message) from exc
     return ResponseModel(code=200, message="success", data={"ok": True})
 
 

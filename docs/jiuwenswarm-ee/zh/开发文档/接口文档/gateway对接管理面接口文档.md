@@ -82,7 +82,8 @@
 | 200 | 成功 |
 | 400 | 业务校验失败（`detail`） |
 | 403 | Link 绑定失败（见上） |
-| 404 | 资源不存在（如 PATCH/DELETE 目标未找到） |
+| 404 | 资源不存在（如 PATCH / 查询目标未找到；DELETE 类接口默认幂等返回 200） |
+| 422 | Body Schema 校验失败（如必填缺失、类型不符、长度/范围越界） |
 | 500 | 少数内部失败（如默认语言 upsert） |
 | 503 | 配额用量等依赖不可用 |
 
@@ -1287,7 +1288,7 @@ Manager REST 写
 | `policy_id` | string | 是 | 1–64 |
 | `policy_name` | string | 否 | 默认 `team-quota` |
 | `policy_desc` | string | 否 | — |
-| `match_expr` | any | 否 | — |
+| `match_expr` | string \| string[] \| null | 否 | 身份匹配表达式；空数组表示无条件匹配，非法语法返回 400 |
 | `priority` | int | 否 | 默认 `0` |
 | `max_teams_per_user` | int | 否 | 1–1000，默认 `5` |
 | `max_teammates_per_team` | int | 否 | 1–1000，默认 `5` |
@@ -1295,6 +1296,9 @@ Manager REST 写
 | `source` | string | 否 | 默认 `manual` |
 | `enabled` | bool | 否 | 默认 `true` |
 
+- **错误说明**：
+  - Body Schema 校验失败返回 **422**，例如缺少必填 `policy_id`、字段类型不匹配、`policy_id` 超过 64 字符、数值超出字段表范围。
+  - 业务校验失败返回 **400**，例如 `match_expr` 语法/引用非法。
 
 - **返回参数**：`data` 为策略行
 - **请求示例**：
@@ -1317,6 +1321,9 @@ Manager REST 写
 - **请求方法**：`DELETE`
 - **请求路径**：`/api/v1/team-quota/policies/{policy_id}`
 - **请求参数**（Body）：`{}`
+- **返回参数**：`data` 为 `null`
+- **说明**：按 `policy_id` 删除，幂等；目标不存在时仍返回 `200 {"code":200,"message":"success","data":null}`，不返回 404。本接口为内部配置下发幂等接口，不代表管理面 `DELETE /api/v1/instances/{cluster_id}/team-quota/policies/{policy_id}` 的语义（见[管理面接口文档第24章](./管理面接口文档.md#team-quota)）。
+- **可观测性**：因删除幂等，HTTP 状态码无法区分「Manager 已同步删除」与「目标原本不存在」；验证 Manager→Gateway 同步结果请检查 Gateway 策略表或同步日志/审计记录。
 
 
 

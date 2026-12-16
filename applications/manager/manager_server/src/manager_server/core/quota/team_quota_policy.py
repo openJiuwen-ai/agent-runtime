@@ -136,7 +136,7 @@ class TeamQuotaPolicyService:
         pid = policy_id.strip()
         existing = await self._handler.get(_TABLE, {"policy_id": pid})
         if existing is None:
-            return
+            raise ValueError("policy not found")
         if str(_g(existing, "cluster_id") or "") != cluster_id.strip():
             raise ValueError("policy not found")
         try:
