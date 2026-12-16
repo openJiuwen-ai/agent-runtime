@@ -58,7 +58,7 @@ async def list_connections(request: Request, service: _Service, surface: LoginSu
                 flow=service.flow(connection.connection_id),
             )
             for connection in service.connections
-            if service.surface(connection.connection_id) == surface
+            if service.allows_surface(connection.connection_id, surface)
         ]
     )
 
@@ -98,8 +98,9 @@ async def browser_token_login(
             headers=_PRIVATE_HEADERS,
         )
     try:
-        service.require_surface(connection_id, login_surface(request, surface) or "user")
-        result = await service.login_with_access_token(connection_id, token.strip())
+        result = await service.login_with_access_token(
+            connection_id, token.strip(), surface=login_surface(request, surface) or "user"
+        )
     except UnknownFederationConnection as exc:
         raise HTTPException(
             status_code=404, detail=str(exc), headers=_PRIVATE_HEADERS
@@ -163,13 +164,15 @@ async def begin_login(
     surface: LoginSurface | None = None,
 ):
     try:
-        service.require_surface(connection_id, login_surface(request, surface) or "user")
+        surface = login_surface(request, surface) or "user"
+        service.require_surface(connection_id, surface)
         bound = service.requires_browser_binding(connection_id)
         binding = request.cookies.get(service.browser_cookie_name, "")
         if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", binding):
             binding = secrets.token_urlsafe(32)
         login_url = await service.begin_login(
-            connection_id, return_to or service.login_path(connection_id),
+            connection_id, return_to or service.login_path(connection_id, surface=surface),
+            surface=surface,
             browser_binding=binding if bound else None,
         )
     except UnknownFederationConnection as exc:
@@ -224,7 +227,8 @@ async def complete_oidc_login(connection_id: str, request: Request, service: _Se
         _log.warning(
             "federation.oidc_login_failed", connection_id=connection_id, reason=str(exc)
         )
-        redirect_url = f"{service.login_path(connection_id)}?federation_error=authentication_failed"
+        login_path = service.login_path(connection_id, surface=surface)
+        redirect_url = f"{login_path}?federation_error=authentication_failed"
     return RedirectResponse(
         redirect_url, status_code=status.HTTP_303_SEE_OTHER, headers=_PRIVATE_HEADERS
     )

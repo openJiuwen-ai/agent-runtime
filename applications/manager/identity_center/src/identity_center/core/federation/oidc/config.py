@@ -17,7 +17,8 @@ class OidcConnectionConfig(BaseModel):
     connection_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     name: str = Field(default="Enterprise SSO", min_length=1, max_length=128)
     flow: Literal["server_code", "browser_pkce"] = "browser_pkce"
-    surface: LoginSurface = "user"
+    # Omit to share the connection across the two Web entry points.
+    surface: LoginSurface | None = None
     issuer: str = Field(min_length=1)
     client_id: str = Field(min_length=1)
     client_secret: SecretStr | None = None

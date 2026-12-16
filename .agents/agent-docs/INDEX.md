@@ -16,6 +16,7 @@ generated: true
 |---|
 | [applications/agent_runtime](#module-applications-agent_runtime) |
 | [applications/manager](#module-applications-manager) |
+| [applications/manager/identity_center](#module-applications-manager-identity_center) |
 | [deploy](#module-deploy) |
 | [deploy/jiuwenswarm-ee](#module-deploy-jiuwenswarm-ee) |
 | [evaluation](#module-evaluation) |
@@ -73,6 +74,14 @@ generated: true
 | [2026-09-http-sse-link-mtls](features/2026-09-http-sse-link-mtls.md) | F | HTTP/SSE 内部链路 mTLS | u010240195 | [http-sse-link-mtls-design](designs/archive/http-sse-link-mtls-design.md) |
 | [2026-12-runtime-template-init-container](features/2026-12-runtime-template-init-container.md) | F | 运行时模板 initContainer 装配模式 + 容器模板 restartPolicy | taoliankuan123 | 无独立 D：依据外部 spiffe 方案 v2（非本仓 D 资产）；两级分工、指纹兼容与被否方案记录在本文，无独立设计 |
 | [F_20261208_1144_csi-volume-source](features/F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
+
+<a id="module-applications-manager-identity_center"></a>
+
+## applications/manager/identity_center
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261216_1640_shared_oidc_login_surface](features/F_20261216_1640_shared_oidc_login_surface.md) | F | 管理面与用户面共用 OIDC 连接 | zhangmeiliang | 无独立 D：沿用既有单连接双入口方案和联合身份键，未另建仓内设计。 |
 
 <a id="module-deploy"></a>
 

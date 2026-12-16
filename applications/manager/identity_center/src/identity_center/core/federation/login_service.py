@@ -118,8 +118,10 @@ class IdentityFederationService:
         prefix = prefix.rstrip("/")
         return f"{prefix}{normalized_path}" if prefix else normalized_path
 
-    def login_path(self, connection_id: str) -> str:
-        if self.surface(connection_id) == "user":
+    def login_path(
+        self, connection_id: str, *, surface: LoginSurface | None = None
+    ) -> str:
+        if (surface or self.surface(connection_id) or "user") == "user":
             public_prefix = self.public_path("/").rstrip("/")
             if re.fullmatch(r"(?:/[A-Za-z0-9_-][A-Za-z0-9._~-]*)+/idp", public_prefix):
                 return f"{public_prefix.removesuffix('/idp')}/auth"
@@ -134,12 +136,15 @@ class IdentityFederationService:
     def flow(self, connection_id: str) -> str:
         return self._registration(connection_id).flow
 
-    def surface(self, connection_id: str) -> LoginSurface:
+    def surface(self, connection_id: str) -> LoginSurface | None:
         options = self._registration(connection_id).options
         return options.surface if options else "user"
 
+    def allows_surface(self, connection_id: str, surface: LoginSurface) -> bool:
+        return self.surface(connection_id) in (None, surface)
+
     def require_surface(self, connection_id: str, surface: LoginSurface) -> None:
-        if self.surface(connection_id) != surface:
+        if not self.allows_surface(connection_id, surface):
             raise UnknownFederationConnection("unknown federation connection")
 
     async def browser_configuration(self, connection_id: str) -> dict[str, Any]:
@@ -159,8 +164,9 @@ class IdentityFederationService:
         }
 
     async def login_with_access_token(
-        self, connection_id: str, token: str
+        self, connection_id: str, token: str, *, surface: LoginSurface = "user"
     ) -> dict[str, Any] | str:
+        self.require_surface(connection_id, surface)
         registration = self._registration(connection_id)
         options = registration.options
         if options is None or options.flow != "browser_pkce":
@@ -177,7 +183,7 @@ class IdentityFederationService:
             registration.connection, identity
         )
         result = await IdentityAuthService(self._handler).issue_for_user_id(
-            principal.user_id, surface=self.surface(connection_id)
+            principal.user_id, surface=surface
         )
         if isinstance(result, dict) and options.handoff_access_token:
             result["federation"] = {
@@ -254,12 +260,20 @@ class IdentityFederationService:
         )
 
     async def begin_login(
-        self, connection_id: str, return_to: str, *, browser_binding: str | None = None
+        self,
+        connection_id: str,
+        return_to: str,
+        *,
+        surface: LoginSurface = "user",
+        browser_binding: str | None = None,
     ) -> str:
+        self.require_surface(connection_id, surface)
         coordinator = self._require_coordinator(connection_id)
         if self.requires_browser_binding(connection_id) and not browser_binding:
             raise FederationError("OIDC login must be bound to a browser")
-        safe_return_to = _validate_return_to(return_to, self.login_path(connection_id))
+        safe_return_to = _validate_return_to(
+            return_to, self.login_path(connection_id, surface=surface)
+        )
         request_id = secrets.token_urlsafe(32)
         now = utc_now()
         async with self._system_context.transaction() as session:
@@ -271,7 +285,7 @@ class IdentityFederationService:
                     request_id=request_id,
                     connection_id=connection_id,
                     return_to=safe_return_to,
-                    data={"browser_hash": _hash_code(browser_binding)}
+                    data={"browser_hash": _hash_code(browser_binding), "surface": surface}
                     if browser_binding
                     else None,
                     expires_at=now
@@ -315,6 +329,8 @@ class IdentityFederationService:
         browser_binding: str | None = None,
     ) -> tuple[str, LocalPrincipal]:
         coordinator = self._require_coordinator(connection_id)
+        # Pre-upgrade state has no surface. Its default was user unless explicitly pinned.
+        surface = self.surface(connection_id) or "user"
         code_data = None
         if self.requires_browser_binding(connection_id):
             request_id = str(parameters.get("state") or "")
@@ -322,6 +338,10 @@ class IdentityFederationService:
                 connection_id, request_id, browser_binding=browser_binding
             )
             data = row["data"] or {}
+            surface = data.get("surface", surface)
+            if surface not in ("user", "manager"):
+                raise FederationError("invalid federation login surface")
+            self.require_surface(connection_id, surface)
             code_data = {"browser_hash": data["browser_hash"]}
             # Consume before contacting the issuer: parallel callbacks cannot
             # redeem the same state or invalidate another callback in flight.
@@ -357,7 +377,7 @@ class IdentityFederationService:
                 },
             }
         code = await self._create_login_code(
-            principal.user_id, data={**(code_data or {}), "surface": self.surface(connection_id)}
+            principal.user_id, data={**(code_data or {}), "surface": surface}
         )
         return _append_query(return_to, {"federation_code": code}), principal
 
