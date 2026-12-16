@@ -722,8 +722,8 @@ async def test_explicit_oidc_surface_still_restricts_access(runtime, tmp_path, s
         await service.close()
 
 
-@pytest_asyncio.fixture
-async def shared_server(runtime, tmp_path):
+@pytest_asyncio.fixture(name="shared_server")
+async def shared_server_fixture(runtime, tmp_path):
     settings = _connection_file_settings(
         tmp_path,
         flow="server_code",
