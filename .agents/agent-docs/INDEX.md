@@ -138,6 +138,7 @@ generated: true
 | [F_20261208_2015_swarmflow-numeric-field-hint](features/F_20261208_2015_swarmflow-numeric-field-hint.md) | F | Swarmflow 策略数字上限分字段校验提示 | taoliankuan123 | 无独立 D：日常明确修复，经 jw-coding-flow 评估不命中 jw-design 触发条件（单组件提示优化，不新增公开能力、不跨模块、无 schema 变化），直接进入 jw-dev。 |
 | [F_20261212_0242_swarmflow-agent-caps-required](features/F_20261212_0242_swarmflow-agent-caps-required.md) | F | Swarmflow 策略 Agent 上限必填与关系校验 | taoliankuan123 | 无独立 D：日常明确改动，经 jw-coding-flow 评估不命中 jw-design 触发条件（仅 manager 单模块、无跨模块数据形态变化、方案细节由需求直接给定），直接进入 jw-dev。 |
 | [F_20261215_1715_retire-agent-client-registration](features/F_20261215_1715_retire-agent-client-registration.md) | F | 移除 Manager 的 Keycloak Agent 注册与凭据下发 | u010240195 | 无独立 D：按已确认的分步回退要求执行，保留 MCP 用户令牌，未单独立项设计。 |
+| [F_20261215_1728_react-template-remove-basic-entries](features/F_20261215_1728_react-template-remove-basic-entries.md) | F | React 模板表单裁剪基础与上下文引擎配置入口 | taoliankuan123 | 无独立 D：管理面明确裁剪任务，经 jw-coding-flow 评估不命中 jw-design 触发条件（仅删除 web 表单入口，不新增能力、不改公开契约、不跨模块、无 schema/持久化变化），直接进入 jw-dev。 |
 
 <a id="module-resource_manager"></a>
 

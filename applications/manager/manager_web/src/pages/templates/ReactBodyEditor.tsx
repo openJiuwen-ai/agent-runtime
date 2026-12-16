@@ -2,16 +2,20 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { JsonField } from '../../components/JsonField';
 import { ModelTemplateSelect } from '../../components/ModelTemplateSelect';
+import { Switch } from '../../components/Switch';
 import {
   numberOrEmpty,
   parseNumberOrNull,
   parseReactExtraJson,
   reservedReactExtraFields,
+  REACT_SKILL_MODES,
+  RUNTIME_DEFAULTS,
   type CompressionRecallFormState,
   type ContextEngineFormState,
   type DialogueCompressorFormState,
   type MessageSummaryOffloaderFormState,
   type ReactFormState,
+  type ReactSkillMode,
   type ReactSubagentEntry,
   type RoundCompressorFormState,
   type SessionMemoryCompressorFormState,
@@ -42,9 +46,6 @@ export function reactExtraJsonError(
     ce.dialogueCompressor.extraJson,
     ce.currentRoundCompressor.extraJson,
     ce.roundLevelCompressor.extraJson,
-    ce.modelContextWindowTokensJson,
-    ce.tokenizerRegistryJson,
-    ce.tokenizerSpecJson,
     ...form.subagents.map((s) => s.extraJson),
   ];
   if (groupExtraJson.some((raw) => parseReactExtraJson(raw) === undefined)) {
@@ -58,37 +59,29 @@ interface Props {
   onChange: (next: ReactFormState) => void;
 }
 
-/** 三态字段：未配置（null，省略键）/ 开启（true）/ 关闭（false）。 */
-function TriStateField({
+/** 两态布尔开关（对齐高级配置开关实现）：开 = true，关 = false。 */
+function SwitchField({
   label,
-  value,
+  checked,
   onChange,
 }: {
   label: string;
-  value: boolean | null;
-  onChange: (v: boolean | null) => void;
+  checked: boolean;
+  onChange: (v: boolean) => void;
 }) {
-  const { t } = useTranslation();
   return (
-    <div>
-      <label className="label">{label}</label>
-      <select
-        className="select"
-        value={value === null ? '' : String(value)}
-        onChange={(e) => {
-          const v = e.target.value;
-          onChange(v === '' ? null : v === 'true');
-        }}
-      >
-        <option value="">{t('reactTemplates.triStateUnset')}</option>
-        <option value="true">{t('reactTemplates.triStateOn')}</option>
-        <option value="false">{t('reactTemplates.triStateOff')}</option>
-      </select>
-    </div>
+    <label className="flex items-center gap-2 text-xs">
+      <Switch checked={checked} aria-label={label} onChange={onChange} />
+      <span>{label}</span>
+    </label>
   );
 }
 
-/** 数值字段：空 = 省略键。 */
+/**
+ * 数值输入：空/非法输入提交 null，失焦恢复为当前值。
+ * 语义由字段决定——可选字段 null = 省略键（运行时兜底），必填字段（预填出厂默认值）
+ * null 由 firstMissingRequiredNumeric 在保存时拦截。
+ */
 function NumberOrNullField({
   label,
   value,
@@ -101,9 +94,9 @@ function NumberOrNullField({
   value: number | null;
   onChange: (v: number | null) => void;
   placeholder?: string;
-  /** 数值下界（默认 0）：低于下界的输入视为未配置（省略键），不写入 body。 */
+  /** 数值下界（默认 0）：低于下界的输入视为未填写。 */
   min?: number;
-  /** 仅接受整数（计数/大小类字段）；非整数输入视为未配置。 */
+  /** 仅接受整数（计数/大小类字段）；非整数输入视为未填写。 */
   integer?: boolean;
 }) {
   // 文本态受控：type="number" 会按数值回写输入框，把 "." / "-" 等中间态吞掉（0.8 会被
@@ -191,9 +184,9 @@ function SubagentCard({
     <div className="card flex flex-col gap-3">
       <div className="flex items-center justify-between gap-3">
         <span className="font-medium mono">{entry.name}</span>
-        <TriStateField
+        <SwitchField
           label={t('reactTemplates.subagentEnabled')}
-          value={entry.enabled}
+          checked={entry.enabled}
           onChange={(v) => onChange({ enabled: v })}
         />
       </div>
@@ -271,7 +264,6 @@ export function ReactBodyEditor({ form, onChange }: Props) {
     });
   };
 
-  const multimodalValue = form.enableReadImageMultimodal === null ? '' : String(form.enableReadImageMultimodal);
   const extraJsonError = reactExtraJsonError(form, t);
   const ce = form.contextEngine;
 
@@ -309,32 +301,17 @@ export function ReactBodyEditor({ form, onChange }: Props) {
           </div>
           <div>
             <label className="label">{t('reactTemplates.skillMode')}</label>
-            <input
-              className="input mono"
-              value={form.skillMode}
-              onChange={(e) => updateForm('skillMode', e.target.value)}
-            />
-          </div>
-          <TriStateField
-            label={t('reactTemplates.enableTaskLoop')}
-            value={form.enableTaskLoop}
-            onChange={(v) => updateForm('enableTaskLoop', v)}
-          />
-          <div>
-            <label className="label">{t('reactTemplates.enableReadImageMultimodal')}</label>
             <select
               className="select"
-              value={multimodalValue}
-              onChange={(e) => {
-                const v = e.target.value;
-                updateForm('enableReadImageMultimodal', v === '' ? null : v === 'true');
-              }}
+              value={form.skillMode}
+              onChange={(e) => updateForm('skillMode', e.target.value as ReactSkillMode)}
             >
-              <option value="">{t('reactTemplates.multimodalAuto')}</option>
-              <option value="false">{t('reactTemplates.multimodalText')}</option>
-              <option value="true">{t('reactTemplates.multimodalOn')}</option>
+              {REACT_SKILL_MODES.map((mode) => (
+                <option key={mode} value={mode}>
+                  {mode}
+                </option>
+              ))}
             </select>
-            <p className="text-[11px] text-muted mt-1">{t('reactTemplates.multimodalHint')}</p>
           </div>
           <NumberOrNullField
             label={t('reactTemplates.completionTimeout')}
@@ -350,29 +327,15 @@ export function ReactBodyEditor({ form, onChange }: Props) {
             placeholder={t('reactTemplates.unlimited')}
             integer
           />
-          <NumberOrNullField
-            label={t('reactTemplates.streamChunkThreshold')}
-            value={form.streamChunkThreshold}
-            integer
-            onChange={(v) => updateForm('streamChunkThreshold', v)}
-            placeholder={t('reactTemplates.unconfigured')}
-          />
-          <NumberOrNullField
-            label={t('reactTemplates.streamCharacterThreshold')}
-            value={form.streamCharacterThreshold}
-            integer
-            onChange={(v) => updateForm('streamCharacterThreshold', v)}
-            placeholder={t('reactTemplates.unconfigured')}
-          />
         </div>
       )}
 
       {section === 'subagents' && (
         <div className="flex flex-col gap-3">
           <div className="card flex flex-col gap-2">
-            <TriStateField
+            <SwitchField
               label={t('reactTemplates.subagentRuntimeEnabled')}
-              value={form.subagentRuntimeEnabled}
+              checked={form.subagentRuntimeEnabled}
               onChange={(v) => updateForm('subagentRuntimeEnabled', v)}
             />
             <p className="text-[11px] text-muted">{t('reactTemplates.subagentRuntimeHint')}</p>
@@ -391,25 +354,15 @@ export function ReactBodyEditor({ form, onChange }: Props) {
       {section === 'contextEngine' && (
         <div className="flex flex-col gap-3">
           <div className="card grid grid-cols-1 md:grid-cols-2 gap-4">
-            <TriStateField
+            <SwitchField
               label={t('reactTemplates.contextEngineEnabled')}
-              value={ce.enabled}
+              checked={ce.enabled}
               onChange={(v) => updateContextEngine({ enabled: v })}
             />
-            <TriStateField
+            <SwitchField
               label={t('reactTemplates.contextEngineEnableReload')}
-              value={ce.enableReload}
+              checked={ce.enableReload}
               onChange={(v) => updateContextEngine({ enableReload: v })}
-            />
-            <TriStateField
-              label={t('reactTemplates.contextEngineTiktokenCounter')}
-              value={ce.enableTiktokenCounter}
-              onChange={(v) => updateContextEngine({ enableTiktokenCounter: v })}
-            />
-            <TriStateField
-              label={t('reactTemplates.contextEngineTokenizerOffline')}
-              value={ce.tokenizerOffline}
-              onChange={(v) => updateContextEngine({ tokenizerOffline: v })}
             />
             <NumberOrNullField
               label={t('reactTemplates.contextEngineContextWindowTokens')}
@@ -417,37 +370,6 @@ export function ReactBodyEditor({ form, onChange }: Props) {
               integer
               onChange={(v) => updateContextEngine({ contextWindowTokens: v })}
               placeholder={t('reactTemplates.unconfigured')}
-            />
-            <div>
-              <label className="label">{t('reactTemplates.contextEngineTokenizerCacheDir')}</label>
-              <input
-                className="input mono"
-                value={ce.tokenizerCacheDir}
-                onChange={(e) => updateContextEngine({ tokenizerCacheDir: e.target.value })}
-              />
-            </div>
-            <div className="md:col-span-2">
-              <JsonField
-                label={t('reactTemplates.contextEngineModelContextWindowTokens')}
-                value={ce.modelContextWindowTokensJson}
-                onChange={(v) => updateContextEngine({ modelContextWindowTokensJson: v })}
-                placeholder="{}"
-                rows={3}
-              />
-            </div>
-            <JsonField
-              label={t('reactTemplates.contextEngineTokenizerRegistry')}
-              value={ce.tokenizerRegistryJson}
-              onChange={(v) => updateContextEngine({ tokenizerRegistryJson: v })}
-              placeholder="{}"
-              rows={3}
-            />
-            <JsonField
-              label={t('reactTemplates.contextEngineTokenizerSpec')}
-              value={ce.tokenizerSpecJson}
-              onChange={(v) => updateContextEngine({ tokenizerSpecJson: v })}
-              placeholder="{}"
-              rows={3}
             />
             <SectionExtraJson
               label={t('reactTemplates.extraKeys')}
@@ -459,9 +381,9 @@ export function ReactBodyEditor({ form, onChange }: Props) {
           </div>
 
           <SubConfigCard title={t('reactTemplates.compressorCompressionRecall')}>
-            <TriStateField
+            <SwitchField
               label={t('reactTemplates.compressorEnabled')}
-              value={ce.compressionRecall.enabled}
+              checked={ce.compressionRecall.enabled}
               onChange={(v) => updateCompressionRecall({ enabled: v })}
             />
             <NumberOrNullField
@@ -469,14 +391,14 @@ export function ReactBodyEditor({ form, onChange }: Props) {
               value={ce.compressionRecall.chunkSizeTokens}
               integer
               onChange={(v) => updateCompressionRecall({ chunkSizeTokens: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.chunkSizeTokens)}
             />
             <NumberOrNullField
               label={t('reactTemplates.compressionRecallChunkOverlap')}
               value={ce.compressionRecall.chunkOverlapTokens}
               integer
               onChange={(v) => updateCompressionRecall({ chunkOverlapTokens: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.chunkOverlapTokens)}
             />
             <SectionExtraJson
               label={t('reactTemplates.extraKeys')}
@@ -500,26 +422,26 @@ export function ReactBodyEditor({ form, onChange }: Props) {
               label={t('reactTemplates.msgSummaryAddThresholdRatio')}
               value={ce.messageSummaryOffloader.addMessageThresholdRatio}
               onChange={(v) => updateMessageSummaryOffloader({ addMessageThresholdRatio: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.addMessageThresholdRatio)}
             />
             <NumberOrNullField
               label={t('reactTemplates.msgSummaryTtlSeconds')}
               value={ce.messageSummaryOffloader.ttlSeconds}
               integer
               onChange={(v) => updateMessageSummaryOffloader({ ttlSeconds: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.ttlSeconds)}
             />
             <NumberOrNullField
               label={t('reactTemplates.msgSummaryTtlContextRatio')}
               value={ce.messageSummaryOffloader.ttlContextOccupancyRatio}
               onChange={(v) => updateMessageSummaryOffloader({ ttlContextOccupancyRatio: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.ttlContextOccupancyRatio)}
             />
             <NumberOrNullField
               label={t('reactTemplates.msgSummaryTtlMessageRatio')}
               value={ce.messageSummaryOffloader.ttlMessageThresholdRatio}
               onChange={(v) => updateMessageSummaryOffloader({ ttlMessageThresholdRatio: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.ttlMessageThresholdRatio)}
             />
             <SectionExtraJson
               label={t('reactTemplates.extraKeys')}
@@ -531,31 +453,16 @@ export function ReactBodyEditor({ form, onChange }: Props) {
           </SubConfigCard>
 
           <SubConfigCard title={t('reactTemplates.compressorSessionMemory')}>
-            <TriStateField
+            <SwitchField
               label={t('reactTemplates.compressorEnabled')}
-              value={ce.sessionMemory.enabled}
+              checked={ce.sessionMemory.enabled}
               onChange={(v) => updateSessionMemory({ enabled: v })}
             />
             <NumberOrNullField
               label={t('reactTemplates.sessionMemoryTriggerRatio')}
               value={ce.sessionMemory.triggerContextRatio}
               onChange={(v) => updateSessionMemory({ triggerContextRatio: v })}
-              placeholder={t('reactTemplates.unconfigured')}
-            />
-            <div>
-              <label className="label">{t('reactTemplates.sessionMemoryPath')}</label>
-              <input
-                className="input mono"
-                value={ce.sessionMemory.sessionMemoryPath}
-                onChange={(e) => updateSessionMemory({ sessionMemoryPath: e.target.value })}
-              />
-            </div>
-            <NumberOrNullField
-              label={t('reactTemplates.sessionMemoryMaxNotesChars')}
-              value={ce.sessionMemory.maxNotesChars}
-              integer
-              onChange={(v) => updateSessionMemory({ maxNotesChars: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.sessionMemoryTriggerRatio)}
             />
             <div className="md:col-span-2">
               <details>
@@ -567,22 +474,7 @@ export function ReactBodyEditor({ form, onChange }: Props) {
                     label={t('reactTemplates.sessionMemoryUpdateTriggerRatio')}
                     value={ce.sessionMemory.memoryUpdateTriggerContextRatio}
                     onChange={(v) => updateSessionMemory({ memoryUpdateTriggerContextRatio: v })}
-                    placeholder={t('reactTemplates.unconfigured')}
-                  />
-                  <div>
-                    <label className="label">{t('reactTemplates.sessionMemoryUpdateMode')}</label>
-                    <input
-                      className="input mono"
-                      value={ce.sessionMemory.memoryUpdateMode}
-                      onChange={(e) => updateSessionMemory({ memoryUpdateMode: e.target.value })}
-                    />
-                  </div>
-                  <NumberOrNullField
-                    label={t('reactTemplates.sessionMemoryDirectReplaceRetries')}
-                    value={ce.sessionMemory.memoryDirectReplaceMaxRetries}
-                    integer
-                    onChange={(v) => updateSessionMemory({ memoryDirectReplaceMaxRetries: v })}
-                    placeholder={t('reactTemplates.unconfigured')}
+                    placeholder={String(RUNTIME_DEFAULTS.memoryUpdateTriggerRatio)}
                   />
                   <SectionExtraJson
                     label={t('reactTemplates.extraKeys')}
@@ -608,13 +500,13 @@ export function ReactBodyEditor({ form, onChange }: Props) {
               label={t('reactTemplates.compressorTriggerRatio')}
               value={ce.dialogueCompressor.triggerContextRatio}
               onChange={(v) => updateDialogueCompressor({ triggerContextRatio: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.compressorTriggerRatio)}
             />
             <NumberOrNullField
               label={t('reactTemplates.compressorMinTargetRatio')}
               value={ce.dialogueCompressor.minTargetContextRatio}
               onChange={(v) => updateDialogueCompressor({ minTargetContextRatio: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.compressorMinTargetRatio)}
             />
             <ModelTemplateSelect
               label={t('reactTemplates.compressorModel')}
@@ -635,20 +527,20 @@ export function ReactBodyEditor({ form, onChange }: Props) {
               label={t('reactTemplates.compressorTriggerRatio')}
               value={ce.currentRoundCompressor.triggerContextRatio}
               onChange={(v) => updateCurrentRoundCompressor({ triggerContextRatio: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.compressorTriggerRatio)}
             />
             <NumberOrNullField
               label={t('reactTemplates.compressorMinTargetRatio')}
               value={ce.currentRoundCompressor.minTargetContextRatio}
               onChange={(v) => updateCurrentRoundCompressor({ minTargetContextRatio: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.compressorMinTargetRatio)}
             />
             <NumberOrNullField
               label={t('reactTemplates.compressorKeepRecent')}
               value={ce.currentRoundCompressor.keepRecentMessages}
               integer
               onChange={(v) => updateCurrentRoundCompressor({ keepRecentMessages: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.currentRoundKeepRecentMessages)}
             />
             <ModelTemplateSelect
               label={t('reactTemplates.compressorModel')}
@@ -669,20 +561,20 @@ export function ReactBodyEditor({ form, onChange }: Props) {
               label={t('reactTemplates.compressorTriggerRatio')}
               value={ce.roundLevelCompressor.triggerContextRatio}
               onChange={(v) => updateRoundLevelCompressor({ triggerContextRatio: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.compressorTriggerRatio)}
             />
             <NumberOrNullField
               label={t('reactTemplates.compressorMinTargetRatio')}
               value={ce.roundLevelCompressor.minTargetContextRatio}
               onChange={(v) => updateRoundLevelCompressor({ minTargetContextRatio: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.compressorMinTargetRatio)}
             />
             <NumberOrNullField
               label={t('reactTemplates.compressorKeepRecent')}
               value={ce.roundLevelCompressor.keepRecentMessages}
               integer
               onChange={(v) => updateRoundLevelCompressor({ keepRecentMessages: v })}
-              placeholder={t('reactTemplates.unconfigured')}
+              placeholder={String(RUNTIME_DEFAULTS.roundLevelKeepRecentMessages)}
             />
             <ModelTemplateSelect
               label={t('reactTemplates.compressorModel')}
