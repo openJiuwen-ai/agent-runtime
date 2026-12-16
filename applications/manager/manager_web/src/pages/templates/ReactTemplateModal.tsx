@@ -13,6 +13,7 @@ import type {
 } from '../../types';
 import {
   createDefaultReactFormState,
+  firstMissingRequiredNumeric,
   reactBodyToFormState,
   reactFormStateToBody,
   type ReactFormState,
@@ -85,6 +86,15 @@ export function ReactTemplateModal({ open, template, onClose, onSaved }: Props) 
     }
     if (extraJsonError) {
       toast('warn', extraJsonError);
+      return;
+    }
+    // 必填数字字段：任一被清空即拦截，提示具体配置项（对齐 Swarmflow 策略保存校验模式）
+    const missing = firstMissingRequiredNumeric(form);
+    if (missing) {
+      const field = missing.parentKey
+        ? `${t(`reactTemplates.${missing.parentKey}`)} · ${t(`reactTemplates.${missing.labelKey}`)}`
+        : t(`reactTemplates.${missing.labelKey}`);
+      toast('warn', t('reactTemplates.fieldRequired', { field }));
       return;
     }
 
