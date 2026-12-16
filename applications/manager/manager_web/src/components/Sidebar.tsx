@@ -65,7 +65,7 @@ export function Sidebar() {
   const missingLabel = useGuideMissingLabel();
   const admin = isPlatformAdmin(user);
 
-  const { agentDefined, agentDefinitionDefined, poolDefined, instanceCreated, modelDefined } =
+  const { agentDefined, poolDefined, instanceCreated, modelDefined } =
     useDefinitionPresence(admin);
 
   const topItems: NavItem[] = [
@@ -319,29 +319,6 @@ export function Sidebar() {
       ],
       show: isApprovalEnabled(user) && (admin || hasPermission(user, 'approval:read')),
     },
-    {
-      key: 'other',
-      label: t('nav.other'),
-      icon: (
-        <svg className="w-4 h-4 nav-item__icon" viewBox="0 0 24 24" aria-hidden="true">
-          <circle cx="6" cy="12" r="1.75" fill="currentColor" />
-          <circle cx="12" cy="12" r="1.75" fill="currentColor" />
-          <circle cx="18" cy="12" r="1.75" fill="currentColor" />
-        </svg>
-      ),
-      items: [
-        {
-          key: 'agent-definitions',
-          pathPrefix: '/agent-definitions',
-          href: '/agent-definitions',
-          label: t('nav.agentDefinitions'),
-          icon: icon(
-            'M9.75 3.104v5.714a2.25 2.25 0 01-.659 1.591L5 14.5M9.75 3.104c.251.023.501.05.75.082m-.75-.082a24.301 24.301 0 014.5 0m-4.5 0v5.714c0 .597.237 1.17.659 1.591L14.25 14.5M13.5 21l-.75-3.5M10.5 21l.75-3.5M6 9h12',
-          ),
-        },
-      ],
-      show: admin,
-    },
   ];
 
   const [openGroups, setOpenGroups] = useState<Record<string, boolean>>({
@@ -349,7 +326,6 @@ export function Sidebar() {
     'runtime-resources': true,
     iam: true,
     operations: true,
-    other: true,
   });
 
   useEffect(() => {
@@ -383,9 +359,6 @@ export function Sidebar() {
     }
     if (item.key === 'service-config-templates' && poolDefined === false) {
       return [{ label: missingLabel(t('nav.serviceConfigTemplates')), to: '/service-config-templates/new' }];
-    }
-    if (item.key === 'agent-definitions' && agentDefinitionDefined === false) {
-      return [{ label: missingLabel(t('nav.agentDefinitions')), to: '/agent-definitions', openTarget: 'agentDefinitionNew' }];
     }
     return undefined;
   };

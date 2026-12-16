@@ -270,32 +270,3 @@ async def test_create_maps_unique_violation_to_conflict(manager_api, monkeypatch
         await service.create(cfg, rt, "Agent")
 
 
-@pytest.mark.asyncio
-async def test_template_delete_and_disable_blocked_by_reference(manager_api) -> None:
-    handler = manager_api.handler
-    cfg, rt = _uuid("cfg-a"), _uuid("rt-a")
-    await _seed_cfg(handler, cfg, "Cfg A")
-    await _seed_rt(handler, rt, "Rt A")
-    await AgentDefinitionService(handler).create(cfg, rt, "Sales")
-
-    resp = await manager_api.http.patch(
-        f"/api/v1/agent-templates/{cfg}", json={"enabled": False}
-    )
-    assert resp.status_code == 400
-    assert resp.json()["detail"]["code"] == "agent_definitions_referenced"
-    assert resp.json()["detail"]["count"] == 1
-
-    resp = await manager_api.http.delete(f"/api/v1/agent-templates/{cfg}")
-    assert resp.status_code == 400
-    assert resp.json()["detail"]["code"] == "agent_definitions_referenced"
-
-    resp = await manager_api.http.patch(
-        f"/api/v1/service-config-templates/{rt}", json={"enabled": False}
-    )
-    assert resp.status_code == 400
-    assert resp.json()["detail"]["code"] == "agent_definitions_referenced"
-    assert resp.json()["detail"]["count"] == 1
-
-    resp = await manager_api.http.delete(f"/api/v1/service-config-templates/{rt}")
-    assert resp.status_code == 400
-    assert resp.json()["detail"]["code"] == "agent_definitions_referenced"

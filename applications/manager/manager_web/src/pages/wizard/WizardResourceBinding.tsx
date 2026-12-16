@@ -8,12 +8,12 @@ import { MatchExprEditor } from '../../components/MatchExprEditor';
 import { AgentTemplateModal } from '../templates/AgentTemplateModal';
 import { ServiceConfigTemplateModal } from '../templates/ServiceConfigTemplateModal';
 import {
-  AgentDefinitionApi, AgentTemplateApi, InstanceAgentResourceApi, InstanceServiceResourceApi,
+  AgentTemplateApi, InstanceAgentResourceApi, InstanceServiceResourceApi,
   ServiceConfigTemplateApi, type AgentTemplate, type InstanceAgentResource, type InstanceServiceResource,
 } from '../../services/api';
 import type { ServiceConfigTemplate } from '../../types';
 import { collectPages } from '../../utils/overview';
-import { activeRuntimeTemplateIds, ensureWizardAgentDefinition, initialWizardResource, matchingAttemptResource, runtimePriorityConflict } from '../../utils/wizardResources';
+import { initialWizardResource, matchingAttemptResource, runtimePriorityConflict } from '../../utils/wizardResources';
 import { agentResourceUpdateBody, resourceExpiryForUpdate, serviceResourceUpdateBody } from '../../utils/instanceResourceUpdate';
 import { AGENT_RESOURCE_MATCH_FIELDS, matchExprToEditorString, parseMatchExpr, validateMatchExprModel } from '../../utils/matchExpr';
 import { bumpGuideRevision } from '../../stores/guideStore';
@@ -24,7 +24,7 @@ type Resource = InstanceAgentResource | InstanceServiceResource;
 type Template = AgentTemplate | ServiceConfigTemplate;
 interface Draft {
   resourceId: string; templateId: string; name: string; description: string; scope: string;
-  priority: number; enabled: boolean; expiresAt: string; runtimeId: string;
+  priority: number; enabled: boolean; expiresAt: string;
 }
 export interface WizardResourceProps {
   instanceId: string;
@@ -35,7 +35,7 @@ export interface WizardResourceProps {
   onBack?: () => void;
   onBusyChange?: (busy: boolean) => void;
 }
-const emptyDraft = (): Draft => ({ resourceId: '', templateId: '', name: '', description: '', scope: '', priority: 0, enabled: true, expiresAt: '', runtimeId: '' });
+const emptyDraft = (): Draft => ({ resourceId: '', templateId: '', name: '', description: '', scope: '', priority: 0, enabled: true, expiresAt: '' });
 function expiryInput(value: string | null): string {
   if (!value) return '';
   const date = new Date(value);
@@ -53,12 +53,9 @@ export function WizardResourceBinding({ kind, instanceId, initialTemplateId, act
   const isRuntime = kind === 'runtime';
   const [templates, setTemplates] = useState<Template[]>([]);
   const [resources, setResources] = useState<Resource[]>([]);
-  const [runtimeTemplates, setRuntimeTemplates] = useState<ServiceConfigTemplate[]>([]);
-  const [runtimeResources, setRuntimeResources] = useState<InstanceServiceResource[]>([]);
   const [draft, setDraft] = useState<Draft>(emptyDraft);
   const [baseline, setBaseline] = useState('');
   const [initialized, setInitialized] = useState(false);
-  const [definitionPending, setDefinitionPending] = useState(false);
   const [query, setQuery] = useState('');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -72,12 +69,10 @@ export function WizardResourceBinding({ kind, instanceId, initialTemplateId, act
   const storageKey = `manager:wizard-resource:${user?.user_id ?? ''}:${instanceId}:${kind}${handoffKey}`;
   const initializedKey = useRef('');
   const draftChanged = initialized && JSON.stringify(draft) !== baseline;
-  const dirty = draftChanged || definitionPending;
+  const dirty = draftChanged;
   const update = (changes: Partial<Draft>) => setDraft(current => ({ ...current, ...changes }));
-  const activeRuntimeIds = activeRuntimeTemplateIds(runtimeResources, runtimeTemplates.filter(item => item.enabled).map(item => item.template_id));
   const selected = templates.find(item => item.template_id === draft.templateId);
   const currentResource = resources.find(item => item.resource_id === draft.resourceId);
-  const runtimeId = activeRuntimeIds.includes(draft.runtimeId) ? draft.runtimeId : activeRuntimeIds[0] || '';
 
   const state = useAsync(async () => {
     if (!active && initialized) return null;
@@ -86,21 +81,18 @@ export function WizardResourceBinding({ kind, instanceId, initialTemplateId, act
         collectPages((page, page_size) => ServiceConfigTemplateApi.list({ page, page_size })),
         collectPages((page, page_size) => InstanceServiceResourceApi.listInstanceResources(instanceId, { page, page_size })),
       ]);
-      return { catalog: catalog as Template[], rows: rows as Resource[], runtimeCatalog: catalog, runtimeRows: rows };
+      return { catalog: catalog as Template[], rows: rows as Resource[] };
     }
-    const [catalog, rows, runtimeCatalog, runtimeRows] = await Promise.all([
+    const [catalog, rows] = await Promise.all([
       collectPages((page, page_size) => AgentTemplateApi.list({ page, page_size })),
       collectPages((page, page_size) => InstanceAgentResourceApi.listInstanceAgentResources(instanceId, { page, page_size })),
-      collectPages((page, page_size) => ServiceConfigTemplateApi.list({ page, page_size })),
-      collectPages((page, page_size) => InstanceServiceResourceApi.listInstanceResources(instanceId, { page, page_size })),
     ]);
-    return { catalog: catalog as Template[], rows: rows as Resource[], runtimeCatalog, runtimeRows };
+    return { catalog: catalog as Template[], rows: rows as Resource[] };
   }, [instanceId, kind, revision, active]);
 
   useEffect(() => {
     if (!state.data) return;
     setTemplates(state.data.catalog); setResources(state.data.rows);
-    setRuntimeTemplates(state.data.runtimeCatalog); setRuntimeResources(state.data.runtimeRows);
     setCatalogRevision(value => value + 1);
     if (initialized && initializedKey.current === storageKey) return;
     const first = initialWizardResource(state.data.rows, initialTemplateId);
@@ -113,7 +105,6 @@ export function WizardResourceBinding({ kind, instanceId, initialTemplateId, act
       const priorities = state.data.rows.filter(row => row.enabled && 'priority' in row).map(row => (row as InstanceServiceResource).priority);
       next.priority = priorities.length ? Math.max(...priorities) + 1 : 0;
     }
-    next.runtimeId = activeRuntimeTemplateIds(state.data.runtimeRows, state.data.runtimeCatalog.filter(row => row.enabled).map(row => row.template_id))[0] ?? '';
     setBaseline(JSON.stringify(next));
     try {
       const raw = window.sessionStorage.getItem(storageKey);
@@ -133,16 +124,7 @@ export function WizardResourceBinding({ kind, instanceId, initialTemplateId, act
       else window.sessionStorage.removeItem(storageKey);
     } catch { /* In-memory draft remains usable if storage is unavailable. */ }
   }, [draft, dirty, initialized, storageKey]);
-  const runtimeChoiceKey = activeRuntimeIds.join('|');
-  useEffect(() => {
-    if (!initialized || isRuntime || activeRuntimeIds.includes(draft.runtimeId) || !activeRuntimeIds.length) return;
-    const next = { ...draft, runtimeId: activeRuntimeIds[0] };
-    setDraft(next);
-    if (!dirty) setBaseline(JSON.stringify(next));
-    // Reuse an active runtime from step 3, including after a stored choice becomes unavailable.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [initialized, isRuntime, runtimeChoiceKey, draft.runtimeId]);
-  useEffect(() => { onBusyChange?.(dirty || definitionPending || Boolean(editor) || saving); }, [dirty, definitionPending, editor, saving, onBusyChange]);
+  useEffect(() => { onBusyChange?.(dirty || Boolean(editor) || saving); }, [dirty, editor, saving, onBusyChange]);
   useEffect(() => () => { onBusyChange?.(false); }, [onBusyChange]);
 
   function chooseTemplate(id: string) {
@@ -183,7 +165,6 @@ export function WizardResourceBinding({ kind, instanceId, initialTemplateId, act
     requestPending.current = true;
     setSaving(true);
     let savedRow: Resource | undefined = currentResource;
-    let bindingSaved = false;
     try {
       const liveRows: Resource[] = isRuntime
         ? await collectPages((page, page_size) => InstanceServiceResourceApi.listInstanceResources(instanceId, { page, page_size }))
@@ -220,43 +201,17 @@ export function WizardResourceBinding({ kind, instanceId, initialTemplateId, act
         savedRow = response.items[0];
       }
       if (!savedRow) throw new Error(t('clusterWizard.resource.errorNoSavedRow'));
-      bindingSaved = true;
       const savedDraft = { ...draft, resourceId: savedRow.resource_id };
       setResources(current => [...current.filter(row => row.resource_id !== savedRow!.resource_id), savedRow!]);
       setDraft(savedDraft); setBaseline(JSON.stringify(savedDraft));
       try { window.sessionStorage.removeItem(storageKey); window.sessionStorage.removeItem(failedAttemptKey); } catch { /* noop */ }
-      if (!isRuntime && runtimeId) {
-        // 运行资源已存在时立即配对；否则留到第 4 步保存运行资源后再补齐
-        setDefinitionPending(true);
-        await ensureWizardAgentDefinition({
-          list: () => collectPages((page, page_size) => AgentDefinitionApi.list({ page, page_size })),
-          create: name => AgentDefinitionApi.create({ agent_config_template_id: draft.templateId, runtime_template_id: runtimeId, agent_name: name }),
-        }, draft.templateId, runtimeId, draft.name.trim());
-      }
-      if (isRuntime) {
-        // 第 4 步：为已保存的 Agent资源补齐「Agent 配置模板 × 运行时模板」组合
-        const agentRows = await collectPages((page, page_size) => InstanceAgentResourceApi.listInstanceAgentResources(instanceId, { page, page_size }));
-        const runtimeTemplateId = draft.templateId;
-        setDefinitionPending(true);
-        for (const agent of agentRows.filter(row => row.enabled)) {
-          await ensureWizardAgentDefinition({
-            list: () => collectPages((page, page_size) => AgentDefinitionApi.list({ page, page_size })),
-            create: name => AgentDefinitionApi.create({
-              agent_config_template_id: agent.ref_template_id,
-              runtime_template_id: runtimeTemplateId,
-              agent_name: name,
-            }),
-          }, agent.ref_template_id, runtimeTemplateId, agent.resource_name?.trim() || agent.ref_template_id);
-        }
-      }
       bumpGuideRevision();
       onSaved();
     } catch (cause) {
-      setError(`${bindingSaved ? t('clusterWizard.resource.bindingSavedRetryAgent') + ' ' : ''}${errorMessage(cause)}`);
+      setError(errorMessage(cause));
     } finally {
       requestPending.current = false;
       setSaving(false);
-      setDefinitionPending(false);
     }
   }
 

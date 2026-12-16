@@ -79,24 +79,6 @@ async def _assert_service_config_deletable(
         )
 
 
-async def _assert_no_agent_definitions(
-    handler: DBHandler, template_id: str, *, action: str
-) -> None:
-    """模板被 Agent 模板引用时拒绝删除/停用，避免出现悬空组合。"""
-    import manager_server.core.agent_definition.service as agent_definition_service
-
-    ref_count = await agent_definition_service.count_runtime_template_references(
-        handler, template_id
-    )
-    if ref_count > 0:
-        raise TemplateInUseError(
-            "agent_definitions_referenced",
-            ref_count,
-            f"cannot {action} template: {ref_count} agent template(s) reference it, "
-            "delete those agent templates first",
-        )
-
-
 def _matches_search(row: Any, query: str, *, main_image: str | None = None) -> bool:
     needle = query.strip().lower()
     if not needle:
@@ -481,11 +463,6 @@ class ServiceConfigTemplateService:
                 pending=set(container_overrides),
             )
 
-        if updates.get("enabled") is False and bool(_g(existing, "enabled", True)):
-            await _assert_no_agent_definitions(
-                self._handler, template_id, action="disable"
-            )
-
         payload = dict(updates)
         if "init_sidecar_container_ids" in payload:
             # schema 字段名 -> 预留列名（reserve5 认领语义见 template_models.py）
@@ -572,8 +549,5 @@ class ServiceConfigTemplateService:
         if row is None:
             return False
         await _assert_service_config_deletable(self._handler, template_id)
-        await _assert_no_agent_definitions(
-            self._handler, template_id, action="delete"
-        )
         # 容器表为全局目录，删模板不级联删 container 行（可能被其它模板引用）。
         return bool(await self._handler.delete(_TABLE, {"template_id": template_id}))

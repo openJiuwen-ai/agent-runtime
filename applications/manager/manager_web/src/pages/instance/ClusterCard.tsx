@@ -35,7 +35,6 @@ export function ClusterCard({ instance, catalog, revision, onChanged }: {
     }
     if (!progress.agents.total) missing('instanceDetail.resourcePanel.tabs.agent', 'agent-resources', 'agentResourceAdd');
     if (!progress.runtime.total) missing('instanceDetail.resourcePanel.tabs.serviceResource', 'service-resources', 'serviceResourceAdd');
-    else if (progress.agents.total && !progress.pairCount) links.push({ label: t('redesign.missingAgentRuntimePair'), to: `/instances/${encodeURIComponent(id)}/setup` });
   }
   const stats = {
     data: progress ? { agents: progress.agents.total, admission: progress.admission.total, runtimes: progress.runtime.total } : null,

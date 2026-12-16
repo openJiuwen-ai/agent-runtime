@@ -24,11 +24,9 @@ from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.match_expr import evaluate_match_expr
 from manager_server.infrastructure.utils import utc_now
 from manager_server.models.instance_resource_models import INSTANCE_AGENT_RESOURCE_TABLE_DEF
-from manager_server.models.agent_definition_models import AGENT_DEFINITION_TABLE_DEF
 from manager_server.models.template_models import AGENT_TEMPLATE_TABLE_DEF
 
 _GRANT = INSTANCE_AGENT_RESOURCE_TABLE_DEF.table_name
-_AGENT_DEFINITION = AGENT_DEFINITION_TABLE_DEF.table_name
 _AGENT_TEMPLATE = AGENT_TEMPLATE_TABLE_DEF.table_name
 _INSTANCE_INFO = "instance_info"
 _CAP = 100_000
@@ -124,7 +122,7 @@ class UserConsoleService:
         """返回上下文列表与空态原因。
 
         ``empty_reason``：``no_grant``（无授权/无匹配）或
-        ``no_agent_template``（有授权但管理面未新增 Agent 模板）。
+        ``no_agent_template``（有授权但无有效 Agent 资源）。
         """
         contexts, matched = await self._list_accessible_contexts(
             user_id, groups, authorization=authorization
@@ -146,10 +144,10 @@ class UserConsoleService:
         业务键均为 id：``bot_id`` / ``group_id`` / ``user_id`` / ``cluster_id``。
 
         ``agent_id`` 由 ``runtime_template_id`` + ``agent_template_id`` 经 base62
-        可逆编码得到（43 字符，见 ``agent_identity`` 模块）；只返回已在管理面
-        Agent 模板（``agent_definition``）中配置过的组合，名称取该表中的名称。
-        未配置的组合不展示；运行时模板按 ``(priority ASC, scope_id ASC)``
-        first-fit 解析，与 Runtime 选路一致。
+        可逆编码得到（43 字符，见 ``agent_identity`` 模块），无法推导时置空；
+        名称取资源配置名 ``resource_name``（缺省 ``bot_id``）。凡有授权的组合
+        均返回，不再依赖管理面 Agent 模板（``agent_definition``）；运行时模板
+        按 ``(priority ASC, scope_id ASC)`` first-fit 解析，与 Runtime 选路一致。
         """
         uid = str(user_id or "").strip()
         if not uid:
@@ -177,7 +175,6 @@ class UserConsoleService:
             return [], 0
 
         name_by_jid = await self._instance_display_names(admitted)
-        name_by_pair = await self._agent_definition_names()
         template_flags = await self._agent_template_flags()
         seen: set[tuple[str, str, str, str]] = set()
         out: list[dict[str, Any]] = []
@@ -218,16 +215,8 @@ class UserConsoleService:
                     identity = try_build_agent_identity(
                         runtime_template_id, agent_template_id
                     )
-                    if identity is None:
-                        continue
-                    agent_id = identity[0]
-                    configured_name = name_by_pair.get(
-                        (agent_template_id, str(runtime_template_id or ""))
-                    )
-                    if not configured_name:
-                        # 管理面未新增该组合：用户面不展示。
-                        continue
-                    agent_name = configured_name
+                    agent_id = identity[0] if identity else ""
+                    agent_name = resource_name or bot_id
                     out.append(
                         {
                             "bot_id": bot_id,
@@ -258,7 +247,7 @@ class UserConsoleService:
                             "cluster_name": cluster_name,
                         }
                     )
-        # 用户面下拉只展示 agent_name（默认 agent_ + agent_id，可由管理员改名），
+        # 用户面下拉展示 agent_name（资源配置名，缺省 bot_id），
         # 按其排序保证接口返回顺序与展示顺序一致。
         out.sort(
             key=lambda x: (
@@ -295,23 +284,6 @@ class UserConsoleService:
                 "allow_custom_connector": payload.get("allow_custom_connector") is True,
             }
         return flags
-
-    async def _agent_definition_names(self) -> dict[tuple[str, str], str]:
-        """Agent 模板的 ``(Agent 配置模板 id, 运行时模板 id)`` → 名称。"""
-        rows = await self._h.list_records(
-            _AGENT_DEFINITION, {}, limit=_CAP, offset=0
-        )
-        names: dict[tuple[str, str], str] = {}
-        for row in rows:
-            name = str(_g(row, "agent_name") or "").strip()
-            if not name:
-                continue
-            key = (
-                str(_g(row, "agent_config_template_id") or ""),
-                str(_g(row, "runtime_template_id") or ""),
-            )
-            names[key] = name
-        return names
 
     async def _instance_display_names(self, jids: set[str]) -> dict[str, str]:
         """``cluster_id`` → ``cluster_name``（缺省回退为 id）。"""

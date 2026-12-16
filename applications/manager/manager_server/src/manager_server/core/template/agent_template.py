@@ -99,27 +99,6 @@ class _TemplateMutation:
     completed: bool = False
 
 
-async def _assert_no_agent_definitions(
-    handler: DBHandler, *, config_template_id: str, action: str
-) -> None:
-    """模板被 Agent 模板引用时拒绝删除/停用，避免出现悬空组合。"""
-    from manager_server.core.agent_definition.service import (
-        count_agent_config_template_references,
-    )
-    from manager_server.core.template.errors import TemplateInUseError
-
-    ref_count = await count_agent_config_template_references(
-        handler, config_template_id
-    )
-    if ref_count > 0:
-        raise TemplateInUseError(
-            "agent_definitions_referenced",
-            ref_count,
-            f"cannot {action} template: {ref_count} agent template(s) reference it, "
-            "delete those agent templates first",
-        )
-
-
 def agent_template_out(row: Any, *, reference_count: int = 0) -> dict[str, Any]:
     data = _g(row, "data")
     result = {
@@ -348,19 +327,12 @@ class AgentTemplateService:
                     operation.row,
                     reference_count=await _reference_count(self._h, template_id),
                 )
-            if updates.get("enabled") is False and bool(
-                _g(operation.row, "enabled", True)
-            ):
-                await _assert_no_agent_definitions(
-                    self._h, config_template_id=template_id, action="disable"
-                )
-
             await update_template_on_referencing_gateways(self._h, AGENT_TEMPLATES_KIND, template_id, updates)
             await self._finish_template(operation, changes=updates)
         return await self.get(template_id)
 
     async def delete(self, template_id: str) -> bool:
-        """删除 Agent 模板：仍被实例上的 Agent 或 Agent 模板引用时拒绝删除。"""
+        """删除 Agent 模板：仍被实例上的 Agent 引用时拒绝删除。"""
         from manager_server.core.template.push_template_to_gateway import (
             assert_agent_template_deletable,
         )
@@ -370,9 +342,6 @@ class AgentTemplateService:
                 return False
             # 在预留锁内校验，尽量缩小与“新增 Agent 授权”的竞态窗口
             await assert_agent_template_deletable(self._h, template_id)
-            await _assert_no_agent_definitions(
-                self._h, config_template_id=template_id, action="delete"
-            )
 
             await self._finish_template(operation, deleting=True)
         _log.info("[Template] agent_template.delete", template_id=template_id)

@@ -32,7 +32,6 @@ import { SourceConfigTemplatesPage } from './pages/templates/SourceConfigTemplat
 import { SkillsPage } from './pages/templates/SkillsPage';
 import { ContainerTemplatesPage } from './pages/templates/ContainerTemplatesPage';
 import { ServiceConfigTemplatesPage } from './pages/templates/ServiceConfigTemplatesPage';
-import { AgentDefinitionsPage } from './pages/templates/AgentDefinitionsPage';
 import { SafetyGuardrailsPage } from './pages/templates/SafetyGuardrailsPage';
 import { ExecutionGuardrailsPage } from './pages/templates/ExecutionGuardrailsPage';
 import { AdvancedConfigPage } from './pages/templates/AdvancedConfigPage';
@@ -236,9 +235,6 @@ function RouteView() {
   if (serviceConfigEdit) {
     // 编辑已改为列表页内弹窗；保留 /:templateId URL 兼容历史链接
     return <ServiceConfigTemplatesPage autoEditId={serviceConfigEdit.templateId} />;
-  }
-  if (path === '/agent-definitions') {
-    return <AgentDefinitionsPage />;
   }
   if (path === '/users') {
     return <UsersPage />;

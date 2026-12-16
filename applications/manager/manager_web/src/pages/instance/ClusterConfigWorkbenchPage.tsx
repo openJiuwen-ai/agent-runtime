@@ -54,7 +54,7 @@ export function ClusterConfigWorkbenchPage({ instanceId }: { instanceId: string 
       title: t('redesign.workbench.agentTitle'),
       text: t('redesign.workbench.agentText'),
       summary: t('redesign.workbench.agentSummary', { count: data.agents.total }),
-      // Agent 在运行资源之前配置；配对依赖运行资源，完整性放到运行资源步骤判定
+      // Agent 在运行资源之前配置
       complete: data.agents.total > 0,
     },
     {
@@ -62,7 +62,7 @@ export function ClusterConfigWorkbenchPage({ instanceId }: { instanceId: string 
       title: t('redesign.workbench.runtimeTitle'),
       text: t('redesign.workbench.runtimeText'),
       summary: t('redesign.workbench.runtimeSummary', { count: data.runtime.total }),
-      complete: data.runtime.total > 0 && (data.pairCount === undefined || data.pairCount > 0),
+      complete: data.runtime.total > 0,
     },
     {
       section: 'status',
