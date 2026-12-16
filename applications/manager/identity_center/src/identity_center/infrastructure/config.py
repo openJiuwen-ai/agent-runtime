@@ -46,6 +46,19 @@ class Settings(BaseSettings):
     jwt_audience: str = Field(default="openjiuwen", validation_alias="IDENTITY_JWT_AUDIENCE")
     access_ttl_seconds: int = Field(default=1800, validation_alias="IDENTITY_ACCESS_TTL")
     refresh_ttl_seconds: int = Field(default=7 * 24 * 3600, validation_alias="IDENTITY_REFRESH_TTL")
+    # JWT 签名密钥轮换周期（秒）。默认 0=关闭轮换（多副本/旧消费方安全）；
+    # 开启（>0）后 active 钥超过该时长自动轮换新钥，旧钥保留
+    # （rotation + access TTL + 余量）重叠窗口内仍由 JWKS 公布、可验签。
+    # 开启轮换前须确认所有消费方已按 kid 从 /v1/auth/jwks 选钥（含 manager-server）。
+    jwt_rotation_seconds: int = Field(
+        default=0, ge=0, validation_alias="IDENTITY_JWT_ROTATION_SECONDS"
+    )
+    # 多副本 active 密钥周期刷新（秒）：所有副本周期重读共享密钥库，保证
+    # 任一副本轮换后其余副本跟随签发新钥，避免旧副本持续用过期钥签发。
+    # 轮换关闭时刷新为无操作，仅重新读取同一行。
+    jwt_key_refresh_seconds: int = Field(
+        default=60, ge=10, validation_alias="IDENTITY_JWT_KEY_REFRESH_SECONDS"
+    )
     # JWT 签名密钥落身份库(表 auth_jwt_signing_key,生成一次→落库→多副本读同一行)。
 
     # ---- 企业用户登录：以下三项需同时填写；不使用时全部留空 ----
@@ -112,6 +125,13 @@ class Settings(BaseSettings):
     federation_demo_admin_group: str = Field(
         default="enterprise-admins",
         validation_alias="IDENTITY_FEDERATION_DEMO_ADMIN_GROUP",
+    )
+    # 外部 groups → 租户 org 映射（多部门租户模型）。开启后，OIDC 连接返回的部门组
+    # （如 jiuwen_finance/jiuwen_risk）落成本地 org + 成员关系，tenant_id 取首个部门组；
+    # 角色组（出现在 role_mappings 的 claim_value 中）不建 org。默认关=行为与现状一致。
+    federation_tenant_groups_enabled: bool = Field(
+        default=False,
+        validation_alias="IDENTITY_FEDERATION_TENANT_GROUPS_ENABLED",
     )
 
     # ---- 引导播种 ----

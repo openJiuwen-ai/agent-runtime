@@ -5,10 +5,9 @@ from __future__ import annotations
 from urllib.parse import parse_qs, urlsplit
 
 import pytest
-from sqlalchemy.exc import IntegrityError
-
 from openjiuwen_runtime.foundation.db.sqlite_handler import SQLiteHandler
 from openjiuwen_runtime.service import ExternalIdentity
+from sqlalchemy.exc import IntegrityError
 
 from identity_center.core.federation import IdentityFederationService
 from identity_center.core.federation.store import (
@@ -18,12 +17,12 @@ from identity_center.core.iam.services import OrgService, UserService
 from identity_center.infrastructure.config import Settings
 from identity_center.infrastructure.utils import utc_now
 from identity_center.models.identity_models import (
-    IDENTITY_USER_TABLE_DEF,
     FEDERATED_IDENTITY_TABLE_DEF,
     FEDERATION_LOGIN_CODE_TABLE_DEF,
     FEDERATION_ROLE_MAPPING_TABLE_DEF,
     IDENTITY_ORG_TABLE_DEF,
     IDENTITY_USER_ORG_MEMBERSHIP_TABLE_DEF,
+    IDENTITY_USER_TABLE_DEF,
 )
 from identity_center.models.table_init import init_all_tables
 from identity_center.security.jwt_keys import load_signing_key

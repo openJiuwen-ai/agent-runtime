@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import Field
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -104,8 +105,27 @@ class Settings(BaseSettings):
         default="http://127.0.0.1:8770/v1/auth/public_key",
         validation_alias="IDENTITY_PUBLIC_KEY_URL",
     )
+    # JWKS（按 JWT header 的 kid 选钥）；留空则从 public_key_url 推导 /v1/auth/jwks。
+    identity_jwks_url: str = Field(
+        default="",
+        validation_alias="IDENTITY_JWKS_URL",
+    )
     jwt_issuer: str = Field(default="openjiuwen-identity", validation_alias="IDENTITY_JWT_ISSUER")
     jwt_audience: str = Field(default="openjiuwen", validation_alias="IDENTITY_JWT_AUDIENCE")
+
+    @model_validator(mode="after")
+    def derive_identity_jwks_url(self):
+        if self.identity_jwks_url.strip():
+            return self
+        public = urlsplit(self.identity_public_key_url.strip())
+        path = public.path.rstrip("/")
+        suffix = "/public_key"
+        if path.endswith(suffix):
+            path = path[: -len(suffix)] + "/jwks"
+        else:
+            path = "/v1/auth/jwks"
+        self.identity_jwks_url = urlunsplit((public.scheme, public.netloc, path, "", ""))
+        return self
 
     agent_runtime_sync_timeout: float = Field(
         default=10.0, validation_alias="AGENT_RUNTIME_SYNC_TIMEOUT"
