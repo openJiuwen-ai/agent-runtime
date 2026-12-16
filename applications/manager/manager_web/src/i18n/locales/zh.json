@@ -1317,7 +1317,7 @@
     "modeUrlHint": "通过技能包 ZIP 直链安装；主机须在下载白名单内",
     "packageUrl": "技能包",
     "packageUrlHint": "须为可直接下载 ZIP 的 http(s) 直链",
-    "sourceId": "技能源",
+    "sourceId": "技能源 ID",
     "sourceIdHint": "如 swarmskillhub",
     "sourceIdBuiltin": "{{id}}（内置）",
     "sourceIdFromSkillSource": "{{id}}（技能源）",
@@ -2498,7 +2498,7 @@
   },
   "skillsHub": {
     "title": "技能",
-    "subtitle": "配置 Agent 可用的预置技能，以及技能广场的目录源",
+    "subtitle": "配置预置技能和技能源",
     "tabPresets": "预置技能",
     "tabSources": "技能源"
   },

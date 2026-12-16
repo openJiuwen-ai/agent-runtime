@@ -1317,7 +1317,7 @@
     "modeUrlHint": "Install from a ZIP download URL; host must be on the allowlist",
     "packageUrl": "Package",
     "packageUrlHint": "Direct http(s) URL that downloads a ZIP",
-    "sourceId": "Skill source",
+    "sourceId": "Skill source ID",
     "sourceIdHint": "e.g. swarmskillhub",
     "sourceIdBuiltin": "{{id}} (built-in)",
     "sourceIdFromSkillSource": "{{id}} (skill source)",
@@ -2497,7 +2497,7 @@
   },
   "skillsHub": {
     "title": "Skills",
-    "subtitle": "Configure preset skills and skill marketplace sources",
+    "subtitle": "Configure preset skills and skill sources",
     "tabPresets": "Preset skills",
     "tabSources": "Skill sources"
   },
