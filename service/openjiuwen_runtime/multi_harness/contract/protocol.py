@@ -139,6 +139,10 @@ class SendReceipt:
     turn_id: str
     message_id: str
     accepted_mode: DeliveryMode
+    #: STEER 回执专有：插话是否并进了 ``turn_id`` 那一轮。``False`` 表示 provider
+    #: 打断了当前轮、没有收下这句插话（伪 steer）——宿主要把它按普通新消息重新
+    #: 提交，回复从新的请求流里出；此时 ``turn_id`` 仍是被打断的那一轮。
+    steer_merged: bool = True
 
 
 @dataclass(frozen=True, slots=True)

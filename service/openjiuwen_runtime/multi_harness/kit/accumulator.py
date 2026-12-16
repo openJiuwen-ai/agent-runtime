@@ -82,8 +82,8 @@ class TurnAccumulator:
         self._tools: dict[str, _ToolItem] = {}
         self._usage = TurnUsage()
         self._provider_data: dict[str, Any] = {}
-        #: 最后一次“用户输入并入当前轮”时的回答进度（见 mark_input_boundary）。
-        self._input_boundary: int = 0
+        #: 最后一次“用户输入并入当前轮”时已存在的输出块（见 mark_input_boundary）。
+        self._boundary_keys: frozenset[str] | None = None
 
     # ---------- 输出 ----------
 
@@ -173,17 +173,29 @@ class TurnAccumulator:
         插话并入正在跑的轮次后，此地产出的回答属于插话气泡之后的那条回复；
         而 ``chat.final`` 整体替换的正是那一条。终态文本若把插话前累计的
         回答也拼进来，用户就会看到插话前的回复出现在插话后的回复里。
-        ``build_completed`` / ``build_interrupted`` 取终态文本时只取最后一次
-        边界之后的回答，见 :meth:`final_answer_text`。
+
+        记的是边界时**已存在的块**，不是字符偏移：边界常落在某个尚未收口的块
+        中间，那块随后会被 ``text_snapshot`` 用全文重写，按偏移切片会把插话前的
+        字漏进终态；按块排除则与块后来怎么续写、怎么重写无关。
+        ``build_completed`` / ``build_interrupted`` 经 :meth:`final_answer_text`
+        取终态文本。
         """
-        self._input_boundary = len(self.answer_text())
+        self._boundary_keys = frozenset(self._blocks)
 
     def final_answer_text(self) -> str:
-        """终态回答文本：最后一次输入边界之后的回答（没有边界时是全部）。"""
-        text = self.answer_text()
-        if self._input_boundary:
-            text = text[self._input_boundary :]
-        return text
+        """终态回答文本：最后一次输入边界之后的回答（没有边界时是全部）。
+
+        “之后”按块计：边界之后**新建**的回答块才计入；边界时已存在的块，无论
+        后来被增量续写还是被快照重写，都算插话前的回答。多次插话取最后一次
+        边界。
+        """
+        if self._boundary_keys is None:
+            return self.answer_text()
+        return "".join(
+            b.text
+            for key, b in self._blocks.items()
+            if b.channel is OutputChannel.ANSWER and key not in self._boundary_keys
+        )
 
     # ---------- 工具条目 ----------
 

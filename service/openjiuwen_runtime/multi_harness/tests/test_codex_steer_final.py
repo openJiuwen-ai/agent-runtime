@@ -17,6 +17,12 @@ no top-level ``text`` field) -- and ``build_completed`` /
 ``build_interrupted`` then take only the answer produced after the last
 boundary. The stream is untouched: both answers were already delivered as
 ``chat.delta`` and the frontend renders them in their own bubbles.
+
+The boundary is per-block (the blocks that exist at the boundary), not a
+character offset: the steer can land while the pre-steer block is still
+streaming, and that block's item/completed (full text) arrives later and
+rewrites it -- a per-block boundary excludes it no matter how it is
+rewritten afterwards.
 """
 from __future__ import annotations
 
@@ -254,3 +260,47 @@ def test_reasoning_after_steer_does_not_pollute_final() -> None:
         ],
     )
     assert _final_text(acc) == "B段。"
+
+
+def test_steer_landing_inside_an_unsettled_block() -> None:
+    """The steer lands while the pre-steer block has not completed yet: its
+    item/completed (full text) arrives AFTER the boundary and rewrites the
+    block. A character-offset boundary would slice mid-text and leak the
+    pre-steer tail into the final; the per-block boundary excludes the whole
+    block instead."""
+    acc = _acc()
+    state = TurnState()
+    _apply_all(
+        acc,
+        state,
+        [
+            _delta("A段"),
+            _user_completed("u2", STEER),
+            _msg_completed("m1", "A段完整"),
+            _delta("B段。"),
+            _msg_completed("m2", "B段。"),
+            _turn_completed(),
+        ],
+    )
+    assert _final_text(acc) == "B段。"
+
+
+def test_steer_inside_unsettled_block_without_later_answer_yields_empty_final() -> None:
+    """Same interleaving, but the turn ends right after the pre-steer block is
+    settled (the claudecode pseudo-steer shape): nothing was answered after the
+    boundary, so the final carries no answer message at all."""
+    acc = _acc()
+    state = TurnState()
+    _apply_all(
+        acc,
+        state,
+        [
+            _delta("A段"),
+            _user_completed("u2", STEER),
+            _msg_completed("m1", "A段完整"),
+            _turn_completed(),
+        ],
+    )
+    result = acc.build_completed()
+    assert _final_text(acc) == ""
+    assert result.messages == ()

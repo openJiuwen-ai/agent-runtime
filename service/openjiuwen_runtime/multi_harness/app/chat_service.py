@@ -258,26 +258,33 @@ class ChatService:
         # 规则，新消息取代挂起的那一轮。
         if not is_answer and _wants_steer(body) and entry.harness.card.supports(Capability.STEER):
             steered = False
+            merged = True
             if entry.lock.locked():
                 try:
                     entry.touch()
-                    await entry.harness.send(
+                    receipt = await entry.harness.send(
                         HarnessInput(text=text, request_id=ident.request_id),
                         mode=DeliveryMode.STEER,
                     )
                     steered = True
+                    merged = receipt.steer_merged
                 except HarnessStateError:
                     pass  # 这一轮在 provider 接手之前结束了
                 except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
                     logger.warning("steer failed for session %s", ident.session_id, exc_info=True)
                     yield encode(error_frame(message=self._error(exc), category="provider_crash"))
                     return
-            if steered:
-                # 这句话进了模型的上文，历史上也得有它。记在当前轮的回答之前——那一条
-                # 要等这一轮结束才写。"已并入"的通知由正在跑的那条流发出（见 _run_turn）。
+            if steered and merged:
+                # 真插话（codex）：这句话已经进了正在跑那一轮的模型上文，历史上也得
+                # 有它。"已并入"的通知由正在跑的那条流发出（见 _run_turn），回复也在
+                # 那条流上，本请求到此收尾。
                 await self._record(ident.session_id, user_record(self._mask(text)))
                 yield encode(runtime_accepted_frame(request_id=ident.request_id))
                 return
+            # 伪插话（claudecode）：provider 打断了当前轮、没有收下这句话（回执
+            # steer_merged=False）。不要在这里记历史，也不收尾——落到下面的普通新轮
+            # 流程：排队等锁、按顺序记历史、把这句插话作为新轮跑，回复从本请求自己
+            # 的流里出。若不回落，插话的回复无人投递（事件缓冲单消费者）。
 
         outcome = _TurnOutcome()
         if entry.lock.locked():

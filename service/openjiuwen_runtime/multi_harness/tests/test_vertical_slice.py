@@ -575,6 +575,46 @@ async def test_steer_request_on_an_idle_session_is_answered_as_a_new_message() -
 
 
 @pytest.mark.asyncio
+async def test_pseudosteer_request_falls_back_to_a_normal_turn() -> None:
+    """伪插话（回执 ``steer_merged=False``）：provider 打断了当前轮、没有收下这句
+    插话，插话请求不能提前收尾——它要按普通新消息走完排队、记录、执行的全流程，
+    回复从它自己的流里出。若像真插话那样提前 return，回复就无人投递（事件缓冲
+    单消费者）。
+    """
+    gate = asyncio.Event()
+    registry = SessionRegistry(make_factory(tool_name=None, gate=gate, steer_merged=False))
+    service = ChatService(registry)
+
+    first_task = asyncio.ensure_future(
+        _frames_of(service, {"query": "原始任务"}, "req_first")
+    )
+    await _wait_until_running(registry)
+
+    second_task = asyncio.ensure_future(
+        _frames_of(service, {"query": "顺便看下依赖", "input_mode": "steer"}, "req_steer")
+    )
+    # 伪插话打断当前轮：第一条流以 interrupted 终态收尾（含插话气泡的通知），
+    # 插话请求接着按普通新消息跑新轮。
+    first = await asyncio.wait_for(first_task, timeout=3)
+    kinds = [f["payload"]["event_type"] for f in first]
+    assert "chat.input_received" in kinds
+    assert kinds[-1] == "chat.final" and first[-1]["is_complete"] is True
+
+    gate.set()
+    second = await asyncio.wait_for(second_task, timeout=3)
+    kinds = [f["payload"]["event_type"] for f in second]
+    assert "runtime.accepted" not in kinds  # 没有"已并入"的回执
+    assert "chat.input_received" not in kinds
+    assert kinds[-1] == "chat.final" and second[-1]["is_complete"] is True
+
+    # 历史按真实顺序落账：插话那句排在第一轮的回答之后、自己的回答之前。
+    history = await service.history_data("s-1")
+    assert [m["role"] for m in history["messages"]][-2:] == ["user", "assistant"]
+    assert history["messages"][-2]["content"] == "顺便看下依赖"
+    await registry.close()
+
+
+@pytest.mark.asyncio
 async def test_steer_request_on_a_harness_without_steer_queues() -> None:
     """harness 不会插话时不能把消息弄丢：排到当前这一轮后面，照常回答。"""
     gate = asyncio.Event()

@@ -642,7 +642,7 @@ class CodexHarness(SerialTurnHarness):
 
     async def _steer(
         self, turn: PendingTurn, content: Any, *, message_id: str
-    ) -> None:
+    ) -> bool:
         """执行中插话（已验证）。
 
         发 turn/steer JSON-RPC，往正在进行的 turn 注入新输入。
@@ -666,6 +666,8 @@ class CodexHarness(SerialTurnHarness):
         await proc.send(
             build_turn_steer_request(self._thread_id, self._turn_id, text)
         )
+        # 已并入当前轮：回复继续出在当前轮的流上（真 steer）。
+        return True
 
     # ---------- 控制通道：工具审批 ----------
 

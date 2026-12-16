@@ -328,6 +328,21 @@ async def wait_for_stderr(harness: ClaudeCodeHarness, marker: str, timeout: floa
         await asyncio.sleep(0.01)
 
 
+async def wait_for_answer(harness: ClaudeCodeHarness, fragment: str, timeout: float = 5.0) -> None:
+    """等累加器累计到这段回答。
+
+    伪 steer 的边界断言要先确认插话前的文本已经入了账，否则边界落点取决于
+    读循环的进度，断言会抖。
+    """
+    deadline = time.monotonic() + timeout
+    while True:
+        acc = harness._active_acc  # noqa: SLF001
+        if acc is not None and fragment in acc.answer_text():
+            return
+        assert time.monotonic() < deadline, f"回答迟迟没有累计到 {fragment!r}"
+        await asyncio.sleep(0.01)
+
+
 # --------------------------------------------------------------------------
 # 命令行拼装（纯函数，无需子进程）
 # --------------------------------------------------------------------------
@@ -817,23 +832,27 @@ def test_card_declares_the_capabilities_that_were_verified() -> None:
     assert CARD.supports(Capability.CHECKPOINT)
     assert CARD.supports(Capability.GRACEFUL_ABORT)  # 抓包验证：带内中断
     # 没有验证过强制中止的通道，所以不声明
-    # 伪 steer：CLI 不支持带内插话，用"先停再发"模拟（_steer 里 interrupt
-    # 当前轮 + 把插话排队成新轮）。声明 STEER 是为了让 chat_service 走 steer
-    # 分支、基类 send(STEER) 在 _steer 返回后 emit InputEvent 让插话进气泡。
+    # 伪 steer：CLI 不支持带内插话，用"先停再发"模拟（_steer 里给当前轮标记
+    # 输入边界并中断，回执 steer_merged=False，插话由宿主按普通新消息重新提交）。
+    # 声明 STEER 是为了让 chat_service 走 steer 分支、基类 send(STEER) 在 _steer
+    # 返回后 emit InputEvent 让插话进气泡。
     assert CARD.supports(Capability.STEER)
     assert not CARD.supports(Capability.FORCE_ABORT)
     assert CARD.resource_profile.subprocesses == 1
 
 
 @pytest.mark.asyncio
-async def test_pseudosteer_interrupts_the_current_turn_and_queues_the_steer_text(fake_cli: Path) -> None:
+async def test_pseudosteer_interrupts_the_current_turn_and_leaves_the_steer_to_the_host(fake_cli: Path) -> None:
     """steer on claudecode is a pseudo-steer: the CLI cannot take inline input,
-    so _steer interrupts the running turn and queues the steer text as a new turn.
-    The current turn must end INTERRUPTED, the steer text must run as the next turn,
-    and the current turn's event stream must carry an InputEvent (chat.input_received).
+    so _steer marks the input boundary on the running turn and interrupts it.
+    The receipt must report steer_merged=False, and the harness must NOT queue
+    the steer text itself: the host re-submits it as a normal turn so the reply
+    streams from the steer request's own SSE. The interrupted turn's event
+    stream must carry an InputEvent (chat.input_received), and its interrupted
+    final must not repeat the pre-steer answer.
     """
     # turn 1: a text turn whose last frame is the interrupted result (honors interrupt)
-    # turn 2: the steer text runs as a fresh turn (a normal text turn)
+    # turn 2: the host re-submits the steer text as a fresh turn (a normal text turn)
     harness = make_harness(
         fake_cli,
         turns=[TEXT_TURN[:-1] + [INTERRUPTED_RESULT], TEXT_TURN[1:]],
@@ -841,13 +860,18 @@ async def test_pseudosteer_interrupts_the_current_turn_and_queues_the_steer_text
     )
     await harness.start(make_context(host_capabilities=frozenset()))
 
-    # start the first turn and wait until the fake CLI is ready
+    # start the first turn and wait until the fake CLI is ready. By that point the
+    # CLI has already streamed the text frames and holds before the terminal frame.
     first_task = asyncio.ensure_future(run_one_turn(harness, "original task"))
     await wait_for_stderr(harness, "FAKE-READY")
+    # make sure the pre-steer text has been applied to the accumulator before the
+    # steer fires, so the boundary deterministically excludes it
+    await wait_for_answer(harness, "OK")
 
-    # read the first turns events concurrently so the steer can happen while it runs
-    # send the steer while the first turn is still active
-    await harness.send(HarnessInput(text="steer text", request_id="req_steer"), mode=DeliveryMode.STEER)
+    receipt = await harness.send(
+        HarnessInput(text="steer text", request_id="req_steer"), mode=DeliveryMode.STEER
+    )
+    assert receipt.steer_merged is False
 
     # the first turn should now be interrupted by the steer
     first_events = await asyncio.wait_for(first_task, timeout=5)
@@ -863,7 +887,18 @@ async def test_pseudosteer_interrupts_the_current_turn_and_queues_the_steer_text
     ]
     assert input_events, "the interrupted turns event stream must carry an InputEvent for the steer"
 
-    # the steer text was queued as a new turn; run it and verify it completes
+    # the boundary was marked at the steer: the pre-steer answer ("OK") must not
+    # be repeated in the interrupted final, and nothing was answered after it
+    assert result.messages == ()
+
+    # the harness must not have queued the steer text itself; wait for the
+    # interrupted turn to fully settle, then verify the pipeline is empty
+    deadline = time.monotonic() + 2
+    while harness._active is not None or not harness._queue.empty():  # noqa: SLF001
+        assert time.monotonic() < deadline, "the interrupted turn did not settle"
+        await asyncio.sleep(0.01)
+
+    # the host re-submits the steer text as a normal turn; it completes
     second_events = await asyncio.wait_for(run_one_turn(harness), timeout=5)
     assert terminal_of(second_events).status is TurnStatus.COMPLETED
     await harness.stop()

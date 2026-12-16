@@ -257,6 +257,7 @@ async def test_steer_merges_into_active_turn() -> None:
     )
     assert steer.turn_id == first.turn_id
     assert steer.accepted_mode is DeliveryMode.STEER
+    assert steer.steer_merged is True
 
     gate.set()
     events = await drain(harness)
