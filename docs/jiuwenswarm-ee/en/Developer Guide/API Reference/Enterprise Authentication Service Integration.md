@@ -56,11 +56,11 @@ IDENTITY_SSO_TOKEN_AUDIENCE=jiuwenswarm
 
 Set all three variables together. Save the file and run `./deploy.sh up manager -n <namespace>` to deploy or update the management suite and pass the variables to the Identity container. See the [Cluster Deployment Guide](../../Getting%20Started/Cluster%20Deployment%20Guide.md) for deployment commands and components.
 
-These variables enable one shared connection for Manager and the user console. The connection ID is `keycloak`, the button reads **Sign in with Keycloak**, and employees who sign in join the organization with ID `federated-keycloak`. Local accounts can still sign in with a username and password. Manager and the user console maintain independent sessions.
+These variables enable enterprise sign-in only on the user console. The connection ID is `keycloak`, the button reads **Sign in with Keycloak**, and employees who sign in join the organization with ID `federated-keycloak`. Local accounts can still sign in with a username and password. Manager and the user console maintain independent sessions.
 
 ### Customize Connections
 
-Use `IDENTITY_FEDERATION_CONFIG_FILE` to register separate connections for multiple realms or to customize button labels, target organizations, or claim mappings. Mount the JSON file in the Identity container and set the variable to its path inside the container. The example below omits `surface` to share a connection between Manager and the user console. Employees join the `company-employees` organization.
+Use `IDENTITY_FEDERATION_CONFIG_FILE` to enable enterprise sign-in on Manager, register multiple realms, or customize button labels, target organizations, or claim mappings. Mount the JSON file in the Identity container and set the variable to its path inside the container. The example below omits `surface` to share a connection between Manager and the user console. It keeps the same organization ID as the environment variables.
 
 ```json
 {
@@ -71,7 +71,7 @@ Use `IDENTITY_FEDERATION_CONFIG_FILE` to register separate connections for multi
       "flow": "browser_pkce",
       "issuer": "https://sso.example.com/realms/company",
       "client_id": "jiuwenswarm-web",
-      "organization_id": "company-employees",
+      "organization_id": "federated-keycloak",
       "access_token_audience": "jiuwenswarm"
     }
   ]
@@ -80,7 +80,9 @@ Use `IDENTITY_FEDERATION_CONFIG_FILE` to register separate connections for multi
 
 **Upgrading an existing deployment**
 
-Earlier versions treated omitted `surface` as user-only. Set `"surface": "user"` or `"surface": "manager"` explicitly to restrict access to one entry point. When consolidating two connections, retain the connection ID, issuer, and organization whose account links you want to keep. Check Manager roles on those accounts. Accounts, permissions, and history from other connection IDs do not merge automatically.
+Deployments using only `IDENTITY_SSO_*` or legacy `IDENTITY_FEDERATION_OIDC_*` variables remain limited to the user console. To enable both entry points, migrate the connection to the JSON file above, retain its issuer, client, audience, and flow, and register callback URLs for both entry points.
+
+Earlier versions treated omitted `surface` in JSON files as user-only. To restrict access to one entry point, set `"surface": "user"` or `"surface": "manager"` before upgrading. When consolidating two connections, retain the connection ID, issuer, and organization whose account links you want to keep. Check Manager roles on those accounts. Accounts, permissions, and history from other connection IDs do not merge automatically.
 
 - **Account links.** Once employees start using the connection, keep the connection ID, issuer, and target organization stable to preserve existing account links.
 - **Private CA.** If Keycloak uses a private CA, specify the CA file inside the container with `ca_bundle` and configure employees' browsers to trust the CA.
@@ -127,7 +129,7 @@ After exchanging the authorization code with Keycloak, the browser submits the K
 
 | Symptom | What to check |
 | --- | --- |
-| Only username and password fields appear. | Check that Identity Center loaded all three `IDENTITY_SSO_*` values. If you set `IDENTITY_FEDERATION_CONFIG_FILE`, check the mount path. If you specified `surface`, verify that it matches the entry point. Confirm registration through `connections`. |
+| Only username and password fields appear. | For environment-only deployments, sign in on the user console and check all three `IDENTITY_SSO_*` values. For connection files, check the mount path and any `surface` restrictions. Confirm registration through `connections`. |
 | The configuration request fails or the sign-in button does not open Keycloak. | From the Identity Center environment, check realm discovery, TLS trust, and the issuer. The authorization, token, and public key endpoints must share the issuer's origin. Browser requests to Keycloak must also match **Web origins**. |
 | Keycloak rejects a redirect URI. | Compare the authorization request's `redirect_uri` with **Valid redirect URIs**, including the scheme, hostname, port, connection ID, and path. For sign-out errors, check **Valid post logout redirect URIs**. |
 | `token-login` returns `401 invalid_external_access_token`. | Verify that you submitted a Keycloak access token. Check its expiration, signature, `iss`, `azp`, and whether `aud` includes the configured audience. Obtain a new token after updating the audience mapper. |

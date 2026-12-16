@@ -17,7 +17,7 @@ class OidcConnectionConfig(BaseModel):
     connection_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     name: str = Field(default="Enterprise SSO", min_length=1, max_length=128)
     flow: Literal["server_code", "browser_pkce"] = "browser_pkce"
-    # Omit to share the connection across the two Web entry points.
+    # Omit in a connection file to share across both Web entry points.
     surface: LoginSurface | None = None
     issuer: str = Field(min_length=1)
     client_id: str = Field(min_length=1)
@@ -53,7 +53,7 @@ class OidcConnectionConfig(BaseModel):
 
     @classmethod
     def from_settings(cls, settings: Settings) -> OidcConnectionConfig:
-        """Single-connection environment deployments, preserving the legacy flow."""
+        """Keep environment-only deployments on the user console during upgrades."""
         sso = {
             "IDENTITY_SSO_SERVER_URL": settings.sso_server_url.strip(),
             "IDENTITY_SSO_LOGIN_CLIENT_ID": settings.sso_login_client_id.strip(),
@@ -70,6 +70,7 @@ class OidcConnectionConfig(BaseModel):
                 connection_id=settings.federation_oidc_connection_id,
                 name=settings.federation_oidc_name,
                 flow="browser_pkce",
+                surface="user",
                 issuer=sso["IDENTITY_SSO_SERVER_URL"],
                 client_id=sso["IDENTITY_SSO_LOGIN_CLIENT_ID"],
                 organization_id=settings.federation_oidc_organization_id,
@@ -79,6 +80,7 @@ class OidcConnectionConfig(BaseModel):
             connection_id=settings.federation_oidc_connection_id,
             name=settings.federation_oidc_name,
             flow=settings.federation_oidc_flow,
+            surface="user",
             issuer=settings.federation_oidc_issuer,
             client_id=settings.federation_oidc_client_id,
             client_secret=settings.federation_oidc_client_secret,
