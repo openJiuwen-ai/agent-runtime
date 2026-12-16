@@ -17,15 +17,13 @@ export function McpConnectorsPage() {
     else navigate('/mcp-templates');
   };
 
-  const pageTitle = tab === 'services' ? t('mcpTemplate.title') : t('mcpConnectors.title');
-  const pageSubtitle = tab === 'services' ? t('mcpTemplate.subtitle') : t('mcpConnectors.subtitle');
   const header = (
     <div className="min-w-[12rem] max-w-[32rem] shrink-0">
-      <div className="page-title truncate" title={pageTitle}>
-        {pageTitle}
+      <div className="page-title truncate" title={t('mcpConnectors.title')}>
+        {t('mcpConnectors.title')}
       </div>
-      <div className="page-subtitle truncate" title={pageSubtitle}>
-        {pageSubtitle}
+      <div className="page-subtitle truncate" title={t('mcpConnectors.subtitle')}>
+        {t('mcpConnectors.subtitle')}
       </div>
     </div>
   );
