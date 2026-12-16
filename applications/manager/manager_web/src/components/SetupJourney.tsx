@@ -58,7 +58,6 @@ export function SetupJourney({ compact = false, onNavigate }: { compact?: boolea
     [
       { title: tr('Agent模板', 'Agent Templates'), description: tr('选择默认模型，按需组合技能和工具；保存为可复用的 Agent模板。', 'Choose a default model and optional skills and tools, then save a reusable Agent template.'), href: agentPreparationCatalogPath(targetId, preparationContext) },
       { title: tr('运行时模板', 'Runtime Templates'), description: tr('管理可复用的运行时模板，在集群中绑定使用。', 'Manage reusable runtime templates and bind them to a cluster.'), href: runtimeCatalogPath('service-config-templates', preparationContext, targetId) },
-      { title: tr('Agent ID', 'Agent ID'), description: tr('选择 Agent模板和运行时模板，手动创建可供用户面使用的 Agent ID。', 'Select an Agent template and a runtime template to create an Agent ID for the user console.'), href: '/agent-definitions' },
     ],
   ];
   const optional: GuideTask[] = [

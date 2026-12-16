@@ -55,30 +55,25 @@ try {
     instance: savedInstance, users: [allow], orgs: [],
     agents: [{ ...binding, ref_template_id: 'agent' }], runtimes: [{ ...binding, ref_template_id: 'runtime' }],
     agentTemplates: [{ template_id: 'agent', enabled: true }], runtimeTemplates: [{ template_id: 'runtime', enabled: true }],
-    definitions: [{ agent_config_template_id: 'agent', runtime_template_id: 'runtime' }],
   };
 
-  test('an online cluster stays incomplete until admission, runtime and an Agent pair are saved', () => {
-    for (const patch of [{ users: [] }, { runtimes: [] }, { agents: [] }, { definitions: [] }]) {
+  test('an online cluster stays incomplete until admission, agent and runtime resources are saved', () => {
+    for (const patch of [{ users: [] }, { runtimes: [] }, { agents: [] }]) {
       const progress = verifyClusterSetupProgress({ ...configured, ...patch }, now);
       assert.equal(progress.connected, true);
       assert.equal(progress.configurationComplete, false);
       assert.equal(completedClusterSetupStages(progress)[5], false);
     }
-    // 已有 Agent 与运行资源但缺少配对时，回到运行资源步骤补齐组合，而不是退回 Agent 步骤
-    assert.equal(verifyClusterSetupProgress({ ...configured, definitions: [] }, now).nextSection, 'service-resources');
     const complete = verifyClusterSetupProgress(configured, now);
-    assert.equal(complete.pairCount, 1);
     assert.deepEqual(completedClusterSetupStages(complete), { 1: true, 2: true, 3: true, 4: true, 5: true });
   });
 
-  test('completion checks reject disabled templates, expired resources and unrelated Agent pairs', () => {
+  test('completion checks reject disabled templates and expired resources', () => {
     for (const patch of [
       { agentTemplates: [{ template_id: 'agent', enabled: false }] },
       { runtimeTemplates: [{ template_id: 'runtime', enabled: false }] },
       { agents: [{ ...configured.agents[0], expires_at: '2026-11-02T11:00:00Z' }] },
       { runtimes: [{ ...configured.runtimes[0], enabled: false }] },
-      { definitions: [{ agent_config_template_id: 'agent', runtime_template_id: 'different-runtime' }] },
     ]) {
       const progress = verifyClusterSetupProgress({ ...configured, ...patch }, now);
       assert.equal(progress.configurationComplete, false);

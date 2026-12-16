@@ -1,5 +1,5 @@
 import type { InstanceDetail, InstanceSummary } from '../types';
-import type { AgentDefinition, InstanceAgentResource, InstanceGrant, InstanceServiceResource } from '../services/api';
+import type { InstanceAgentResource, InstanceGrant, InstanceServiceResource } from '../services/api';
 import { allComponentsConnected } from './overview';
 import { isValidHttpUrl } from './url';
 
@@ -35,7 +35,6 @@ export interface ClusterSetupProgress<T extends InstanceSummary = InstanceDetail
   connected: boolean;
   nextSection: ClusterSetupSection;
   completedConfigurations: number;
-  pairCount?: number;
 }
 
 type ClusterSetupInput<T extends InstanceSummary> = {
@@ -70,35 +69,16 @@ export function deriveClusterSetupProgress<T extends InstanceSummary>(input: Clu
   };
 }
 
-/** Disabled/missing templates and missing Agent/runtime pairs cannot complete setup. */
+/** Disabled/missing templates cannot complete setup. */
 export function verifyClusterSetupProgress<T extends InstanceSummary>(input: ClusterSetupInput<T> & {
   agentTemplates: { template_id: string; enabled: boolean }[];
   runtimeTemplates: { template_id: string; enabled: boolean }[];
-  definitions: Pick<AgentDefinition, 'agent_config_template_id' | 'runtime_template_id'>[];
-}, now = Date.now()): ClusterSetupProgress<T> & { pairCount: number } {
+}, now = Date.now()): ClusterSetupProgress<T> {
   const agentIds = new Set(input.agentTemplates.filter(row => row.enabled).map(row => row.template_id));
   const runtimeIds = new Set(input.runtimeTemplates.filter(row => row.enabled).map(row => row.template_id));
   const agents = input.agents.filter(row => isActiveConfiguration(row, now) && agentIds.has(row.ref_template_id));
   const runtimes = input.runtimes.filter(row => isActiveConfiguration(row, now) && runtimeIds.has(row.ref_template_id));
-  const activeAgentIds = new Set(agents.map(row => row.ref_template_id));
-  const activeRuntimeIds = new Set(runtimes.map(row => row.ref_template_id));
-  const pairCount = input.definitions.filter(row => activeAgentIds.has(row.agent_config_template_id) && activeRuntimeIds.has(row.runtime_template_id)).length;
-  const progress = deriveClusterSetupProgress({ ...input, agents, runtimes }, now);
-  // 步骤顺序：准入 → Agent → 运行资源；配对在保存运行资源后完成，不能阻塞「进入运行资源」
-  const agentsReady = agents.length > 0;
-  const runtimesReady = runtimes.length > 0;
-  const pairsReady = pairCount > 0;
-  const nextSection: ClusterSetupSection = !progress.admission.total ? 'access'
-    : !agentsReady ? 'agent-resources'
-      : !runtimesReady || !pairsReady ? 'service-resources'
-        : 'status';
-  return {
-    ...progress,
-    pairCount,
-    configurationComplete: progress.configurationComplete && pairsReady,
-    completedConfigurations: [progress.admission.total > 0, agentsReady, runtimesReady && pairsReady].filter(Boolean).length,
-    nextSection,
-  };
+  return deriveClusterSetupProgress({ ...input, agents, runtimes }, now);
 }
 
 /** Completion reflects saved configuration and connectivity, not a successful conversation. */
@@ -107,8 +87,7 @@ export function completedClusterSetupStages(progress: ClusterSetupProgress<Insta
   const connectedServices = Boolean(instance.cluster_id && instance.cluster_name.trim()
     && /^[a-z0-9]([-a-z0-9]*[a-z0-9])?$/.test(instance.namespace) && instance.namespace.length <= 63
     && isValidHttpUrl(instance.gateway_host) && isValidHttpUrl(instance.runtime_host));
-  const runtimeConfigured = progress.runtime.total > 0
-    && (progress.pairCount === undefined || progress.pairCount > 0);
+  const runtimeConfigured = progress.runtime.total > 0;
   return {
     1: connectedServices,
     2: progress.admission.total > 0,

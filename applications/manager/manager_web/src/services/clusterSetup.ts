@@ -1,14 +1,13 @@
-import { AgentDefinitionApi, AgentTemplateApi, InstanceAgentResourceApi, InstanceApi, InstanceBindingApi, InstanceServiceResourceApi, ServiceConfigTemplateApi } from './api';
+import { AgentTemplateApi, InstanceAgentResourceApi, InstanceApi, InstanceBindingApi, InstanceServiceResourceApi, ServiceConfigTemplateApi } from './api';
 import { collectPages } from '../utils/overview';
 import { verifyClusterSetupProgress } from '../utils/clusterSetupProgress';
 
 export async function loadClusterSetupCatalog() {
-  const [definitions, agentTemplates, runtimeTemplates] = await Promise.all([
-    collectPages((page, page_size) => AgentDefinitionApi.list({ page, page_size })),
+  const [agentTemplates, runtimeTemplates] = await Promise.all([
     collectPages((page, page_size) => AgentTemplateApi.list({ page, page_size })),
     collectPages((page, page_size) => ServiceConfigTemplateApi.list({ page, page_size })),
   ]);
-  return { definitions, agentTemplates, runtimeTemplates };
+  return { agentTemplates, runtimeTemplates };
 }
 
 export async function loadClusterBindings(instanceId: string) {

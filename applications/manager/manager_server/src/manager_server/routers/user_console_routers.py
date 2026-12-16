@@ -113,7 +113,7 @@ async def list_my_agent_contexts(
     返回 ``agent_name``、``agent_id`` / ``runtime_template_id`` /
     ``agent_template_id``、``resource_name``、``group_name`` /
     ``cluster_name``；列表为空时附带 ``empty_reason``：
-    ``no_grant``（无授权/无匹配）或 ``no_agent_template``（未配置 Agent 模板）。
+    ``no_grant``（无授权/无匹配）或 ``no_agent_template``（无有效 Agent 资源）。
     """
     data = await UserConsoleService(handler).list_accessible_contexts_with_meta(
         getattr(user, "user_id"),

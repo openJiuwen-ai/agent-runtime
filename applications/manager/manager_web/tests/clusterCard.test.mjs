@@ -27,7 +27,7 @@ const page = items => ({ items, total: items.length, page_size: 100 });
 const binding = { enabled: true, expires_at: null };
 const instance = { cluster_id: 'one', cluster_name: 'Saved cluster', namespace: 'team-a', gateway_host: 'http://gateway:19000', runtime_host: 'http://runtime:8091', gateway_status: 'online', runtime_status: 'online' };
 const resources = { agents: [{ ...binding, ref_template_id: 'agent' }], runtimes: [{ ...binding, ref_template_id: 'runtime' }], users: [{ ...binding, subject_type: 'user', subject_id: 'user', login_policy: 'allow' }] };
-const data = { definitions: [{ agent_config_template_id: 'agent', runtime_template_id: 'runtime' }], agentTemplates: [{ template_id: 'agent', enabled: true }], runtimeTemplates: [{ template_id: 'runtime', enabled: true }] };
+const data = { agentTemplates: [{ template_id: 'agent', enabled: true }], runtimeTemplates: [{ template_id: 'runtime', enabled: true }] };
 
 try {
   const { MemoryRouter } = await server.ssrLoadModule('react-router-dom');
@@ -63,9 +63,9 @@ try {
     assert.equal(healthyBadge(renderer).length, 1);
   });
 
-  await test('catalog loading, failed checks and a missing Agent pair never show a stale Healthy badge', async t => {
+  await test('catalog loading and failed checks never show a stale Healthy badge', async t => {
     mockApi();
-    for (const catalog of [{ data, loading: true, error: null }, { data, loading: false, error: 'failed' }, { data: { ...data, definitions: [] }, loading: false, error: null }]) {
+    for (const catalog of [{ data, loading: true, error: null }, { data, loading: false, error: 'failed' }]) {
       const { renderer } = await mount(t, { catalog: { ...catalog, reload: async () => {} } });
       assert.equal(healthyBadge(renderer).length, 0);
     }

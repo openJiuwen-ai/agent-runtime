@@ -6,7 +6,6 @@ type InUseAction = 'disable' | 'delete';
 
 /** 后端模板引用错误码 → i18n key（与操作无关的通用提示）。 */
 const CODE_TO_KEY: Record<string, string> = {
-  agent_definitions_referenced: 'templateInUse.agentDefinitions',
   agent_config_referenced_by_instances: 'templateInUse.agentConfigInstances',
   runtime_referenced_by_services: 'templateInUse.runtimeServices',
 };

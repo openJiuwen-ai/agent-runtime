@@ -161,14 +161,14 @@ async def test_enumerates_matching_group_and_user_contexts() -> None:
     assert all(x["cluster_id"] == "gw-1" for x in result)
     assert all(x["cluster_name"] == "集群一号" for x in result)
     sales = next(x for x in result if x["bot_id"] == "bot-sales")
-    # 名称统一取管理面 Agent 模板中的名称。
-    assert sales["agent_name"] == "Agent One"
+    # 名称取资源配置名（resource_name）。
+    assert sales["agent_name"] == "Sales"
     assert sales["agent_id"] == build_agent_id("", agent_tpl)
     assert sales["group_name"] == "销售组"
 
 
 @pytest.mark.asyncio
-async def test_no_org_hides_unconfigured_agent() -> None:
+async def test_no_org_returns_unconfigured_agent() -> None:
     resources = [_resource(resource_id="bot-1", match_expr=[])]
     instances = [_instance("gw-1", "Debug Cluster")]
 
@@ -194,8 +194,10 @@ async def test_no_org_hides_unconfigured_agent() -> None:
     ):
         result = await service.list_accessible_contexts("alice", [])
 
-    # 未在管理面新增 Agent 模板的组合不展示。
-    assert result == []
+    # 不再依赖管理面 Agent 模板：未配置的组合也返回，名称回退资源名。
+    assert len(result) == 1
+    assert result[0]["bot_id"] == "bot-1"
+    assert result[0]["agent_name"] == "bot-1"
 
 
 @pytest.mark.asyncio
@@ -365,7 +367,7 @@ async def test_agent_name_combines_runtime_and_agent_templates() -> None:
     assert item["agent_template_id"] == agent_tpl
     assert item["runtime_template_id"] == runtime_a
     assert item["agent_id"] == build_agent_id(runtime_a, agent_tpl)
-    assert item["agent_name"] == "Sales Agent"
+    assert item["agent_name"] == "bot-1"
     assert item["resource_name"] == "bot-1"
 
 
@@ -404,7 +406,7 @@ async def test_agent_name_priority_tie_breaks_by_scope_id() -> None:
 
     assert result[0]["runtime_template_id"] == runtime_a
     assert result[0]["agent_id"] == build_agent_id(runtime_a, agent_tpl)
-    assert result[0]["agent_name"] == "Tie Agent"
+    assert result[0]["agent_name"] == "bot-1"
 
 
 @pytest.mark.asyncio
@@ -480,7 +482,7 @@ async def test_agent_name_skips_disabled_expired_and_unusable_runtime_scopes() -
 
     assert result[0]["runtime_template_id"] == runtime_ok
     assert result[0]["agent_id"] == build_agent_id(runtime_ok, agent_tpl)
-    assert result[0]["agent_name"] == "Runtime OK"
+    assert result[0]["agent_name"] == "bot-1"
 
 
 @pytest.mark.asyncio
@@ -506,22 +508,17 @@ async def test_agent_name_uses_definition_for_empty_runtime_template() -> None:
     item = result[0]
     assert item["runtime_template_id"] == ""
     assert item["agent_id"] == build_agent_id("", agent_tpl)
-    assert item["agent_name"] == "Empty Runtime"
+    assert item["agent_name"] == "bot-1"
 
 
 @pytest.mark.asyncio
-async def test_agent_name_comes_from_agent_definition() -> None:
+async def test_agent_name_comes_from_resource_name() -> None:
     runtime_a = _uuid("runtime-A")
     agent_tpl = _uuid("agent-tpl-A")
     agents = [_resource(resource_id="bot-1", ref_template_id=agent_tpl)]
     services = [_service_resource(resource_id="svc", ref_template_id=runtime_a)]
     templates = {runtime_a: _service_template(runtime_a)}
-    handler = _context_handler(
-        agents,
-        services,
-        templates,
-        definitions=[_definition(agent_tpl, runtime_a, "Sales Agent")],
-    )
+    handler = _context_handler(agents, services, templates)
     service = UserConsoleService(handler)
 
     with ExitStack() as stack:
@@ -537,11 +534,11 @@ async def test_agent_name_comes_from_agent_definition() -> None:
 
     item = result[0]
     assert item["agent_id"] == build_agent_id(runtime_a, agent_tpl)
-    assert item["agent_name"] == "Sales Agent"
+    assert item["agent_name"] == "bot-1"
 
 
 @pytest.mark.asyncio
-async def test_agent_without_definition_is_hidden() -> None:
+async def test_agent_without_definition_is_returned_with_empty_agent_id() -> None:
     agents = [_resource(resource_id="bot-1", resource_name="Sales", ref_template_id="legacy-tpl")]
     handler = _context_handler(agents, [], {})
     service = UserConsoleService(handler)
@@ -557,8 +554,11 @@ async def test_agent_without_definition_is_hidden() -> None:
         )
         result = await service.list_accessible_contexts("alice", ["g-1"])
 
-    # 无法推导 agent_id 的组合无法在管理面新增，用户面不展示。
-    assert result == []
+    # 非 UUID 模板无法推导 agent_id，但组合仍返回（agent_id 置空），名称取资源名。
+    assert len(result) == 1
+    assert result[0]["agent_id"] == ""
+    assert result[0]["agent_template_id"] == "legacy-tpl"
+    assert result[0]["agent_name"] == "Sales"
 
 
 def _list_meta_patches() -> ExitStack:
@@ -594,7 +594,7 @@ async def test_empty_reason_no_grant_when_nothing_matches() -> None:
 
 
 @pytest.mark.asyncio
-async def test_empty_reason_no_agent_template_when_matched_but_unconfigured() -> None:
+async def test_empty_reason_none_when_matched_but_unconfigured() -> None:
     agent_tpl = _uuid("agent-tpl-A")
     agents = [_resource(resource_id="bot-1", ref_template_id=agent_tpl, match_expr=[])]
     service = UserConsoleService(_context_handler(agents, [], {}))
@@ -602,8 +602,9 @@ async def test_empty_reason_no_agent_template_when_matched_but_unconfigured() ->
     with _list_meta_patches():
         data = await service.list_accessible_contexts_with_meta("alice", ["g-1"])
 
-    assert data["contexts"] == []
-    assert data["empty_reason"] == "no_agent_template"
+    # 放开 agent_definition 门禁后，未配置组合也返回，空态原因为 None。
+    assert len(data["contexts"]) == 1
+    assert data["empty_reason"] is None
 
 
 @pytest.mark.asyncio
@@ -645,17 +646,10 @@ async def test_agent_template_upload_local_skill_flag_defaults_to_false() -> Non
         _resource(resource_id="bot-upload-missing", ref_template_id=missing_tpl),
         _resource(resource_id="bot-upload-string", ref_template_id=string_tpl),
     ]
-    definitions = [
-        _definition(enabled_tpl, "", "Upload On"),
-        _definition(disabled_tpl, "", "Upload Off"),
-        _definition(missing_tpl, "", "Upload Missing"),
-        _definition(string_tpl, "", "Upload String"),
-    ]
     handler = _context_handler(
         agents,
         [],
         {},
-        definitions=definitions,
         agent_templates=agent_templates,
     )
     service = UserConsoleService(handler)
