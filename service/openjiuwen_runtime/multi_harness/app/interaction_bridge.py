@@ -109,6 +109,18 @@ class SessionInteractionBridge:
                     reason=reason.value,
                 )
             )
+        # 同一枚 pending 还在候客队列里（handle 先入队再挂 future）。future 已决，
+        # 留在队列里会被 next_prompt 的消费方当成新审批再挂起一次——永远等不到答复。
+        drained: list[PendingInteraction] = []
+        while not self._prompt_queue.empty():
+            try:
+                queued = self._prompt_queue.get_nowait()
+            except asyncio.QueueEmpty:
+                break
+            if queued is not pending:
+                drained.append(queued)
+        for item in drained:
+            self._prompt_queue.put_nowait(item)
 
     async def next_prompt(self) -> PendingInteraction:
         return await self._prompt_queue.get()

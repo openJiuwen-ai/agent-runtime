@@ -38,7 +38,7 @@ from ...contract.interactions import (
     ToolApprovalRequest,
     ToolApprovalResponse,
 )
-from ...contract.protocol import AbortMode, HarnessContext, ResumePolicy
+from ...contract.protocol import AbortMode, HarnessContext, HarnessInput, ResumePolicy
 from ...contract.results import TerminationKind, TurnResult
 from ...kit.accumulator import TurnAccumulator
 from ...kit.ndjson import DEFAULT_MAX_LINE_BYTES, NdjsonProcess
@@ -62,6 +62,7 @@ CARD = HarnessCard(
             Capability.PERSISTENT_SESSION,
             Capability.CHECKPOINT,
             Capability.GRACEFUL_ABORT,
+            Capability.STEER,  # 伪 steer：先停再发
             Capability.MCP_TOOLS,
             Capability.ENDPOINT_MODELS,
             Capability.MODEL_SELECTION,
@@ -130,6 +131,9 @@ class ClaudeCodeHarness(SerialTurnHarness):
         self._host_approval = False
         self._resumed_from: str | None = None
         self._stale = False
+        #: 正在执行的轮次的累加器（_execute_turn 里维护）。伪 steer 要在打断当前轮
+        #: 之前给它标记输入边界，见 _steer。
+        self._active_acc: TurnAccumulator | None = None
         self._pending_read: "asyncio.Future[Any] | None" = None
         self._never = asyncio.Event()
 
@@ -245,6 +249,7 @@ class ClaudeCodeHarness(SerialTurnHarness):
                 )
 
         acc = TurnAccumulator(turn.turn_id, started_at=turn.started_at)
+        self._active_acc = acc
         try:
             return await self._run_turn(turn, acc, wire.TurnState())
         except _ProcessGone as exc:
@@ -259,6 +264,7 @@ class ClaudeCodeHarness(SerialTurnHarness):
                 # 还能续上的会话身份。
                 await self._reopen_fresh()
                 retry = TurnAccumulator(turn.turn_id, started_at=turn.started_at)
+                self._active_acc = retry
                 try:
                     return await self._run_turn(turn, retry, wire.TurnState())
                 except _ProcessGone as again:
@@ -268,6 +274,8 @@ class ClaudeCodeHarness(SerialTurnHarness):
                 message=f"claude code exited mid-turn; stderr tail: {exc.stderr_tail[-800:]}",
                 category="provider_crash",
             )
+        finally:
+            self._active_acc = None
 
     async def _run_turn(
         self, turn: PendingTurn, acc: TurnAccumulator, state: wire.TurnState
@@ -416,6 +424,55 @@ class ClaudeCodeHarness(SerialTurnHarness):
             TerminationKind.HARNESS_STOP if turn.stop_requested else TerminationKind.USER_ABORT
         )
         return TurnPhase.ABORTED, acc.build_interrupted(kind=kind)
+
+    # ---------- 可选能力：STEER（伪 steer：先停再发）----------
+
+    async def _steer(
+        self, turn: PendingTurn, content: HarnessInput, *, message_id: str
+    ) -> bool:
+        """执行中插话（伪 steer）。
+
+        Claude Code CLI 不支持往进行中的 turn 注入输入（实测确认：第二帧
+        ``user_input`` 被排队成下一个 turn，不会并入当前 turn）。这里用"先停再发"
+        模拟 steer 的用户可见效果：
+
+        1. 先给当前轮的累加器标记输入边界——已产出的回答属于插话前的气泡，
+           interrupted 终态不得把它们拼进插话后的回复（与 codex 侧在 userMessage
+           时调 ``mark_input_boundary`` 同理）。
+        2. 优雅中断当前轮——CLI 自己收尾，给已生成的部分输出（interrupted 终态）。
+
+        基类 ``send(STEER)`` 在本方法返回后会 ``emit InputEvent(turn_id=turn.turn_id)``
+        ——也就是当前轮的事件流。所以插话会以 ``chat.input_received`` 帧出现在当前轮
+        的 SSE 流里（在 interrupted 终态帧之前），前端据此把插话画成用户气泡。
+
+        与 codex 真 steer 的差异：codex 把插话并入当前轮（返回 ``True``），回复继续
+        出在当前轮的流上；这里插话不由本 Harness 落地——返回 ``False``，宿主会把
+        这句插话登记为**父请求的待回落轮次**：父请求在本轮终态后接棒把它提交成新轮，
+        回复仍从父请求那条流里出（前端只渲染父流；若从插话请求自己的流出，线上实测
+        用户看不到任何输出）。所以这里**不能**自己往 ``_queue`` 排队，否则宿主再提交
+        一次就是两轮。
+
+        送不出去就抛错，不能静默返回：宿主看到正常返回就会给前端回"已接收"。
+        """
+        text = ""
+        if hasattr(content, "text"):
+            text = content.text or ""
+        elif isinstance(content, str):
+            text = content
+        if not text:
+            raise ProviderError("claudecode: steer needs text", category="invalid_request")
+
+        acc = self._active_acc
+        if acc is not None:
+            acc.mark_input_boundary()
+
+        # 优雅中断当前轮：设状态 + 往 stdin 写 interrupt 帧。
+        # _interrupt_turn 不需要 _lock（只写一帧 stdin），在 _steer（持锁）里调它是安全的。
+        turn.abort_requested = True
+        turn.abort_mode = AbortMode.GRACEFUL
+        turn.abort_event.set()
+        await self._interrupt_turn(turn, AbortMode.GRACEFUL)
+        return False
 
     # ---------- 可选能力：中止 ----------
 

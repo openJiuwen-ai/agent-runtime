@@ -116,10 +116,11 @@ class TurnState:
     用 callId 关联。这个状态很薄，主要用于跟踪已见的 callId。
     """
 
-    __slots__ = ("seen_tools",)
+    __slots__ = ("seen_tools", "step")
 
     def __init__(self) -> None:
         self.seen_tools: set[str] = set()
+        self.step: int = 0  # incremented on each step_start
 
 
 def apply_event(
@@ -137,13 +138,13 @@ def apply_event(
         return MappedEvent(session_id=session_id_of(event))
 
     if kind == "status":
-        return _apply_status(event, acc)
+        return _apply_status(event, acc, state)
 
     if kind == "thinking":
         return _apply_thinking(event, acc)
 
     if kind == "text":
-        return _apply_text(event, acc)
+        return _apply_text(event, acc, state)
 
     if kind == "tool_call":
         return _apply_tool_call(event, acc, state)
@@ -170,11 +171,15 @@ def apply_event(
 
 
 def _apply_status(
-    event: Mapping[str, Any], acc: TurnAccumulator
+    event: Mapping[str, Any], acc: TurnAccumulator, state: TurnState | None = None
 ) -> MappedEvent:
     """status 事件：turn/step 的开始/结束。step_end 带 usage。"""
+    state = state or TurnState()
     phase = str(event.get("phase") or "")
     events: list[Any] = []
+    # Increment step counter on step_start so _apply_text uses unique keys
+    if phase == "step_start":
+        state.step = state.step + 1 if hasattr(state, "step") else 1
 
     # step_end 带 usage，提取 token 用量
     if phase == "step_end":
@@ -197,21 +202,19 @@ def _apply_status(
 def _apply_thinking(
     event: Mapping[str, Any], acc: TurnAccumulator
 ) -> MappedEvent:
-    """thinking 事件：committed reasoning 的投影。
+    """thinking event: committed reasoning snapshot.
 
-    用 ``text_snapshot`` 而非 ``text_delta``——DSH 的 thinking 是 committed message
-    的投影（非 per-token 增量）。snapshot 有去重逻辑（前缀相同只发差额，冲突发完整），
-    比 delta 更安全。
+    SKIPPED: reasoning is streamed via stderr deltas in harness._read_stderr_reasoning,
+    which uses text_delta(key="reasoning"). If we also emit text_snapshot(key="reasoning")
+    here, the accumulator sees conflicting content (per-step snapshot vs cross-step
+    cumulative delta) and replaces the streamed reasoning with a truncated snapshot.
+    Returning empty MappedEvent lets reasoning flow only through stderr deltas.
     """
-    text = str(event.get("text") or "")
-    if not text:
-        return MappedEvent()
-    emitted = acc.text_snapshot(key="reasoning", text=text, channel=OutputChannel.REASONING)
-    return MappedEvent((emitted,) if emitted else ())
+    return MappedEvent()
 
 
 def _apply_text(
-    event: Mapping[str, Any], acc: TurnAccumulator
+    event: Mapping[str, Any], acc: TurnAccumulator, state: TurnState | None = None
 ) -> MappedEvent:
     """text 事件：committed assistant message 的投影。
 
@@ -222,7 +225,12 @@ def _apply_text(
     text = str(event.get("text") or "")
     if not text:
         return MappedEvent()
-    emitted = acc.text_snapshot(key="answer", text=text)
+    # Use unique key per step so multi-step turns don't overwrite each other.
+    # _apply_status increments state.step on each step_start.
+    state = state or TurnState()
+    step = getattr(state, "step", 0)
+    key = "answer" if step == 0 else f"answer-{step}"
+    emitted = acc.text_snapshot(key=key, text=text)
     return MappedEvent((emitted,) if emitted else ())
 
 
@@ -289,7 +297,7 @@ def _apply_error(
 
 
 def _apply_final(
-    event: Mapping[str, Any], acc: TurnAccumulator, state: TurnState
+    event: Mapping[str, Any], acc: TurnAccumulator, state: TurnState | None = None
 ) -> MappedEvent:
     """final 事件：终态。reason.kind 区分成功/失败。"""
     events: list[Any] = []
@@ -309,12 +317,11 @@ def _apply_final(
                 message = str(error.get("message") or "")
         acc.note(error_message=message)
     else:
-        # 成功：用 final.text 覆盖成完整答案（final=True 封口）
-        text = str(event.get("text") or "")
-        if text:
-            emitted = acc.text_snapshot(key="answer", text=text, final=True)
-            if emitted:
-                events.append(emitted)
+        # Skip text_snapshot(final=True): final_frame from _project_turn already
+        # carries final_answer_text() (all answer blocks concatenated). Emitting
+        # a FINAL snapshot here would conflict-replace the accumulator's answer
+        # blocks, losing previous steps. The final event just signals completion.
+        pass
 
     return MappedEvent(tuple(events), terminal=True)
 

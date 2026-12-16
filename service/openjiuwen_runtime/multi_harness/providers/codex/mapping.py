@@ -464,7 +464,16 @@ def _apply_item_completed(
         emitted = acc.tool_completed(call_id=call_id, result=output)
         return MappedFrame((emitted,) if emitted else ())
 
-    # userMessage / 其他类型不产出事件
+    if item_type == "userMessage":
+        # 用户输入并入当前轮：本轮的初始请求，或执行中的插话。这一帧之后
+        # 产出的回答属于“插话气泡之后的那条回复”，而 chat.final 整体替换
+        # 的正是那一条——终态文本从这里重新起算，否则插话前的回答会被拼
+        # 进插话后的回复里。初始请求先于任何回答，边界落在 0，终态不变。
+        # （已实测：插话会产生 item/started + completed (userMessage)。）
+        acc.mark_input_boundary()
+        return MappedFrame()
+
+    # 其余类型不产出事件
     return MappedFrame()
 
 

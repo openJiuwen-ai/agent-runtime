@@ -98,11 +98,15 @@ class FakeHarness(SerialTurnHarness):
         tool_name: str | None = "run_command",
         deltas: tuple[str, ...] = ("看一下", "差异", "……"),
         gate: asyncio.Event | None = None,
+        steer_merged: bool = True,
         **kwargs: Any,
     ) -> None:
         super().__init__(**kwargs)
         self._tool_name = tool_name
         self._deltas = deltas
+        #: True：真插话语义（记下来并进当前轮的回答）；False：伪插话语义（打断
+        #: 当前轮、不收下插话，宿主按回执 steer_merged=False 重新提交）。
+        self._steer_merged = steer_merged
         self._steered: list[str] = []
         self._closed = asyncio.Event()
         self.open_calls = 0
@@ -215,8 +219,17 @@ class FakeHarness(SerialTurnHarness):
 
     # ---------- 可选能力 ----------
 
-    async def _steer(self, turn: PendingTurn, content: HarnessInput, *, message_id: str) -> None:
-        self._steered.append(content.text)
+    async def _steer(self, turn: PendingTurn, content: HarnessInput, *, message_id: str) -> bool:
+        if self._steer_merged:
+            # 真插话语义：记下来，当前轮的终态回答会带上它。
+            self._steered.append(content.text)
+            return True
+        # 伪插话语义（模拟 claudecode）：打断当前轮、不收下插话——宿主按回执
+        # steer_merged=False 把这句话按普通新消息重新提交。轮次循环在增量之间
+        # 检查 abort 标志，置位即可停在半截输出上。
+        turn.abort_requested = True
+        turn.abort_event.set()
+        return False
 
     async def _interrupt_turn(self, turn: PendingTurn, mode: AbortMode) -> None:
         await self.emit(

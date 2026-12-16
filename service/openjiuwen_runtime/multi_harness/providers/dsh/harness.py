@@ -37,7 +37,7 @@ from typing import Any, Mapping
 
 from ...contract.card import Capability, HarnessCard, HostCapability, ResourceProfile
 from ...contract.errors import ProtocolError, ProviderError
-from ...contract.events import TurnPhase
+from ...contract.events import OutputChannel, TurnPhase
 from ...contract.protocol import AbortMode, HarnessContext, ResumePolicy
 from ...contract.results import TerminationKind, TurnResult
 from ...kit.accumulator import TurnAccumulator
@@ -295,7 +295,7 @@ class DshHarness(SerialTurnHarness):
         try:
             # _launch 在 try 块内：如果启动后立即退出（BrokenPipeError），
             # _ProcessGone 会带着诊断信息抛出，finally 里的 _cleanup_proc 负责清理。
-            await self._launch(turn, context)
+            await self._launch(turn, context, acc)
 
             while True:
                 if turn.stop_requested:
@@ -342,7 +342,7 @@ class DshHarness(SerialTurnHarness):
             raise _ProcessGone(exit_stderr, exit_returncode, resume_lost=True)
         raise _ProcessGone(exit_stderr, exit_returncode)
 
-    async def _launch(self, turn: PendingTurn, context: HarnessContext) -> None:
+    async def _launch(self, turn: PendingTurn, context: HarnessContext, acc: TurnAccumulator) -> None:
         """拉起一个 dsh headless 子进程，prompt 写 stdin 后关闭。
 
         和 codex 的根本差异：codex 用 ``NdjsonProcess`` 双向通信；dsh 是一次性进程——
@@ -378,7 +378,7 @@ class DshHarness(SerialTurnHarness):
 
         # 先启动 stderr 读取器，即使进程立即退出也能捕获 stderr 诊断。
         self._stderr_buf.clear()
-        self._stderr_task = asyncio.create_task(self._read_stderr())
+        self._stderr_task = asyncio.create_task(self._read_stderr_reasoning(acc, turn.turn_id))
 
         # 写 prompt 到 stdin 后关闭——dsh headless 读完 stdin 的 task 就开始干活。
         # 用 "-" 作为位置参数让它明确从 stdin 读。
@@ -404,20 +404,96 @@ class DshHarness(SerialTurnHarness):
                 resume_lost=self._resumed_from is not None,
             )
 
-    async def _read_stderr(self) -> None:
-        """后台读 stderr 到 deque，避免 stderr 缓冲区满导致子进程阻塞。"""
+    async def _read_stderr_reasoning(
+        self, acc: TurnAccumulator, turn_id: str
+    ) -> None:
+        """Read stderr in the background: stream reasoning deltas, buffer diagnostics.
+
+        DSH headless writes reasoning-delta chunks to stderr with a "dsh: reasoning:"
+        prefix (text-delta is dropped by the CLI). This parses the prefix and emits
+        reasoning increments via acc.text_delta so the frontend sees streamed
+        reasoning as it arrives. Non-reasoning lines stay in _stderr_buf for
+        diagnostics (used by error messages and _stderr_tail).
+        """
         if self._proc is None or self._proc.stderr is None:
             return
+        prefix = "dsh: reasoning:"
+        in_reasoning = False
+        pending = ""
         try:
             while True:
-                line = await self._proc.stderr.readline()
-                if not line:
+                chunk = await self._proc.stderr.read(4096)
+                if not chunk:
                     break
-                self._stderr_buf.append(line.decode("utf-8", errors="replace").rstrip("\n"))
+                pending += chunk.decode("utf-8", errors="replace")
+                # Process complete lines (delimited by \n)
+                while "\n" in pending:
+                    line, pending = pending.split("\n", 1)
+                    line = line.rstrip("\r")
+                    if not in_reasoning:
+                        if line == prefix:
+                            in_reasoning = True
+                        elif line:
+                            self._stderr_buf.append(line)
+                    else:
+                        # In reasoning mode: a "dsh: " line signals end of reasoning
+                        if line.startswith("dsh: "):
+                            in_reasoning = False
+                            self._stderr_buf.append(line)
+                        elif line:
+                            ev = acc.text_delta(
+                                key="reasoning",
+                                text=line + "\n",
+                                channel=OutputChannel.REASONING,
+                            )
+                            if ev is not None:
+                                await self.emit(ev, turn_id=turn_id)
+                # Handle the incomplete tail (no newline yet)
+                if pending:
+                    if not in_reasoning:
+                        idx = pending.find(prefix)
+                        if idx >= 0:
+                            diag = pending[:idx]
+                            if diag:
+                                for ln in diag.split("\n"):
+                                    ln = ln.rstrip("\r")
+                                    if ln:
+                                        self._stderr_buf.append(ln)
+                            rest = pending[idx + len(prefix):]
+                            if rest.startswith("\n"):
+                                rest = rest[1:]
+                            pending = rest
+                            in_reasoning = True
+                        # else: incomplete line, wait for more data
+                    if in_reasoning and pending:
+                        if pending.startswith("dsh: "):
+                            # Possibly a diagnostic line start, wait for newline
+                            pass
+                        else:
+                            ev = acc.text_delta(
+                                key="reasoning",
+                                text=pending,
+                                channel=OutputChannel.REASONING,
+                            )
+                            if ev is not None:
+                                await self.emit(ev, turn_id=turn_id)
+                            pending = ""
         except Exception:
-            # 读 stderr 失败不致罪——诊断信息丢了就丢了，主流程序靠 stdout。
             pass
-
+        if pending:
+            if in_reasoning and not pending.startswith("dsh: "):
+                ev = acc.text_delta(
+                    key="reasoning",
+                    text=pending,
+                    channel=OutputChannel.REASONING,
+                )
+                if ev is not None:
+                    await self.emit(ev, turn_id=turn_id)
+            else:
+                for ln in pending.split("\n"):
+                    ln = ln.rstrip("\r")
+                    if ln:
+                        self._stderr_buf.append(ln)
     async def _next_frame(self, turn: PendingTurn) -> Any:
         """取下一帧 JSON 事件。中止信号先到时返回 None。
 

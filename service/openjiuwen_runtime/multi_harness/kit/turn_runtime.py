@@ -248,11 +248,16 @@ class SerialTurnHarness:
                 active = self._active
                 if active is None:
                     raise HarnessStateError(f"{self.card.name}: no active turn to steer")
-                await self._steer(active, content, message_id=message_id)
+                merged = await self._steer(active, content, message_id=message_id)
+                if not merged:
+                    # 伪 steer（先停再发）打断了当前轮：轮内挂着的审批没人会再答，
+                    # 必须随轮作废，否则宿主侧的审批卡要挂到超时才解套（与 abort 同理）。
+                    await self._cancel_pending_interactions(CancelReason.TURN_ABORTED)
                 receipt = SendReceipt(
                     turn_id=active.turn_id,
                     message_id=message_id,
                     accepted_mode=DeliveryMode.STEER,
+                    steer_merged=merged,
                 )
             else:
                 # 判定依据必须含"队列里还有没被取走的轮次"。只看 _active 的话，在
@@ -390,8 +395,14 @@ class SerialTurnHarness:
         """执行一轮到终态，过程中通过 :meth:`emit` 产出观察事件。"""
         raise NotImplementedError
 
-    async def _steer(self, turn: PendingTurn, content: HarnessInput, *, message_id: str) -> None:
-        """声明 ``STEER`` 后实现。"""
+    async def _steer(self, turn: PendingTurn, content: HarnessInput, *, message_id: str) -> bool:
+        """声明 ``STEER`` 后实现。
+
+        返回插话是否**并入了当前轮**：并入了（如 codex 的带内 steer）返回 ``True``，
+        宿主只管从当前轮的流上收回复；没并入、而是打断当前轮另起一轮处理的（伪
+        steer）返回 ``False``，宿主会把这句插话按普通新消息重新提交——实现方因此
+        **不要**自己把插话排进队列，否则会被落地两次。
+        """
         raise UnsupportedCapability(self.card.name, Capability.STEER.value)
 
     async def _interrupt_turn(self, turn: PendingTurn, mode: AbortMode) -> None:
