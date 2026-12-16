@@ -2153,7 +2153,7 @@ SSE 的 `event` 是事件名，`data` 是事件内容，不再包 `{request_id, 
 | `all_versions` | array | 否 | 全部版本 |
 
 `metadata` 里下列键会提升到候选项顶层：`namespace`、`slug`、`canonical_slug`、`owner_display_name`、`homepage`、`rating_*`、`download_count`、`updated_at`、`previous_version`、`fingerprint`、`accessible`、`asset_type`。
-- **常见错误**：HTTP 200、`success:false`，带 `error_code` 与 `error_message`。缺 `source_id` → `missing_params`；`page` / `page_size` 非法 → `invalid_params`；来源未注册 / 禁用 / 无 search 能力 → `source_not_found` / `source_disabled` / `source_capability_unsupported`。
+- **常见错误**：HTTP 200、`success:false`，带 `error_code` 与 `error_message`。缺 `source_id` → `missing_params`；`page` / `page_size` 非法 → `invalid_params`；来源未注册 / 禁用 / 无 search 能力 → `source_not_found` / `source_disabled` / `source_capability_unsupported`。远端 HTTP 成功但条目缺少 `skill_id`、`version_id` 或 `name` → `source_response_invalid`。连接失败或来源无法启动 → `source_unavailable`。
 
 ### 11.11 从技能源安装
 
@@ -2199,7 +2199,7 @@ SSE 的 `event` 是事件名，`data` 是事件内容，不再包 `{request_id, 
 | `author` | string | 否 | 作者 |
 | `market_display_name` | string | 否 | 市场展示名 |
 | `display_name` | string | 否 | 展示名 |
-- **常见错误**：HTTP 200、`success:false`，带 `error_code` 与 `error_message`。同名但属于另一条安装记录，或与内置目录撞名 → `skill_name_conflict`。下载、验签、坏包分别是 `artifact_download_failed` / `artifact_signature_invalid` / `invalid_package`。
+- **常见错误**：HTTP 200、`success:false`，带 `error_code` 与 `error_message`。同名但属于另一条安装记录、与内置目录撞名，或 `force` 覆盖预置技能 → `skill_name_conflict`。制品描述缺少下载 URL → `artifact_descriptor_invalid`。下载失败、跳转被拒或大小不符 → `artifact_download_failed`。摘要不一致 → `artifact_checksum_mismatch`。验签失败 → `artifact_signature_invalid`。坏包 → `invalid_package`。
 
 ### 11.12 检查技能更新
 
