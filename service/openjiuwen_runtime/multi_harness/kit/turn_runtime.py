@@ -249,6 +249,10 @@ class SerialTurnHarness:
                 if active is None:
                     raise HarnessStateError(f"{self.card.name}: no active turn to steer")
                 merged = await self._steer(active, content, message_id=message_id)
+                if not merged:
+                    # 伪 steer（先停再发）打断了当前轮：轮内挂着的审批没人会再答，
+                    # 必须随轮作废，否则宿主侧的审批卡要挂到超时才解套（与 abort 同理）。
+                    await self._cancel_pending_interactions(CancelReason.TURN_ABORTED)
                 receipt = SendReceipt(
                     turn_id=active.turn_id,
                     message_id=message_id,

@@ -48,6 +48,7 @@ def _register(name: str, **kwargs: Any) -> None:
 
 _register("t-plain", tool_name=None)
 _register("t-gated", tool_name=None, gate=True)
+_register("t-pseudo", tool_name=None, gate=True, steer_merged=False)
 _register("t-leaky", harness_cls=LeakyHarness)
 
 
@@ -334,6 +335,57 @@ async def test_a_steer_request_on_a_busy_session_is_merged_into_the_running_turn
     assert kinds.index("chat.input_received") < kinds.index("chat.final")
     assert "插一句" in frames[-1]["payload"]["content"]
     assert {f["request_id"] for f in frames} == {"a"}
+
+
+@pytest.mark.asyncio
+async def test_a_pseudo_steer_falls_back_to_a_new_turn_on_the_parent_stream(make_app: Any) -> None:
+    """伪插话（provider 打断当前轮、不收下插话）的回复必须出在**父流**上。
+
+    线上缺陷的回归锁：回落轮曾跑在插话请求自己的流上，而前端只渲染父流——用户
+    完全看不到任何输出。正确形状：插话请求只回一帧 ``runtime.accepted``；父请求
+    吞掉被打断轮的 interrupted 终态，接着把插话提交成新轮，以它的 ``chat.final``
+    收尾。
+    """
+    app = make_app("t-pseudo")
+    first = open_request(app, "POST", "/api/v1/chat/completions", **chat("web_s1", "先做A", "a"))
+    harness = await wait_for_harness(app, "web_s1")
+    await asyncio.wait_for(harness.turn_started.wait(), timeout=3)
+
+    steer = open_request(
+        app,
+        "POST",
+        "/api/v1/chat/completions",
+        headers={"X-Request-Id": "b", "X-Channel-Id": "web", "X-Session-Id": "web_s1", **SSE},
+        json_body={"query": "改做B", "input_mode": "steer"},
+    )
+    await asyncio.wait_for(steer.done.wait(), timeout=3)
+    # 与真插话同形：插话请求的流到回执为止。
+    assert len(steer.sse()) == 1
+    receipt = steer.sse()[0]
+    assert receipt["payload"]["event_type"] == "runtime.accepted"
+    assert receipt["payload"]["request_id"] == "b"
+    assert receipt["is_complete"] is True
+
+    # 插话的通知出在父流，前端据此把消息画成气泡。
+    await wait_until(lambda: "chat.input_received" in [f["payload"]["event_type"] for f in first.sse()])
+
+    harness.gate.set()
+    await asyncio.wait_for(first.done.wait(), timeout=3)
+    frames = first.sse()
+    kinds = [f["payload"]["event_type"] for f in frames]
+    assert kinds.index("chat.input_received") < kinds.index("chat.final")
+    # 被打断轮的 interrupted 终态被吞掉，不外发；父流以回落轮的终态收尾。
+    assert not any(f["payload"].get("interrupted") for f in frames)
+    assert frames[-1]["payload"]["event_type"] == "chat.final"
+    assert frames[-1]["is_complete"] is True
+    assert frames[-1]["payload"]["content"] == ANSWER
+    assert {f["request_id"] for f in frames} == {"a"}
+
+    # 历史按真实顺序落账：第一轮的半截回答、插话那句、回落轮的完整回答。
+    history = await request(app, "GET", "/api/v1/sessions/web_s1/history")
+    assert [(m["role"], m["content"]) for m in history.json()["data"]["messages"]] == [
+        ("user", "先做A"), ("assistant", "看一下"), ("user", "改做B"), ("assistant", ANSWER),
+    ]
 
 
 @pytest.mark.asyncio

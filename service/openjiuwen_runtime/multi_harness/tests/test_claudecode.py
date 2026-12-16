@@ -846,10 +846,12 @@ async def test_pseudosteer_interrupts_the_current_turn_and_leaves_the_steer_to_t
     """steer on claudecode is a pseudo-steer: the CLI cannot take inline input,
     so _steer marks the input boundary on the running turn and interrupts it.
     The receipt must report steer_merged=False, and the harness must NOT queue
-    the steer text itself: the host re-submits it as a normal turn so the reply
-    streams from the steer request's own SSE. The interrupted turn's event
-    stream must carry an InputEvent (chat.input_received), and its interrupted
-    final must not repeat the pre-steer answer.
+    the steer text itself: the host registers it as a follow-up and the PARENT
+    request submits it after this turn settles, so the reply keeps streaming on
+    the parent request's SSE (the frontend only renders the parent stream).
+    The interrupted turn's event stream must carry an InputEvent
+    (chat.input_received), and its interrupted final must not repeat the
+    pre-steer answer.
     """
     # turn 1: a text turn whose last frame is the interrupted result (honors interrupt)
     # turn 2: the host re-submits the steer text as a fresh turn (a normal text turn)

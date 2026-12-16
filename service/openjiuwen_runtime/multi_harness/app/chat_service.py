@@ -160,6 +160,10 @@ class ChatService:
         self._push_queues: set[asyncio.Queue[dict[str, Any]]] = set()
         self._bridges: dict[str, SessionInteractionBridge] = {}
         self._suspended: dict[str, _SuspendedTurn] = {}
+        #: 伪插话（steer_merged=False）的待回落轮次：插话文本按到达顺序排队，由
+        #: **正在跑那一轮的请求**（父请求）在自己那条流上接棒提交。正文必须出在父流
+        #: ——前端只渲染父流，插话请求自己的流它不画（线上缺陷实测）。
+        self._steer_followups: dict[str, asyncio.Queue[str]] = {}
 
     @property
     def journal(self) -> Journal:
@@ -179,6 +183,7 @@ class ChatService:
         for bridge in list(self._bridges.values()):
             bridge.abort_pending("service_shutdown")
         self._bridges.clear()
+        self._steer_followups.clear()
 
     # ---------- 健康 ----------
 
@@ -274,17 +279,25 @@ class ChatService:
                     logger.warning("steer failed for session %s", ident.session_id, exc_info=True)
                     yield encode(error_frame(message=self._error(exc), category="provider_crash"))
                     return
-            if steered and merged:
-                # 真插话（codex）：这句话已经进了正在跑那一轮的模型上文，历史上也得
-                # 有它。"已并入"的通知由正在跑的那条流发出（见 _run_turn），回复也在
-                # 那条流上，本请求到此收尾。
-                await self._record(ident.session_id, user_record(self._mask(text)))
+            if steered:
+                # 两种插话对前端的形状完全一致（契约见 :func:`runtime_accepted_frame`）：
+                # 本请求只回一帧回执，**正文一律由正在跑的那条流（父请求）输出**——
+                # 前端只渲染父流的正文，插话请求自己的流它不画。
+                # - 真插话（codex）：这句话已并进当前轮的模型上文，历史在这里落账，
+                #   回复随当前轮的终态出在父流上。
+                # - 伪插话（claudecode）：provider 打断了当前轮、没收下这句话（回执
+                #   steer_merged=False）。把它登记为父请求的**待回落轮次**：父请求在
+                #   当前轮终态后接棒提交（见下面的链式循环），回复仍出在父流上。若让
+                #   插话请求自己跑回落轮，回复会发到一条前端不渲染的流上——线上实测
+                #   用户完全看不到任何输出。
+                if merged:
+                    await self._record(ident.session_id, user_record(self._mask(text)))
+                else:
+                    self._steer_followups.setdefault(
+                        ident.session_id, asyncio.Queue()
+                    ).put_nowait(text)
                 yield encode(runtime_accepted_frame(request_id=ident.request_id))
                 return
-            # 伪插话（claudecode）：provider 打断了当前轮、没有收下这句话（回执
-            # steer_merged=False）。不要在这里记历史，也不收尾——落到下面的普通新轮
-            # 流程：排队等锁、按顺序记历史、把这句插话作为新轮跑，回复从本请求自己
-            # 的流里出。若不回落，插话的回复无人投递（事件缓冲单消费者）。
 
         outcome = _TurnOutcome()
         if entry.lock.locked():
@@ -300,7 +313,7 @@ class ChatService:
             entry.touch()
             if is_answer:
                 async for chunk in self._resume_approval(
-                    ident.session_id, body, bridge, encode, outcome
+                    ident.session_id, entry.harness, body, bridge, encode, outcome
                 ):
                     yield chunk
             else:
@@ -312,8 +325,16 @@ class ChatService:
                 # 先记用户的话：这一轮哪怕崩了，历史上也看得到当时问了什么。
                 await self._record(ident.session_id, user_record(self._mask(text)))
                 try:
+                    # 链式回落：伪插话把话登记进待回落队列（见上面的 steer 分支）。
+                    # 每一轮跑到终态时若队列里还有插话，_drive_turn 会吞掉这一轮的
+                    # 终态帧，由 _chain_followups 接着把插话提交为新轮——回复连续地
+                    # 出在同一条流上，直到队列空了才以最后一轮的终态帧收尾。
                     async for chunk in self._run_turn(
                         ident.session_id, entry.harness, text, bridge, encode, on_answer, outcome
+                    ):
+                        yield chunk
+                    async for chunk in self._chain_followups(
+                        ident.session_id, entry.harness, bridge, encode, on_answer, outcome
                     ):
                         yield chunk
                 except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
@@ -325,6 +346,13 @@ class ChatService:
             # 对方中途断开时这一轮还在跑。挂起等审批时不能停掉它。
             if not outcome.finished and not outcome.suspended:
                 bridge.abort_pending("client_disconnected")
+                dropped = self._drop_followups(ident.session_id)
+                if dropped:
+                    logger.warning(
+                        "dropped %d steer followup(s) for session %s: client disconnected",
+                        dropped,
+                        ident.session_id,
+                    )
                 await self._abort_quietly(entry.harness)
             entry.lock.release()
 
@@ -381,6 +409,7 @@ class ChatService:
     async def _resume_approval(
         self,
         session_id: str,
+        harness: Any,
         body: Mapping[str, Any],
         bridge: SessionInteractionBridge,
         encode: Callable[[ChatFrame], bytes],
@@ -423,6 +452,74 @@ class ChatService:
             logger.exception("resumed turn failed for session %s", session_id)
             outcome.finished = True
             yield encode(error_frame(message=self._error(exc), category="provider_crash"))
+            return
+        # 挂起的轮次收尾后，同样要接棒待回落插话（与 chat_stream 的链式回落一致）：
+        # 插话可能在恢复驱动的期间登记进来，其回答继续出在本请求这条流上。
+        async for chunk in self._chain_followups(
+            session_id, harness, bridge, encode, suspended.on_answer, outcome
+        ):
+            yield chunk
+
+    def _peek_followup(self, session_id: str) -> bool:
+        """是否还有待回落插话等着接棒（只看不取）。"""
+        queue = self._steer_followups.get(session_id)
+        return queue is not None and not queue.empty()
+
+    async def _take_followup(self, session_id: str) -> str | None:
+        """取一条待回落插话；没有了返回 ``None``。"""
+        queue = self._steer_followups.get(session_id)
+        if queue is None or queue.empty():
+            return None
+        return await queue.get()
+
+    def _drop_followups(self, session_id: str) -> int:
+        """清空某会话的待回落插话（轮次已中止，插话无处接棒），返回丢弃条数。"""
+        queue = self._steer_followups.pop(session_id, None)
+        if queue is None:
+            return 0
+        return queue.qsize()
+
+    async def _chain_followups(
+        self,
+        session_id: str,
+        harness: Any,
+        bridge: SessionInteractionBridge,
+        encode: Callable[[ChatFrame], bytes],
+        on_answer: Callable[[str], Awaitable[None]],
+        outcome: _TurnOutcome,
+    ) -> AsyncIterator[bytes]:
+        """接棒提交待回落插话，直到队列空或再次挂起。
+
+        前一轮的终态帧已被 :meth:`_drive_turn` 吞掉（见其中的 ``swallowed`` 分支），
+        这里把插话逐条提交成新轮，回复继续出在**调用方那条流**上。最后以最后一轮
+        的终态帧收尾；队列被并发清空（如用户按了停止）时补一帧"已中断"收尾。
+        """
+        while not outcome.finished and not outcome.suspended:
+            followup = await self._take_followup(session_id)
+            if followup is None:
+                outcome.finished = True
+                yield encode(
+                    ChatFrame(
+                        "chat.final",
+                        {"content": outcome.answer, "interrupted": True, "reason": None},
+                        is_complete=True,
+                    )
+                )
+                return
+            await self._record(session_id, user_record(self._mask(followup)))
+            entry = self._registry.get(session_id)
+            if entry is not None:
+                entry.touch()
+            try:
+                async for chunk in self._run_turn(
+                    session_id, harness, followup, bridge, encode, on_answer, outcome
+                ):
+                    yield chunk
+            except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
+                logger.exception("follow-up turn failed for session %s", session_id)
+                outcome.finished = True
+                yield encode(error_frame(message=self._error(exc), category="provider_crash"))
+                return
 
     async def _drive_turn(
         self,
@@ -438,6 +535,7 @@ class ChatService:
     ) -> AsyncIterator[bytes]:
         """驱动事件流与交互桥接竞速，直到终态或挂起等待审批。"""
         completed = False
+        swallowed = False
         prompt_task: asyncio.Task[PendingInteraction] = asyncio.create_task(bridge.next_prompt())
         event_task: asyncio.Task[Any] | None = initial_event_task
         try:
@@ -469,6 +567,13 @@ class ChatService:
                         # 先写历史，再发收尾帧。对方一收到收尾帧就会关连接，写在它后面的
                         # 代码不会执行——历史里助手那一半就永远缺着。
                         await on_answer(outcome.answer)
+                    if frame.is_complete and self._peek_followup(session_id):
+                        # 伪插话接棒（claudecode）：这一轮被打断收尾了，但用户已插话要
+                        # 另起一轮。吞掉本轮终态帧（不发 is_complete，本流不收尾），
+                        # 由调用方的链式循环把插话提交为下一轮，回复继续出在本流上。
+                        outcome.finished = False
+                        swallowed = True
+                        break
                     outcome.finished = frame.is_complete
                     yield encode(frame)
                     completed = frame.is_complete
@@ -478,6 +583,12 @@ class ChatService:
 
                 if prompt_task in done:
                     pending = prompt_task.result()
+                    if pending.future.done():
+                        # 已被取消/已答复过的交互又从队列里冒出来（cancel 与取队的
+                        # 竞态）。它的 future 永远等不到新答复，挂上去就是死卡——跳过，
+                        # 继续等真正的下一个交互。
+                        prompt_task = asyncio.create_task(bridge.next_prompt())
+                        continue
                     if isinstance(pending.request, ToolApprovalRequest):
                         self._suspended[session_id] = _SuspendedTurn(
                             turn_id=turn_id,
@@ -509,7 +620,26 @@ class ChatService:
                 await stream.aclose()
 
         if not completed and not outcome.suspended:
+            if self._peek_followup(session_id):
+                # 终态帧已被吞（伪插话接棒），或流在终态前结束且插话还在排队。
+                # 不在这里收尾——调用方的链式循环会接着提交插话。
+                return
             outcome.finished = True
+            if swallowed:
+                # 吞了终态之后接棒队列被并发清空了（如用户按了停止）：这轮的终态
+                # 还得补上，本流必须以 is_complete 收尾。
+                yield encode(
+                    ChatFrame(
+                        "chat.final",
+                        {
+                            "content": outcome.answer,
+                            "interrupted": True,
+                            "reason": None,
+                        },
+                        is_complete=True,
+                    )
+                )
+                return
             # 事件流在终态之前断了（实例被回收）。必须补一个收尾帧。
             yield encode(
                 error_frame(
@@ -559,6 +689,7 @@ class ChatService:
         await self._discard_suspended(session_id, reason="turn_aborted")
         entry = self._registry.get(session_id)
         if entry is None or entry.harness.state is HarnessState.TERMINATED:
+            self._drop_followups(session_id)
             yield encode(interrupt_result_frame(session_id, success=True))
             return
 
@@ -570,6 +701,10 @@ class ChatService:
                 interrupt_result_frame(session_id, success=False, error=self._error(exc))
             )
             return
+        # 用户按了停止：排队等接棒的插话也一并作废，否则停止后还会跑出插话的回答。
+        dropped = self._drop_followups(session_id)
+        if dropped:
+            logger.warning("dropped %d steer followup(s) for session %s: turn aborted", dropped, session_id)
         yield encode(interrupt_result_frame(session_id, success=True))
 
     # ---------- 历史 ----------
@@ -592,6 +727,7 @@ class ChatService:
         """
         entry = self._registry.get(session_id)
         if entry is None or entry.harness.state is HarnessState.TERMINATED:
+            self._drop_followups(session_id)
             return {
                 "event_type": "chat.interrupt_result",
                 "session_id": session_id,
@@ -609,6 +745,8 @@ class ChatService:
                 "todos": [],
                 "error": self._error(exc),
             }
+        # 与 interrupt_stream 一致：停止时作废排队中的待回落插话。
+        self._drop_followups(session_id)
         return {
             "event_type": "chat.interrupt_result",
             "session_id": session_id,
@@ -691,6 +829,7 @@ class ChatService:
         """删除会话：放掉它占的子进程，并清掉它的历史。"""
         await self._discard_suspended(session_id, reason="session_deleted")
         self._bridges.pop(session_id, None)
+        self._steer_followups.pop(session_id, None)
         await self._registry.release(session_id)
         await self._journal.clear(session_id)
         return {"session_id": session_id, "deleted": True}
