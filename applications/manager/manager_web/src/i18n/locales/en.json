@@ -939,7 +939,7 @@
         "en": "English"
       },
       "modelResponseLanguage": "Default model reply language",
-      "modelResponseLanguageHint": "When a user has no personal preference, the model replies in this language. Auto follows the turn content. Saving pushes Gateway and does not restart AgentServer.",
+      "modelResponseLanguageHint": "When a user has no personal preference, the model replies in this language.",
       "saveFailedPreferredLanguage": "Failed to save the default interface language: {{detail}}",
       "saveFailedModelResponseLanguage": "Failed to save the default model reply language: {{detail}}",
       "modelResponseLanguageOptions": {
