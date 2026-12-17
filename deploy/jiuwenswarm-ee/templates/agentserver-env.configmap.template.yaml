@@ -11,6 +11,9 @@ data:
   AGENT_HTTP_PORT: "8766"
   AGENT_SERVER_HOST: 0.0.0.0
   AGENT_SERVER_REACT_MAX_ITER: "<<AGENT_SERVER_REACT_MAX_ITER>>"
+  # 自定义工具扩展（企业版）：分号分隔模块路径，模块须暴露 register_tools() 工厂；
+  # 留空时渲染整行删除，AgentServer 不挂载扩展工具
+  AGENT_EXTRA_TOOLS: "<<AGENT_EXTRA_TOOLS>>"
   CHECKPOINT_DB_TYPE: <<DB_TYPE>>
   SWARM_POD_CODE_PATH: /app/jiuwenswarm
   DB_CONNECT_TIMEOUT: "15"
