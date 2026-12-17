@@ -192,6 +192,7 @@ filter_targets_by_nfs_platform() {
 }
 
 resolve_targets() {
+  resolve_agent_memory_dependency
   local comp dep
   local -a extra=()
   for comp in "${TARGETS[@]}"; do
@@ -206,6 +207,85 @@ resolve_targets() {
   [ ${#extra[@]} -eq 0 ] && return 0
   info "集群缺失依赖，纳入部署: ${extra[*]}"
   TARGETS=("${extra[@]}" "${TARGETS[@]}")
+  sort_targets
+}
+
+# Inspect all documents before the first delete. Cluster-scoped resources in
+# the RBAC and storage templates legitimately omit metadata.namespace.
+manifest_namespace() {
+  yq eval-all -r '[
+    select(. != null) |
+    select(.metadata.namespace != null or
+      (.kind != "ClusterRole" and .kind != "ClusterRoleBinding" and .kind != "StorageClass")) |
+    (.metadata.namespace // "<missing>")
+  ] | unique | join(", ")' "$1"
+}
+
+validate_delete_manifest() {
+  local actual
+  actual=$(manifest_namespace "$1") || error "无法解析卸载清单 $1"
+  [ "$actual" = "$2" ] || error "卸载清单 $1 的 namespace=${actual:-<empty>} 与目标 $2 不一致"
+}
+
+# Empty image preserves existing installs. On down use the original render, even
+# if the image is no longer configured. Manager-only deployment is independent.
+resolve_agent_memory_target() {
+  if [ "${SCOPE:-}" = manager ] && ! in_array agent-memory "${TARGETS[@]}"; then return 0; fi
+  local image="${DEPLOY_VARS[AGENT_MEMORY_IMAGE]}"
+  if [ "$CMD" = down ]; then
+    if [ "$TARGETS_EXPLICIT" = 0 ] && [ -f "$CONF_DIR/agent-memory.yaml" ]; then
+      local ns
+      ns=$(manifest_namespace "$CONF_DIR/agent-memory.yaml") || error "无法解析 agent-memory.yaml"
+      # Only a complete manifest belonging to a different namespace may be ignored.
+      if [ "$ns" = "${DEPLOY_VARS[NAMESPACE]}" ]; then
+        TARGETS+=(agent-memory)
+      elif [[ "$ns" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]]; then
+        info "跳过其他命名空间的 agent-memory.yaml（namespace=${ns}）"
+      else
+        error "agent-memory.yaml 的命名空间缺失或不一致: $ns"
+      fi
+    fi
+    return 0
+  fi
+  if [ -z "$image" ]; then
+    if in_array agent-memory "${TARGETS[@]}"; then
+      error "部署 agent-memory 时必须设置 AGENT_MEMORY_IMAGE"
+    fi
+    return 0
+  fi
+  [[ "$image" =~ ^[A-Za-z0-9._:@/-]+$ ]] || error "AGENT_MEMORY_IMAGE 含非法字符"
+  [[ "${DEPLOY_VARS[AGENT_MEMORY_STORAGE_SIZE]}" =~ ^[1-9][0-9]*(Mi|Gi|Ti)$ ]] \
+    || error "AGENT_MEMORY_STORAGE_SIZE 非法（如 4Gi）"
+  if [ "$TARGETS_EXPLICIT" = 0 ]; then
+    TARGETS+=(agent-memory)
+  fi
+}
+
+# A partial up can reuse an existing service only with its tenant key claim.
+agent_memory_installed() {
+  local probe path code
+  for probe in "$(component_probe agent-memory)" "Service/jiuwenswarm-agent-memory" \
+      "PersistentVolumeClaim/$AGENT_MEMORY_KEY_CLAIM"; do
+    path=$(kctl_kind_path "${probe%%/*}" "$KCTL_NS") || error "无法解析 $probe"
+    code=$(kctl_http GET "$path/${probe#*/}" /dev/null)
+    case "$code" in
+      200) ;;
+      404) return 1;;
+      *) error "探测 $KCTL_NS/$probe 失败（HTTP $code）";;
+    esac
+  done
+  return 0
+}
+
+resolve_agent_memory_dependency() {
+  [ -n "${DEPLOY_VARS[AGENT_MEMORY_IMAGE]}" ] || return 0
+  in_array agent-memory "${TARGETS[@]}" && return 0
+  in_array runtime "${TARGETS[@]}" || in_array agentserver "${TARGETS[@]}" || return 0
+  if [ "${DEPLOY_VARS[RENDER_ONLY]}" != true ] && agent_memory_installed; then
+    info "复用 $KCTL_NS 中已有的 agent-memory"
+    return 0
+  fi
+  TARGETS+=(agent-memory)
   sort_targets
 }
 
@@ -699,7 +779,7 @@ deploy_component() { # $1=组件 $2=序号 $3=总数
       *.yaml) paths+=("$CONF_DIR/$f");;   # 非 K8s 清单（agentserver.json）只渲染不 apply
     esac
   done
-  info "[$idx/$n] $comp（yaml: $file_list）"
+  info "[$idx/$n] ${comp}（yaml: ${file_list}）"
   _CURRENT_COMPONENT="$comp"
   progress_json component component="$comp" index="$idx" total="$n" state=start
   # 集群操作按组件实际所在 ns 定位（nfs 等共享实例内嵌 namespace ≠ -n 场景）；
@@ -783,7 +863,7 @@ delete_component() { # $1=组件 $2=序号 $3=总数
       *.yaml) [ -f "$CONF_DIR/$f" ] && paths+=("$CONF_DIR/$f");;   # 缺清单跳过（卸载容错）；非 K8s 清单跳过
     esac
   done
-  info "[$idx/$n] $comp（yaml: $file_list）"
+  info "[$idx/$n] ${comp}（yaml: ${file_list}）"
   _CURRENT_COMPONENT="$comp"
   progress_json component component="$comp" index="$idx" total="$n" state=start
   # 删除等待与部署同理按组件实际所在 ns 定位（清单内嵌 namespace 与 -n 解耦）
@@ -921,12 +1001,13 @@ gc_orphan_shared_deps() {
   info "回收孤儿共享依赖: ${orphans[*]}"
   # 孤儿不在本次 TARGETS 内，主流程未渲染其清单；重渲染保证文件存在且与当前 namespace 一致
   # （陈旧 conf 可能残留其他 namespace 的同名资源，直接按文件删除会误删）
-  local i=1 f
+  local i=1 f files
   resolve_db_vars   # 孤儿清单直连渲染，不经过 render_templates，先派生 DB_* 变量
   KCTL_IGNORE_NOT_FOUND=1
   for dep in "${orphans[@]}"; do
-    for f in $(render_component_files "$dep"); do
-      [ -f "$CONF_DIR/$f" ] || warning "$dep 缺清单 $CONF_DIR/$f，跳过该文件"
+    files=$(render_component_files "$dep") || error "回收 $dep 前渲染清单失败"
+    for f in $files; do
+      validate_delete_manifest "$CONF_DIR/$f" "$KCTL_NS"
     done
     delete_component "$dep" "$i" "${#orphans[@]}"
     i=$((i + 1))
@@ -945,5 +1026,5 @@ run_phase() { # $1=apply|delete $2=标题 其余=组件（已按依赖序排好�
       delete) delete_component "$comp" "$i" "$n";;
     esac
   done
-  success "$title完成"
+  success "${title}完成"
 }
