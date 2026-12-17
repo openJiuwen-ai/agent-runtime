@@ -72,6 +72,8 @@ spec:
               value: "<<IDENTITY_SSO_LOGIN_CLIENT_ID>>"
             - name: IDENTITY_SSO_TOKEN_AUDIENCE
               value: "<<IDENTITY_SSO_TOKEN_AUDIENCE>>"
+            - name: IDENTITY_FEDERATION_OIDC_SURFACE
+              value: "<<IDENTITY_FEDERATION_OIDC_SURFACE>>"
             - name: IDENTITY_FEDERATION_CONFIG_FILE
               value: "<<IDENTITY_FEDERATION_CONFIG_FILE>>"
             - name: IDENTITY_FEDERATION_PUBLIC_PATH_PREFIX

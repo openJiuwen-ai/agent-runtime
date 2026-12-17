@@ -14,7 +14,16 @@ generated: true
 
 | 模块 |
 |---|
+| [applications/manager/identity_center](#module-applications-manager-identity_center) |
 | [deploy/jiuwenswarm-ee](#module-deploy-jiuwenswarm-ee) |
+
+<a id="module-applications-manager-identity_center"></a>
+
+## applications/manager/identity_center
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [B_20261216_1808_oidc_login_surface](identity_center/B_20261216_1808_oidc_login_surface.md) | B | 修复 OIDC 登录回调丢失发起入口和切换入口时的账号连续性问题 | zhangmeiliang | 无独立 D：依据工单 246 的复现结果和已有联合身份映射契约修复，未另建仓内设计。 |
 
 <a id="module-deploy-jiuwenswarm-ee"></a>
 

@@ -9,16 +9,15 @@ from __future__ import annotations
 
 import uuid
 from datetime import timedelta
-from typing import Any, Literal
+from typing import Any
 
 import jwt
 
-from identity_center.infrastructure.config import settings
+from identity_center.infrastructure.config import LoginSurface, settings
 from identity_center.infrastructure.utils import utc_now
 from identity_center.security.jwt_keys import private_pem, public_pem
 
 _ALG = "RS256"
-LoginSurface = Literal["manager", "user"]
 
 
 def issue_access_token(

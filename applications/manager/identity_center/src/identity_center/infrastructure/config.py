@@ -5,8 +5,10 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+LoginSurface = Literal["manager", "user"]
 
 
 def _resolve_env_files() -> tuple[str | Path, ...]:
@@ -61,6 +63,9 @@ class Settings(BaseSettings):
     federation_oidc_flow: Literal["server_code", "browser_pkce"] = Field(
         default="server_code", validation_alias="IDENTITY_FEDERATION_OIDC_FLOW"
     )
+    federation_oidc_surface: LoginSurface = Field(
+        default="user", validation_alias="IDENTITY_FEDERATION_OIDC_SURFACE"
+    )
     federation_oidc_client_secret: SecretStr | None = Field(
         default=None, validation_alias="IDENTITY_FEDERATION_OIDC_CLIENT_SECRET"
     )
@@ -70,6 +75,12 @@ class Settings(BaseSettings):
     federation_oidc_audience: str = Field(
         default="egress_gateway", validation_alias="IDENTITY_FEDERATION_OIDC_AUDIENCE"
     )
+
+    @field_validator("federation_oidc_surface", mode="before")
+    @classmethod
+    def empty_surface_as_unset(cls, value: str) -> str:
+        # Older deployment templates emit an empty value when the setting is unset.
+        return "user" if value == "" else value
 
     @property
     def federation_oidc_enabled(self) -> bool:
