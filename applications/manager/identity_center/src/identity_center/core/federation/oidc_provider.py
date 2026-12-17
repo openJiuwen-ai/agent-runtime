@@ -35,6 +35,7 @@ class ValidatedOidcCallback(dict[str, str]):
         super().__init__(parameters)
         self.nonce = data.get("oidc_nonce")
         self.verifier = data.get("oidc_verifier")
+        self.surface = data.get("surface")
         invalid_nonce = not isinstance(self.nonce, str) or not self.nonce
         if (
             invalid_nonce
@@ -54,18 +55,26 @@ class OidcFederationProvider(OidcTokenVerifier, FederationProvider):
             else settings
         )
         super().__init__(options)
-        self.redirect_uri = _safe_url(options.redirect_uri, allow_http=True)
-        if not urlsplit(self.redirect_uri).path.endswith(
-            f"/v1/auth/federation/{options.connection_id}/callback"
-        ):
-            raise ValueError(
-                "OIDC redirect URI must address this connection's Identity callback"
-            )
+        for uri in options.callback_uris:
+            path = urlsplit(_safe_url(uri, allow_http=True)).path
+            if not path.endswith(f"/v1/auth/federation/{options.connection_id}/callback"):
+                raise ValueError(
+                    "OIDC redirect URI must address this connection's Identity callback"
+                )
         self._secret = options.client_secret
         self._downstream_audience = options.access_token_audience
         self._scopes = options.scope.split()
         self._context = SystemContext(db=handler)
         self._states = handler.get_table(FEDERATION_LOGIN_STATE_TABLE_DEF.table_name)
+
+    def _redirect_uri(self, surface: str | None) -> str:
+        """Use only the configured URL for the surface saved in server-side state."""
+        uri = self.options.redirect_uri
+        if isinstance(uri, str):
+            return uri
+        if surface not in ("manager", "user") or surface not in uri:
+            raise FederationError("OIDC login surface is invalid")
+        return uri[surface]
 
     async def discovery(self) -> dict[str, Any]:
         metadata = await super().discovery()
@@ -111,7 +120,7 @@ class OidcFederationProvider(OidcTokenVerifier, FederationProvider):
                     "client_id": self.client_id,
                     "response_type": "code",
                     "scope": " ".join(self._scopes),
-                    "redirect_uri": self.redirect_uri,
+                    "redirect_uri": self._redirect_uri(data.get("surface")),
                     "state": authorization_request_id,
                     "nonce": nonce,
                     "code_challenge": challenge,
@@ -138,7 +147,7 @@ class OidcFederationProvider(OidcTokenVerifier, FederationProvider):
                 "grant_type": "authorization_code",
                 "client_id": self.client_id,
                 "client_secret": self._secret.get_secret_value(),
-                "redirect_uri": self.redirect_uri,
+                "redirect_uri": self._redirect_uri(parameters.surface),
                 "code": parameters["code"],
                 "code_verifier": parameters.verifier,
             },
