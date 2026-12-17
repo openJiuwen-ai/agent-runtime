@@ -18,6 +18,10 @@ author_note: "作者取自本文件在仓库中的首次提交（2026-08-24 18:0
 > **持唯一 App**(`/api/session`:8091),注册 5 个 handler。与 RM 互调只走进程内 Facade,**不直读 RM Redis key**。
 > Lua 全文:`lua_scripts.py` 与 `../../designs/archive/session-manager-design.md` 双份,改时同步。
 
+## 可选单节点记忆服务
+
+若设置 `JIUWEN_MEMORY_ISSUER_SOCKET`，成功的新路由在响应前将三元组按 group、bot、user 顺序编码为一行 JSON 数组发送到本地签发套接字。签发方只返回 `ok` 状态。等待上限 3 秒，连接失败或超时记警告并继续路由。幂等回放复用原响应，不重复通知。未配置时无额外 I/O。API Key 不进入路由响应或缓存。
+
 ## 文件一览
 
 | 文件 | 职责 |

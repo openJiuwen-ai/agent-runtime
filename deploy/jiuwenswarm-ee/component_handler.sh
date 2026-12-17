@@ -32,6 +32,7 @@ component_files() {
     postgresql)     echo "postgresql.yaml";;
     minio)          echo "minio.yaml";;
     secret)         echo "configmap-secret.yaml";;
+    agent-memory)   echo "agent-memory.yaml";;
     redis)          echo "redis.yaml";;
     loki)           echo "loki.yaml";;
     otel)           echo "otel.yaml";;
@@ -79,6 +80,7 @@ component_label() {
     mysql)          echo "app=mysql";;
     postgresql)     echo "app=postgresql";;
     minio)          echo "app=minio";;
+    agent-memory)   echo "app=jiuwenswarm-agent-memory";;
     redis)          echo "app=jiuwenswarm-redis";;
     loki)           echo "app=${DEPLOY_VARS["LOKI_NAME"]}";;
     otel)           echo "app=${DEPLOY_VARS["OTEL_NAME"]}";;
@@ -211,6 +213,7 @@ component_probe() {
     mysql)          echo "StatefulSet/mysql";;
     postgresql)     echo "StatefulSet/postgresql";;
     minio)          echo "StatefulSet/minio";;
+    agent-memory)   echo "StatefulSet/jiuwenswarm-agent-memory";;
     redis)          echo "Deployment/jiuwenswarm-redis";;
     loki)           echo "StatefulSet/${DEPLOY_VARS["LOKI_NAME"]}";;
     otel)           echo "DaemonSet/${DEPLOY_VARS["OTEL_NAME"]}";;

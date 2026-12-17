@@ -11,7 +11,7 @@ import asyncio
 import json
 import os
 import shutil
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 
@@ -82,6 +82,8 @@ async def _run_render_only(tmp_path: Path, namespace: str) -> tuple[int, str, Pa
 async def test_render_only_isolated_dirs_and_json_progress(tmp_path: Path):
     code, output, conf_dir, work = await _run_render_only(tmp_path, "ut-render")
     assert code == 0, output
+    assert not (conf_dir / "agent-memory.yaml").exists()
+    assert "JIUWEN_MEMORY_" not in (conf_dir / "agentserver-env.configmap.yaml").read_text(encoding="utf-8")
 
     # JSON 进度行全部可解析，且含阶段与终态事件
     events = []
@@ -226,6 +228,183 @@ def _run_render_only_sync(env_custom: str, args: list[str], work: Path) -> tuple
     return proc.returncode, proc.stdout + proc.stderr
 
 
+async def _offline_deploy(
+    work: Path, *args: str, memory: bool = False, pvc_status: int = 200,
+) -> tuple[int, str]:
+    """Run the CLI with real templates and capture deployment targets or deletes offline."""
+    env_file = work / ".env.custom"
+    env_file.write_text(
+        _MIN_ENV_CUSTOM + ('AGENT_MEMORY_IMAGE="example/agent-memory:ee"\n' if memory else ""),
+        encoding="utf-8",
+    )
+    script = """
+        set -uo pipefail
+        source ./deploy.sh
+        CONF_DIR="$DEPLOY_TMP_DIR/conf"
+        check_dependency() { :; }
+        kctl_ensure_namespace() { :; }
+        resolve_storage_class_vars() { :; }
+        kctl_http() {
+            case "$2" in
+                /api/v1/namespaces/ns-a/persistentvolumeclaims/"$AGENT_MEMORY_KEY_CLAIM") echo "$PVC_STATUS";;
+                *) echo 200;;
+            esac
+        }
+        deploy_component() { echo "APPLY $1"; }
+        maybe_import_runtime_defaults() { :; }
+        has_alive_dependents() { return 1; }
+        component_teardown() { :; }
+        wait_deleted() { :; }
+        gc_orphan_shared_deps() { :; }
+        kctl_delete_pods_by_label() { :; }
+        kctl_delete_resource() {
+            kctl_resource_fields "$1"
+            echo "DELETE $KCTL_RES_NS/$KCTL_KIND/$KCTL_NAME"
+        }
+        main "$@"
+    """
+    env = dict(
+        os.environ, DEPLOY_ENV_FILE=str(env_file), DEPLOY_TMP_DIR=str(work), KUBECONFIG=os.devnull,
+        PVC_STATUS=str(pvc_status),
+    )
+    env.pop("DEPLOY_CONF_DIR", None)
+    proc = await asyncio.create_subprocess_exec(
+        "bash", "-c", script, "deploy.sh", *args, cwd=str(resolve_tool_dir()),
+        env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+    )
+    out, _ = await asyncio.wait_for(proc.communicate(), timeout=120)
+    return proc.returncode or 0, out.decode("utf-8", errors="replace")
+
+
+@pytest.mark.parametrize(("pvc_status", "expected"), [(404, ["agent-memory", "runtime"]), (200, ["runtime"])])
+async def test_runtime_reuses_memory_with_key_claim(tmp_path: Path, pvc_status: int, expected: list[str]):
+    """A missing key claim requires Agent Memory before Runtime, even if its Service still exists."""
+    code, output = await _offline_deploy(tmp_path, "up", "runtime", "-n", "ns-a", memory=True, pvc_status=pvc_status)
+    assert code == 0, output
+    assert [line for line in output.splitlines() if line.startswith("APPLY ")] == [f"APPLY {name}" for name in expected]
+    conf = tmp_path / "conf"
+    assert (conf / "agent-memory.yaml").exists() == (pvc_status == 404)
+    assert "agent-memory-keys-jiuwenswarm-agent-memory-0" in (conf / "runtime.yaml").read_text(encoding="utf-8")
+
+
+async def test_agentserver_renders_memory_offline(tmp_path: Path):
+    env = _MIN_ENV_CUSTOM.replace('AGENT_RUNTIME_DEPLOY_MODE="full"', 'AGENT_RUNTIME_DEPLOY_MODE="routing"')
+    env += 'AGENT_MEMORY_IMAGE="example/agent-memory:ee"\n'
+    code, output = await asyncio.to_thread(_run_render_only_sync, env, ["up", "agentserver", "--render-only"], tmp_path)
+    assert code == 0, output
+    assert (tmp_path / "conf" / "agent-memory.yaml").is_file()
+    manifest = (tmp_path / "conf" / "agentserver.yaml").read_text(encoding="utf-8")
+    assert "agent-memory-keys-jiuwenswarm-agent-memory-0" in manifest
+
+
+async def test_default_down_skips_foreign_memory(tmp_path: Path):
+    """Rendering B without memory leaves A's memory manifest in the shared directory."""
+    for ns, enabled in (("ns-a", True), ("ns-b", False)):
+        code, output = await _offline_deploy(tmp_path, "up", "--render-only", "-n", ns, memory=enabled)
+        assert code == 0, output
+
+    conf = tmp_path / "conf"
+    assert (conf / "agentserver.json").is_file()
+    assert (conf / "agent-memory.yaml").is_file()
+    code, output = await _offline_deploy(tmp_path, "down", "-n", "ns-b")
+    assert code == 0, output
+    assert "DELETE ns-b/Deployment/jiuwenswarm-gateway" in output
+    assert "DELETE ns-a/" not in output
+    assert "jiuwenswarm-agent-memory" not in output
+
+
+async def test_default_down_removes_local_memory_after_image_cleared(tmp_path: Path):
+    """Clearing the image after installation must not strand the original service."""
+    code, output = await _offline_deploy(tmp_path, "up", "--render-only", "-n", "ns-a", memory=True)
+    assert code == 0, output
+    code, output = await _offline_deploy(tmp_path, "down", "-n", "ns-a")
+    assert code == 0, output
+    assert "DELETE ns-a/Service/jiuwenswarm-agent-memory" in output
+    assert "DELETE ns-a/StatefulSet/jiuwenswarm-agent-memory" in output
+
+
+@pytest.mark.parametrize("namespace", ["ns-a", "ns-b"])
+async def test_down_checks_all_manifests_before_delete(tmp_path: Path, namespace: str):
+    """A foreign file or a foreign second document must abort the whole uninstall."""
+    conf = tmp_path / "conf"
+    conf.mkdir()
+    (conf / "redis.yaml").write_text(
+        "kind: Deployment\nmetadata: {name: redis, namespace: ns-b}\n", encoding="utf-8",
+    )
+    (conf / "agent-memory.yaml").write_text(
+        f"kind: Service\nmetadata: {{name: memory, namespace: {namespace}}}\n"
+        "---\nkind: StatefulSet\nmetadata: {name: memory, namespace: ns-a}\n",
+        encoding="utf-8",
+    )
+    code, output = await _offline_deploy(tmp_path, "down", "redis", "agent-memory", "-n", "ns-b")
+    assert code != 0, output
+    assert "agent-memory.yaml" in output and "ns-a" in output
+    assert "DELETE " not in output
+
+
+async def test_agent_memory_deployment_from_manager(tmp_path: Path):
+    """Runtime sees the issuer socket, AgentServer sees the read-only keys."""
+    import yaml
+
+    from manager_server.core.deployment import env_builder
+
+    defaults = env_builder.parse_env_custom_text(_MIN_ENV_CUSTOM)
+    memory = {
+        "AGENT_MEMORY_IMAGE": "example/agent-memory:ee",
+        "AGENT_MEMORY_STORAGE_SIZE": "8Gi",
+    }
+    env = env_builder.build_env_custom(env_builder.merge_env(defaults, memory), namespace="ut-memory")
+    code, output = await asyncio.to_thread(_run_render_only_sync, env, ["up", "--render-only"], tmp_path)
+    assert code == 0, output
+    server = (tmp_path / "conf" / "agent-memory.yaml").read_text(encoding="utf-8")
+    service, stateful_set = yaml.safe_load_all(server)
+    assert service["kind"] == "Service" and service["spec"]["ports"][0]["port"] == 8137
+    assert stateful_set["kind"] == "StatefulSet" and stateful_set["spec"]["replicas"] == 1
+    claim = stateful_set["spec"]["volumeClaimTemplates"][0]
+    assert claim["spec"]["resources"]["requests"]["storage"] == "8Gi"
+    pod = stateful_set["spec"]["template"]["spec"]
+    container = pod["containers"][0]
+    assert container["image"] == memory["AGENT_MEMORY_IMAGE"]
+    assert {"name": "JIUWEN_MEMORY_ISSUE_TENANT_KEYS", "value": "true"} in container["env"]
+    assert pod["securityContext"]["fsGroup"] == 1000
+    assert container["securityContext"]["runAsUser"] == container["securityContext"]["runAsGroup"] == 1000
+    config_path = "/tmp/agent-memory-config.yml"
+    assert pod["volumes"] == [
+        {"name": "agent-memory-config", "hostPath": {"path": config_path, "type": "FileOrCreate"}}
+    ]
+    assert container["volumeMounts"] == [
+        {"name": claim["metadata"]["name"], "mountPath": "/app/agent-memory/data"},
+        {"name": "agent-memory-keys", "mountPath": "/run/memory-keys"},
+        {"name": "agent-memory-config", "mountPath": config_path, "readOnly": True},
+    ]
+    assert not pod.get("initContainers")
+    keys = stateful_set["spec"]["volumeClaimTemplates"][1]
+    assert keys["spec"]["accessModes"] == ["ReadWriteOnce"]
+    conf = tmp_path / "conf"
+    env = yaml.safe_load((conf / "agentserver-env.configmap.yaml").read_text(encoding="utf-8"))["data"]
+    assert env["JIUWEN_MEMORY_EXTERNAL_ENABLED"] == "true"
+    assert env["JIUWEN_MEMORY_BASE_URL"] == "http://jiuwenswarm-agent-memory:8137"
+    assert env["JIUWEN_MEMORY_EE_KEY_DIR"] == "/run/memory-keys/tenants"
+    raw = json.loads((conf / "agentserver.json").read_text(encoding="utf-8"))["rawdata"]
+    claim_name = f"{keys['metadata']['name']}-{stateful_set['metadata']['name']}-0"
+    volume = next(v for v in raw["templates"][0]["volumes"] if v["name"] == "agent-memory-keys")
+    assert volume["persistentVolumeClaim"] == {"claimName": claim_name, "readOnly": True}
+    workloads = yaml.safe_load_all((conf / "runtime.yaml").read_text(encoding="utf-8"))
+    runtime = next(w for w in workloads if w["kind"] == "Deployment")["spec"]["template"]["spec"]
+    assert volume in runtime["volumes"]
+    client = next(c for c in runtime["containers"] if c["name"] == "agent-runtime")
+    issuer = next(m for m in client["volumeMounts"] if m["name"] == volume["name"])
+    assert issuer["readOnly"] and issuer["subPath"] == "issuer"
+    socket_path = PurePosixPath(issuer["mountPath"]) / "issue.sock"
+    assert {"name": "JIUWEN_MEMORY_ISSUER_SOCKET", "value": str(socket_path)} in client["env"]
+    for container in raw["containers"]:
+        mounts = [m for m in container.get("volumeMounts", []) if m["name"] == volume["name"]]
+        if container["container_id"] == "c-agentserver":
+            assert mounts == [{"name": volume["name"], "mountPath": "/run/memory-keys", "readOnly": True}]
+        else:
+            assert not mounts
+
+
 def test_check_dependency_openshift_token_skips_oc(monkeypatch, tmp_path):
     """TOKEN 在手时 openshift 形态免 oc（PATH 掏空仍应通过 check_dependency）。"""
     import subprocess
@@ -237,11 +416,13 @@ def test_check_dependency_openshift_token_skips_oc(monkeypatch, tmp_path):
     env_file.parent.mkdir(parents=True)
     env_file.write_text(env_custom, encoding="utf-8")
     # source 级：掏空 PATH + TOKEN 注入，调 check_dependency 期待不因缺 oc 报错
-    # stub bin：只放 yq（隔离 PATH；本机 oc 存在与否不影响用例）
+    # Keep the required tools visible even when installed outside /usr/bin.
     stub_bin = tmp_path / "bin"
     stub_bin.mkdir()
-    yq_path = subprocess.run(["sh", "-c", "command -v yq"], capture_output=True, text=True).stdout.strip()
-    (stub_bin / "yq").symlink_to(yq_path)
+    for tool in ("yq", "jq"):
+        executable = shutil.which(tool)
+        assert executable, f"Missing OpenShift dependency: {tool}"
+        (stub_bin / tool).symlink_to(executable)
     bash = shutil.which("bash") or "bash"
     base_env = {"PATH": f"{stub_bin}:/usr/bin:/bin", "HOME": "/root"}
     script = (

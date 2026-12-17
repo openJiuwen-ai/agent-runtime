@@ -223,7 +223,8 @@ _kctl_k8s_http() { # $1=method $2=path $3=resp文件
     [ "$code" = 000 ] || break
     sleep 2
   done
-  mv -f "$err" "$out"
+  # Existence probes send output to /dev/null. Never replace the device.
+  cat "$err" > "$out"
   printf '%s' "$code"
 }
 
@@ -243,7 +244,7 @@ _kctl_k8s_patch() { # $1=Content-Type $2=资源路径 $3=JSON体 $4=resp文件
     printf '%s' "200"; return 0
   fi
   code=$(_kctl_k8s_err_code "$(cat "$err")")
-  mv -f "$err" "$out"
+  cat "$err" > "$out"
   printf '%s' "$code"
 }
 
