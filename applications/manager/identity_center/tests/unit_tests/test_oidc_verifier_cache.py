@@ -14,10 +14,11 @@ import jwt
 import pytest
 import pytest_asyncio
 from cryptography.hazmat.primitives.asymmetric import rsa
+from openjiuwen_runtime.service import FederationError
+
 from identity_center.core.federation.oidc import verifier as verifier_module
 from identity_center.core.federation.oidc.config import OidcConnectionConfig
 from identity_center.core.federation.oidc.verifier import OidcTokenVerifier
-from openjiuwen_runtime.service import FederationError
 
 ISSUER = "https://sso.example.test/realms/cache-tests"
 

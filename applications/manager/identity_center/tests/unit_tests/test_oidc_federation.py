@@ -16,17 +16,18 @@ import jwt
 import pytest
 import pytest_asyncio
 from cryptography.hazmat.primitives.asymmetric import rsa
+from openjiuwen_runtime.foundation.db.sqlite_handler import SQLiteHandler
+from openjiuwen_runtime.service import FederationError
+
 from identity_center.core.federation import IdentityFederationService
 from identity_center.core.federation import connections as federation_connections
 from identity_center.core.federation.oidc_provider import (
     OidcFederationProvider,
     ValidatedOidcCallback,
 )
-from identity_center.infrastructure.config import Settings
+from identity_center.infrastructure.config import Settings, settings
 from identity_center.models.table_init import init_all_tables
 from identity_center.security.jwt_keys import load_signing_key
-from openjiuwen_runtime.foundation.db.sqlite_handler import SQLiteHandler
-from openjiuwen_runtime.service import FederationError
 
 ISSUER = "https://sso.example.test/realms/customer"
 CALLBACK = "https://app.example.test/idp/v1/auth/federation/keycloak/callback"
@@ -181,6 +182,19 @@ async def _consume_provider_bundle(rt, bundle, nonce):
         {"state": "unit-test-provider-state", "code": code, "iss": ISSUER}, context
     )
     return await rt.provider.consume_callback(rt.service.connections[0], callback)
+
+
+@pytest.mark.asyncio
+async def test_server_code_dept_group_maps_to_tenant(runtime, monkeypatch):
+    """server-code login of a department user resolves the dept tenant (no binding error)."""
+    rt = runtime
+    monkeypatch.setattr(settings, "federation_tenant_groups_enabled", True)
+    rt.mutations["groups"] = ["jiuwen_finance"]
+    _, callback, _ = await _begin(rt)
+    _, principal = await rt.service.complete_callback(
+        "keycloak", callback, browser_binding=BROWSER
+    )
+    assert principal.organization_id == "jiuwen_finance"
 
 
 @pytest.mark.asyncio
@@ -621,8 +635,52 @@ async def test_browser_disabled_user_and_refresh_binding(browser_runtime):
 
 
 @pytest.mark.asyncio
+async def test_dept_groups_map_to_tenants_and_isolate(browser_runtime, monkeypatch):
+    """多部门租户模型：部门组→租户 org，tenant_id 取首个部门组，跨部门互相隔离。"""
+    rt = browser_runtime
+    monkeypatch.setattr(settings, "federation_tenant_groups_enabled", True)
+    finance = await rt.browser.login_with_access_token(
+        "keycloak", _browser_token(rt, sub="finance-user", groups=["jiuwen_finance"])
+    )
+    risk = await rt.browser.login_with_access_token(
+        "keycloak", _browser_token(rt, sub="risk-user", groups=["jiuwen_risk"])
+    )
+    f_claims = jwt.decode(finance["access_token"], options={"verify_signature": False})
+    r_claims = jwt.decode(risk["access_token"], options={"verify_signature": False})
+    assert f_claims["tenant_id"] == "jiuwen_finance"
+    assert r_claims["tenant_id"] == "jiuwen_risk"
+    assert f_claims["sub"] != r_claims["sub"]
+    # 部门组进入 groups claim；跨租户不互相可见
+    assert "jiuwen_finance" in f_claims["groups"]
+    assert "jiuwen_risk" not in f_claims["groups"]
+    assert "jiuwen_risk" in r_claims["groups"]
+    assert "jiuwen_finance" not in r_claims["groups"]
+    # 租户 org 落库且用户只挂自己的部门
+    orgs = await rt.handler.list_records("identity_org", {}, limit=10, offset=0)
+    assert {str(o.group_id) for o in orgs} >= {"jiuwen_finance", "jiuwen_risk"}
+    f_memberships = await rt.handler.list_records(
+        "identity_user_org_membership", {"user_id": f_claims["sub"]}, limit=10, offset=0
+    )
+    assert {str(m.group_id) for m in f_memberships} == {
+        "federated-keycloak",
+        "jiuwen_finance",
+    }
+    # 刷新重算：租户取当前成员关系、roles 取最新属性+role_mappings（不沿用会话旧值）
+    from identity_center.core.auth.service import IdentityAuthService
+
+    rotated = await IdentityAuthService(rt.handler).refresh(
+        finance["refresh_token"], surface="user"
+    )
+    assert isinstance(rotated, dict)
+    r_claims = jwt.decode(rotated["access_token"], options={"verify_signature": False})
+    assert r_claims["tenant_id"] == "jiuwen_finance"
+    assert r_claims["roles"] == ["member"]
+
+
+@pytest.mark.asyncio
 async def test_browser_http_contract_and_credential_separation(browser_runtime):
     from fastapi import FastAPI
+
     from identity_center.routers.federation_routers import federation_router
 
     rt = browser_runtime
@@ -668,8 +726,9 @@ async def test_browser_http_contract_and_credential_separation(browser_runtime):
 
 
 def test_multiple_connections_and_invalid_configuration(tmp_path):
-    from identity_center.core.federation.connections import load_oidc_connections
     from pydantic import ValidationError
+
+    from identity_center.core.federation.connections import load_oidc_connections
 
     path = tmp_path / "connections.json"
     customer = {
@@ -731,8 +790,9 @@ async def test_environment_browser_flow_without_login_secret(runtime):
 
 
 def test_environment_legacy_flow_keeps_secret_requirement():
-    from identity_center.core.federation.connections import load_oidc_connections
     from pydantic import ValidationError
+
+    from identity_center.core.federation.connections import load_oidc_connections
 
     options = load_oidc_connections(_settings())[0]
     assert options.flow == "server_code" and options.require_exp is False

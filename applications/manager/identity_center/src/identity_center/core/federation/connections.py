@@ -69,6 +69,14 @@ def _configured_federations(
             else None
         )
         verifier = provider or OidcTokenVerifier(options)
+        role_mappings = tuple(
+            FederationRoleMapping(
+                claim_name=mapping.claim_name,
+                claim_value=mapping.claim_value,
+                local_role=mapping.local_role,
+            )
+            for mapping in options.role_mappings
+        )
         registrations.append(
             ConfiguredFederation(
                 connection=FederationConnection(
@@ -83,6 +91,7 @@ def _configured_federations(
                 verifier=verifier,
                 options=options,
                 flow=options.flow,
+                role_mappings=role_mappings,
             )
         )
     if not settings.federation_demo_enabled:

@@ -7,9 +7,6 @@ from hashlib import sha256
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import insert, select, update
-from sqlalchemy.exc import IntegrityError
-
 from openjiuwen_runtime.foundation.db.sqlalchemy_handler import SQLAlchemyHandler
 from openjiuwen_runtime.service import (
     ExternalIdentity,
@@ -19,15 +16,18 @@ from openjiuwen_runtime.service import (
     LocalPrincipal,
     SystemContext,
 )
+from sqlalchemy import delete, insert, select, update
+from sqlalchemy.exc import IntegrityError
 
+from identity_center.infrastructure.config import settings
 from identity_center.infrastructure.utils import utc_now
 from identity_center.models.identity_models import (
     FEDERATED_IDENTITY_TABLE_DEF,
     FEDERATION_CONNECTION_TABLE_DEF,
     FEDERATION_ROLE_MAPPING_TABLE_DEF,
     IDENTITY_ORG_TABLE_DEF,
-    IDENTITY_USER_TABLE_DEF,
     IDENTITY_USER_ORG_MEMBERSHIP_TABLE_DEF,
+    IDENTITY_USER_TABLE_DEF,
 )
 
 
@@ -117,11 +117,24 @@ class IdentityCenterFederatedIdentityStore(FederatedIdentityStore):
                 connection_row,
                 identity_row.get("attributes"),
             )
+            tenant_ids: list[str] = []
+            if _tenant_groups_enabled(connection_id):
+                memberships = await session.execute(
+                    select(self._memberships).where(
+                        self._memberships.c.user_id == user_row["user_id"]
+                    )
+                )
+                tenant_ids = sorted(
+                    str(row["group_id"])
+                    for row in memberships.mappings().all()
+                    if str(row["group_id"]) != str(connection_row["group_id"])
+                )
             return _principal(
                 connection_row,
                 user_row,
                 identity_row.get("attributes"),
                 roles,
+                tenant_id=tenant_ids[0] if tenant_ids else None,
             )
 
     async def close(self) -> None:
@@ -252,7 +265,108 @@ class IdentityCenterFederatedIdentityStore(FederatedIdentityStore):
             )
             if user_row is None:
                 raise FederationBindingError("local user was not persisted")
-            return _principal(connection_row, user_row, identity.attributes, roles)
+            tenant_ids: list[str] = []
+            if _tenant_groups_enabled(connection.connection_id):
+                tenant_ids = await self._ensure_tenant_orgs(
+                    session, connection.connection_id, connection.organization_id, identity, user_id
+                )
+            return _principal(
+                connection_row,
+                user_row,
+                identity.attributes,
+                roles,
+                tenant_id=tenant_ids[0] if tenant_ids else None,
+            )
+
+    async def _ensure_tenant_orgs(
+        self,
+        session: Any,
+        connection_id: str,
+        connection_org: str,
+        identity: ExternalIdentity,
+        user_id: str,
+    ) -> list[str]:
+        """把外部部门组落成租户 org + 成员关系，返回租户组 id（按原序）。
+
+        角色组（出现在该连接 role_mappings 的 claim_value 中）不建 org；
+        仅在 ``IDENTITY_FEDERATION_TENANT_GROUPS_ENABLED=1`` 时对 OIDC 连接启用。
+        """
+        attributes = identity.attributes if isinstance(identity.attributes, dict) else {}
+        groups = attributes.get("groups")
+        if not isinstance(groups, list):
+            return []
+        role_values: set[str] = set()
+        result = await session.execute(
+            select(self._role_mappings).where(
+                self._role_mappings.c.connection_id == connection_id
+            )
+        )
+        for mapping in result.mappings().all():
+            role_values.add(str(mapping["claim_value"]).strip())
+        now = utc_now()
+        current: set[str] = set()
+        for raw in groups:
+            gid = str(raw).strip()
+            if not gid or gid in role_values:
+                continue
+            current.add(gid)
+            org = await _one_mapping(
+                session, select(self._orgs).where(self._orgs.c.group_id == gid)
+            )
+            if org is None:
+                await session.execute(
+                    insert(self._orgs).values(
+                        group_id=gid,
+                        display_name=gid,
+                        status="active",
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+            elif str(org["status"]) != "active":
+                raise FederationBindingError(
+                    f"federation organization is not active: {gid}"
+                )
+            membership = await _one_mapping(
+                session,
+                select(self._memberships).where(
+                    self._memberships.c.user_id == user_id,
+                    self._memberships.c.group_id == gid,
+                ),
+            )
+            marker = {"source": "federated", "connection_id": connection_id}
+            if membership is None:
+                await session.execute(
+                    insert(self._memberships).values(
+                        user_id=user_id,
+                        group_id=gid,
+                        data=marker,
+                        created_at=now,
+                        updated_at=now,
+                    )
+                )
+            else:
+                existing = membership.get("data") or {}
+                if not (isinstance(existing, dict) and existing.get("source") == "federated"):
+                    await session.execute(
+                        update(self._memberships)
+                        .where(self._memberships.c.id == membership["id"])
+                        .values(data=marker, updated_at=now)
+                    )
+        # Sync removals: auto-provisioned tenant memberships whose group disappeared.
+        memberships = await session.execute(
+            select(self._memberships).where(self._memberships.c.user_id == user_id)
+        )
+        for row in memberships.mappings().all():
+            gid = str(row["group_id"])
+            if gid in current or gid == connection_org:
+                continue
+            data = row.get("data")
+            if isinstance(data, dict) and data.get("source") == "federated":
+                await session.execute(
+                    delete(self._memberships).where(self._memberships.c.id == row["id"])
+                )
+        return sorted(current)
 
     async def _resolve_roles(
         self,
@@ -362,15 +476,25 @@ def _principal(
     user_row: Any,
     attributes: dict[str, Any] | None,
     roles: tuple[str, ...],
+    *,
+    tenant_id: str | None = None,
 ) -> LocalPrincipal:
     claims = attributes if isinstance(attributes, dict) else {}
     return LocalPrincipal(
         user_id=str(user_row["user_id"]),
-        organization_id=str(connection_row["group_id"]),
+        organization_id=tenant_id or str(connection_row["group_id"]),
         display_name=str(user_row["display_name"]),
         email=str(claims.get("email") or "") or None,
         roles=roles,
         auth_source=f"federated:{connection_row['connection_id']}",
+    )
+
+
+def _tenant_groups_enabled(connection_id: str) -> bool:
+    """外部部门组→租户 org 映射开关（OIDC 连接；demo 连接不建 org）。"""
+    return (
+        settings.federation_tenant_groups_enabled
+        and connection_id != "enterprise-demo"
     )
 
 

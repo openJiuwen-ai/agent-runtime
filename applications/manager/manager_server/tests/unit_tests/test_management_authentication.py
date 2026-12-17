@@ -17,11 +17,11 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import Depends, FastAPI
 from fastapi.routing import APIRoute
-from httpx import ASGITransport, AsyncClient
+from httpx import ASGITransport, AsyncClient, Response
 from openjiuwen_runtime.foundation.db.sqlite_handler import SQLiteHandler
 
 from manager_server.core.authz import AuthzService
-from manager_server.infrastructure.config import settings
+from manager_server.infrastructure.config import Settings, settings
 from manager_server.infrastructure.db import get_db_handler
 from manager_server.infrastructure.utils import utc_now
 from manager_server.models.authz_models import AUTHZ_ROLE_USER_TABLE_DEF
@@ -154,6 +154,18 @@ def test_coverage_rejects_future_unclassified_routes():
         assert_route_policy(app)
 
 
+def test_identity_jwks_url_is_derived_from_public_key_url(monkeypatch):
+    monkeypatch.setenv(
+        "IDENTITY_PUBLIC_KEY_URL",
+        "https://identity.example/v1/auth/public_key",
+    )
+    monkeypatch.delenv("IDENTITY_JWKS_URL", raising=False)
+
+    config = Settings(_env_file=None)
+
+    assert config.identity_jwks_url == "https://identity.example/v1/auth/jwks"
+
+
 @pytest.fixture(name="signing_key", scope="module")
 def signing_key_fixture():
     return rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -192,6 +204,9 @@ async def secure_api_fixture(tmp_path, monkeypatch, signing_key):
         serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
     )
     monkeypatch.setattr(jwt_verify, "_public_pem", pem)
+    # The signing key is "already fetched": the TTL check needs _public_pem_at,
+    # otherwise every request refetches from the (absent) identity_center.
+    monkeypatch.setattr(jwt_verify, "_public_pem_at", time.monotonic())
     monkeypatch.setattr(settings, "workspace_quota_enabled", True)
 
     async def unexpected_push(*args, **kwargs):
@@ -351,24 +366,25 @@ async def test_invalid_claims(secure_api, signing_key, changes):
 async def test_signature_rotation_and_public_key_outage(secure_api, monkeypatch):
     client, _ = secure_api
     rotated = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    rotated_pem = rotated.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
     fetches = []
 
-    async def fetch():
-        fetches.append(True)
-        return rotated.public_key().public_bytes(
-            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
-        )
+    async def fetch(url):
+        fetches.append(url)
+        return Response(200, content=rotated_pem)
 
-    monkeypatch.setattr(jwt_verify, "_fetch_public_pem", fetch)
+    monkeypatch.setattr(jwt_verify, "_get_with_retry", fetch)
     headers = {"Authorization": "Bearer " + token(rotated)}
     assert (await client.get("/api/v1/authz/me", headers=headers)).status_code == 200
     assert len(fetches) == 1
 
-    async def unavailable():
+    async def unavailable(url):
         raise jwt_verify.PublicKeyUnavailableError("test outage")
 
     monkeypatch.setattr(jwt_verify, "_public_pem", None)
-    monkeypatch.setattr(jwt_verify, "_fetch_public_pem", unavailable)
+    monkeypatch.setattr(jwt_verify, "_get_with_retry", unavailable)
     assert (await client.get("/api/v1/instances/", headers=headers)).status_code == 503
 
 
@@ -391,10 +407,10 @@ async def test_forged_signature_and_wrong_algorithm_are_rejected(
     client, _ = secure_api
     original = await jwt_verify.get_public_pem()
 
-    async def unchanged_key():
-        return original
+    async def unchanged_key(url):
+        return Response(200, content=original)
 
-    monkeypatch.setattr(jwt_verify, "_fetch_public_pem", unchanged_key)
+    monkeypatch.setattr(jwt_verify, "_get_with_retry", unchanged_key)
     other_key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     claims = jwt.decode(token(signing_key), options={"verify_signature": False})
     for invalid in (
@@ -426,3 +442,180 @@ async def test_same_admin_identity_requires_the_correct_session_surface(secure_a
     assert (await client.get("/api/v1/instances/", headers=user)).status_code == 403
     assert (await client.get("/api/v1/user-console/agent-contexts", headers=management)).status_code == 403
     assert (await client.get("/api/v1/user-console/agent-contexts", headers=user)).status_code == 200
+
+
+def _b64url_int(value: int) -> str:
+    import base64
+
+    raw = value.to_bytes(max(1, (value.bit_length() + 7) // 8), "big")
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode("ascii")
+
+
+def _jwk(public_pem: bytes, kid: str) -> dict:
+    numbers = serialization.load_pem_public_key(public_pem).public_numbers()
+    return {
+        "kty": "RSA",
+        "kid": kid,
+        "use": "sig",
+        "alg": "RS256",
+        "n": _b64url_int(numbers.n),
+        "e": _b64url_int(numbers.e),
+    }
+
+
+def kid_token(key, kid: str, **changes) -> str:
+    """Same claims as ``token``, signed with an explicit kid header (JWKS selection)."""
+    claims = jwt.decode(token(key, **changes), options={"verify_signature": False})
+    return jwt.encode(claims, key, algorithm="RS256", headers={"kid": kid})
+
+
+class TestJwks:
+    """JWKS per-kid key selection + single-PEM fallback (rotation overlap window)."""
+
+    @staticmethod
+    def _reset_jwks_cache(monkeypatch):
+        monkeypatch.setattr(jwt_verify, "_jwks_cache", None)
+        monkeypatch.setattr(jwt_verify, "_jwks_at", 0.0)
+
+    @pytest.mark.asyncio
+    async def test_verifies_by_kid(self, secure_api, signing_key, monkeypatch):
+        client, _ = secure_api
+        self._reset_jwks_cache(monkeypatch)
+        k1 = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        k2 = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+        def pem(key):
+            return key.public_key().public_bytes(
+                serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+            )
+
+        jwks = {"keys": [_jwk(pem(k1), "k1"), _jwk(pem(k2), "k2")]}
+
+        async def serve_jwks(url):
+            return Response(200, json=jwks)
+
+        monkeypatch.setattr(jwt_verify, "_get_with_retry", serve_jwks)
+        for key, kid in ((k1, "k1"), (k2, "k2")):
+            response = await client.get(
+                "/api/v1/authz/me",
+                headers={"Authorization": "Bearer " + kid_token(key, kid)},
+            )
+            assert response.status_code == 200, response.text
+
+    @pytest.mark.asyncio
+    async def test_unknown_kid_rejected_when_jwks_available(
+        self, secure_api, signing_key, monkeypatch
+    ):
+        """Contract vector K2: a JWKS reachable but without the kid rejects the token.
+
+        The single-PEM fallback is reserved for a JWKS that is unavailable
+        (network/404/invalid shape), never for a kid miss.
+        """
+        client, _ = secure_api
+        self._reset_jwks_cache(monkeypatch)
+        k1 = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwks = {
+            "keys": [
+                _jwk(
+                    k1.public_key().public_bytes(
+                        serialization.Encoding.PEM,
+                        serialization.PublicFormat.SubjectPublicKeyInfo,
+                    ),
+                    "k1",
+                )
+            ]
+        }
+        fallback_pem = signing_key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+
+        async def serve(url):
+            if "/jwks" in url:
+                return Response(200, json=jwks)
+            return Response(200, content=fallback_pem)
+
+        monkeypatch.setattr(jwt_verify, "_get_with_retry", serve)
+        response = await client.get(
+            "/api/v1/authz/me",
+            headers={"Authorization": "Bearer " + kid_token(signing_key, "unknown")},
+        )
+        assert response.status_code == 401, response.text
+
+    @pytest.mark.asyncio
+    async def test_known_kid_does_not_fallback_to_single_pem(
+        self, secure_api, signing_key, monkeypatch
+    ):
+        """A JWKS-selected kid must never be replaced by the unrelated active PEM."""
+        client, _ = secure_api
+        self._reset_jwks_cache(monkeypatch)
+        other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        jwks = {
+            "keys": [
+                _jwk(
+                    other.public_key().public_bytes(
+                        serialization.Encoding.PEM,
+                        serialization.PublicFormat.SubjectPublicKeyInfo,
+                    ),
+                    "k2",
+                )
+            ]
+        }
+        active_pem = signing_key.public_key().public_bytes(
+            serialization.Encoding.PEM,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+
+        async def serve(url):
+            if "/jwks" in url:
+                return Response(200, json=jwks)
+            return Response(200, content=active_pem)
+
+        monkeypatch.setattr(jwt_verify, "_get_with_retry", serve)
+        response = await client.get(
+            "/api/v1/authz/me",
+            headers={"Authorization": "Bearer " + kid_token(signing_key, "k2")},
+        )
+        assert response.status_code == 401, response.text
+
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_jwks_404_does_not_retry(monkeypatch):
+        calls = 0
+
+        class Client:
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *args):
+                return None
+
+            async def get(self, url):
+                nonlocal calls
+                calls += 1
+                return Response(404, request=jwt_verify.httpx.Request("GET", url))
+
+        monkeypatch.setattr(jwt_verify.httpx, "AsyncClient", lambda **kwargs: Client())
+        with pytest.raises(jwt_verify.PublicKeyUnavailableError):
+            await jwt_verify._get_with_retry("http://identity.test/v1/auth/jwks")
+        assert calls == 1
+
+    @pytest.mark.asyncio
+    async def test_jwks_unavailable_falls_back_to_single_pem(self, secure_api, signing_key, monkeypatch):
+        """JWKS endpoint outage must not break verification — the single PEM fallback still verifies."""
+        client, _ = secure_api
+        self._reset_jwks_cache(monkeypatch)
+        fallback_pem = signing_key.public_key().public_bytes(
+            serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+        )
+
+        async def serve(url):
+            if "/jwks" in url:
+                raise jwt_verify.PublicKeyUnavailableError("jwks outage")
+            return Response(200, content=fallback_pem)
+
+        monkeypatch.setattr(jwt_verify, "_get_with_retry", serve)
+        response = await client.get(
+            "/api/v1/authz/me",
+            headers={"Authorization": "Bearer " + kid_token(signing_key, "k1")},
+        )
+        assert response.status_code == 200, response.text

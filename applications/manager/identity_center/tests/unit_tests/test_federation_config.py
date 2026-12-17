@@ -20,15 +20,11 @@ def test_manager_env_example_exposes_safe_federation_defaults():
 def test_federation_settings_accept_explicit_environment_values(tmp_path: Path):
     env_file = tmp_path / ".env"
     env_file.write_text(
-        "\n".join(
-            (
-                "IDENTITY_FEDERATION_DEMO_ENABLED=true",
-                "IDENTITY_FEDERATION_PUBLIC_PATH_PREFIX=/idp",
-                "IDENTITY_FEDERATION_REQUEST_TTL=420",
-                "IDENTITY_FEDERATION_CODE_TTL=90",
-                "IDENTITY_FEDERATION_DEMO_ADMIN_GROUP=verified-admins",
-            )
-        ),
+        "IDENTITY_FEDERATION_DEMO_ENABLED=true\n"
+        "IDENTITY_FEDERATION_PUBLIC_PATH_PREFIX=/idp\n"
+        "IDENTITY_FEDERATION_REQUEST_TTL=420\n"
+        "IDENTITY_FEDERATION_CODE_TTL=90\n"
+        "IDENTITY_FEDERATION_DEMO_ADMIN_GROUP=verified-admins\n",
         encoding="utf-8",
     )
 

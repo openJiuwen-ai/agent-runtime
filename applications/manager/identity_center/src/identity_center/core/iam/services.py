@@ -6,6 +6,7 @@ DBHandler.get/list_records 返回记录对象（属性访问），统一用 ``_g
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Any
 
@@ -27,9 +28,9 @@ from identity_center.models.identity_models import (
     FEDERATION_CONNECTION_TABLE_DEF,
     FEDERATION_LOGIN_CODE_TABLE_DEF,
     IDENTITY_ORG_TABLE_DEF,
+    IDENTITY_USER_ORG_MEMBERSHIP_TABLE_DEF,
     IDENTITY_USER_TABLE_DEF,
     NO_ORG_GROUP_ID,
-    IDENTITY_USER_ORG_MEMBERSHIP_TABLE_DEF,
 )
 
 _log = get_logger(__name__)
@@ -250,7 +251,15 @@ class OrgService:
                 continue
             await self._h.create(
                 _MEMBERSHIP,
-                {"user_id": uid, "group_id": group_id, "created_at": now, "updated_at": now},
+                {
+                    "user_id": uid,
+                    "group_id": group_id,
+                    # Admin-granted membership: unrelated to the federated IdP groups,
+                    # so the sync-removal of federated memberships must never touch it.
+                    "data": {"source": "manual"},
+                    "created_at": now,
+                    "updated_at": now,
+                },
             )
             added.append(uid)
         _log.info("[IAM] org.add_members", group_id=group_id, added=added)
@@ -356,6 +365,103 @@ class UserService:
             return None
         return await self.get(str(_g(identities[0], "user_id") or ""))
 
+    async def get_by_federated_username(
+        self, username: str, connection_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """Resolve a federated user by the ``preferred_username`` claim captured at login.
+
+        The migration mapping for pre-IAM data: existing Jiuwen/skillhub/insight
+        usernames are matched to the federated ``fuser_*`` identity so old
+        sessions, workspaces, publishers, traces and project memberships can be
+        re-bound. Case-insensitive; federated usernames may contain characters
+        (dots, etc.) that local login names cannot, so no charset restriction is
+        applied here. ``connection_id`` narrows the lookup when the same username
+        exists across several IdPs. The scan is paginated, so the whole table is
+        reachable regardless of size (no 1000-row cap).
+        """
+        needle = (username or "").strip().lower()
+        if not needle:
+            return None
+        filters: dict[str, Any] = {}
+        if connection_id:
+            filters["connection_id"] = connection_id
+        offset = 0
+        while True:
+            rows = await self._h.list_records(
+                _FEDERATED_IDENTITY,
+                filters,
+                limit=200,
+                offset=offset,
+                order_by=[("id", False)],
+            )
+            if not rows:
+                return None
+            for row in rows:
+                claims = _g(row, "attributes")
+                if isinstance(claims, str):
+                    try:
+                        claims = json.loads(claims)
+                    except ValueError:
+                        continue
+                if not isinstance(claims, dict):
+                    continue
+                candidate = str(claims.get("preferred_username") or "").strip().lower()
+                if not candidate or candidate != needle:
+                    continue
+                user = await self.get(str(_g(row, "user_id") or ""))
+                if user is not None:
+                    user["username"] = str(claims.get("preferred_username") or "")
+                return user
+            offset += len(rows)
+
+    async def list_federated_users(
+        self,
+        *,
+        connection_id: str | None = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> dict[str, Any]:
+        """Paginated export of federated identities for bulk migration tooling.
+
+        Each item carries ``user_id``, the ``preferred_username``, the
+        ``connection_id`` (so a username shared across IdPs stays unambiguous)
+        and the last login time. The migration script maps every pre-IAM ID by
+        walking the pages instead of the single-username lookup.
+        """
+        filters: dict[str, Any] = {}
+        if connection_id:
+            filters["connection_id"] = connection_id
+        page = max(page, 1)
+        page_size = min(max(page_size, 1), 200)
+        offset = (page - 1) * page_size
+        rows = await self._h.list_records(
+            _FEDERATED_IDENTITY,
+            filters,
+            limit=page_size,
+            offset=offset,
+            order_by=[("id", False)],
+        )
+        items: list[dict[str, Any]] = []
+        for row in rows:
+            user_id = str(_g(row, "user_id") or "")
+            claims = _g(row, "attributes")
+            if isinstance(claims, str):
+                try:
+                    claims = json.loads(claims)
+                except ValueError:
+                    claims = {}
+            user = await self.get(user_id)
+            if user is None:
+                continue
+            user["username"] = str(
+                (claims if isinstance(claims, dict) else {}).get("preferred_username") or ""
+            )
+            user["connection_id"] = str(_g(row, "connection_id") or "")
+            user["last_login_at"] = iso_datetime(_g(row, "last_login_at"))
+            items.append(user)
+        total = await self._h.count_records(_FEDERATED_IDENTITY, filters)
+        return {"items": items, "total": total, "page": page, "page_size": page_size}
+
     async def create(
         self, *, user_id: str | None, display_name: str, is_admin: bool = False, username: str, password: str
     ) -> dict[str, Any]:
@@ -452,10 +558,106 @@ class UserService:
         for gid in target - current:
             await self._h.create(
                 _MEMBERSHIP,
-                {"user_id": user_id, "group_id": gid, "created_at": now, "updated_at": now},
+                {
+                    "user_id": user_id,
+                    "group_id": gid,
+                    # Admin-assigned membership (explicit override) — never auto-removed
+                    # by the federated group sync.
+                    "data": {"source": "manual"},
+                    "created_at": now,
+                    "updated_at": now,
+                },
             )
         for gid in current - target:
             await _delete_where(self._h, _MEMBERSHIP, {"user_id": user_id, "group_id": gid}, "id")
         _log.info("[IAM] user.set_orgs", user_id=user_id,
                   added=sorted(target - current), removed=sorted(current - target))
         return sorted(target)
+
+
+def _membership_data(row: Any) -> dict[str, Any]:
+    """Membership ``data`` column as a dict (json column; SQLite may return text)."""
+    data = _g(row, "data")
+    if isinstance(data, str):
+        try:
+            return json.loads(data)
+        except ValueError:
+            return {}
+    return data if isinstance(data, dict) else {}
+
+
+async def backfill_federated_membership_markers(handler: DBHandler) -> int:
+    """One-time upgrade: mark historical federated department memberships.
+
+    Versions before the sync-removal feature wrote department memberships for
+    federated users without the ``data.source=federated`` marker, so the new
+    cleanup (which only removes marked rows) would leave them behind forever.
+
+    Only memberships that really came from the IdP are backfilled: the group
+    must appear in the federated identity's captured ``attributes.groups``, and
+    the row must carry no explicit source. Admin-granted memberships
+    (``data.source=manual``) and any other explicitly-sourced row are left
+    untouched even when the group overlaps the current IdP claims, so manual
+    authorization is never reclaimed by the federated group sync. Local users
+    and the connection's own org membership are also untouched. Idempotent and
+    paginated (no 1000-row cap); call once at startup when tenant groups are
+    enabled.
+    """
+    _log.info("[IAM] membership backfill start")
+    now = utc_now()
+    updated = 0
+    offset = 0
+    while True:
+        identities = await handler.list_records(
+            _FEDERATED_IDENTITY, {}, limit=200, offset=offset, order_by=[("id", False)]
+        )
+        if not identities:
+            break
+        for identity in identities:
+            user_id = str(_g(identity, "user_id") or "")
+            connection_id = str(_g(identity, "connection_id") or "")
+            if not user_id or not connection_id:
+                continue
+            claims = _g(identity, "attributes")
+            if isinstance(claims, str):
+                try:
+                    claims = json.loads(claims)
+                except ValueError:
+                    claims = {}
+            groups = (claims if isinstance(claims, dict) else {}).get("groups")
+            if not isinstance(groups, list):
+                continue
+            idp_groups = {str(group) for group in groups if str(group).strip()}
+            if not idp_groups:
+                continue
+            connection_rows = await handler.list_records(
+                _FEDERATION_CONNECTION,
+                {"connection_id": connection_id},
+                limit=1,
+                offset=0,
+            )
+            conn_org = (
+                str(_g(connection_rows[0], "group_id") or "") if connection_rows else ""
+            )
+            memberships = await handler.list_records(
+                _MEMBERSHIP, {"user_id": user_id}, limit=_CAP, offset=0
+            )
+            for membership in memberships:
+                group_id = str(_g(membership, "group_id") or "")
+                if not group_id or group_id == conn_org or group_id not in idp_groups:
+                    continue
+                # Any explicit source (manual grant, already federated, ...) is
+                # authoritative — never re-mark an admin-granted row.
+                if _membership_data(membership).get("source") in {"manual", "federated"}:
+                    continue
+                marker = {"source": "federated", "connection_id": connection_id}
+                await handler.update(
+                    _MEMBERSHIP,
+                    {"id": _g(membership, "id")},
+                    {"data": marker, "updated_at": now},
+                )
+                updated += 1
+        offset += len(identities)
+    if updated:
+        _log.info("[IAM] membership backfill completed", updated=updated)
+    return updated
