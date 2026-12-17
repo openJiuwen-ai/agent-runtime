@@ -15,14 +15,9 @@ export function InstanceConfigPanel({ instanceId }: Props) {
   const { t } = useTranslation();
   const { path, params, navigate } = useRouter();
   const requestedTabRaw = params.get('configTab');
-  // 旧链接：advanced → 其他配置；cronPolicy（入口暂隐藏）→ 日志脱敏
+  // 旧链接：advanced → 其他配置；cronPolicy 入口在 other-settings?setting=cron-quota
   // contentMasking 旧书签由路由规范化到 other-settings?setting=content-masking
-  const requestedTab =
-    requestedTabRaw === 'advanced'
-      ? 'other'
-      : requestedTabRaw === 'cronPolicy'
-        ? 'logMasking'
-        : requestedTabRaw;
+  const requestedTab = requestedTabRaw === 'advanced' ? 'other' : requestedTabRaw;
   const tab: ConfigTabKey = (
     ['logging', 'auditLog', 'other'] as string[]
   ).includes(requestedTab || '')
