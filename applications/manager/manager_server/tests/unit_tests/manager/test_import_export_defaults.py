@@ -13,6 +13,7 @@ from manager_server.core.import_export.workbook import (
     dump_workbook,
     load_workbook_data,
 )
+from manager_server.infrastructure.utils import utc_now
 
 
 @pytest.fixture(autouse=True)
@@ -243,6 +244,47 @@ async def test_cluster_import_restores_empty_model_type(manager_api: ManagerApiH
     await _import(manager_api.http, "cluster", workbook)
     stored = await manager_api.handler.get("model_template", {"template_id": "cluster-empty-type"})
     assert stored.model_type == []
+
+
+@pytest.mark.asyncio
+async def test_cluster_import_restores_model_response_language_default(
+    manager_api: ManagerApiHarness,
+):
+    """集群导出带出的模型回复语言默认值，删除后导入应重新创建，而不是被静默丢弃。"""
+    handler = manager_api.handler
+    cluster_id = await manager_api.create_instance(name="model-lang-default-import")
+    now = utc_now()
+    await handler.create(
+        "model_response_language_default",
+        {
+            "cluster_id": cluster_id,
+            "model_response_language": "zh",
+            "created_at": now,
+            "updated_at": now,
+        },
+    )
+
+    workbook = await ClusterImportExportAdapter().export(
+        ImportExportContext(handler), cluster_id
+    )
+    settings = next(sheet for sheet in workbook.sheets if sheet.name == "07_InstanceSettings")
+    assert any(
+        row["config_domain"] == "model_response_language_default"
+        and row["field_path"] == "model_response_language"
+        and row["value"] == "zh"
+        for row in settings.rows
+    ), settings.rows
+
+    await handler.delete("model_response_language_default", {"cluster_id": cluster_id})
+    report = await _import(manager_api.http, "cluster", workbook)
+    assert any(
+        action["object_type"] == "model_response_language_default"
+        and action["action"] == "create"
+        for action in report["actions"]
+    ), report["actions"]
+    restored = await handler.get("model_response_language_default", {"cluster_id": cluster_id})
+    assert restored is not None
+    assert restored.model_response_language == "zh"
 
 
 @pytest.mark.asyncio

@@ -334,6 +334,7 @@ _IMPORT_ORDER = (
     "logging_config",
     "cron_policy",
     "user_preference_default",
+    "model_response_language_default",
     "task_memory_config",
     "memory_config",
     "audit_log_config",
