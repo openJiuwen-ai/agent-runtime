@@ -31,7 +31,7 @@ try {
   test('legacy policy bookmarks locate the matching section without losing cluster handoff',()=>{
     const mappings = [
       ['config', 'logMasking', 'log-masking'], ['config', 'logging', 'logging'],
-      ['config', 'auditLog', 'audit-log'], ['config', 'cronPolicy', 'log-masking'],
+      ['config', 'auditLog', 'audit-log'], ['config', 'cronPolicy', 'cron-quota'],
       ['config', 'other', 'other'], ['config', 'advanced', 'other'],
       ['workspace-quota', '', 'workspace-quota'], ['team-quota', '', 'team-quota'],
       ['team-swarmflow', '', 'team-swarmflow'],
@@ -67,7 +67,7 @@ try {
     assert.equal(canonicalClusterPath('id', 'other-settings', context), '/instances/id/other-settings?setting=logging');
     assert.equal(canonicalClusterPath('id', 'other-settings', new URLSearchParams({ setting: 'other' })), '/instances/id/other-settings?setting=other');
     assert.equal(canonicalClusterPath('id', 'other-settings', new URLSearchParams({ setting: 'advanced' })), '/instances/id/other-settings?setting=other');
-    assert.equal(canonicalClusterPath('id', 'other-settings', new URLSearchParams({ setting: 'cron-quota' })), '/instances/id/other-settings?setting=log-masking');
+    assert.equal(canonicalClusterPath('id', 'other-settings', new URLSearchParams({ setting: 'cron-quota' })), '/instances/id/other-settings?setting=cron-quota');
     assert.equal(canonicalClusterPath('id', 'status', context), '/instances/id/status');
     assert.equal(canonicalClusterPath('id', 'other-settings', new URLSearchParams({ setting: 'unknown' })), '/instances/id/other-settings');
     for (const setting of ['token-quota', 'cost', 'business-audit']) {

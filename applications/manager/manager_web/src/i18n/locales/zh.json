@@ -981,11 +981,11 @@
       "maxRules": "最多配置 {{max}} 条规则"
     },
     "cronPolicy": {
-      "intro": "限制用户在 Web 面板里同时处于运行中的定时任务个数。默认 5。只拦截面板上的新建启用、启动暂停任务，以及把暂停任务改成启用。通过对话、TUI、Cron 表达式创建，以及已经在运行的任务，不受这次调整影响，也不会被删除或停止。0 表示不能再从面板启用新的运行任务。未托管时使用实例本地 config.yaml，缺省同样是 5。",
+      "intro": "限制用户在 Web 面板里同时处于运行中的定时任务个数。默认 5。只拦截面板上的新建启用、启动暂停任务，以及把暂停任务改成启用。通过对话、TUI 创建，以及已经在运行的任务，不受这次调整影响，也不会被删除或停止。0 表示不能再从面板启用新的运行任务。未托管时使用代码默认值 5。",
       "managed": "Manager 托管",
       "resetToYaml": "删除托管配置",
-      "deleteConfirm": "确认删除 Manager 托管的定时任务个数上限？Gateway 将回退到 config.yaml。",
-      "deleted": "已删除托管配置，Gateway 将回退到 config.yaml",
+      "deleteConfirm": "确认删除 Manager 托管的定时任务个数上限？Gateway 将回退到默认值 5。",
+      "deleted": "已删除托管配置，Gateway 将回退到默认值 5",
       "maxJobs": "每个用户允许运行的定时任务数",
       "maxJobsHint": "只统计当前启用且未过期的定时任务。填 0 时，面板不能再启用新任务。",
       "invalid": "请填写 0～2147483647 的整数"
@@ -2398,6 +2398,8 @@
       "auditLogDesc": "配置结构化安全审计日志的字段与运行标识。",
       "quotasGroupTitle": "配额管理",
       "quotasGroupDesc": "按使用对象限制资源用量，策略和用量在同一配置区内查看。",
+      "cronQuotaTitle": "定时任务配额",
+      "cronQuotaDesc": "限制每位用户在用户面可同时启用的定时任务数量。",
       "workspaceQuotaTitle": "用户空间配额",
       "workspaceQuotaDesc": "按用户、组织或 Agent 范围设置空间容量、提醒阈值和使用上限。",
       "teamQuotaTitle": "团队配额",

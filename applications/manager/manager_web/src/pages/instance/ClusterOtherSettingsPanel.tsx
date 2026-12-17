@@ -8,6 +8,7 @@ import { LogMaskingTab } from './instanceConfigPanel/LogMaskingTab';
 import { ContentMaskingTab } from './instanceConfigPanel/ContentMaskingTab';
 import { LoggingTab } from './instanceConfigPanel/LoggingTab';
 import { AuditLogTab } from './instanceConfigPanel/AuditLogTab';
+import { CronPolicyTab } from './instanceConfigPanel/CronPolicyTab';
 import { OtherConfigTab } from './instanceConfigPanel/OtherConfigTab';
 import { WorkspaceQuotaPanel } from './instanceQuotaPanel/WorkspaceQuotaPanel';
 import { TeamQuotaPanel } from './instanceQuotaPanel/TeamQuotaPanel';
@@ -137,7 +138,8 @@ export function ClusterOtherSettingsPanel({ instanceId }: { instanceId: string }
       { id: 'audit-log', title: t('redesign.otherSettings.auditLogTitle'), description: t('redesign.otherSettings.auditLogDesc'), unavailable: adminOnly, content: admin && <AuditLogTab instanceId={instanceId} /> },
     ] },
     { id: 'quotas', title: t('redesign.otherSettings.quotasGroupTitle'), description: t('redesign.otherSettings.quotasGroupDesc'), items: [
-      // 定时任务配额 UI 暂隐藏：后端 cron-policy 仍保留，恢复时加回 cron-quota + CronPolicyTab
+      // cron-policy API 挂在 require_admin 下，入口与日志类一致用 adminOnly（不是 quota:read）
+      { id: 'cron-quota', title: t('redesign.otherSettings.cronQuotaTitle'), description: t('redesign.otherSettings.cronQuotaDesc'), unavailable: adminOnly, content: admin && <CronPolicyTab instanceId={instanceId} /> },
       { id: 'workspace-quota', title: t('redesign.otherSettings.workspaceQuotaTitle'), description: t('redesign.otherSettings.workspaceQuotaDesc'), unavailable: quotaOnly || (!workspaceEnabled ? t('redesign.otherSettings.workspaceQuotaDisabled') : undefined), content: quotaRead && workspaceEnabled && <WorkspaceQuotaPanel instanceId={instanceId} /> },
       { id: 'team-quota', title: t('redesign.otherSettings.teamQuotaTitle'), description: t('redesign.otherSettings.teamQuotaDesc'), unavailable: quotaOnly, content: quotaRead && <TeamQuotaPanel instanceId={instanceId} /> },
       { id: 'team-swarmflow', title: t('redesign.otherSettings.swarmflowTitle'), description: t('redesign.otherSettings.swarmflowDesc'), unavailable: quotaOnly, content: quotaRead && <SwarmflowPanel instanceId={instanceId} /> },

@@ -981,11 +981,11 @@
       "maxRules": "Up to {{max}} rules"
     },
     "cronPolicy": {
-      "intro": "Limits how many scheduled tasks a user can have running at once in the Web panel. Default is 5. It only blocks enabling a new task, starting a paused task, or turning a paused task on from the panel. Tasks created in chat, the TUI, or with a cron expression, and tasks that are already running, stay as they are and are not deleted or stopped. 0 means the panel cannot enable any new running task. Without a managed value the instance uses local config.yaml, which also defaults to 5.",
+      "intro": "Limits how many scheduled tasks a user can have running at once in the Web panel. Default is 5. It only blocks enabling a new task, starting a paused task, or turning a paused task on from the panel. Tasks created in chat or the TUI, and tasks that are already running, stay as they are and are not deleted or stopped. 0 means the panel cannot enable any new running task. Without a managed value Gateway uses the code default of 5.",
       "managed": "Manager managed",
       "resetToYaml": "Remove managed config",
-      "deleteConfirm": "Remove the Manager-managed scheduled-task limit? Gateway will fall back to config.yaml.",
-      "deleted": "Managed config removed; Gateway will fall back to config.yaml",
+      "deleteConfirm": "Remove the Manager-managed scheduled-task limit? Gateway will fall back to the default of 5.",
+      "deleted": "Managed config removed; Gateway will fall back to the default of 5",
       "maxJobs": "Running scheduled tasks allowed per user",
       "maxJobsHint": "Only enabled tasks that have not expired are counted. 0 means the panel cannot enable any new task.",
       "invalid": "Enter an integer from 0 to 2147483647"
@@ -2397,6 +2397,8 @@
       "auditLogDesc": "Configure structured security audit fields and runtime identifiers.",
       "quotasGroupTitle": "Quotas",
       "quotasGroupDesc": "Set usage limits by scope and inspect policies and usage in place.",
+      "cronQuotaTitle": "Scheduled task quotas",
+      "cronQuotaDesc": "Limit how many scheduled tasks each user can keep enabled in the user console.",
       "workspaceQuotaTitle": "Workspace quotas",
       "workspaceQuotaDesc": "Set capacity, warning thresholds and limits by user, organization or Agent scope.",
       "teamQuotaTitle": "Team quotas",
