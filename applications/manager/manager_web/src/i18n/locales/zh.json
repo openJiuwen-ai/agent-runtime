@@ -937,6 +937,15 @@
       "lang": {
         "zh": "中文",
         "en": "English"
+      },
+      "modelResponseLanguage": "默认模型回复语言",
+      "modelResponseLanguageHint": "未设置个人偏好时，模型按此语言回复。",
+      "saveFailedPreferredLanguage": "界面语言默认值保存失败：{{detail}}",
+      "saveFailedModelResponseLanguage": "模型回复语言默认值保存失败：{{detail}}",
+      "modelResponseLanguageOptions": {
+        "auto": "自动",
+        "zh": "中文",
+        "en": "English"
       }
     },
     "logMasking": {

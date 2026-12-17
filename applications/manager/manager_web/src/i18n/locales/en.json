@@ -937,6 +937,15 @@
       "lang": {
         "zh": "Chinese",
         "en": "English"
+      },
+      "modelResponseLanguage": "Default model reply language",
+      "modelResponseLanguageHint": "When a user has no personal preference, the model replies in this language.",
+      "saveFailedPreferredLanguage": "Failed to save the default interface language: {{detail}}",
+      "saveFailedModelResponseLanguage": "Failed to save the default model reply language: {{detail}}",
+      "modelResponseLanguageOptions": {
+        "auto": "Auto",
+        "zh": "Chinese",
+        "en": "English"
       }
     },
     "logMasking": {

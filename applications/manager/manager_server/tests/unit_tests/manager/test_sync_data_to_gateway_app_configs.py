@@ -61,6 +61,11 @@ async def test_sync_data_pushes_application_configs():
             return_value=ack,
         ) as pref_mock,
         patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_model_response_language_default_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ) as model_lang_mock,
+        patch(
             "manager_server.core.instance.instance_data_lifecycle.push_log_masking_rules_sync_to_gateway",
             new_callable=AsyncMock,
             return_value=ack,
@@ -99,6 +104,8 @@ async def test_sync_data_pushes_application_configs():
     assert "audit_log" in results
     assert "cron_policy" in results
     assert "user_preference_default" in results
+    model_lang_mock.assert_awaited_once_with(handler, "jid-app")
+    assert "model_response_language_default" in results
     assert results["content_masking"] == ack
     assert "permissions" not in results
 
@@ -150,6 +157,11 @@ async def test_cluster_identity_failure_does_not_stop_later_sync():
         ),
         patch(
             "manager_server.core.instance.instance_data_lifecycle.push_user_preference_default_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_model_response_language_default_sync_to_gateway",
             new_callable=AsyncMock,
             return_value=ack,
         ),

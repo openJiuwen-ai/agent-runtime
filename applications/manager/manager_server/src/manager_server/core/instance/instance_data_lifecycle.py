@@ -23,6 +23,9 @@ from manager_server.core.application_config.logging_config import (
 from manager_server.core.application_config.content_masking_config import (
     push_content_masking_config_sync_to_gateway,
 )
+from manager_server.core.application_config.model_response_language_default import (
+    push_model_response_language_default_sync_to_gateway,
+)
 from manager_server.core.application_config.user_preference_default import (
     push_user_preference_default_sync_to_gateway,
 )
@@ -65,6 +68,7 @@ from manager_server.models.application_config_models import (
     LOG_MASKING_RULE_TABLE_DEF,
     LOGGING_CONFIG_TABLE_DEF,
     USER_PREFERENCE_DEFAULT_TABLE_DEF,
+    MODEL_RESPONSE_LANGUAGE_DEFAULT_TABLE_DEF,
     _MEMORY_CONFIG_TABLE_DEF,
     _TASK_MEMORY_CONFIG_TABLE_DEF,
 )
@@ -80,6 +84,7 @@ _MANAGER_INSTANCE_TABLES = (
     CONTENT_MASKING_CONFIG_TABLE_DEF.table_name,
     CRON_POLICY_TABLE_DEF.table_name,
     USER_PREFERENCE_DEFAULT_TABLE_DEF.table_name,
+    MODEL_RESPONSE_LANGUAGE_DEFAULT_TABLE_DEF.table_name,
     _TASK_MEMORY_CONFIG_TABLE_DEF.table_name,
     _MEMORY_CONFIG_TABLE_DEF.table_name,
     AUDIT_LOG_CONFIG_TABLE_DEF.table_name,
@@ -166,6 +171,11 @@ async def sync_data_to_gateway_on_register(
         (
             "user_preference_default",
             push_user_preference_default_sync_to_gateway,
+            None,
+        ),
+        (
+            "model_response_language_default",
+            push_model_response_language_default_sync_to_gateway,
             None,
         ),
         (

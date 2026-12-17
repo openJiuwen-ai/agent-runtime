@@ -358,6 +358,11 @@ async def test_sync_data_includes_audit_log_push():
             return_value=ack,
         ),
         patch(
+            "manager_server.core.instance.instance_data_lifecycle.push_model_response_language_default_sync_to_gateway",
+            new_callable=AsyncMock,
+            return_value=ack,
+        ),
+        patch(
             "manager_server.core.instance.instance_data_lifecycle.push_audit_log_config_sync_to_gateway",
             new_callable=AsyncMock,
             return_value=ack,
