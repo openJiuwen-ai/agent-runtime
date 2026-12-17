@@ -133,7 +133,6 @@ export function ClusterOtherSettingsPanel({ instanceId }: { instanceId: string }
   const groups: SettingGroup[] = [
     { id: 'logs', title: t('redesign.otherSettings.logsGroupTitle'), description: t('redesign.otherSettings.logsGroupDesc'), items: [
       { id: 'log-masking', title: t('redesign.otherSettings.logMaskingTitle'), description: t('redesign.otherSettings.logMaskingDesc'), unavailable: adminOnly, content: admin && <LogMaskingTab instanceId={instanceId} /> },
-      { id: 'content-masking', title: t('redesign.otherSettings.contentMaskingTitle'), description: t('redesign.otherSettings.contentMaskingDesc'), unavailable: adminOnly, content: admin && <ContentMaskingTab instanceId={instanceId} /> },
       { id: 'logging', title: t('redesign.otherSettings.loggingTitle'), description: t('redesign.otherSettings.loggingDesc'), unavailable: adminOnly, content: admin && <LoggingTab instanceId={instanceId} /> },
       { id: 'audit-log', title: t('redesign.otherSettings.auditLogTitle'), description: t('redesign.otherSettings.auditLogDesc'), unavailable: adminOnly, content: admin && <AuditLogTab instanceId={instanceId} /> },
     ] },
@@ -145,6 +144,7 @@ export function ClusterOtherSettingsPanel({ instanceId }: { instanceId: string }
       { id: 'team-swarmflow', title: t('redesign.otherSettings.swarmflowTitle'), description: t('redesign.otherSettings.swarmflowDesc'), unavailable: quotaOnly, content: quotaRead && <SwarmflowPanel instanceId={instanceId} /> },
     ] },
     { id: 'other-config', title: t('redesign.otherSettings.miscGroupTitle'), description: t('redesign.otherSettings.miscGroupDesc'), items: [
+      { id: 'content-masking', title: t('redesign.otherSettings.contentMaskingTitle'), description: t('redesign.otherSettings.contentMaskingDesc'), unavailable: adminOnly, content: admin && <ContentMaskingTab instanceId={instanceId} /> },
       { id: 'other', title: t('redesign.otherSettings.defaultLanguageTitle'), description: t('redesign.otherSettings.defaultLanguageDesc'), unavailable: adminOnly, content: admin && <OtherConfigTab instanceId={instanceId} /> },
     ] },
   ];
