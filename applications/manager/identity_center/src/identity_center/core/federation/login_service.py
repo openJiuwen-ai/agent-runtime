@@ -12,6 +12,7 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from openjiuwen_runtime.foundation.db.sqlalchemy_handler import SQLAlchemyHandler
 from openjiuwen_runtime.service import (
+    FederationAuthenticationResult,
     FederationBindingError,
     FederationConnection,
     FederationCoordinator,
@@ -43,6 +44,14 @@ from .connections import (
 from .contracts import FederationTokenResult
 from .oidc_provider import ValidatedOidcCallback
 from .store import IdentityCenterFederatedIdentityStore
+
+
+class _OidcCallbackError(FederationError):
+    """Keep the verified entry point after the single-use state has been consumed."""
+
+    def __init__(self, message: str, surface: LoginSurface) -> None:
+        super().__init__(message)
+        self.surface = surface
 
 
 class IdentityFederationService:
@@ -124,6 +133,16 @@ class IdentityFederationService:
             if re.fullmatch(r"(?:/[A-Za-z0-9_-][A-Za-z0-9._~-]*)+/idp", public_prefix):
                 return f"{public_prefix.removesuffix('/idp')}/auth"
         return "/auth"
+
+    def callback_error_path(
+        self, connection_id: str, surface: LoginSurface | None, error: FederationError,
+    ) -> str:
+        if surface is not None:
+            return self.login_path(surface)
+        if isinstance(error, _OidcCallbackError):
+            return self.login_path(error.surface)
+        # Missing or invalid state cannot identify the initiating side of a shared connection.
+        return self.login_path("user" if self.supports_surface(connection_id, "user") else "manager")
 
     def _registration(self, connection_id: str) -> ConfiguredFederation:
         registration = self._connections.get(connection_id)
@@ -322,25 +341,41 @@ class IdentityFederationService:
         surface: LoginSurface | None = None,
     ) -> tuple[str, LocalPrincipal]:
         coordinator = self._require_coordinator(connection_id)
-        code_data = None
-        if self.requires_browser_binding(connection_id):
-            request_id = str(parameters.get("state") or "")
-            row = await self._take_request(
-                connection_id, request_id, browser_binding=browser_binding, surface=surface,
-            )
-            data = row["data"] or {}
-            code_data = {"browser_hash": data["browser_hash"]}
-            # Consume before contacting the issuer: parallel callbacks cannot
-            # redeem the same state or invalidate another callback in flight.
-            trusted = ValidatedOidcCallback(parameters, data)
-            authentication = await coordinator.consume_callback(connection_id, trusted)
-        else:
+        if not self.requires_browser_binding(connection_id):
             authentication = await coordinator.consume_callback(
                 connection_id, parameters
             )
             row = await self._take_request(
                 connection_id, authentication.authorization_request_id, surface=surface,
             )
+            return await self._finish_callback(connection_id, coordinator, authentication, row)
+
+        # Consume before contacting the issuer so only one callback can redeem the state.
+        request_id = str(parameters.get("state") or "")
+        row = await self._take_request(
+            connection_id, request_id, browser_binding=browser_binding, surface=surface,
+        )
+        data = row["data"]
+        try:
+            trusted = ValidatedOidcCallback(parameters, data)
+            authentication = await coordinator.consume_callback(connection_id, trusted)
+            return await self._finish_callback(
+                connection_id, coordinator, authentication, row, code_data={"browser_hash": data["browser_hash"]},
+            )
+        except UnknownFederationConnection:
+            raise
+        except FederationError as exc:
+            raise _OidcCallbackError(str(exc), data["surface"]) from exc
+
+    async def _finish_callback(
+        self,
+        connection_id: str,
+        coordinator: FederationCoordinator,
+        authentication: FederationAuthenticationResult,
+        row: dict[str, Any],
+        *,
+        code_data: dict[str, Any] | None = None,
+    ) -> tuple[str, LocalPrincipal]:
         return_to = str(row["return_to"])
         principal = await coordinator.resolve_or_create(
             connection_id,

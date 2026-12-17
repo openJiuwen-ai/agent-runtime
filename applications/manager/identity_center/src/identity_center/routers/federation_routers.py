@@ -227,7 +227,8 @@ async def complete_oidc_login(connection_id: str, request: Request, service: _Se
         _log.warning(
             "federation.oidc_login_failed", connection_id=connection_id, reason=str(exc)
         )
-        redirect_url = f"{service.login_path(surface or 'user')}?federation_error=authentication_failed"
+        login_path = service.callback_error_path(connection_id, surface, exc)
+        redirect_url = f"{login_path}?federation_error=authentication_failed"
     return RedirectResponse(
         redirect_url, status_code=status.HTTP_303_SEE_OTHER, headers=_PRIVATE_HEADERS
     )

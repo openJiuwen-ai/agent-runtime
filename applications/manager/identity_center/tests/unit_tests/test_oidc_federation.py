@@ -329,19 +329,23 @@ async def test_forged_signature_algorithm_and_rotation(runtime):
     assert rt.calls.count(urlsplit(_endpoint("certs")).path) == 2
 
 
-@pytest.mark.asyncio
-async def test_expired_state_and_failed_token_do_not_create_users(runtime):
-    rt = runtime
-    _, callback, _ = await _begin(rt)
+async def _expire_login_state(rt, state):
     from datetime import timedelta
 
     from identity_center.infrastructure.utils import utc_now
 
     await rt.handler.update(
         "federation_login_state",
-        {"request_id": callback["state"]},
+        {"request_id": state},
         {"expires_at": utc_now() - timedelta(seconds=1)},
     )
+
+
+@pytest.mark.asyncio
+async def test_expired_state_and_failed_token_do_not_create_users(runtime):
+    rt = runtime
+    _, callback, _ = await _begin(rt)
+    await _expire_login_state(rt, callback["state"])
     with pytest.raises(FederationError, match="missing or expired"):
         await rt.service.complete_callback(
             "keycloak", callback, browser_binding=BROWSER
@@ -796,6 +800,93 @@ async def test_shared_server_connection_binds_callback_and_code_to_initiating_su
         assert len(subjects) == 1
     finally:
         await service.close()
+
+
+@pytest_asyncio.fixture(name="oidc_http")
+async def oidc_http_fixture(runtime, tmp_path, request):
+    from fastapi import FastAPI
+    from identity_center.routers.federation_routers import federation_router
+
+    options = OidcConnectionConfig.from_settings(_settings())
+    connection = options.model_dump(exclude={"client_secret"})
+    connection.update(surface=request.param, client_secret=options.client_secret.get_secret_value())
+    config = tmp_path / "connections.json"
+    config.write_text(json.dumps({"connections": [connection]}), encoding="utf-8")
+    settings = _settings(
+        IDENTITY_FEDERATION_CONFIG_FILE=str(config),
+        IDENTITY_FEDERATION_PUBLIC_PATH_PREFIX="/portal/idp",
+    )
+    service = await IdentityFederationService.create(runtime.handler, settings)
+    app = FastAPI()
+    app.state.federation_service = service
+    app.include_router(federation_router, prefix="/v1/auth/federation")
+    try:
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app),
+            base_url="https://app.example.test/v1/auth/federation/keycloak/",
+        ) as client:
+            yield client
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("oidc_http", "ingress", "expected"),
+    [
+        ("manager", None, "/auth"),
+        ("user", None, "/portal/auth"),
+        ("manager,user", "manager", "/auth"),
+        ("manager,user", "user", "/portal/auth"),
+        ("manager,user", None, "/portal/auth"),
+    ],
+    indirect=["oidc_http"],
+)
+async def test_oidc_callback_error_without_state_uses_ingress_or_connection(oidc_http, ingress, expected):
+    headers = {"X-Jiuwen-Web-Surface": ingress} if ingress else {}
+    response = await oidc_http.get("callback", headers=headers, params={"state": "missing", "surface": "manager"})
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{expected}?federation_error=authentication_failed"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("oidc_http", ["manager,user"], indirect=True)
+@pytest.mark.parametrize(("started_on", "expected"), [("manager", "/auth"), ("user", "/portal/auth")])
+async def test_shared_oidc_callback_error_uses_validated_state(oidc_http, runtime, started_on, expected):
+    login = await oidc_http.get("login", params={"surface": started_on})
+    assert login.status_code == 303
+    state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+    other = "user" if started_on == "manager" else "manager"
+    params = {"state": state, "error": "access_denied", "surface": other}
+    response = await oidc_http.get("callback", params=params)
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{expected}?federation_error=authentication_failed"
+    assert await runtime.handler.get("federation_login_state", {"request_id": state}) is None
+    assert not await runtime.handler.list_records("federation_login_code", {}, limit=1, offset=0)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("oidc_http", "failure", "expected"),
+    [
+        ("manager", "expired", "/auth"),
+        ("manager,user", "expired", "/portal/auth"),
+        ("manager,user", "unbound", "/portal/auth"),
+    ],
+    indirect=["oidc_http"],
+)
+async def test_oidc_callback_error_ignores_unverified_state(oidc_http, runtime, failure, expected):
+    login = await oidc_http.get("login", params={"surface": "manager"})
+    assert login.status_code == 303
+    state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
+    if failure == "expired":
+        await _expire_login_state(runtime, state)
+    else:
+        oidc_http.cookies.clear()
+    response = await oidc_http.get("callback", params={"state": state, "code": "unused"})
+    assert response.status_code == 303
+    assert response.headers["location"] == f"{expected}?federation_error=authentication_failed"
+    assert not any(path.endswith("/token") for path in runtime.calls)
 
 
 def test_multiple_connections_and_invalid_configuration(tmp_path):
