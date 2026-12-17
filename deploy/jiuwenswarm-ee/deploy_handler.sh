@@ -28,7 +28,7 @@ component_probe_code() { # $1=组件
 # 外挂 Redis（REDIS_HOST 已配置）时从部署目标剔除内置 redis：
 # 默认目标 UP_TARGETS 写死了 redis，若不剔除，up 会无条件重新拉起内置实例。
 # 放在 check_vars 之后调用，渲染与部署两条路径（--render-only / 完整 up）行为一致。
-# 观测栈：
+# 观测栈（OBSERVABILITY_ENABLED 默认 false，须在 .env.custom 显式 true 才部署）：
 #   OBSERVABILITY_ENABLED=false  → 默认 up 去掉 loki/otel/observability；显式指定则报错
 #   ENABLE_EXTERNAL_OTEL=true    → 不部署内置 Collector 与 Loki（界面可留）
 #   ENABLE_EXTERNAL_LOKI=true    → 只去掉 Loki，Collector 导出到 LOKI_URL
