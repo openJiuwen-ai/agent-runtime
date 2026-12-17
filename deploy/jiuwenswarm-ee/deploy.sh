@@ -17,7 +17,8 @@
 # .env.custom；up 前渲染到 conf/（渲染产物即部署清单）；down 不渲染，直接消费
 # conf/ 现有清单（按部署时资源名卸载），缺失时提示先 down --render-only 补齐。
 #
-# 约束：loki → otel → observability（镜像已填时）先于 agentserver，agentserver 先于 gateway；
+# 约束：观测开启时 loki → otel → observability（镜像已填时）先于 agentserver，
+# agentserver 先于 gateway；OBSERVABILITY_ENABLED=false（默认）时跳过观测栈。
 # 命令幂等，可重复执行，已存在资源跳过；副本/镜像与配置不一致时自动 PATCH 对齐。
 # 环境变量：WAIT_TIMEOUT_SECS —— Pod 就绪等待预算，默认 300s（首次拉取镜像建议调大）
 #

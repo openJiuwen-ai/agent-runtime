@@ -18,7 +18,9 @@ CUSTOM_ENV_FILE="${DEPLOY_ENV_FILE:-$SCRIPT_DIR/.env.custom}"
 # nfs 紧随其后：k8s 形态下 mariadb/mysql/postgresql/minio/agentserver 的数据卷直连挂载 NFS
 ALL_COMPONENTS=(secret nfs nfs-sc mariadb mysql postgresql minio redis loki otel observability runtime agentserver gateway web-server web identity manager-server manager-web)
 
-# loki → otel → observability 在产品进程之前。observability 镜像未填时默认 up 会跳过界面，loki/otel 仍拉起。
+# loki → otel → observability 在产品进程之前（仅 OBSERVABILITY_ENABLED=true 时由
+# filter_targets_by_observability 保留；默认 false 跳过整套观测栈）。
+# observability 镜像未填时即便开关为 true，默认 up 也只跳过界面，loki/otel 仍拉起。
 # 用户面 web/web-server 由 manager 组部署。
 UP_TARGETS=(secret redis loki otel observability agentserver gateway)
 MANAGER_TARGETS=(web-server web identity manager-server manager-web) # manager 组（用户面 + 管理套件）
@@ -234,10 +236,12 @@ declare -A DEPLOY_VARS=(
     ["LOKI_STORAGE_SIZE"]="4Gi"
     ["LOKI_URL"]=""
     ["LOKI_OTLP_ENDPOINT"]=""
-    ["OTEL_ENABLED"]="true"
+    # 观测栈默认关闭：须在 .env.custom 显式 OBSERVABILITY_ENABLED=true 才部署
+    # loki/otel/observability，并派生 Gateway/AgentServer 的 OTEL_ENABLED。
+    ["OTEL_ENABLED"]="false"
     ["OTEL_EXPORTER_OTLP_ENDPOINT"]=""
     ["OBSERVABILITY_NODE_PORT"]=""
-    ["OBSERVABILITY_ENABLED"]="true"
+    ["OBSERVABILITY_ENABLED"]="false"
     ["ENABLE_EXTERNAL_OTEL"]="false"
     ["ENABLE_EXTERNAL_LOKI"]="false"
 
