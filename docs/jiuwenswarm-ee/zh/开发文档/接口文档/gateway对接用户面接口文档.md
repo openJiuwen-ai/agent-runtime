@@ -2213,7 +2213,7 @@ SSE 的 `event` 是事件名，`data` 是事件内容，不再包 `{request_id, 
 | --- | --- | --- | --- |
 | `source_id` | string | 否 | 缺省检查全部具备 `source_id`、`skill_id`、`version_id` 的安装记录。传入时只查这一个来源。HTTP 不转发 `source_ids` |
 
-- **返回参数**：单个来源检查失败时顶层仍为 `success: true`，失败写在对应条目的 `error_code`。条目值为 null 时省略该键。没有 `downloadable`。来源失败时该条固定 `has_update: false`、`remote_status: "unknown"`。
+- **返回参数**：单个来源检查失败时顶层仍为 `success: true`，失败写在对应条目的 `error_code`。条目值为 null 时省略该键。没有 `downloadable`。向来源查询失败（例如返回 5xx 或网络错误）时，该条 `has_update` 为 `false`，`remote_status` 为 `unknown`，表示当时无法判断远端状态。可访问但不可下载时 `remote_status` 为 `not_downloadable`，同样不提示更新。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -2236,7 +2236,7 @@ SSE 的 `event` 是事件名，`data` 是事件内容，不再包 `{request_id, 
 | `has_update` | bool | 是 | 是否有更新。来源失败时为 `false` |
 | `fingerprint_matched` | bool | 否 | 指纹是否一致 |
 | `accessible` | bool | 否 | 是否可访问 |
-| `remote_status` | string | 否 | 来源失败时为 `unknown` |
+| `remote_status` | string | 否 | `available`：可下载。`no_access`：不可访问。`not_downloadable`：能查到但不可下载。`removed`：远端已无该技能。`unknown`：查询来源失败，无法判断远端状态。只有 `available` 且存在可下载的新版本时，`has_update` 才为 `true` |
 | `error_code` | string | 否 | 该来源失败时的错误码 |
 | `checked_at` | string | 否 | 检查时间 |
 
