@@ -37,9 +37,24 @@ def test_deployment_info_model_exposes_tenant_fields():
     assert "space_id" in DeploymentInfo.model_fields
 
 
-def test_is_deployment_accessible_is_fail_closed_on_missing_attributes():
-    assert server_main._is_deployment_accessible(SimpleNamespace(deployment_id="dep-001"), None, None) is False
-    assert server_main._is_deployment_accessible({"user_id": "tenant-a", "space_id": "space-a"}, "tenant-a", "space-a") is False
+def test_fail_closed_when_deployment_missing_tenant_attributes():
+    for bad_dep in (
+        SimpleNamespace(deployment_id="dep-001"),
+        {"user_id": "tenant-a", "space_id": "space-a"},
+    ):
+        fake_mgr = SimpleNamespace(
+            get_deployment=AsyncMock(return_value=bad_dep),
+            delete_deployment=AsyncMock(return_value=True),
+        )
+        with patch.object(server_main, "manager", fake_mgr):
+            with pytest.raises(HTTPException) as exc_get:
+                asyncio.run(server_main.get_agent(_req("tenant-a", "space-a"), "dep-001"))
+            assert exc_get.value.status_code == 404
+
+            with pytest.raises(HTTPException) as exc_del:
+                asyncio.run(server_main.delete_agent(_req("tenant-a", "space-a"), "dep-001"))
+            assert exc_del.value.status_code == 404
+            fake_mgr.delete_deployment.assert_not_called()
 
 
 def test_get_and_delete_agent_block_cross_tenant_and_anonymous_access():
