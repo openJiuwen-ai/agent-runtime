@@ -240,6 +240,10 @@ check_identity_sso_vars() {
   if [ "${CMD:-}" != up ] || ! in_array identity "${TARGETS[@]}"; then
     return 0
   fi
+  case "${DEPLOY_VARS[IDENTITY_FEDERATION_OIDC_SURFACE]:-}" in
+    ""|user|manager) ;;
+    *) error "IDENTITY_FEDERATION_OIDC_SURFACE 仅允许 user、manager 或留空" ;;
+  esac
   [ -z "${DEPLOY_VARS[IDENTITY_FEDERATION_CONFIG_FILE]:-}" ] || return 0
   local name value
   local -a fields=(IDENTITY_SSO_SERVER_URL IDENTITY_SSO_LOGIN_CLIENT_ID IDENTITY_SSO_TOKEN_AUDIENCE)

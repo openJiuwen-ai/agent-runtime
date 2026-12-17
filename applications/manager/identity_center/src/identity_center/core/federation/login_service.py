@@ -155,7 +155,7 @@ class IdentityFederationService:
 
     def supports_surface(self, connection_id: str, surface: LoginSurface) -> bool:
         options = self._registration(connection_id).options
-        return surface in options.surface.split(",") if options else surface == "user"
+        return surface in options.allowed_surfaces if options else surface == "user"
 
     def require_surface(self, connection_id: str, surface: LoginSurface) -> None:
         if not self.supports_surface(connection_id, surface):
@@ -473,9 +473,8 @@ class IdentityFederationService:
             data = row.get("data") or {}
             # Only the initiating entry point can complete this login, even for a shared connection.
             started_on = data.get("surface")
-            if started_on not in ("manager", "user") or (surface is not None and surface != started_on):
+            if surface is not None and surface != started_on:
                 raise FederationError("federation login surface mismatch")
-            self.require_surface(connection_id, started_on)
             if self.requires_browser_binding(connection_id) and not _matches_browser(
                 data, browser_binding
             ):
@@ -489,7 +488,11 @@ class IdentityFederationService:
                 raise FederationError("federation login request is missing or expired")
             if _as_utc(row["expires_at"]) <= utc_now():
                 raise FederationError("federation login request is missing or expired")
-            return dict(row)
+        # A browser-bound request must stay consumed if the connection policy changes.
+        if started_on not in ("manager", "user"):
+            raise FederationError("invalid federation login surface")
+        self.require_surface(connection_id, started_on)
+        return dict(row)
 
     async def _create_login_code(
         self, user_id: str, *, data: dict[str, Any] | None = None
