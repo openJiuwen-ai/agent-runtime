@@ -995,8 +995,6 @@ def test_sso_blank_settings_keep_local_login_configuration():
 
 @pytest.mark.parametrize(("settings", "expected"), [({}, True), ({"automatic_silent_renew": False}, False)])
 def test_silent_renew_default_and_override(settings, expected):
-    from identity_center.core.federation.oidc.config import OidcConnectionConfig
-
     cfg = OidcConnectionConfig.model_validate({
         "connection_id": "keycloak", "issuer": ISSUER, "client_id": "portal",
         "organization_id": "users", "access_token_audience": "tools", **settings,

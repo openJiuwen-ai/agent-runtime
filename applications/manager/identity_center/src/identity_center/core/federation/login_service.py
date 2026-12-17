@@ -228,11 +228,13 @@ class IdentityFederationService:
 
     @property
     def secure_browser_cookie(self) -> bool:
-        return any(
-            urlsplit(uri).scheme == "https"
-            for item in self._connections.values() if item.options is not None
-            for uri in item.options.callback_uris
-        )
+        for item in self._connections.values():
+            if item.options is None:
+                continue
+            for uri in item.options.callback_uris:
+                if urlsplit(uri).scheme == "https":
+                    return True
+        return False
 
     @property
     def browser_cookie_name(self) -> str:
