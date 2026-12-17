@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 from fastapi import HTTPException
 
+from openjiuwen_runtime.management.models.schemas import DeploymentInfo
 from openjiuwen_runtime.server import main as server_main
 
 
@@ -31,6 +32,16 @@ def _req(user_id=None, space_id=None):
     return SimpleNamespace(state=SimpleNamespace(user_id=user_id, space_id=space_id))
 
 
+def test_deployment_info_model_exposes_tenant_fields():
+    assert "user_id" in DeploymentInfo.model_fields
+    assert "space_id" in DeploymentInfo.model_fields
+
+
+def test_is_deployment_accessible_is_fail_closed_on_missing_attributes():
+    assert server_main._is_deployment_accessible(SimpleNamespace(deployment_id="dep-001"), None, None) is False
+    assert server_main._is_deployment_accessible({"user_id": "tenant-a", "space_id": "space-a"}, "tenant-a", "space-a") is False
+
+
 def test_get_and_delete_agent_block_cross_tenant_and_anonymous_access():
     dep = _make_deployment(user_id="tenant-a", space_id="space-a")
     fake_mgr = SimpleNamespace(
@@ -50,10 +61,37 @@ def test_get_and_delete_agent_block_cross_tenant_and_anonymous_access():
         fake_mgr.delete_deployment.assert_not_called()
 
         # Anonymous request cannot read or delete owned deployment
-        with pytest.raises(HTTPException) as exc_anon:
+        with pytest.raises(HTTPException) as exc_anon_get:
             asyncio.run(server_main.get_agent(_req(None, None), "dep-001"))
-        assert exc_anon.value.status_code == 404
+        assert exc_anon_get.value.status_code == 404
 
-        # Owner tenant succeeds
+        with pytest.raises(HTTPException) as exc_anon_del:
+            asyncio.run(server_main.delete_agent(_req(None, None), "dep-001"))
+        assert exc_anon_del.value.status_code == 404
+        fake_mgr.delete_deployment.assert_not_called()
+
+        # Owner tenant succeeds on both GET and DELETE
         res = asyncio.run(server_main.get_agent(_req("tenant-a", "space-a"), "dep-001"))
         assert res["deployment_id"] == "dep-001"
+
+        del_res = asyncio.run(server_main.delete_agent(_req("tenant-a", "space-a"), "dep-001"))
+        assert del_res == {"message": "Deployment dep-001 deleted"}
+        fake_mgr.delete_deployment.assert_awaited_once_with("dep-001")
+
+
+def test_anonymous_deployment_cannot_be_accessed_by_other_tenant():
+    anon_dep = _make_deployment(user_id=None, space_id=None)
+    fake_mgr = SimpleNamespace(
+        get_deployment=AsyncMock(return_value=anon_dep),
+        delete_deployment=AsyncMock(return_value=True),
+    )
+
+    with patch.object(server_main, "manager", fake_mgr):
+        with pytest.raises(HTTPException) as exc_get:
+            asyncio.run(server_main.get_agent(_req("tenant-b", "space-b"), "dep-001"))
+        assert exc_get.value.status_code == 404
+
+        with pytest.raises(HTTPException) as exc_del:
+            asyncio.run(server_main.delete_agent(_req("tenant-b", "space-b"), "dep-001"))
+        assert exc_del.value.status_code == 404
+        fake_mgr.delete_deployment.assert_not_called()

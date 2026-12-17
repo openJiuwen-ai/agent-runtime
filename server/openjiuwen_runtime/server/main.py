@@ -292,14 +292,10 @@ def _is_deployment_accessible(
     user_id: str | None,
     space_id: str | None,
 ) -> bool:
-    """Verify the deployment belongs to the requesting tenant context."""
-    dep_user_id = getattr(deployment, "user_id", None)
-    dep_space_id = getattr(deployment, "space_id", None)
-    if dep_user_id is not None and user_id != dep_user_id:
+    """Verify the deployment belongs to the requesting tenant context (fail-closed)."""
+    if not hasattr(deployment, "user_id") or not hasattr(deployment, "space_id"):
         return False
-    if dep_space_id is not None and space_id != dep_space_id:
-        return False
-    return True
+    return deployment.user_id == user_id and deployment.space_id == space_id
 
 
 @app.get("/api/v1/agents/{deployment_id}")
