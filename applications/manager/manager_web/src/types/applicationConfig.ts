@@ -309,6 +309,7 @@ export interface CronPolicyUpsertBody {
 }
 
 export type PreferredLanguage = 'zh' | 'en';
+export type ModelResponseLanguage = 'auto' | 'zh' | 'en';
 
 export interface UserPreferenceDefault {
   id?: number;
@@ -323,6 +324,18 @@ export interface UserPreferenceDefaultUpsertBody {
   preferred_language: PreferredLanguage;
   /** 未传则不覆盖服务端已有 extras。 */
   extras?: Record<string, unknown> | null;
+}
+
+export interface ModelResponseLanguageDefault {
+  id?: number;
+  cluster_id: string;
+  model_response_language: ModelResponseLanguage;
+  created_at?: string | null;
+  updated_at?: string | null;
+}
+
+export interface ModelResponseLanguageDefaultUpsertBody {
+  model_response_language: ModelResponseLanguage;
 }
 
 export interface PackageCatalogItem {

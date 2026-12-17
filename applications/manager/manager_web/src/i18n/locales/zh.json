@@ -937,6 +937,13 @@
       "lang": {
         "zh": "中文",
         "en": "English"
+      },
+      "modelResponseLanguage": "默认模型回复语言",
+      "modelResponseLanguageHint": "未设置个人偏好时，模型按此语言回复。自动表示跟随本轮内容。保存后下发 Gateway，不重启 AgentServer。",
+      "modelLang": {
+        "auto": "自动",
+        "zh": "中文",
+        "en": "English"
       }
     },
     "logMasking": {

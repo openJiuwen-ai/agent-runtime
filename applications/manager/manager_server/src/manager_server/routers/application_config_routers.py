@@ -24,6 +24,9 @@ from manager_server.core.application_config.hub_package_catalog import (
 from manager_server.core.application_config.logging_config import LoggingConfigService
 from manager_server.core.application_config.memory_config import MemoryConfigService
 from manager_server.core.application_config.audit_log_config import AuditLogConfigService
+from manager_server.core.application_config.model_response_language_default import (
+    ModelResponseLanguageDefaultService,
+)
 from manager_server.core.application_config.user_preference_default import (
     UserPreferenceDefaultService,
 )
@@ -61,6 +64,12 @@ def _cron_policy_svc(handler: DBHandler) -> CronPolicyService:
 
 def _user_preference_default_svc(handler: DBHandler) -> UserPreferenceDefaultService:
     return UserPreferenceDefaultService(handler)
+
+
+def _model_response_language_default_svc(
+    handler: DBHandler,
+) -> ModelResponseLanguageDefaultService:
+    return ModelResponseLanguageDefaultService(handler)
 
 
 def _memory_config_svc(handler: DBHandler) -> MemoryConfigService:
@@ -399,6 +408,46 @@ async def get_user_preference_default(
     data = await svc.get(cluster_id=cluster_id)
     if data is None:
         raise HTTPException(status_code=404, detail="user preference default not found")
+    return ResponseModel(code=200, message="success", data=data)
+
+
+class ModelResponseLanguageDefaultUpsertRequest(BaseModel):
+    model_response_language: str = Field(..., min_length=2, max_length=8)
+
+
+@application_config_router.put(
+    "/{cluster_id}/model-response-language-default", response_model=ResponseModel
+)
+async def upsert_model_response_language_default(
+    cluster_id: str,
+    body: ModelResponseLanguageDefaultUpsertRequest,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    """写集群默认模型回复语言：先推 Gateway，成功后再写镜像。无 DELETE。"""
+    svc = _model_response_language_default_svc(handler)
+    try:
+        data = await svc.upsert(
+            cluster_id=cluster_id,
+            model_response_language=body.model_response_language,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return ResponseModel(code=200, message="success", data=data)
+
+
+@application_config_router.get(
+    "/{cluster_id}/model-response-language-default", response_model=ResponseModel
+)
+async def get_model_response_language_default(
+    cluster_id: str,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    svc = _model_response_language_default_svc(handler)
+    data = await svc.get(cluster_id=cluster_id)
+    if data is None:
+        raise HTTPException(
+            status_code=404, detail="model response language default not found"
+        )
     return ResponseModel(code=200, message="success", data=data)
 
 

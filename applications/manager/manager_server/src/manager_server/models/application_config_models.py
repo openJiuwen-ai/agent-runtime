@@ -74,6 +74,26 @@ USER_PREFERENCE_DEFAULT_TABLE_DEF = TableDefinition(
     ],
 )
 
+MODEL_RESPONSE_LANGUAGE_DEFAULT_TABLE_DEF = TableDefinition(
+    table_name="model_response_language_default",
+    columns=with_reserve_columns([
+        ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
+        ColumnDefinition("cluster_id", "string", length=64, nullable=False),
+        ColumnDefinition(
+            "model_response_language",
+            "string",
+            length=8,
+            nullable=False,
+            default="auto",
+        ),
+        ColumnDefinition("created_at", "datetime", nullable=False),
+        ColumnDefinition("updated_at", "datetime", nullable=False),
+    ]),
+    indexes=[
+        IndexDefinition(["cluster_id"], unique=True),
+    ],
+)
+
 LOGGING_CONFIG_TABLE_DEF = TableDefinition(
     table_name="logging_config",
     columns=with_reserve_columns([

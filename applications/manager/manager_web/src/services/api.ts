@@ -67,6 +67,8 @@ import type {
   CronPolicyUpsertBody,
   UserPreferenceDefault,
   UserPreferenceDefaultUpsertBody,
+  ModelResponseLanguageDefault,
+  ModelResponseLanguageDefaultUpsertBody,
   PackageCatalog,
   AuditLogConfig,
   AuditLogConfigUpsertBody,
@@ -2099,6 +2101,16 @@ export const UserPreferenceDefaultApi = {
     http<UserPreferenceDefault>(`${instanceBase(instanceId)}/user-preference-default`),
   upsert: (instanceId: string, body: UserPreferenceDefaultUpsertBody) =>
     http<UserPreferenceDefault>(`${instanceBase(instanceId)}/user-preference-default`, {
+      method: 'PUT',
+      body,
+    }),
+};
+
+export const ModelResponseLanguageDefaultApi = {
+  get: (instanceId: string) =>
+    http<ModelResponseLanguageDefault>(`${instanceBase(instanceId)}/model-response-language-default`),
+  upsert: (instanceId: string, body: ModelResponseLanguageDefaultUpsertBody) =>
+    http<ModelResponseLanguageDefault>(`${instanceBase(instanceId)}/model-response-language-default`, {
       method: 'PUT',
       body,
     }),

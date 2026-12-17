@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { ApiError, UserPreferenceDefaultApi } from '../../../services/api';
-import type { PreferredLanguage } from '../../../types/applicationConfig';
+import { ApiError, ModelResponseLanguageDefaultApi, UserPreferenceDefaultApi } from '../../../services/api';
+import type { ModelResponseLanguage, PreferredLanguage } from '../../../types/applicationConfig';
 import { toast } from '../../../stores/uiStore';
 import { formatTime } from '../../../utils/format';
 
@@ -10,6 +10,7 @@ interface Props {
 }
 
 const OPTIONS: PreferredLanguage[] = ['zh', 'en'];
+const MODEL_OPTIONS: ModelResponseLanguage[] = ['auto', 'zh', 'en'];
 
 export function OtherConfigTab({ instanceId }: Props) {
   const { t } = useTranslation();
@@ -19,6 +20,11 @@ export function OtherConfigTab({ instanceId }: Props) {
   const [hasRemoteConfig, setHasRemoteConfig] = useState(false);
   const [updatedAt, setUpdatedAt] = useState<string | null | undefined>();
   const [saving, setSaving] = useState(false);
+  const [modelLanguage, setModelLanguage] = useState<ModelResponseLanguage>('auto');
+  const [modelHasRemote, setModelHasRemote] = useState(false);
+  const [modelUpdatedAt, setModelUpdatedAt] = useState<string | null | undefined>();
+  const [modelLoadError, setModelLoadError] = useState<string | null>(null);
+  const [modelSaving, setModelSaving] = useState(false);
 
   const reload = useCallback(async () => {
     setLoading(true);
@@ -38,6 +44,21 @@ export function OtherConfigTab({ instanceId }: Props) {
       }
     } finally {
       setLoading(false);
+    }
+    setModelLoadError(null);
+    try {
+      const model = await ModelResponseLanguageDefaultApi.get(instanceId);
+      setModelLanguage(model.model_response_language);
+      setModelHasRemote(true);
+      setModelUpdatedAt(model.updated_at);
+    } catch (e) {
+      if (e instanceof ApiError && e.status === 404) {
+        setModelLanguage('auto');
+        setModelHasRemote(false);
+        setModelUpdatedAt(undefined);
+      } else {
+        setModelLoadError(e instanceof ApiError ? e.detail : (e as Error).message);
+      }
     }
   }, [instanceId]);
 
@@ -62,6 +83,26 @@ export function OtherConfigTab({ instanceId }: Props) {
       );
     } finally {
       setSaving(false);
+    }
+  };
+
+  const saveModel = async () => {
+    setModelSaving(true);
+    try {
+      const data = await ModelResponseLanguageDefaultApi.upsert(instanceId, {
+        model_response_language: modelLanguage,
+      });
+      setModelLanguage(data.model_response_language);
+      setModelHasRemote(true);
+      setModelUpdatedAt(data.updated_at);
+      toast('success', t('success.saved'));
+    } catch (e) {
+      toast(
+        'danger',
+        t('errors.saveFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }),
+      );
+    } finally {
+      setModelSaving(false);
     }
   };
 
@@ -120,6 +161,40 @@ export function OtherConfigTab({ instanceId }: Props) {
             </option>
           ))}
         </select>
+      </div>
+
+      <div className="card">
+        <label className="label">{t('instanceConfig.other.modelResponseLanguage')}</label>
+        <p className="text-[11px] text-muted mb-1">
+          {t('instanceConfig.other.modelResponseLanguageHint')}
+        </p>
+        {modelLoadError ? (
+          <p className="text-sm text-danger">{modelLoadError}</p>
+        ) : (
+          <>
+            {modelHasRemote && modelUpdatedAt && (
+              <span className="text-[11px] text-muted mono">{formatTime(modelUpdatedAt)}</span>
+            )}
+            <select
+              className="input w-full max-w-xs"
+              value={modelLanguage}
+              onChange={(e) => setModelLanguage(e.target.value as ModelResponseLanguage)}
+            >
+              {MODEL_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {t(`instanceConfig.other.modelLang.${opt}`)}
+                </option>
+              ))}
+            </select>
+            <button
+              className="btn primary sm mt-2"
+              onClick={() => void saveModel()}
+              disabled={modelSaving}
+            >
+              {modelSaving ? t('common.loading') : t('common.save')}
+            </button>
+          </>
+        )}
       </div>
     </div>
   );
