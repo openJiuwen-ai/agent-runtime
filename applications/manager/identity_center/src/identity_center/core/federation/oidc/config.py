@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, SecretStr, model_validator
+from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
 from identity_center.infrastructure.config import Settings
 from identity_center.security.tokens import LoginSurface
@@ -17,11 +17,11 @@ class OidcConnectionConfig(BaseModel):
     connection_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     name: str = Field(default="Enterprise SSO", min_length=1, max_length=128)
     flow: Literal["server_code", "browser_pkce"] = "browser_pkce"
-    surface: LoginSurface = "user"
+    surface: LoginSurface | Literal["manager,user"] = "user"
     issuer: str = Field(min_length=1)
     client_id: str = Field(min_length=1)
     client_secret: SecretStr | None = None
-    redirect_uri: str = ""
+    redirect_uri: str | dict[LoginSurface, str] = ""
     organization_id: str = Field(min_length=1, max_length=64)
     access_token_audience: str = Field(min_length=1)
     scope: str = "openid email profile"
@@ -31,6 +31,23 @@ class OidcConnectionConfig(BaseModel):
     # Explicit compatibility option for issuers issuing non-expiring tokens.
     require_exp: bool = True
     claim_mapping: dict[str, str] = Field(default_factory=dict)
+
+    @field_validator("surface", mode="before")
+    @classmethod
+    def normalize_surface(cls, value: object) -> str:
+        """Accept a comma-separated list in either order, keeping sessions single-surface."""
+        if not isinstance(value, str):
+            raise ValueError("surface must be a string")
+        names = {name.strip() for name in value.split(",")}
+        if not names <= {"manager", "user"}:
+            raise ValueError("surface must contain manager, user or both")
+        return ",".join(sorted(names))
+
+    @property
+    def callback_uris(self) -> tuple[str, ...]:
+        if isinstance(self.redirect_uri, str):
+            return (self.redirect_uri,)
+        return tuple(self.redirect_uri.values())
 
     @model_validator(mode="after")
     def validate_connection(self):
@@ -46,6 +63,9 @@ class OidcConnectionConfig(BaseModel):
         has_secret = bool(self.client_secret and self.client_secret.get_secret_value())
         if self.flow == "server_code" and (not self.redirect_uri or not has_secret):
             raise ValueError("server_code requires redirect_uri and client_secret")
+        if isinstance(self.redirect_uri, dict):
+            if self.flow != "server_code" or set(self.redirect_uri) != set(self.surface.split(",")):
+                raise ValueError("redirect_uri must match the configured server_code surfaces")
         if self.flow == "browser_pkce" and self.client_secret is not None:
             raise ValueError("browser_pkce uses a public client without a secret")
         return self

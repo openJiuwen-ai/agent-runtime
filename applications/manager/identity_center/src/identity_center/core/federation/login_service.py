@@ -118,8 +118,8 @@ class IdentityFederationService:
         prefix = prefix.rstrip("/")
         return f"{prefix}{normalized_path}" if prefix else normalized_path
 
-    def login_path(self, connection_id: str) -> str:
-        if self.surface(connection_id) == "user":
+    def login_path(self, surface: LoginSurface) -> str:
+        if surface == "user":
             public_prefix = self.public_path("/").rstrip("/")
             if re.fullmatch(r"(?:/[A-Za-z0-9_-][A-Za-z0-9._~-]*)+/idp", public_prefix):
                 return f"{public_prefix.removesuffix('/idp')}/auth"
@@ -134,12 +134,12 @@ class IdentityFederationService:
     def flow(self, connection_id: str) -> str:
         return self._registration(connection_id).flow
 
-    def surface(self, connection_id: str) -> LoginSurface:
+    def supports_surface(self, connection_id: str, surface: LoginSurface) -> bool:
         options = self._registration(connection_id).options
-        return options.surface if options else "user"
+        return surface in options.surface.split(",") if options else surface == "user"
 
     def require_surface(self, connection_id: str, surface: LoginSurface) -> None:
-        if self.surface(connection_id) != surface:
+        if not self.supports_surface(connection_id, surface):
             raise UnknownFederationConnection("unknown federation connection")
 
     async def browser_configuration(self, connection_id: str) -> dict[str, Any]:
@@ -159,8 +159,9 @@ class IdentityFederationService:
         }
 
     async def login_with_access_token(
-        self, connection_id: str, token: str
+        self, connection_id: str, token: str, *, surface: LoginSurface = "user",
     ) -> dict[str, Any] | str:
+        self.require_surface(connection_id, surface)
         registration = self._registration(connection_id)
         options = registration.options
         if options is None or options.flow != "browser_pkce":
@@ -177,7 +178,7 @@ class IdentityFederationService:
             registration.connection, identity
         )
         result = await IdentityAuthService(self._handler).issue_for_user_id(
-            principal.user_id, surface=self.surface(connection_id)
+            principal.user_id, surface=surface
         )
         if isinstance(result, dict) and options.handoff_access_token:
             result["federation"] = {
@@ -228,9 +229,9 @@ class IdentityFederationService:
     @property
     def secure_browser_cookie(self) -> bool:
         return any(
-            item.options is not None
-            and urlsplit(item.options.redirect_uri).scheme == "https"
-            for item in self._connections.values()
+            urlsplit(uri).scheme == "https"
+            for item in self._connections.values() if item.options is not None
+            for uri in item.options.callback_uris
         )
 
     @property
@@ -254,12 +255,17 @@ class IdentityFederationService:
         )
 
     async def begin_login(
-        self, connection_id: str, return_to: str, *, browser_binding: str | None = None
+        self, connection_id: str, return_to: str, *, browser_binding: str | None = None,
+        surface: LoginSurface = "user",
     ) -> str:
+        self.require_surface(connection_id, surface)
         coordinator = self._require_coordinator(connection_id)
         if self.requires_browser_binding(connection_id) and not browser_binding:
             raise FederationError("OIDC login must be bound to a browser")
-        safe_return_to = _validate_return_to(return_to, self.login_path(connection_id))
+        safe_return_to = _validate_return_to(return_to, self.login_path(surface))
+        state_data = {"surface": surface}
+        if browser_binding:
+            state_data["browser_hash"] = _hash_code(browser_binding)
         request_id = secrets.token_urlsafe(32)
         now = utc_now()
         async with self._system_context.transaction() as session:
@@ -271,9 +277,7 @@ class IdentityFederationService:
                     request_id=request_id,
                     connection_id=connection_id,
                     return_to=safe_return_to,
-                    data={"browser_hash": _hash_code(browser_binding)}
-                    if browser_binding
-                    else None,
+                    data=state_data,
                     expires_at=now
                     + timedelta(seconds=self._settings.federation_request_ttl_seconds),
                     created_at=now,
@@ -313,13 +317,14 @@ class IdentityFederationService:
         parameters: dict[str, str],
         *,
         browser_binding: str | None = None,
+        surface: LoginSurface | None = None,
     ) -> tuple[str, LocalPrincipal]:
         coordinator = self._require_coordinator(connection_id)
         code_data = None
         if self.requires_browser_binding(connection_id):
             request_id = str(parameters.get("state") or "")
             row = await self._take_request(
-                connection_id, request_id, browser_binding=browser_binding
+                connection_id, request_id, browser_binding=browser_binding, surface=surface,
             )
             data = row["data"] or {}
             code_data = {"browser_hash": data["browser_hash"]}
@@ -327,14 +332,14 @@ class IdentityFederationService:
             # redeem the same state or invalidate another callback in flight.
             trusted = ValidatedOidcCallback(parameters, data)
             authentication = await coordinator.consume_callback(connection_id, trusted)
-            return_to = str(row["return_to"])
         else:
             authentication = await coordinator.consume_callback(
                 connection_id, parameters
             )
-            return_to = await self._consume_request(
-                connection_id, authentication.authorization_request_id
+            row = await self._take_request(
+                connection_id, authentication.authorization_request_id, surface=surface,
             )
+        return_to = str(row["return_to"])
         principal = await coordinator.resolve_or_create(
             connection_id,
             authentication.identity,
@@ -357,7 +362,7 @@ class IdentityFederationService:
                 },
             }
         code = await self._create_login_code(
-            principal.user_id, data={**(code_data or {}), "surface": self.surface(connection_id)}
+            principal.user_id, data={**(code_data or {}), "surface": row["data"]["surface"]}
         )
         return _append_query(return_to, {"federation_code": code}), principal
 
@@ -415,11 +420,9 @@ class IdentityFederationService:
             raise FederationError("connection does not use a server callback")
         return coordinator
 
-    async def _consume_request(self, connection_id: str, request_id: str) -> str:
-        return str((await self._take_request(connection_id, request_id))["return_to"])
-
     async def _take_request(
-        self, connection_id: str, request_id: str, *, browser_binding: str | None = None
+        self, connection_id: str, request_id: str, *, browser_binding: str | None = None,
+        surface: LoginSurface | None = None,
     ) -> dict[str, Any]:
         async with self._system_context.transaction() as session:
             row = await _one_mapping(
@@ -431,6 +434,11 @@ class IdentityFederationService:
             if row is None or str(row["connection_id"]) != connection_id:
                 raise FederationError("federation login request is missing or expired")
             data = row.get("data") or {}
+            # Only the initiating entry point can complete this login, even for a shared connection.
+            started_on = data.get("surface")
+            if started_on not in ("manager", "user") or (surface is not None and surface != started_on):
+                raise FederationError("federation login surface mismatch")
+            self.require_surface(connection_id, started_on)
             if self.requires_browser_binding(connection_id) and not _matches_browser(
                 data, browser_binding
             ):
