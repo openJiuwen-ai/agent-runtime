@@ -37,7 +37,6 @@ from manager_server.core.template.compressor_model_resolver import (
 from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.logger import get_logger
 from manager_server.infrastructure.match_expr import (
-    WORKSPACE_QUOTA_MATCH_NAMES,
     canonicalize_match_expr,
     iter_equality_binds,
     validate_match_expr,
@@ -1338,9 +1337,7 @@ def _validate_quota_policy(table: str, body: dict[str, Any], row: dict[str, Any]
         if source == SOURCE_APPROVAL:
             normalized["priority"] = APPROVAL_POLICY_PRIORITY
         _require_percents(normalized["soft_percent"], normalized["hard_percent"])
-        normalized["match_expr"] = validate_match_expr(
-            normalized["match_expr"], allowed_names=WORKSPACE_QUOTA_MATCH_NAMES
-        )
+        normalized["match_expr"] = validate_match_expr(normalized["match_expr"])
         return normalized
 
     normalized = _CREATE_SCHEMAS[table].model_validate(body).model_dump()
