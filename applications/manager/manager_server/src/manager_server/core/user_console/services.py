@@ -19,7 +19,6 @@ from manager_server.core.instance_resource.runtime_config_sync import (
     build_service_scope_index,
     resolve_service_template_id,
 )
-from manager_server.core.user_console.agent_identity import try_build_agent_identity
 from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.match_expr import evaluate_match_expr
 from manager_server.infrastructure.utils import utc_now
@@ -143,10 +142,8 @@ class UserConsoleService:
 
         业务键均为 id：``bot_id`` / ``group_id`` / ``user_id`` / ``cluster_id``。
 
-        ``agent_id`` 由 ``runtime_template_id`` + ``agent_template_id`` 经 base62
-        可逆编码得到（43 字符，见 ``agent_identity`` 模块），无法推导时置空；
         名称取资源配置名 ``resource_name``（缺省 ``bot_id``）。凡有授权的组合
-        均返回，不再依赖管理面 Agent 模板（``agent_definition``）；运行时模板
+        均返回，不依赖管理面 Agent 模板（``agent_definition``）；运行时模板
         按 ``(priority ASC, scope_id ASC)`` first-fit 解析，与 Runtime 选路一致。
         """
         uid = str(user_id or "").strip()
@@ -212,10 +209,6 @@ class UserConsoleService:
                         group_id=group_id,
                         bot_id=bot_id,
                     )
-                    identity = try_build_agent_identity(
-                        runtime_template_id, agent_template_id
-                    )
-                    agent_id = identity[0] if identity else ""
                     agent_name = resource_name or bot_id
                     out.append(
                         {
@@ -225,7 +218,6 @@ class UserConsoleService:
                             "cluster_id": jid,
                             "runtime_template_id": runtime_template_id,
                             "agent_template_id": agent_template_id,
-                            "agent_id": agent_id,
                             "agent_name": agent_name,
                             "resource_name": resource_name,
                             "allow_local_skill_upload": bool(
