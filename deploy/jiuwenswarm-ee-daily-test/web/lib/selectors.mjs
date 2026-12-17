@@ -52,18 +52,7 @@ export const agentTemplate = {
   saveBtn: /保存|确定|提交/i,
 };
 
-// ---- 6.4 Agent ID ----
-// 左导航：Agent ID；新建按钮：+ 新增 Agent ID
-export const agent = {
-  nav: /Agent\s*ID/,
-  newBtn: /\+?\s*新增\s*Agent\s*ID/,
-  nameField: /Agent\s*名\s*称|名称|name/i,
-  templateSelect: /Agent\s*模板|关联\s*模板|template/i,
-  runtimeSelect: /运行\s*时\s*模板|运行时|runtime/i,
-  saveBtn: /保存|确定|提交/i,
-};
-
-// ---- 6.5 集群创建向导 ----
+// ---- 6.4 集群创建向导 ----
 // 左导航：集群管理；新建按钮：+ 新建集群
 export const cluster = {
   nav: /集群管理/,

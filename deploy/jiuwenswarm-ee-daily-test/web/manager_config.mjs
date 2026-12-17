@@ -2,7 +2,6 @@
 //   组织管理：建组织 + 加 user1
 //   导入模型：上传 conf/model.xlsx（访问配置在运行副本中注入，内存盘暂存、上传即删）
 //   Agent模板：新建 + 关联模型
-//   Agent ID：关联 agent模板 + 默认运行时模板
 //   新建集群：接入服务→准入→运行资源→Agent绑定
 //
 // 用法: node manager_config.mjs [--headed]
@@ -98,7 +97,7 @@ function cleanupModelXlsx(file) {
 // 测试资源命名（脚本内部常量，非配置项）
 const ORG       = 'jiuwenswarm-org';
 const AGENT_TPL = 'jiuwenswarm-agent-tpl';
-const AGENT     = 'jiuwenswarm-agent';
+const AGENT     = 'jiuwenswarm-agent';   // 四步向导"Agent资源"步的绑定名称
 const CLUSTER   = 'jiuwenswarm-cluster';
 const RUNTIME   = 'default';   // 部署后系统自带的默认运行时模板
 
@@ -265,44 +264,6 @@ async function main() {
       }
       await settle(page, 1500); await shot(page, 'runtime-imported');
     });
-
-    await step(page, 'Agent ID：关联 agent模板 + 默认运行时模板', async () => {
-      await dismissModal(page);
-      await clickNav(page, S.agent.nav);
-      await settle(page);       await clickText(page, S.agent.newBtn);
-      await settle(page, 1500);       // Agent 名称（label"Agent 名称*"）
-      await fillField(page, /Agent\s*名称/, AGENT);   // 字段缺失即抛，禁止空名保存
-      // 两个原生 <select>：Agent模板 / 运行时模板（页面可能有隐藏的筛选 select，需按选项内容找）
-      // 选项列表异步加载：轮询等待目标选项出现
-      const pickOption = async (name) => {
-        for (let round = 0; round < 12; round++) {
-          const n = await page.locator('select').count();
-          for (let i = 0; i < n; i++) {
-            const sel = page.locator('select').nth(i);
-            if (!(await sel.isVisible().catch(() => false))) continue;
-            const opt = sel.locator('option', { hasText: name }).first();
-            const val = await opt.getAttribute('value', { timeout: 1500 }).catch(() => null);
-            if (val) { await sel.selectOption(val); return; }
-          }
-          await page.waitForTimeout(1500);
-        }
-        throw new Error(`等待 18s 后仍没有可见 select 含选项 ${name}`);
-      };
-      await pickOption(AGENT_TPL);
-      await pickOption(RUNTIME);
-      await page.locator('button', { hasText: /^保存$/ }).first().click({ timeout: 8000 });
-      await settle(page, 2500);
-      // 保存后回列表验证 Agent 已创建（断言类失败，不吞）
-      await clickNav(page, S.agent.nav);
-      await settle(page, 1500);
-      await shot(page, 'agent-created');
-      const agentRow = page.locator('tr, [class*="row"]', { hasText: AGENT }).first();
-      if (!(await agentRow.isVisible({ timeout: 8000 }).catch(() => false))) {
-        throw new Error(`保存后列表未出现 ${AGENT}（Agent ID 创建失败）`);
-      }
-    });
-
-
 
     await step(page, '新建集群（接入服务→准入→运行资源→Agent绑定）', async () => {
       await dismissModal(page);

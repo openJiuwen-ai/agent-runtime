@@ -6,11 +6,11 @@
 
 | 阶段 | 验证点 |
 |---|---|
-| 1. 清理环境 | 删除旧版本镜像、namespace、数据库，保证干净起点 |
+| 1. 清理环境 | 删除旧版本镜像（kubectl 起一次性特权 Pod 进节点清理，免 SSH）、namespace、数据库，保证干净起点 |
 | 2. 流水线检查 | 预拉取 9 个组件镜像，核对是否为当日构建（仅每日构建版本） |
 | 3-4. 下载部署 | 下载部署工具 zip，`up` + `manager up` 拉起全部组件 |
 | 5. 健康检查 | 所有 pod Running + Ready |
-| 6. 配置管理面 | 自动创建组织（user1 加入）、导入模型、创建 Agent模板、创建 Agent ID、导入运行时模板、集群四步向导（接入服务/集群准入/Agent资源/运行资源） |
+| 6. 配置管理面 | 自动创建组织（user1 加入）、导入模型、创建 Agent模板、导入运行时模板、集群四步向导（接入服务/集群准入/Agent资源/运行资源） |
 | 7. 用户面冒烟 | user1 登录用户面：发送「你好」验证对话；`bash` 工具执行 `ls -la` 验证沙箱；`write-file` 工具写文件验证沙箱，每步展开工具调用详情截图 |
 
 ## 快速开始
@@ -23,7 +23,7 @@ echo 'sk-xxxx' > conf/model-api-key && chmod 600 conf/model-api-key
 ./run.sh
 ```
 
-前置条件：本机为集群 control-plane 节点且能执行 `kubectl`；能免密 ssh 到 worker 节点；`node≥18`、`python3`、`unzip` 已安装。web 自动化依赖（chromium 系统库/playwright）会在首次运行时自动探测安装。
+前置条件：本机能执行 `kubectl` 且对目标集群有管理员权限（节点镜像清理在集群内起一次性特权 Pod 完成，无需 SSH 免密——SSH+ctr 通道仅作无 Pod 创建权限时的回退）；`node≥18`、`python3`、`unzip` 已安装。web 自动化依赖（chromium 系统库/playwright/中文字体）会在首次运行时自动探测安装，Debian/Ubuntu 走 `apt`、openEuler/RHEL 走 `dnf`。
 
 ## 运行方式
 
@@ -31,7 +31,7 @@ echo 'sk-xxxx' > conf/model-api-key && chmod 600 conf/model-api-key
 
 默认测试 `conf/config.env` 里 `DAILY_BUILD_VERSION`（默认 `0.0.1`）：
 
-- 下载 `JiuwenSwarm_DeployTool_OCP_0.0.1_amd64.zip` 并解压部署
+- 下载部署工具 zip 并解压部署（包名形如 `JiuwenSwarm_DeployTool_OCP_0.0.1_arm64.zip`）
 - 部署前校验 9 个组件镜像是否为**当日构建**，非当日视为流水线失败并中止（`PREFETCH_STRICT=0` 可降级为警告继续）
 
 适用场景：每天验证当日流水线产物。
@@ -40,16 +40,12 @@ echo 'sk-xxxx' > conf/model-api-key && chmod 600 conf/model-api-key
 
 测试任意指定版本，如 `VERSION=0.0.17g ./run.sh`（`0.0.17g` 只是举例）：
 
-- 下载 `JiuwenSwarm_DeployTool_OCP_0.0.17g_amd64.zip` 并解压部署
+- 下载部署工具 zip 并解压部署（包名形如 `JiuwenSwarm_DeployTool_OCP_0.0.17g_arm64.zip`）
 - 自动跳过流水线日期检查（历史版本镜像是旧产物属正常）
 
 适用场景：回归测试某个历史版本。
 
-**3. `VERSION=<版本号> ARCH=arm64 ./run.sh`（指定架构）**
-
-在指定版本的基础上选择 CPU 架构（默认 `amd64`）。适用场景：arm64 环境。
-
-**4. `DEPLOY_DIR=/path/to/dir ./run.sh`** —— 使用已解压好的部署工具目录：
+**3. `DEPLOY_DIR=/path/to/dir ./run.sh`** —— 使用已解压好的部署工具目录：
 
 - 跳过下载、解压与镜像清理，直接用该目录里的 deploy.sh 部署
 - **无需指定版本号**：部署的镜像与配置由该目录的 `.env.custom` 决定
@@ -65,7 +61,7 @@ echo 'sk-xxxx' > conf/model-api-key && chmod 600 conf/model-api-key
 ./run.sh prefetch     # 2. 仅预拉取+流水线检查
 ./run.sh deploy       # 3,4. 仅下载+部署
 ./run.sh health       # 5. 仅健康检查
-./run.sh discover     # 6. 仅发现 NodePort
+./run.sh discover     # 6. 仅发现 web 暴露地址（Route/NodePort）
 ./run.sh config       # 7. 仅管理面配置（admin）
 ./run.sh chat         # 8. 仅用户面聊天冒烟（user1）
 ./run.sh chat --headed   # 有头浏览器（调试用）
@@ -95,7 +91,6 @@ runs/20261209-153206/
 | 配置 | 默认 | 说明 |
 |---|---|---|
 | `VERSION` | `0.0.1` | 部署工具版本，决定下载与镜像 tag |
-| `ARCH` | `amd64` | CPU 架构 |
 | `DEPLOY_DIR` | （空） | 测试已解压部署工具目录 |
 | `NAMESPACE` | `jiuwenswarmtest` | 部署命名空间 |
 | `MODEL_CRED_FILE` | `conf/model-api-key` | 模型服务凭据文件（不入仓） |
