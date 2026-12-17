@@ -98,6 +98,7 @@ class SingleLeaderCoordinator:
         gather_window_sec: float = 0.08,
         meta_ttl_sec: int | None = None,
         clock: RedisAlignedClock | None = None,
+        max_hold_sec: float | None = None,
     ) -> None:
         self._redis = redis
         self._instance_id = instance_id
@@ -116,7 +117,13 @@ class SingleLeaderCoordinator:
             lock_ttl_sec=lock_ttl_sec,
             token_prefix=token_prefix,
             instance_id=instance_id,
+            max_hold_sec=max_hold_sec,
         )
+
+    @property
+    def tick_lock(self) -> TickLock:
+        """本协调器持有的执行锁（只读访问，供装配校验 / 诊断）。"""
+        return self._lock
 
     @property
     def lock_lost_event(self) -> asyncio.Event:

@@ -15,11 +15,20 @@ import asyncio
 import fakeredis.aioredis
 import pytest
 
+from openjiuwen_runtime.service.context.periodic.coordinator.single_leader import (
+    SingleLeaderCoordinator,
+)
 from openjiuwen_runtime.service.context.periodic.factory import (
     _LOCK_TTL_FLOOR_SEC,
     create_single_leader_job,
 )
-from openjiuwen_runtime.service.context.periodic.lock import TickLock
+from openjiuwen_runtime.service.context.periodic.lock import (
+    TickLock,
+    _MAX_HOLD_SLACK_SEC,
+    _RELEASE_DELETE_WAIT_SEC,
+    _STOP_RENEW_WAIT_SEC,
+    max_hold_from_tick_timeout,
+)
 from openjiuwen_runtime.service.context.periodic.runner import JobRunner
 from openjiuwen_runtime.service.context.periodic.schedule.interval import (
     IntervalSchedule,
@@ -131,6 +140,175 @@ async def test_renew_marks_lost_after_consecutive_failures():
     lock.start_renew(token)
     await asyncio.wait_for(lock.lost_event.wait(), timeout=2)
     assert lock.lost
+
+
+@pytest.mark.unit
+def test_max_hold_derived_from_tick_timeout():
+    """续期硬上限 = tick_timeout + slack；无 tick 上限则不设硬上限。"""
+    assert max_hold_from_tick_timeout(None) is None
+    assert max_hold_from_tick_timeout(30) == pytest.approx(30 + _MAX_HOLD_SLACK_SEC)
+    # 与 factory 相同的装配路径：max_hold 经 Coordinator 注入 TickLock
+    coord = SingleLeaderCoordinator(
+        fakeredis.aioredis.FakeRedis(),
+        lock_key="lock:j-hold",
+        instance_id="inst-1",
+        max_hold_sec=max_hold_from_tick_timeout(30),
+    )
+    assert coord.tick_lock.max_hold_sec == pytest.approx(30 + _MAX_HOLD_SLACK_SEC)
+
+
+@pytest.mark.unit
+async def test_renew_stops_when_token_cleared_without_cancel():
+    """放锁清空 token 后，续期循环即使 cancel 未生效也会自行退出。"""
+    redis = fakeredis.aioredis.FakeRedis()
+    lock = TickLock(
+        redis, lock_key="k", lock_ttl_sec=5,
+        token_prefix="j", instance_id="inst-1",
+        renew_interval_sec=0.02,
+    )
+    token = await lock.try_acquire()
+    assert token is not None
+    entered = asyncio.Event()
+    release_hang = asyncio.Event()
+
+    async def hung_renew(tok: str) -> bool:
+        entered.set()
+        await release_hang.wait()
+        return True
+
+    lock.renew_once = hung_renew  # type: ignore[assignment]
+    lock.start_renew(token)
+    await asyncio.wait_for(entered.wait(), timeout=1)
+    assert lock.renew_active
+
+    # 模拟「引用已丢、cancel 打不穿」：只清 token，不 cancel
+    renew_task = lock.detach_renew_refs()
+    assert renew_task is not None
+    release_hang.set()
+    await asyncio.wait_for(renew_task, timeout=1)
+    assert renew_task.done()
+    assert await redis.get("k") is not None  # 未走删锁，key 仍在
+
+
+@pytest.mark.unit
+async def test_release_times_out_hung_renew_and_still_deletes():
+    """续期卡在 renew_once 时，放锁等待超时后仍删除锁（防僵尸锁）。"""
+    redis = fakeredis.aioredis.FakeRedis()
+    lock = TickLock(
+        redis, lock_key="k", lock_ttl_sec=5,
+        token_prefix="j", instance_id="inst-1",
+        renew_interval_sec=0.02,
+    )
+    token = await lock.try_acquire()
+    assert token is not None
+    entered = asyncio.Event()
+    hang = asyncio.Event()
+
+    async def hung_renew(tok: str) -> bool:
+        entered.set()
+        try:
+            await hang.wait()
+        except asyncio.CancelledError:
+            # 模拟 redis-py 抖动：取消信号到了也不退出
+            await hang.wait()
+            raise
+        return True
+
+    lock.renew_once = hung_renew  # type: ignore[assignment]
+    lock.start_renew(token)
+    await asyncio.wait_for(entered.wait(), timeout=1)
+
+    t0 = asyncio.get_running_loop().time()
+    released = await asyncio.wait_for(lock.release_if_owner(token), timeout=5)
+    elapsed = asyncio.get_running_loop().time() - t0
+    assert released is True
+    assert await redis.get("k") is None
+    # 应在 stop-renew 超时附近返回，而不是永久挂起
+    assert elapsed >= _STOP_RENEW_WAIT_SEC * 0.5
+    assert elapsed < _STOP_RENEW_WAIT_SEC + 1.5
+    hang.set()
+
+
+@pytest.mark.unit
+async def test_renew_marks_lost_after_max_hold():
+    """超过 max_hold 后强制停续期并标失锁，杜绝孤儿无限续命。"""
+    redis = fakeredis.aioredis.FakeRedis()
+    lock = TickLock(
+        redis, lock_key="k", lock_ttl_sec=5,
+        token_prefix="j", instance_id="inst-1",
+        renew_interval_sec=0.02,
+        max_hold_sec=0.05,
+    )
+    token = await lock.try_acquire()
+    assert token is not None
+    lock.start_renew(token)
+    await asyncio.wait_for(lock.lost_event.wait(), timeout=2)
+    assert lock.lost
+    await lock.join_renew(timeout=1)
+    assert not lock.renew_active
+
+
+@pytest.mark.unit
+async def test_renew_does_not_fire_after_sleep_past_max_hold():
+    """sleep 跨越 deadline 后不得再 renew_once（P3：硬上限非软边界）。"""
+    redis = fakeredis.aioredis.FakeRedis()
+    lock = TickLock(
+        redis, lock_key="k", lock_ttl_sec=5,
+        token_prefix="j", instance_id="inst-1",
+        renew_interval_sec=0.2,
+        max_hold_sec=0.05,
+    )
+    token = await lock.try_acquire()
+    assert token is not None
+    calls = {"n": 0}
+
+    async def counting_renew(tok: str) -> bool:
+        calls["n"] += 1
+        return True
+
+    lock.renew_once = counting_renew  # type: ignore[assignment]
+    lock.start_renew(token)
+    await asyncio.wait_for(lock.lost_event.wait(), timeout=2)
+    await lock.join_renew(timeout=1)
+    # 首圈 sleep(0.2) 已过 0.05s deadline，sleep 后应直接退出，0 次续期
+    assert calls["n"] == 0
+
+
+@pytest.mark.unit
+async def test_release_times_out_when_delete_ignores_cancel():
+    """删锁 Redis 调用吞取消时，shield 超时仍须让 release 返回（P2）。"""
+    redis = fakeredis.aioredis.FakeRedis()
+    lock = TickLock(
+        redis, lock_key="k", lock_ttl_sec=5,
+        token_prefix="j", instance_id="inst-1",
+    )
+    token = await lock.try_acquire()
+    assert token is not None
+    entered = asyncio.Event()
+    hang = asyncio.Event()
+    orig_eval = redis.eval
+
+    async def hung_eval(*a, **kw):
+        entered.set()
+        try:
+            await hang.wait()
+        except asyncio.CancelledError:
+            await hang.wait()
+            raise
+        return 1
+
+    redis.eval = hung_eval  # type: ignore[method-assign]
+    try:
+        t0 = asyncio.get_running_loop().time()
+        released = await asyncio.wait_for(lock.release_if_owner(token), timeout=8)
+        elapsed = asyncio.get_running_loop().time() - t0
+        assert released is False
+        assert elapsed >= _RELEASE_DELETE_WAIT_SEC * 0.5
+        assert elapsed < _RELEASE_DELETE_WAIT_SEC + 1.5
+        await asyncio.wait_for(entered.wait(), timeout=1)
+    finally:
+        hang.set()
+        redis.eval = orig_eval  # type: ignore[method-assign]
 
 
 # ---------------------------------------------------------------- 开火判据

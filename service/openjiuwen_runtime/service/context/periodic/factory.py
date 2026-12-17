@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from .clock import RedisAlignedClock
 from .coordinator.single_leader import SingleLeaderCoordinator
+from .lock import max_hold_from_tick_timeout
 from .runner import JobRunner
 from .schedule.interval import IntervalSchedule
 
@@ -76,6 +77,7 @@ def create_single_leader_job(
             gather_window_sec=gather,
             meta_ttl_sec=meta_ttl,
             clock=clock,
+            max_hold_sec=max_hold_from_tick_timeout(tick_timeout_sec),
         ),
         on_tick=on_tick,
         instance_id=instance_id,
