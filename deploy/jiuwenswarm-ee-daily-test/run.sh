@@ -9,17 +9,70 @@ cd "$SCRIPT_DIR"
 TOTAL_START_TS="$(date +%s)"
 declare -a STAGE_NAMES=() STAGE_SECS=()
 record_stage() { STAGE_NAMES+=("$1"); STAGE_SECS+=("$2"); }
-print_summary() {
+FAILED_STAGE=""   # 第一个失败阶段名（run_step 失败时记录；通知/状态文件据此展示结果）
+_FINISHED=0       # finish_run 重入防护（EXIT trap 内再次 exit 不重复落盘）
+
+# 运行结果落盘 runs/<TS>/status.json（飞书战报 lib/notify.sh 的数据源）：
+# 状态、第一个失败阶段、版本/架构、各阶段耗时、总耗时。数组经 tab 分隔环境变量传给 python 组 JSON
+write_status() {
+  local total="$1" status="$2" rc="$3" joined="" i
+  for i in "${!STAGE_NAMES[@]}"; do
+    joined+="${STAGE_NAMES[$i]}"$'\t'"${STAGE_SECS[$i]}"$'\n'
+  done
+  STATUS_JSON_STATUS="$status" STATUS_JSON_TOTAL="$total" STATUS_JSON_EXIT="$rc" \
+  STATUS_JSON_FAILED="$FAILED_STAGE" STATUS_JSON_STAGES="$joined" \
+  STATUS_JSON_VERSION="${VERSION:-}" STATUS_JSON_ARCH="${ARCH:-}" \
+  python3 - "$RUN_DIR/status.json" <<'PY'
+import json, os, sys
+from datetime import datetime
+
+path = sys.argv[1]
+stages = {}
+for line in os.environ.get("STATUS_JSON_STAGES", "").splitlines():
+    if "\t" in line:
+        name, secs = line.split("\t", 1)
+        stages[name] = int(secs) if secs.isdigit() else secs
+finished = datetime.now()
+total = int(os.environ["STATUS_JSON_TOTAL"])
+d = {
+    "status": os.environ["STATUS_JSON_STATUS"],
+    "exit_code": int(os.environ["STATUS_JSON_EXIT"]),
+    "failed_stage": os.environ["STATUS_JSON_FAILED"] or None,
+    "started_at": finished.timestamp() - total,
+    "finished_at": finished.isoformat(timespec="seconds"),
+    "total_secs": total,
+    "version": os.environ["STATUS_JSON_VERSION"] or None,
+    "arch": os.environ["STATUS_JSON_ARCH"] or None,
+    "date": os.path.basename(os.path.dirname(path))[:8],
+    "stages": stages,
+}
+with open(path, "w", encoding="utf-8") as fh:
+    json.dump(d, fh, ensure_ascii=False, indent=2)
+PY
+}
+
+finish_run() {   # 唯一退出出口（兼 EXIT trap）：耗时汇总 → 状态判定 → 落盘 status.json → 飞书战报 → exit
+  local rc="${1:-$?}"   # 显式调用取 $1；作为 EXIT trap 无参调用时取触发退出的退出码
+  [ "$_FINISHED" = 0 ] || exit "$rc"   # EXIT trap 重入防护：已收尾则仅保证退出码
+  _FINISHED=1
   local total=$(( $(date +%s) - TOTAL_START_TS ))
-  [ "${#STAGE_NAMES[@]}" -eq 0 ] && return   # usage/极早退出时不打印空汇总
+  [ "${#STAGE_NAMES[@]}" -gt 0 ] || exit "$rc"   # usage/极早退出：无阶段不留痕不打汇总
   printf "\n\033[1;35m==== 耗时汇总 ====\033[0m\n"
   local i
   for i in "${!STAGE_NAMES[@]}"; do
     printf "  %s: %ss\n" "${STAGE_NAMES[$i]}" "${STAGE_SECS[$i]}"
   done
   printf "  \033[1;35m总耗时 %ss（约 %d 分 %d 秒）\033[0m\n" "$total" $((total/60)) $((total%60))
+  # 状态判定：有失败阶段 → failed；跑满预期阶段数且退出码 0 → success；其余 → incomplete（未完成）
+  local status
+  if [ -n "$FAILED_STAGE" ]; then status="failed"
+  elif [ "$rc" -eq 0 ] && [ "${#STAGE_NAMES[@]}" -ge "${EXPECTED_STAGE_COUNT:-999}" ]; then status="success"
+  else status="incomplete"
+  fi
+  write_status "$total" "$status" "$rc" && bash lib/notify.sh "$RUN_DIR" || true   # best-effort，不影响退出码
+  exit "$rc"
 }
-trap print_summary EXIT
+trap finish_run EXIT
 
 # shellcheck source=conf/config.env
 source ./conf/config.env
@@ -35,15 +88,15 @@ check_model_cred() {
     c_err "缺少模型服务凭据文件：conf/model-api-key"
     c_err "处理方法：编辑 conf/model-api-key（去掉注释行，写入 sk- 开头的访问串），然后 chmod 600"
     c_err "缺失时导入的模型无法对话，主流程中止"
-    exit 1
+    return 1
   fi
   # 读取凭据：经编解码器处理——明文态自动转换为混淆态落盘，混淆态在内存中解码使用，明文不回写
-  MODEL_AUTH="$(python3 "$SCRIPT_DIR/lib/cred_codec.py" "$MODEL_CRED_FILE")" || exit 1
+  MODEL_AUTH="$(python3 "$SCRIPT_DIR/lib/cred_codec.py" "$MODEL_CRED_FILE")" || return 1
   export MODEL_AUTH
 
   if [ -z "$MODEL_AUTH" ]; then
     c_err "凭据文件内容为空：conf/model-api-key —— 请去掉注释行，写入 sk- 开头的访问串"
-    exit 1
+    return 1
   fi
   case "$MODEL_AUTH" in
     sk-*) ;;
@@ -63,7 +116,7 @@ h = {c.value: i for i, c in enumerate(ws[1], 1)}
 print("API_BASE=" + str(ws.cell(row=2, column=h["".join(("api", "_base"))]).value))
 print("MODEL_ID=" + str(ws.cell(row=2, column=h["".join(("model", "_id"))]).value))
 PY
-)" || { c_err "无法读取 conf/model.xlsx（模型服务地址/标识）—— 请确认文件存在且未损坏"; exit 1; }
+)" || { c_err "无法读取 conf/model.xlsx（模型服务地址/标识）—— 请确认文件存在且未损坏"; return 1; }
 
   resp_file="$(mktemp)"
   code=$(curl -s -o "$resp_file" -w '%{http_code}' --max-time 20 \
@@ -81,7 +134,7 @@ PY
       *) c_err "模型服务响应异常（HTTP $code）：$API_BASE${reason:+；服务端说明：$reason}" ;;
     esac
     rm -f "$resp_file"
-    exit 1
+    return 1
   fi
   rm -f "$resp_file"
 }
@@ -139,6 +192,7 @@ run_step() {
   local elapsed=$(( $(date +%s) - start_ts ))
   record_stage "$step_name" "$elapsed"
   if [ $rc -ne 0 ]; then
+    [ -n "$FAILED_STAGE" ] || FAILED_STAGE="$step_name"
     c_err "$step_name 失败（rc=$rc，耗时 ${elapsed}s）→ $RUN_LOGS_DIR/$log_file"
     return $rc
   fi
@@ -165,19 +219,19 @@ check_deploy_deps() {
   is_openshift || kind_rc=$?
   if [ "$kind_rc" -eq 2 ]; then
     c_err "无法判定集群形态（kubectl api-resources 探测为空）—— 请检查 kubeconfig/kubectl 是否可用（或集群连通性）"
-    exit 1
+    return 1
   elif [ "$kind_rc" -eq 1 ]; then
     for cmd in yq kubectl; do
-      command -v "$cmd" >/dev/null 2>&1 || { c_err "k8s 集群缺少部署依赖: $cmd"; exit 1; }
+      command -v "$cmd" >/dev/null 2>&1 || { c_err "k8s 集群缺少部署依赖: $cmd"; return 1; }
     done
     c_ok "k8s 集群部署依赖就绪（yq/kubectl）"
   else
     for cmd in curl yq jq; do
-      command -v "$cmd" >/dev/null 2>&1 || { c_err "OCP 集群缺少部署依赖: $cmd"; exit 1; }
+      command -v "$cmd" >/dev/null 2>&1 || { c_err "OCP 集群缺少部署依赖: $cmd"; return 1; }
     done
     if [ -z "${TOKEN:-}" ] && ! command -v oc >/dev/null 2>&1; then
       c_err "OCP 集群缺少部署依赖: oc（装 oc 并 oc login，或 TOKEN=<token> 传入后可免 oc）"
-      exit 1
+      return 1
     fi
     c_ok "OCP 集群部署依赖就绪（curl/yq/jq + oc 或 TOKEN）"
   fi
@@ -293,20 +347,20 @@ check_web_deps() {
 
 run_clean()     { run_step "1. 清理环境"                  01-clean.log     bash lib/clean.sh; }
 run_prefetch()  { run_step "2. 预拉取镜像并检查流水线"    02-prefetch.log   bash lib/prefetch.sh; }
-run_deploy()    { run_step "3,4. 下载并部署"              03-deploy.log     bash lib/fetch_deploy.sh; }
-run_health()    { run_step "5. 健康检查"                  05-health.log     bash lib/health_check.sh; }
+run_deploy()    { run_step "3. 下载并部署"                03-deploy.log     bash lib/fetch_deploy.sh; }
+run_health()    { run_step "4. 健康检查"                  04-health.log     bash lib/health_check.sh; }
 run_discover()  {
   # 步骤标题按集群形态输出（lib/common.sh 探测；能到这里说明 preflight 已成功判定形态）
   source ./lib/common.sh
   local kind_name="NodePort"
   is_openshift && kind_name="Route"
-  run_step "6. 发现 ${kind_name}" 06-discover.log  bash lib/discover.sh
+  run_step "5. 发现 ${kind_name}" 05-discover.log  bash lib/discover.sh
 }
 run_config()     {
-  run_step "7. manager-web 配置（admin）"                 07-manager-config.log  bash -c 'cd web && node manager_config.mjs "$@"' _ "$@"
+  run_step "6. manager-web 配置（admin）"                 06-manager-config.log  bash -c 'cd web && node manager_config.mjs "$@"' _ "$@"
 }
 run_chat()       {
-  run_step "8. 用户面聊天冒烟（user1）"                   08-user-smoke.log      bash -c 'cd web && node user_chat.mjs "$@"' _ "$@"
+  run_step "7. 用户面聊天冒烟（user1）"                   07-user-smoke.log      bash -c 'cd web && node user_chat.mjs "$@"' _ "$@"
 }
 
 usage() {
@@ -316,8 +370,8 @@ usage() {
   all       全流程
   clean     1. 清理（镜像/namespace/数据库）
   prefetch  2. 预拉取镜像并检查构建日期（流水线是否成功）
-  deploy    3,4. 下载+部署
-  health    5. 健康检查
+  deploy    3. 下载+部署
+  health    4. 健康检查
   discover  发现 web 暴露地址（openshift→Route / k8s→NodePort，写出 .endpoints）
   config    manager-web 配置（admin）      [--headed]
   chat      用户面聊天冒烟（user1）        [--headed]
@@ -328,18 +382,29 @@ EOF
 # ---- 0. 前置校验：所有快速检查先做，任何一项不通过立即退出（不浪费时间跑耗时步骤）----
 preflight() {
   c_step "0. 前置校验（凭据 / 模型可达性 / 部署依赖 / web 依赖）"
-  check_model_cred         # 凭据文件存在且非空
-  check_model_reachable    # 模型服务可达、凭据有效
-  check_deploy_deps        # 部署工具依赖按集群形态校验（k8s: yq/kubectl；OCP: curl/yq/jq + oc 或 TOKEN）；探测失败无法判定形态时直接报错
-  check_web_deps           # chromium 系统库 / playwright / chromium / 中文字体
+  check_model_cred || return 1         # 凭据文件存在且非空
+  check_model_reachable || return 1    # 模型服务可达、凭据有效
+  check_deploy_deps || return 1        # 部署工具依赖按集群形态校验（k8s: yq/kubectl；OCP: curl/yq/jq + oc 或 TOKEN）；探测失败无法判定形态时直接报错
+  check_web_deps || return 1           # chromium 系统库 / playwright / chromium / 中文字体
   c_ok "前置校验全部通过"
 }
 
 [ $# -ge 1 ] || set -- all
 STEP="$1"; shift || true
 _preflight_t0="$(date +%s)"
-preflight
+if ! preflight; then
+  # 前置校验失败也要落盘并报战报：否则凭据过期/模型不可达这类常见失败在群里无声
+  [ -n "$FAILED_STAGE" ] || FAILED_STAGE="0. 前置校验"
+  record_stage "0. 前置校验" $(( $(date +%s) - _preflight_t0 ))
+  finish_run 1   # 统一出口：落盘 status.json（failed）→ 飞书战报 → 退出
+fi
 record_stage "0. 前置校验" $(( $(date +%s) - _preflight_t0 ))
+# 本次调用的预期阶段数（含 0. 前置校验）：print_summary 据此判定阶段是否全部跑完，
+# 未跑完且无失败阶段 → incomplete（未完成，不冒充成功/失败）
+case "$STEP" in
+  all)                                               EXPECTED_STAGE_COUNT=8 ;;
+  clean|prefetch|deploy|health|discover|config|chat) EXPECTED_STAGE_COUNT=2 ;;
+esac
 case "$STEP" in
   all)       run_clean && run_prefetch && run_deploy && run_health && run_discover && run_config && run_chat ;;
   clean)     run_clean ;;
@@ -351,3 +416,4 @@ case "$STEP" in
   chat)      run_chat "$@" ;;
   *)         usage ;;
 esac
+finish_run 0   # 全部阶段完成 → 统一出口（正常退出：落盘 status.json + 飞书战报）

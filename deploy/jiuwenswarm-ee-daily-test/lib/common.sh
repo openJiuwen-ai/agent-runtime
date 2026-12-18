@@ -23,3 +23,29 @@ is_openshift() {
   fi
   [ "$IS_OPENSHIFT" = 1 ]
 }
+
+# ---------- 模板渲染（对齐部署工具 template_handler.sh 的 <<VAR>> 模式） ----------
+# 提取模板中的 <<VAR>> 占位符（去重排序）
+extract_placeholders() { # $1=模板文件 → stdout: 占位符列表
+  grep -oE '<<[^>]+>>' "$1" | sort -u
+}
+
+# 渲染 <<VAR>> 占位符模板到 stdout：render_tpl <模板文件> <关联数组名>
+# 占位符从模板自提取，值按同名键取自传入的关联数组（nameref，同部署工具 DEPLOY_VARS 用法）；
+# 缺键报错 return 1；值转义 \ & |（sed 替换串与分隔符保留字符）后逐个替换
+render_tpl() {
+  local tpl="$1" ph var val
+  local -n vars="$2"
+  [ -f "$tpl" ] || return 1
+  local -a seds=()
+  for ph in $(extract_placeholders "$tpl"); do
+    var="${ph#<<}"; var="${var%>>}"
+    val="${vars[$var]:-}"
+    [ -n "$val" ] || { printf '[ERR] render_tpl: 变量未设置: %s\n' "$var" >&2; return 1; }
+    val="${val//\\/\\\\}"
+    val="${val//&/\\&}"
+    val="${val//|/\\|}"
+    seds+=(-e "s|<<$var>>|$val|g")
+  done
+  sed "${seds[@]}" "$tpl"
+}

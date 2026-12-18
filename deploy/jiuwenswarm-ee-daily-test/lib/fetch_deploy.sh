@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 步骤 3,4：获取部署工具 → 部署
+# 步骤 3：获取部署工具 → 部署
 #   部署工具来源二选一：
 #   A. conf/config.env 配置了 DEPLOY_DIR（预置解压目录）→ 直接使用，跳过下载解压
 #   B. 默认：按 VERSION+ARCH 下载 zip → 解压到 runs/<TS>/deploy-tool/
@@ -15,7 +15,7 @@ c_step() { printf "\n\033[1;35m==== %s ====\033[0m\n" "$*"; }
 
 if [ -n "${DEPLOY_DIR:-}" ]; then
   # ---------- 路径 A：使用预置部署工具目录 ----------
-  c_step "3,4. 使用预置部署工具目录（跳过下载与解压）"
+  c_step "3. 使用预置部署工具目录（跳过下载与解压）"
   DEPLOY_DIR="$DEPLOY_DIR"
   [ -d "$DEPLOY_DIR" ] || { c_err "预置目录不存在：$DEPLOY_DIR"; exit 1; }
   [ -x "$DEPLOY_DIR/deploy.sh" ] || { c_err "预置目录里没有可执行 deploy.sh：$DEPLOY_DIR/deploy.sh"; exit 1; }
@@ -26,7 +26,7 @@ else
   # ---------- 路径 B：下载 zip → 解压 ----------
   DEPLOY_DIR="${DEPLOY_ROOT}/${DEPLOY_DIR_NAME}"
 
-  c_step "3. 下载安装包"
+  c_step "3.1. 下载安装包"
   mkdir -p "$DEPLOY_ROOT"
   if [ -f "$DEPLOY_PKG_LOCAL" ] && [ "${FORCE_DOWNLOAD:-0}" != "1" ]; then
     c_ok "已存在 $DEPLOY_PKG_LOCAL，跳过下载（FORCE_DOWNLOAD=1 可强制重下）"
@@ -40,7 +40,7 @@ else
     c_ok "下载完成"
   fi
 
-  c_step "4. 解压并部署"
+  c_step "3.2. 解压并部署"
   if [ -d "$DEPLOY_DIR" ] && [ "${FORCE_UNZIP:-0}" != "1" ]; then
     c_info "解压目录已存在：$DEPLOY_DIR（FORCE_UNZIP=1 可强制重新解压）"
   else

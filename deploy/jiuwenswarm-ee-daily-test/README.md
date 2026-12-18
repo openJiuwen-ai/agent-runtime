@@ -8,10 +8,10 @@
 |---|---|
 | 1. 清理环境 | 删除旧版本镜像（kubectl 起一次性特权 Pod 进节点清理，免 SSH）、namespace、数据库，保证干净起点 |
 | 2. 流水线检查 | 预拉取 9 个组件镜像，核对是否为当日构建（仅每日构建版本） |
-| 3-4. 下载部署 | 下载部署工具 zip，`up` + `manager up` 拉起全部组件 |
-| 5. 健康检查 | 所有 pod Running + Ready |
-| 6. 配置管理面 | 自动创建组织（user1 加入）、导入模型、创建 Agent模板、导入运行时模板、集群四步向导（接入服务/集群准入/Agent资源/运行资源） |
-| 7. 用户面冒烟 | user1 登录用户面：发送「你好」验证对话；`bash` 工具执行 `ls -la` 验证沙箱；`write-file` 工具写文件验证沙箱，每步展开工具调用详情截图 |
+| 3. 下载部署 | 下载部署工具 zip，`up` + `manager up` 拉起全部组件 |
+| 4. 健康检查 | 所有 pod Running + Ready |
+| 5. 配置管理面 | 自动创建组织（user1 加入）、导入模型、创建 Agent模板、导入运行时模板、集群四步向导（接入服务/集群准入/Agent资源/运行资源） |
+| 6. 用户面冒烟 | user1 登录用户面：发送「你好」验证对话；`bash` 工具执行 `ls -la` 验证沙箱；`write-file` 工具写文件验证沙箱，每步展开工具调用详情截图 |
 
 ## 快速开始
 
@@ -59,11 +59,11 @@ echo 'sk-xxxx' > conf/model-api-key && chmod 600 conf/model-api-key
 ```bash
 ./run.sh clean        # 1. 仅清理
 ./run.sh prefetch     # 2. 仅预拉取+流水线检查
-./run.sh deploy       # 3,4. 仅下载+部署
-./run.sh health       # 5. 仅健康检查
-./run.sh discover     # 6. 仅发现 web 暴露地址（Route/NodePort）
-./run.sh config       # 7. 仅管理面配置（admin）
-./run.sh chat         # 8. 仅用户面聊天冒烟（user1）
+./run.sh deploy       # 3. 仅下载+部署
+./run.sh health       # 4. 仅健康检查
+./run.sh discover     # 5. 仅发现 web 暴露地址（Route/NodePort）
+./run.sh config       # 6. 仅管理面配置（admin）
+./run.sh chat         # 7. 仅用户面聊天冒烟（user1）
 ./run.sh chat --headed   # 有头浏览器（调试用）
 ```
 
