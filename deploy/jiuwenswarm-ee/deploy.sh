@@ -15,7 +15,7 @@
 #
 # 配置与渲染：templates/ 为清单模板（<<VAR>> 占位符），镜像名与 namespace 统一维护在
 # .env.custom；up 前渲染到 conf/（渲染产物即部署清单）；down 不渲染，直接消费
-# conf/ 现有清单（按部署时资源名卸载），缺失时提示先 down --render-only 补齐。
+# conf/ 现有清单（按部署时资源名卸载），缺失时提示先 up --render-only 补齐。
 #
 # 约束：观测开启时 loki → otel → observability（镜像已填时）先于 agentserver，
 # agentserver 先于 gateway；OBSERVABILITY_ENABLED=false（默认）时跳过观测栈。
@@ -53,6 +53,7 @@ main() {
   [ "$CMD" != up ] || link_mtls_check
   progress_json phase phase=validate state=ok
   filter_targets_by_external_mode
+  resolve_agent_memory_target
   filter_targets_by_deploy_mode   # 三模式目标派生（up 专属；down 模式无关）
   filter_targets_by_observability # loki/otel/observability：开关、外挂、镜像是否已填
   KCTL_NS="${DEPLOY_VARS["NAMESPACE"]}"   # 全部组件的 namespace 由 .env.custom / -n 统一控制
@@ -60,6 +61,7 @@ main() {
   # --render-only：只渲染清单（纯本地 awk，不需要集群连接与 oc token）
   if [ "${DEPLOY_VARS["RENDER_ONLY"]}" = "true" ]; then
     info "--render-only：只渲染清单，不连接集群"
+    resolve_agent_memory_dependency
     _CURRENT_PHASE=render; progress_json phase phase=render state=start
     render_templates
     success "渲染完成 → $CONF_DIR"
@@ -100,39 +102,26 @@ main() {
     # 卸载不渲染，直接消费 conf/ 现有清单（上次 up 渲染的部署时形态）：
     # 资源名与在役资源一致，模板漂移也不会漏删；conf/ 产物不被 down 覆盖。
     # 非 K8s 清单（agentserver.json）卸载不消费，缺失不校验
-    local missing=() miss_comps=() cf comp
+    local missing=() miss_comps=() cf comp expected_ns
     for comp in "${TARGETS[@]}"; do
       local need_render=0
+      expected_ns=$(component_ns "$comp") || error "无法确定组件 ${comp} 的命名空间"
       for cf in $(component_files "$comp"); do
         case "$cf" in *.json) continue;; esac
-        [ -f "$CONF_DIR/$cf" ] || { missing+=("$cf"); need_render=1; }
+        if [ ! -f "$CONF_DIR/$cf" ]; then
+          missing+=("$cf")
+          need_render=1
+          continue
+        fi
+        validate_delete_manifest "$CONF_DIR/$cf" "$expected_ns"
       done
       [ "$need_render" = 1 ] || continue
       [ "$comp" = nfs-sc ] && comp=nfs   # nfs-sc 由 nfs 目标统一解析（非用户入口），缺失提示回 nfs
       in_array "$comp" "${miss_comps[@]}" || miss_comps+=("$comp")
     done
     if [ ${#missing[@]} -gt 0 ]; then
-      error "conf/ 缺卸载所需清单: ${missing[*]}
-先执行 ./deploy.sh up ${miss_comps[*]} --render-only 补齐渲染（产物落 conf/），再执行 down"
-    fi
-    # kubectl delete -f 以清单内 namespace 为准（-n 不同也不改写删除目标）：
-    # 校验 conf/ 内嵌 ns 与 -n 一致，防卸载错命名空间或静默删空；
-    # 例外：组件实际 ns（component_ns，如 nfs 按基础服务规则定位）与
-    # -n 解耦，内嵌 ns 命中组件实际 ns 时放行
-    local probe_ns="" probe_comp=""
-    for comp in "${TARGETS[@]}"; do
-      for cf in $(component_files "$comp"); do
-        case "$cf" in *.json) continue;; esac
-        [ -f "$CONF_DIR/$cf" ] || continue
-        probe_comp="$comp"
-        probe_ns=$(yq -r '.metadata.namespace // ""' "$CONF_DIR/$cf" 2>/dev/null | head -1)
-        break 2
-      done
-    done
-    if [ -n "$probe_ns" ] && [ "$probe_ns" != "$KCTL_NS" ] \
-      && [ "$probe_ns" != "$(component_ns "$probe_comp")" ]; then
-      error "conf/ 清单 namespace=$probe_ns 与卸载目标 -n $KCTL_NS 不一致
-用 -n $probe_ns 卸载，或 ./deploy.sh up --render-only 重新渲染"
+      error "$CONF_DIR 缺卸载所需清单: ${missing[*]}
+先执行 ./deploy.sh up ${miss_comps[*]} -n $KCTL_NS --render-only 补齐渲染，再执行 down"
     fi
     local reversed=() i
     for ((i=${#TARGETS[@]}-1; i>=0; i--)); do reversed+=("${TARGETS[$i]}"); done

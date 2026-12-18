@@ -55,6 +55,8 @@ ALLOWED_ENV_KEYS = frozenset(
     {
         *IMAGE_ENV_KEYS,
         *REPLICA_ENV_KEYS,
+        "AGENT_MEMORY_IMAGE",
+        "AGENT_MEMORY_STORAGE_SIZE",
         # 形态
         "AGENT_RUNTIME_DEPLOY_MODE",
         "SANDBOX_TYPE",
@@ -231,6 +233,10 @@ def validate_env_value(key: str, value: str) -> str:
         raise ValueError(f"{key} 含非法字符（引号/反斜杠/换行）")
     if key in IMAGE_ENV_KEYS and not ENV_VALUE_RE.match(text):
         raise ValueError(f"{key} 镜像名非法: {text}")
+    if key == "AGENT_MEMORY_IMAGE" and text and not re.fullmatch(r"[A-Za-z0-9._:@/-]+", text):
+        raise ValueError("AGENT_MEMORY_IMAGE 镜像名非法")
+    if key == "AGENT_MEMORY_STORAGE_SIZE" and not re.fullmatch(r"[1-9][0-9]*(Mi|Gi|Ti)", text):
+        raise ValueError("AGENT_MEMORY_STORAGE_SIZE 非法（如 4Gi）")
     if key in REPLICA_ENV_KEYS:
         if not text.isdigit() or int(text) < 1:
             raise ValueError(f"{key} 必须为正整数")
