@@ -56,7 +56,7 @@ import { ApprovalSkillPreviewPage } from './pages/approval/ApprovalSkillPreviewP
 import { ResourceWorkspaceFrame } from './components/ResourceWorkspaceFrame';
 import { WorkspaceNote } from './components/WorkspaceNote';
 import { ExpertPackageTemplatesPage } from './pages/templates/ExpertPackageTemplatesPage';
-import { getProductName } from './utils/env';
+import { getProductName, getProductVersion } from './utils/env';
 import {
   AuthUser,
   canAccessManager,
@@ -341,7 +341,7 @@ function Shell() {
           <div className="brand-text">
             <span className="brand-title">
               {t('brand.title')}
-              <span className="brand-version">v0.1.0</span>
+              <span className="brand-version">v{getProductVersion()}</span>
             </span>
             <span className="brand-sub">Manager</span>
           </div>
