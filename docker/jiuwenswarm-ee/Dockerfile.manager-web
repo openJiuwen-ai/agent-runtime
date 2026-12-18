@@ -8,8 +8,10 @@ USER root
 
 ARG NPM_REGISTRY=https://registry.npmmirror.com
 ARG VITE_PRODUCT_NAME=JiuwenSwarm
+ARG VITE_PRODUCT_VERSION=0.1.0
 ENV NPM_CONFIG_REGISTRY=${NPM_REGISTRY} \
-    VITE_PRODUCT_NAME=${VITE_PRODUCT_NAME}
+    VITE_PRODUCT_NAME=${VITE_PRODUCT_NAME} \
+    VITE_PRODUCT_VERSION=${VITE_PRODUCT_VERSION}
 
 WORKDIR /build/applications/manager/manager_web
 COPY applications/manager/manager_web/package.json \
