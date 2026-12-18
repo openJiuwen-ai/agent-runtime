@@ -84,7 +84,7 @@ declare -A DEPLOY_VARS=(
     # ----- 通用（双形态） -----
     ["NAMESPACE"]="default"
     ["RENDER_ONLY"]="false"
-    ["CLUSTER_TYPE"]="openshift"
+    ["CLUSTER_TYPE"]="openshift"         # 由 check_cluster_type_var 自动判断（探测 config.openshift.io API）：openshift|k8s；探测失败时兜底此默认
     ["CLUSTER_API_SERVER"]=""            # openshift 形态必填（http(s) URL），留空自动探测（oc/kubeconfig）；k8s 形态走 kubeconfig，留空
     ["CLUSTER_API_INSECURE"]="true"      # openshift 形态 curl 是否 -k：自签/内网 CA 不在信任库保持 true（默认）；false 须系统 CA 可验证服务端证书
     ["BASE_SVC_NS"]=""                   # 基础服务所在 ns

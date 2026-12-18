@@ -4,8 +4,29 @@ _DEPLOY_VAR_HANDLER_SH=1
 
 # var_handler.sh —— 部署变量校验与渲染前派生
 
-# 集群形态：openshift | k8s
+# 集群形态：openshift | k8s —— 以实际集群 API 自动判断：
+# 探测到 config.openshift.io API → openshift；否则 → k8s。
+# .env.custom / 环境变量里的 CLUSTER_TYPE 不再生效（实测优先，杜绝误配：
+# CLUSTER_TYPE=k8s 误配到 OCP 会注入固定 uid 被 restricted-v2 SCC 拒绝）。
+# --render-only 纯本地渲染不连集群：跳过探测、保持原值（渲染目标形态由用户显式指定，
+# 防止本机 kubeconfig 恰好指向异形态集群时静默改写渲染产物）；部署时 kubectl 不可用
+# 或连不上集群 → 保持原值兜底（默认 openshift）。探测加 timeout 防离线时挂起拖慢流程
 check_cluster_type_var() {
+  local probe
+  if [ "${DEPLOY_VARS["RENDER_ONLY"]:-}" = "true" ]; then
+    info "--render-only：CLUSTER_TYPE 跳过集群探测，保持 ${DEPLOY_VARS["CLUSTER_TYPE"]}"
+  else
+    probe="$(timeout 10 kubectl api-resources 2>/dev/null || true)"
+    if [[ "$probe" == *config.openshift.io* ]]; then
+      DEPLOY_VARS["CLUSTER_TYPE"]="openshift"
+      info "CLUSTER_TYPE 自动判断: openshift（探测到 config.openshift.io API）"
+    elif [ -n "$probe" ]; then
+      DEPLOY_VARS["CLUSTER_TYPE"]="k8s"
+      info "CLUSTER_TYPE 自动判断: k8s（未探测到 OpenShift API）"
+    else
+      warning "无法访问集群 API，CLUSTER_TYPE 保持 ${DEPLOY_VARS["CLUSTER_TYPE"]}（自动判断跳过）"
+    fi
+  fi
   local val="${DEPLOY_VARS["CLUSTER_TYPE"]}"
   [[ "$val" =~ ^(openshift|k8s)$ ]] \
     || error "CLUSTER_TYPE 非法（openshift | k8s）: $val"

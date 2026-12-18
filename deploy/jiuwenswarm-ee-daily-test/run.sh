@@ -5,6 +5,22 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$SCRIPT_DIR"
 
+# ---- 耗时统计：各阶段耗时记录在 STAGE_*，脚本退出（成功/失败）时统一汇总 ----
+TOTAL_START_TS="$(date +%s)"
+declare -a STAGE_NAMES=() STAGE_SECS=()
+record_stage() { STAGE_NAMES+=("$1"); STAGE_SECS+=("$2"); }
+print_summary() {
+  local total=$(( $(date +%s) - TOTAL_START_TS ))
+  [ "${#STAGE_NAMES[@]}" -eq 0 ] && return   # usage/极早退出时不打印空汇总
+  printf "\n\033[1;35m==== 耗时汇总 ====\033[0m\n"
+  local i
+  for i in "${!STAGE_NAMES[@]}"; do
+    printf "  %s: %ss\n" "${STAGE_NAMES[$i]}" "${STAGE_SECS[$i]}"
+  done
+  printf "  \033[1;35m总耗时 %ss（约 %d 分 %d 秒）\033[0m\n" "$total" $((total/60)) $((total%60))
+}
+trap print_summary EXIT
+
 # shellcheck source=conf/config.env
 source ./conf/config.env
 
@@ -121,6 +137,7 @@ run_step() {
   "$@" 2>&1 | tee >(sed -r 's/\x1B\[[0-9;]*[mK]//g' > "$RUN_LOGS_DIR/$log_file")
   local rc=${PIPESTATUS[0]}
   local elapsed=$(( $(date +%s) - start_ts ))
+  record_stage "$step_name" "$elapsed"
   if [ $rc -ne 0 ]; then
     c_err "$step_name 失败（rc=$rc，耗时 ${elapsed}s）→ $RUN_LOGS_DIR/$log_file"
     return $rc
@@ -139,10 +156,42 @@ if [ "${LOG_RETENTION_DAYS:-30}" -gt 0 ]; then
   fi
 fi
 
+# 部署工具运行依赖按集群形态区分（与部署工具 DEPS_K8S/DEPS_OPENSHIFT 一致）：
+#   k8s: yq kubectl；openshift: curl yq jq，且未提供 TOKEN 时另需 oc
+#  （数据面纯 curl，TOKEN 在手时运行期零 oc 调用，故 oc 可免）
+check_deploy_deps() {
+  source ./lib/common.sh
+  local cmd kind_rc=0
+  is_openshift || kind_rc=$?
+  if [ "$kind_rc" -eq 2 ]; then
+    c_err "无法判定集群形态（kubectl api-resources 探测为空）—— 请检查 kubeconfig/kubectl 是否可用（或集群连通性）"
+    exit 1
+  elif [ "$kind_rc" -eq 1 ]; then
+    for cmd in yq kubectl; do
+      command -v "$cmd" >/dev/null 2>&1 || { c_err "k8s 集群缺少部署依赖: $cmd"; exit 1; }
+    done
+    c_ok "k8s 集群部署依赖就绪（yq/kubectl）"
+  else
+    for cmd in curl yq jq; do
+      command -v "$cmd" >/dev/null 2>&1 || { c_err "OCP 集群缺少部署依赖: $cmd"; exit 1; }
+    done
+    if [ -z "${TOKEN:-}" ] && ! command -v oc >/dev/null 2>&1; then
+      c_err "OCP 集群缺少部署依赖: oc（装 oc 并 oc login，或 TOKEN=<token> 传入后可免 oc）"
+      exit 1
+    fi
+    c_ok "OCP 集群部署依赖就绪（curl/yq/jq + oc 或 TOKEN）"
+  fi
+}
+
 # 探测并自动安装 web 自动化依赖（chromium 系统库 / playwright npm 包 / chromium 浏览器）
 # 三项均为一次性安装长期复用；脚本检测到缺失会自动安装
 check_web_deps() {
   local need_syslibs=0
+  # 包管理器探测：Debian/Ubuntu 用 apt，openEuler/RHEL 用 dnf（RPM 包名与 deb 不同）
+  local pm=""
+  if command -v apt-get >/dev/null 2>&1; then pm=apt
+  elif command -v dnf >/dev/null 2>&1 || command -v yum >/dev/null 2>&1; then pm=dnf
+  fi
   # 1. chromium 系统库（任一关键库缺失即视为未装）
   # Ubuntu 24.04+ 部分包名带 t64 后缀（libcups2t64 等），22.04 及更早用原名。
   # os-release 里也有 VERSION 变量，必须在子 shell 里取值，避免污染本脚本的部署版本号
@@ -150,23 +199,50 @@ check_web_deps() {
   local os_major
   os_major="$(. /etc/os-release 2>/dev/null && printf '%s' "${VERSION_ID%%.*}")"
   [ "${os_major:-0}" -ge 24 ] 2>/dev/null && t64="t64"
+  # deb 包名 → RPM 包名映射（openEuler/RHEL 检测与安装均用 RPM 名）
+  local -A rpm_map=(
+    [libnss3]=nss [libnspr4]=nspr [libdrm2]=libdrm [libgbm1]=mesa-libgbm
+    [libxkbcommon0]=libxkbcommon [libxcomposite1]=libXcomposite [libxfixes3]=libXfixes
+    [libxrandr2]=libXrandr [libcups2]=cups-libs [libasound2]=alsa-lib
+    [libatspi2.0-0]=at-spi2-core [libxdamage1]=libXdamage [libpango-1.0-0]=pango
+    [libcairo2]=cairo [libatk1.0-0]=atk [libatk-bridge2.0-0]=at-spi2-atk
+    [libcups2t64]=cups-libs [libasound2t64]=alsa-lib [libatspi2.0-0t64]=at-spi2-core
+    [libatk1.0-0t64]=atk [libatk-bridge2.0-0t64]=at-spi2-atk
+  )
   for lib in libnss3 libnspr4 libdrm2 libgbm1 libxkbcommon0 libxcomposite1 libxfixes3 libxrandr2 \
              "libcups2${t64}" "libasound2${t64}" "libatspi2.0-0${t64}" "libxdamage1" "libpango-1.0-0" "libcairo2" \
              "libatk1.0-0${t64}" "libatk-bridge2.0-0${t64}"; do
-    if ! dpkg -l "$lib" 2>/dev/null | grep -q '^ii'; then need_syslibs=1; break; fi
+    if [ "$pm" = apt ]; then
+      if ! dpkg -l "$lib" 2>/dev/null | grep -q '^ii'; then need_syslibs=1; break; fi
+    elif [ "$pm" = dnf ]; then
+      if ! rpm -q "${rpm_map[$lib]}" >/dev/null 2>&1; then need_syslibs=1; break; fi
+    fi
   done
   if [ $need_syslibs -ne 0 ]; then
-    c_info "安装 chromium 系统依赖（一次性，长期复用）..."
-    sudo apt-get install -y --no-install-recommends \
-      "libcups2${t64}" "libxdamage1" "libpango-1.0-0" "libcairo2" "libasound2${t64}" "libatspi2.0-0${t64}" \
-      libnss3 libnspr4 "libatk1.0-0${t64}" "libatk-bridge2.0-0${t64}" libdrm2 libgbm1 libxkbcommon0 \
-      libxcomposite1 libxfixes3 libxrandr2 >/dev/null 2>&1 \
-      || { c_err "apt 安装系统库失败（可能源问题）"; return 1; }
+    if [ "$pm" = apt ]; then
+      c_info "安装 chromium 系统依赖（一次性，长期复用）..."
+      sudo apt-get install -y --no-install-recommends \
+        "libcups2${t64}" "libxdamage1" "libpango-1.0-0" "libcairo2" "libasound2${t64}" "libatspi2.0-0${t64}" \
+        libnss3 libnspr4 "libatk1.0-0${t64}" "libatk-bridge2.0-0${t64}" libdrm2 libgbm1 libxkbcommon0 \
+        libxcomposite1 libxfixes3 libxrandr2 >/dev/null 2>&1 \
+        || { c_err "apt 安装系统库失败（可能源问题）"; return 1; }
+    elif [ "$pm" = dnf ]; then
+      c_info "安装 chromium 系统依赖（dnf，一次性，长期复用）..."
+      sudo dnf install -y \
+        cups-libs libXdamage pango cairo alsa-lib at-spi2-core \
+        nss nspr atk at-spi2-atk libdrm mesa-libgbm libxkbcommon \
+        libXcomposite libXfixes libXrandr >/dev/null 2>&1 \
+        || { c_err "dnf 安装系统库失败（可能源问题）"; return 1; }
+    else
+      c_err "未识别的包管理器（无 apt-get/dnf/yum），请手动安装 chromium 系统依赖"; return 1
+    fi
   fi
   # 2. playwright npm 包
   if [ ! -d web/node_modules/playwright ]; then
     c_info "安装 playwright npm 包（一次性，已为 node18 锁版）..."
-    ( cd web && npm install --no-audit --no-fund ) || { c_err "npm install 失败"; return 1; }
+    # npm 默认走 registry.npmjs.org 国内很慢，默认用华为云镜像（已导出 NPM_CONFIG_REGISTRY 时不覆盖）
+    ( cd web && NPM_CONFIG_REGISTRY="${NPM_CONFIG_REGISTRY:-https://repo.huaweicloud.com/repository/npm/}" \
+        npm install --no-audit --no-fund ) || { c_err "npm install 失败"; return 1; }
   fi
   # 3. chromium 浏览器（在 ~/.cache/ms-playwright/，全局缓存，不跟项目走）
   #    用与 web/lib/helpers.mjs 一致的参数实际启动验证：缓存构建号与 playwright 包
@@ -174,22 +250,43 @@ check_web_deps() {
   #    重新下载；其余启动失败（沙箱/共享内存等环境问题）只告警不中止——与旧目录检查
   #    行为一致，且重装解决不了环境类问题
   local launch_err=""
-  launch_err="$( cd web && timeout 60 node -e \
+  # set -e 下普通赋值会因命令替换失败直接退出，必须放进 if ! 中才能被捕获
+  if ! launch_err="$( cd web && timeout 60 node -e \
       "import('playwright').then(async ({chromium}) => { const b = await chromium.launch({ headless: true, args: ['--no-sandbox','--disable-dev-shm-usage','--disable-gpu','--disable-software-rasterizer'] }); await b.close(); }).catch(e => { console.error(e && e.message ? e.message.split('\n')[0] : String(e)); process.exit(1); });" \
-    2>&1 )"
-  if [ $? -ne 0 ]; then
+    2>&1 )"; then
     if printf '%s' "$launch_err" | grep -qi "Executable doesn't exist\|download new browsers"; then
       c_info "下载/更新 chromium 浏览器（约 160MB 到 ~/.cache/ms-playwright/）..."
-      ( cd web && npx playwright install chromium ) || { c_err "chromium 下载失败"; return 1; }
+      # 官方 CDN（azureedge.net）国内慢且默认 30s 连接超时会掐断大文件下载：
+      # 默认走 npmmirror 镜像 + 10min 连接超时（已导出同名变量时不覆盖）；
+      # npmmirror 偶缺个别包（如 chromium-headless-shell 1148 为 404）时回退官方 CDN 补下，
+      # 已下好的包有完成标记自动跳过
+      local _pw_host="${PLAYWRIGHT_DOWNLOAD_HOST:-https://cdn.npmmirror.com/binaries/playwright}"
+      local _pw_tmo="${PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT:-600000}"
+      ( cd web && \
+        PLAYWRIGHT_DOWNLOAD_HOST="$_pw_host" \
+        PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT="$_pw_tmo" \
+        npx playwright install chromium ) \
+      || ( cd web && \
+           c_warn "npmmirror 缺包/下载失败，回退官方 CDN 补下（已下好的自动跳过）..." \
+           && PLAYWRIGHT_DOWNLOAD_HOST="https://playwright.azureedge.net" \
+              PLAYWRIGHT_DOWNLOAD_CONNECTION_TIMEOUT="$_pw_tmo" \
+              npx playwright install chromium ) \
+      || { c_err "chromium 下载失败（镜像与官方 CDN 均失败）"; return 1; }
     else
       c_warn "chromium 预检启动失败（跳过重装，真实步骤会给出完整报错）：${launch_err}"
     fi
   fi
   # 4. 中文字体（缺失则截图里中文全是方块乱码）
   if ! fc-list :lang=zh 2>/dev/null | grep -q .; then
-    c_info "安装中文字体 fonts-noto-cjk（一次性，否则截图中文乱码）..."
-    sudo apt-get install -y --no-install-recommends fonts-noto-cjk >/dev/null 2>&1 \
-      || { c_err "中文字体安装失败"; return 1; }
+    if [ "$pm" = dnf ]; then
+      c_info "安装中文字体 google-noto-cjk-fonts（一次性，否则截图中文乱码）..."
+      sudo dnf install -y google-noto-cjk-fonts >/dev/null 2>&1 \
+        || { c_err "中文字体安装失败"; return 1; }
+    else
+      c_info "安装中文字体 fonts-noto-cjk（一次性，否则截图中文乱码）..."
+      sudo apt-get install -y --no-install-recommends fonts-noto-cjk >/dev/null 2>&1 \
+        || { c_err "中文字体安装失败"; return 1; }
+    fi
   fi
   c_ok "web 自动化依赖就绪"
 }
@@ -198,7 +295,13 @@ run_clean()     { run_step "1. 清理环境"                  01-clean.log     b
 run_prefetch()  { run_step "2. 预拉取镜像并检查流水线"    02-prefetch.log   bash lib/prefetch.sh; }
 run_deploy()    { run_step "3,4. 下载并部署"              03-deploy.log     bash lib/fetch_deploy.sh; }
 run_health()    { run_step "5. 健康检查"                  05-health.log     bash lib/health_check.sh; }
-run_discover()  { run_step "6. 发现 NodePort"             06-discover.log   bash lib/discover.sh; }
+run_discover()  {
+  # 步骤标题按集群形态输出（lib/common.sh 探测；能到这里说明 preflight 已成功判定形态）
+  source ./lib/common.sh
+  local kind_name="NodePort"
+  is_openshift && kind_name="Route"
+  run_step "6. 发现 ${kind_name}" 06-discover.log  bash lib/discover.sh
+}
 run_config()     {
   run_step "7. manager-web 配置（admin）"                 07-manager-config.log  bash -c 'cd web && node manager_config.mjs "$@"' _ "$@"
 }
@@ -215,7 +318,7 @@ usage() {
   prefetch  2. 预拉取镜像并检查构建日期（流水线是否成功）
   deploy    3,4. 下载+部署
   health    5. 健康检查
-  discover  发现 NodePort（写出 .endpoints）
+  discover  发现 web 暴露地址（openshift→Route / k8s→NodePort，写出 .endpoints）
   config    manager-web 配置（admin）      [--headed]
   chat      用户面聊天冒烟（user1）        [--headed]
 EOF
@@ -224,16 +327,19 @@ EOF
 
 # ---- 0. 前置校验：所有快速检查先做，任何一项不通过立即退出（不浪费时间跑耗时步骤）----
 preflight() {
-  c_step "0. 前置校验（凭据 / 模型可达性 / web 依赖）"
+  c_step "0. 前置校验（凭据 / 模型可达性 / 部署依赖 / web 依赖）"
   check_model_cred         # 凭据文件存在且非空
   check_model_reachable    # 模型服务可达、凭据有效
+  check_deploy_deps        # 部署工具依赖按集群形态校验（k8s: yq/kubectl；OCP: curl/yq/jq + oc 或 TOKEN）；探测失败无法判定形态时直接报错
   check_web_deps           # chromium 系统库 / playwright / chromium / 中文字体
   c_ok "前置校验全部通过"
 }
 
 [ $# -ge 1 ] || set -- all
 STEP="$1"; shift || true
+_preflight_t0="$(date +%s)"
 preflight
+record_stage "0. 前置校验" $(( $(date +%s) - _preflight_t0 ))
 case "$STEP" in
   all)       run_clean && run_prefetch && run_deploy && run_health && run_discover && run_config && run_chat ;;
   clean)     run_clean ;;
