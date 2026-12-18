@@ -262,8 +262,9 @@ manager-start web      # 仅 Web
 可在 `applications/manager/` 创建 `.env`（可复制 `.env.example`），各服务启动时自动读取：
 
 ```env
-# 产品主展示名（manager_web）
+# 产品主展示名 / 版本号（manager_web）
 VITE_PRODUCT_NAME=JiuwenSwarm
+VITE_PRODUCT_VERSION=0.1.0
 
 # 身份中心
 IDENTITY_REST_HOST=0.0.0.0
