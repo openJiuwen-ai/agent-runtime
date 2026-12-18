@@ -6,6 +6,7 @@
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source ./conf/config.env
+source ./lib/common.sh
 
 LOCAL_IPS="$(hostname -I 2>/dev/null)"
 NODE_LIST="$(kubectl get nodes -o jsonpath='{range .items[*]}{.metadata.name}{","}{.status.addresses[?(@.type=="InternalIP")].address}{"\n"}{end}' 2>/dev/null)"
@@ -52,6 +53,7 @@ done
 # 清理通道：纯 kubectl——在目标节点起一次性特权 Pod（hostPath 挂节点根目录，
 # chroot 进节点清理：containerd 用 ctr（随 containerd 自带），CRI-O 用 crictl），
 # k8s / OpenShift 通用，无需 oc 命令、SSH 密钥或节点预装 crictl。
+# Pod 清单模板：conf/imgclean-pod.template.yaml（<<VAR>> 占位符，渲染后 kubectl create -f -）
 # 调试用镜像需含 chroot（busybox/alpine 均可）；可用 DEBUG_IMAGE 覆盖。
 case "${ARCH:-}" in
   arm64) DEBUG_IMAGE="${DEBUG_IMAGE:-swr.cn-north-4.myhuaweicloud.com/openjiuwen/redis-arm64:7-alpine}" ;;
@@ -65,37 +67,19 @@ if command -v kubectl >/dev/null 2>&1 \
 fi
 
 clean_images_node_pod() { # $1=节点名 → 一次性特权 Pod 进节点清理；失败 return 1 走 ssh 回退
-  local node="$1" b64 safe pod phase logs i
+  local node="$1" b64 safe pod tpl phase logs i
   safe="$(printf '%s' "$node" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | sed 's/-\+$//')"
   pod="imgclean-${safe}-$(date +%s)"
   b64="$(printf 'IMG_PATTERN=%s\n%s' "'$IMG_PATTERN'" "$NODE_CLEAN_BODY" | base64 -w0)"
   c_info "[kubectl pod $node] 清理 tag=:${VERSION} 镜像"
-  cat <<EOF | kubectl create -f - >/dev/null 2>&1 || { c_warn "[$node] 清理 Pod 创建失败（RBAC/PSC？）"; return 1; }
-apiVersion: v1
-kind: Pod
-metadata:
-  name: $pod
-  namespace: default
-spec:
-  restartPolicy: Never
-  activeDeadlineSeconds: 240
-  nodeName: $node
-  containers:
-  - name: clean
-    image: $DEBUG_IMAGE
-    imagePullPolicy: IfNotPresent
-    securityContext:
-      privileged: true
-    command: ["chroot", "/host", "/bin/sh", "-c", "echo $b64 | base64 -d | sh"]
-    volumeMounts:
-    - name: hostroot
-      mountPath: /host
-  volumes:
-  - name: hostroot
-    hostPath:
-      path: /
-      type: Directory
-EOF
+  tpl="conf/imgclean-pod.template.yaml"
+  [ -f "$tpl" ] || { c_warn "[$node] 缺少 Pod 模板 $tpl"; return 1; }
+  local -A tpl_vars=(
+    [POD_NAME]="$pod" [NODE_NAME]="$node" [IMAGE]="$DEBUG_IMAGE" [SCRIPT_B64]="$b64"
+  )
+  render_tpl "$tpl" tpl_vars \
+    | kubectl create -f - >/dev/null 2>&1 \
+    || { c_warn "[$node] 清理 Pod 创建失败（RBAC/PSC？）"; return 1; }
   phase=""
   for i in $(seq 1 50); do
     phase="$(kubectl get pod "$pod" -n default -o jsonpath='{.status.phase}' 2>/dev/null || true)"

@@ -1,0 +1,30 @@
+# 清理镜像用的一次性特权 Pod 模板（lib/clean.sh 渲染下方占位符后 kubectl create -f -）
+#   <<POD_NAME>>   Pod 名：imgclean-<节点名规范化>-<时间戳>
+#   <<NODE_NAME>>  目标节点（nodeName 直达，不经调度器）
+#   <<IMAGE>>      调试镜像：DEBUG_IMAGE（按 ARCH 选 redis-amd64 / redis-arm64，须含 chroot）
+#   <<SCRIPT_B64>> 节点内清理脚本正文（IMG_PATTERN + NODE_CLEAN_BODY 的 base64）
+# 特权 + hostPath 挂节点根目录：chroot 进节点用 ctr/crictl 清理 CRI 镜像
+apiVersion: v1
+kind: Pod
+metadata:
+  name: <<POD_NAME>>
+  namespace: default
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 240
+  nodeName: <<NODE_NAME>>
+  containers:
+  - name: clean
+    image: <<IMAGE>>
+    imagePullPolicy: IfNotPresent
+    securityContext:
+      privileged: true
+    command: ["chroot", "/host", "/bin/sh", "-c", "echo <<SCRIPT_B64>> | base64 -d | sh"]
+    volumeMounts:
+    - name: hostroot
+      mountPath: /host
+  volumes:
+  - name: hostroot
+    hostPath:
+      path: /
+      type: Directory

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 步骤 5：检查所有组件是否启动成功（所有 pod Running 且 Ready）
+# 步骤 4：检查所有组件是否启动成功（所有 pod Running 且 Ready）
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source ./conf/config.env
@@ -19,7 +19,7 @@ not_ready_pods() {
 }
 
 c_step() { printf "\n\033[1;35m==== %s ====\033[0m\n" "$*"; }
-c_step "5. 健康检查：等待 $NAMESPACE 下所有 pod Running+Ready（最多 ${HEALTH_TIMEOUT}s）"
+c_step "4. 健康检查：等待 $NAMESPACE 下所有 pod Running+Ready（最多 ${HEALTH_TIMEOUT}s）"
 
 deadline=$(( SECONDS + HEALTH_TIMEOUT ))
 last_bad=""

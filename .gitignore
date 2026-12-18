@@ -139,3 +139,6 @@ applications/agent_runtime/deploy/agent_runtime.env
 
 # AI coding 文档基础设施：转测资料仅本地保存，不入库（见 .agents/skills/jw-testing）
 /.agents/agent-docs/designs/testing/
+
+# Daily Test 飞书战报 webhook（本地不入库）
+deploy/jiuwenswarm-ee-daily-test/conf/feishu-webhook
