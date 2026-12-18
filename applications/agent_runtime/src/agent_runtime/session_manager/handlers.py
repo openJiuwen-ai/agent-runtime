@@ -24,7 +24,6 @@ from openjiuwen_runtime.service.envelope import Envelope, ResponseEnvelope
 
 from ..errors import AgentRuntimeError, StateUnavailable
 from ..util import now_ts
-from .memory_keys import ensure_memory_key
 
 logger = logging.getLogger("agent_runtime.session_manager")
 
@@ -154,7 +153,6 @@ async def handle_route(ctx, env: Envelope) -> ResponseEnvelope | dict:
         return _infra_fail(env, exc, endpoint="route",
                            duration_ms=(time.monotonic() - t0) * 1000,
                            session=session_id, request_id=metadata.request_id)
-    await ensure_memory_key(group_id, bot_id, metadata.user_id or "")
     result.update(_link_route_metadata(ctx))
     response = ResponseEnvelope(
         type=env.type, metadata=env.metadata, rawdata=result, ok=True,

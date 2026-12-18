@@ -18,8 +18,6 @@ CUSTOM_ENV_FILE="${DEPLOY_ENV_FILE:-$SCRIPT_DIR/.env.custom}"
 # nfs 紧随其后：k8s 形态下 mariadb/mysql/postgresql/minio/agentserver 的数据卷直连挂载 NFS
 ALL_COMPONENTS=(secret nfs nfs-sc mariadb mysql postgresql minio redis loki otel observability agent-memory runtime agentserver gateway web-server web identity manager-server manager-web)
 
-AGENT_MEMORY_KEY_CLAIM="agent-memory-keys-jiuwenswarm-agent-memory-0"
-
 # loki → otel → observability 在产品进程之前（仅 OBSERVABILITY_ENABLED=true 时由
 # filter_targets_by_observability 保留；默认 false 跳过整套观测栈）。
 # observability 镜像未填时即便开关为 true，默认 up 也只跳过界面，loki/otel 仍拉起。
