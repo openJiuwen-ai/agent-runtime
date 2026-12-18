@@ -22,6 +22,7 @@ generated: true
 | [evaluation](#module-evaluation) |
 | [foundation/openjiuwen_runtime](#module-foundation-openjiuwen_runtime) |
 | [foundation/openjiuwen_runtime/foundation/config_contract](#module-foundation-openjiuwen_runtime-foundation-config_contract) |
+| [jiuwenswarm/channels/web/enterprise_web_server](#module-jiuwenswarm-channels-web-enterprise_web_server) |
 | [manager](#module-manager) |
 | [resource_manager](#module-resource_manager) |
 | [service/openjiuwen_runtime](#module-service-openjiuwen_runtime) |
@@ -99,6 +100,7 @@ generated: true
 | [2026-11-subprocess-deploy-mode](features/2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
 | [2026-12-09-jiuwenswarm-ee-lite-deploy](features/F_20261209_1825_jiuwenswarm-ee-lite-deploy.md) | F | jiuwenswarm 企业版 lite 单机部署:纯 shell 编排 + 三仓克隆 + 一键 init | caoyuzhe | 无独立 D：单机部署编排,无上游设计资产;关键取舍与上游 skew 补偿记录在本文 |
 | [F_20261217_1154_ee-agent-memory-deploy](features/F_20261217_1154_ee-agent-memory-deploy.md) | F | JiuwenSwarm 企业版随产品部署 Agent Memory | xy3pe | 无独立 D：按已确认的单副本方案复用产品面组件编排和 Manager 部署参数传递机制，不引入新的调度协议、配置表或页面。 |
+| [S_01_lite-user-plane-view-contract](specs/deploy/S_01_lite-user-plane-view-contract.md) | S | lite 部署工具与用户面 Catalog 的视图契约(强耦合) | caoyuzhe | — |
 
 <a id="module-deploy-jiuwenswarm-ee"></a>
 
@@ -138,6 +140,14 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261208_1144_csi-volume-source](features/F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
+
+<a id="module-jiuwenswarm-channels-web-enterprise_web_server"></a>
+
+## jiuwenswarm/channels/web/enterprise_web_server
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [S_01_lite-user-plane-view-contract](specs/deploy/S_01_lite-user-plane-view-contract.md) | S | lite 部署工具与用户面 Catalog 的视图契约(强耦合) | caoyuzhe | — |
 
 <a id="module-manager"></a>
 

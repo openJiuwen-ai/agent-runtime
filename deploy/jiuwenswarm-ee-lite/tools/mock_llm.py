@@ -2,20 +2,72 @@
 """Mock LLM:OpenAI 兼容 /v1/chat/completions 假端点(shell 版,常驻进程)。
 
 从 ee-lite e2e tests/helpers/mock_llm.py 移植为独立服务:固定端口(缺省
-65501)供 seed_instance.py 的模型模板 api_base 指向,流式/非流式都返回
-"mock-llm-reply-<序号>" 固定台词,用于验证 pod → LLM 全链穿透。
+65501)供 seed_instance.py 的模型模板 api_base 指向,流式/非流式都支持,
+用于验证 pod → LLM 全链穿透。
 
-启动:python tools/mock_llm.py  (PORT_MOCK_LLM 环境变量可覆盖端口)
+回复选择(两级):
+1. 映射表优先:config/mock_llm_replies.json 里按序匹配【最后一条 user 消息
+   文本】(子串包含;以 "re:" 开头为正则),首个命中的固定回复生效——
+   用例作者加"触发串→回复"只需编辑该文件(每次请求热读,改完即生效);
+2. 都不命中 → 默认台词 f"你好,我是{model}助手"(model 取请求体,
+   便于从回复内容确认 pod 解析到了哪个模型模板)。
+
+启动:python tools/mock_llm.py
+  (PORT_MOCK_LLM 覆盖端口;PORT_MOCK_HOST 覆盖监听地址,容器内为 0.0.0.0)
 """
 
 import json
 import os
+import re
 import time
+from pathlib import Path
 from typing import Any, AsyncIterator
 
 import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+
+# 请求→固定回复映射表(config/mock_llm_replies.json;每次请求热读,改完即生效)
+_REPLIES_FILE = os.environ.get(
+    "MOCK_LLM_REPLIES",
+    str(Path(__file__).resolve().parents[1] / "config" / "mock_llm_replies.json"))
+
+
+def _load_replies() -> tuple[list[dict], str]:
+    try:
+        with open(_REPLIES_FILE, encoding="utf-8") as fh:
+            data = json.load(fh)
+        return (data.get("rules") or []), str(data.get("default") or "")
+    except Exception:
+        return [], ""
+
+
+def _last_user_text(messages: list[dict]) -> str:
+    for msg in reversed(messages or []):
+        if msg.get("role") == "user":
+            content = msg.get("content")
+            if isinstance(content, list):
+                content = " ".join(
+                    str(part.get("text") or "") for part in content
+                    if isinstance(part, dict))
+            return str(content or "")
+    return ""
+
+
+def _pick_reply(user_text: str) -> str | None:
+    rules, _default = _load_replies()
+    for rule in rules:
+        expr = str(rule.get("match") or "")
+        reply = str(rule.get("reply") or "")
+        if not reply:
+            continue
+        if expr.startswith("re:"):
+            if re.search(expr[3:], user_text):
+                return reply
+        elif expr and expr in user_text:
+            return reply
+    return None
+
 
 app = FastAPI()
 _req_no = 0
@@ -36,8 +88,8 @@ async def chat_completions(request: Request):
           f"stream={body.get('stream')!r} msgs={len(body.get('messages') or [])}",
           flush=True)
     model = (body or {}).get("model", "mock-model")
-    # 固定台词;model 取请求体,便于从回复内容确认 pod 解析到的模型模板
-    reply = f"你好,我是{model}助手"
+    user_text = _last_user_text((body or {}).get("messages") or [])
+    reply = _pick_reply(user_text) or f"你好,我是{model}助手"
     created = int(time.time())
     base: dict[str, Any] = {
         "id": f"chatcmpl-mock-{n}",

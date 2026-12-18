@@ -17,9 +17,11 @@ source "$PID_DIR/venvs.env" 2>/dev/null || true
   --runtime "http://127.0.0.1:$PORT_RUNTIME" \
   --user-backend "http://127.0.0.1:$PORT_USER_BACKEND" \
   --user-web "http://127.0.0.1:$PORT_USER_WEB" \
+  --user-web-port "$PORT_USER_WEB" \
   --manager-web "http://127.0.0.1:$PORT_MANAGER_WEB" \
   --mock "http://127.0.0.1:$PORT_MOCK_LLM" \
   --gateway-db "$GATEWAY_DB_FILE" \
+  --manager-db "$MANAGER_DB_FILE" \
   --seed-env "$PID_DIR/seed.env" \
   --user user1 --user-password "$USER1_PASSWORD" \
   --admin-password "$ADMIN_PASSWORD"
