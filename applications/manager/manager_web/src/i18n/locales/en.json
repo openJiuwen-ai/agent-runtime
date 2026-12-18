@@ -1320,7 +1320,7 @@
     "sha256": "SHA256 (optional)",
     "sha256Hint": "64 lowercase hex characters for package integrity",
     "sha256Invalid": "SHA256 must be 64 lowercase hex characters",
-    "skillIdHintSpi": "Must match the skill source Skill ID",
+    "skillIdHintSpi": "This skill's ID on the selected skill source",
     "skillIdHintUrl": "Customizable",
     "modeHint": "Fill source_id + version_id for SPI Provider; otherwise fill package_url for URL install",
     "providerIncomplete": "Skill source install requires both Source ID and Version ID",
