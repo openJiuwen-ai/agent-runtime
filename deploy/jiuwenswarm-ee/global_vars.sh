@@ -47,6 +47,8 @@ REPLICAS_VARS=(AGENT_SERVER_REPLICAS GATEWAY_REPLICAS WEB_REPLICAS IDENTITY_REPL
 #   https://swarmskills.openjiuwen.com；填写 → 注入 gateway/agentserver/manager-server）
 # - AGENT_SERVER_REACT_MAX_ITER：主 Agent 一轮调用的模型往返上限
 #   （留空 → ConfigMap 行删除，生成配置不写 react.max_iterations，与个人版一样不限制）
+# - AGENT_EXTRA_TOOLS：自定义工具扩展模块路径（分号分隔，每模块须暴露 register_tools() 工厂；
+#   留空 → ConfigMap 行删除，走 AgentServer 代码默认不挂载）
 # 格式校验与"允许留空"解耦（用户名/URL 不该按 DNS subdomain 误校验）：
 # StorageClass 见 STORAGE_CLASS_VARS（check_storage_class_vars）；其余选填项见 check_optional_vars
 OPTIONAL_VARS=(
@@ -58,6 +60,7 @@ OPTIONAL_VARS=(
     IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS
     TEAM_SKILLS_HUB_BASE_URL
     AGENT_SERVER_REACT_MAX_ITER
+    AGENT_EXTRA_TOOLS
     CURRENT_NODE_NAME
 )
 
@@ -195,6 +198,7 @@ declare -A DEPLOY_VARS=(
     ["MANAGER_DEPLOY_TOKEN_FILE"]=""     # 自动创建 Secret 的 token 来源文件；留空则尝试 oc whoami -t
 
     ["AGENT_SERVER_REACT_MAX_ITER"]=""   # 留空=不注入，主 Agent 不限制轮次；正整数=上限
+    ["AGENT_EXTRA_TOOLS"]=""             # 留空=不注入，AgentServer 不挂载自定义工具扩展；分号分隔模块路径
     ["AGENT_SERVER_REPLICAS"]="1"
     ["GATEWAY_REPLICAS"]="1"
     ["WEB_REPLICAS"]="1"
