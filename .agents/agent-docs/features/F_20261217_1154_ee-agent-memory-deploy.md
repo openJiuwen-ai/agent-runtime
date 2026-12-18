@@ -7,7 +7,6 @@ author_email: xy3.peng@icloud.com
 modules: [deploy, manager, applications/agent_runtime/session_manager]
 files:
   - applications/agent_runtime/src/agent_runtime/session_manager/handlers.py
-  - applications/agent_runtime/src/agent_runtime/session_manager/memory_keys.py
   - applications/agent_runtime/tests/integration/test_route_flow.py
   - deploy/jiuwenswarm-ee/.env.example
   - deploy/jiuwenswarm-ee/args_handler.sh
@@ -30,18 +29,19 @@ created: 2026-12-17
 ## 范围与取舍
 
 - 以产品命名空间为部署边界，每个业务集群使用独立命名空间。指定 `AGENT_MEMORY_IMAGE` 时，默认产品部署先创建内部 Service 和单副本 StatefulSet，等待就绪后再启动 Runtime 或 AgentServer。镜像留空兼容存量部署。部署管理套件不会额外创建记忆服务。
-- 配置镜像后，单独部署 Runtime 或 AgentServer 时按目标命名空间探测记忆服务的 StatefulSet、Service 和密钥 PVC。三者齐全则复用，返回 404 时将 Agent Memory 排在调用方之前部署，其他异常中止部署。离线渲染直接包含记忆服务清单。
+- 配置镜像后，单独部署 Runtime 或 AgentServer 时按目标命名空间探测记忆服务的 StatefulSet、Service、NetworkPolicy 和网关 Secret。四者齐全则复用，返回 404 时将 Agent Memory 排在调用方之前部署，其他异常中止部署。离线渲染直接包含记忆服务清单。
 - 单写实例使用独立 RWO PVC 挂载到 `/app/agent-memory/data`，卸载保留 PVC。Kubernetes 复用工作负载权限注入，开发模式也使用 UID/GID 和 `fsGroup` 1000。OpenShift 由 SCC 分配身份。修正 kubectl 失败分支移动临时文件覆盖响应目标的问题，保证探测失败不会替换 `/dev/null`。
-- Manager 只透传镜像和卷大小。镜像内置 `echo`、`keyword` 和 64 维 `hashing`，默认启动时生成本地鉴权配置，不调用外部模型。部署模板为 AgentServer 注入外部记忆开关、地址及凭据目录。
+- Manager 只透传镜像和数据卷大小。部署工具为 AgentServer 设置开关和服务地址。首次部署生成一把服务密钥，用命名空间内的 `jiuwenswarm-memory-gateway` Secret 向记忆服务和 AgentServer 主容器注入 `JIUWEN_MEMORY_API_KEY`。重复部署和单独卸载记忆服务时保留密钥。完整卸载只回收工具创建的 Secret。
 - StatefulSet 只读挂载节点的 `/tmp/agent-memory-config.yml`。镜像启动脚本把非空配置原样复制到容器内 `/app/agent-memory/config/config.yml`，文件缺失时由 `FileOrCreate` 创建空文件并使用默认配置。配置不写入数据卷，部署工具不需要向 Pod 传输文件。
 - 该方案替代原先通过初始化容器向 PVC 写入配置的做法。节点间不再自动共享配置，调度到其他节点时使用该节点的文件。同一节点上的多个实例共享此路径。集群需允许该只读 hostPath，文件更新后须重建 Pod。
-
-- 单节点新增 16Mi RWO 凭据卷。Runtime 只读挂载 issuer 子目录，full/routing 的路由成功后向 Unix 套接字提交三元组，等待签发完成后返回。状态异常或超时不影响原路由。Agent Memory 单写签发普通用户密钥并持久化，AgentServer 挂载只读，沙箱不挂载。此流程不依赖 Manager 下发用户名单，off 模式没有首次路由触发点。
+- 内网入口只接收来自同一命名空间的 AgentServer Pod 的 TCP 8137 请求。集群须强制执行 NetworkPolicy，
+  并限制 Pod 标签和其他入站放行策略。Pod 内的容器共享网络，沙箱需单独限制出站。不得对外暴露服务。
+- Runtime 路由不再接触记忆凭据。AgentServer 以请求上下文中的组织、Bot 和用户构造 Scope。
+  Agent Memory 使用企业版受信内网入口，必须与新版 AgentServer 一起部署。更新旧 StatefulSet 时需保留
+  数据 PVC 并重新创建 StatefulSet，原密钥 PVC 不再挂载，也不由部署脚本自动删除。
 
 ## 验证与限制
 
-- Linux ARM64 上 Manager 部署工具和环境参数两组测试共 58 项通过。部署用例校验单文件只读挂载、独立数据卷和无初始化容器。移除依赖旧文件传输流程的测试。
-- 单独部署依赖修复后，在 Linux ARM64 重跑 Manager 部署工具与环境参数测试，65 项通过。另用模拟 Kubernetes 响应验证 12 个 CLI 场景，覆盖单独部署、已有资源复用、资源缺失、权限或网络异常、显式指定记忆服务、未配置镜像、无关组件和离线渲染。此次未重新部署真实集群。
-- 本地 K3s 业务命名空间使用新镜像，验证节点文件缺失、非空覆盖、移除文件后重建三种场景。节点文件缺失时自动创建 0 字节文件，服务使用内置配置。覆盖时源文件只读，容器内副本独立、逐字节一致且权限为 0600。
-- 本机全新 K3s 临时命名空间使用正式模板，单节点 local-path 存储。一个 Runtime 客户端、三个加载已合入 !12597 租户读取代码的探针 Pod 验证首次路由并发申请、租户隔离、跨 Pod 文档读取及跨会话搜索。记忆 Pod 重建后，在下一次申请前即可用原密钥读取文档。再次路由后密钥指纹与修改时间未变。
-- 依赖 [agent-memory !679](https://gitcode.com/openJiuwen/agent-memory/pull/679)。未执行真实用户 Web 端全链路回归、多节点、OpenShift、外部模型和完整产品升级验证。
+在 ARM64 K3s 上以 0.1.0.beta01 为底包，用部署工具渲染并应用新清单。保留原数据 PVC，确认服务就绪、AgentServer 可访问 8137、Runtime Pod 无法直连。旧密钥 PVC 已解除挂载，升级不自动销毁旧卷。若节点已有非空配置文件，须选择 `trusted`。网关密钥通过 Secret 注入，不写入节点配置。
+
+配套 AgentServer 和 Agent Memory 完成 Work Agent 与 Cluster 的显式跨会话写入、检索。默认 echo 后端的团队自动抽取返回 503，未验证多节点和 OpenShift。

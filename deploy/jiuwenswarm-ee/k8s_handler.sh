@@ -550,7 +550,7 @@ _ensure_deploy_secret_via_kctl() { # $1=ns $2=secret名 $3=键名 $4=base64值
     fi
     [ "$(_kctl_k8s_err_code "$(cat "$err")")" = 409 ] \
       && { info "部署凭证 Secret 已存在: $secret（并发创建，沿用）"; return 1; }
-    error "创建部署凭证 Secret 失败: $(head -c 200 "$err" 2>/dev/null)"
+    error "创建部署凭证 Secret $secret 失败: $(_kctl_k8s_err_code "$(cat "$err")")"
   fi
   # openshift：curl 通道支持 raw POST。kctl_http 第4参数约定为 body 文件路径
   # （内部 --data-binary @file），须先落盘再传，直接传内容字符串会被 curl 当文件名
@@ -562,7 +562,7 @@ _ensure_deploy_secret_via_kctl() { # $1=ns $2=secret名 $3=键名 $4=base64值
   case "$code" in
     200|201) return 0;;
     409) info "部署凭证 Secret 已存在: $secret（并发创建，沿用）"; return 1;;
-    *)   error "创建部署凭证 Secret 失败: HTTP $code $(head -c 200 "$resp" 2>/dev/null)";;
+    *)   error "创建部署凭证 Secret $secret 失败: HTTP $code";;
   esac
 }
 
