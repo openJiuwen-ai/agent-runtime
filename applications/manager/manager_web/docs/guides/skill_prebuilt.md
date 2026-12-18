@@ -55,7 +55,7 @@
 | ------------------ | ------------------------------------------------------------------------------------ |
 | **模板名称**           | 必填，管理面展示用名称                                                                          |
 | **模板描述**           | 可选，说明用途                                                                              |
-| **Skill ID**       | 必填；SPI 须与技能源侧一致（如 `c0f2e4ba2d7d4cb2b6050de03b92db5b`）；URL 方式可自定义（如 `search/weather`） |
+| **Skill ID**       | 必填；技能源方式从该技能源复制该技能的 ID，SwarmSkillHub 填 `asset_id`（如 `c0f2e4ba2d7d4cb2b6050de03b92db5b`）；URL 方式可自定义（如 `search/weather`） |
 | **技能源 ID + 版本 ID** | 二者同时填写时走 **SPI Provider** 安装（如 `swarmskillhub` + `1.0.0`）                            |
 | **技能包 URL**        | 未走 SPI 时必填，须为合法 `http(s)` 直链；走 URL 安装                                                |
 | **作者**             | 可选，会随模板下发并写入安装账本                                                                     |
@@ -252,7 +252,7 @@ SPI 安装使用技能源上的下载策略，**不回落**到上一节的环境
 
 - 优先使用可信的 SPI 技能源或内网受控 URL；URL 安装建议填写 SHA256
 - URL 方式须把 `package_url` 主机加入 AgentServer 下载白名单，否则同步预置技能时会报主机不在白名单
-- SPI 方式下 Skill ID、源 ID、版本 ID 需与技能源侧元数据一致，并保证该源已配置 `allowed_hosts`（或 Provider 默认白名单）；URL 方式下 Skill ID 可自定义
+- 技能源方式下，Skill ID 和版本 ID 填写该技能在所选技能源上的值，源 ID 填写该技能源的 ID；并保证该源已配置 `allowed_hosts`（或 Provider 默认白名单）。URL 方式下 Skill ID 可自定义
 - 仅创建预置模板而不绑定到 Agent 配置模板，不会下发到用户
 - 变更预置内容或 Agent 配置模板引用后，等待配置刷新推送到运行面；编辑保存时界面会提示刷新成本相关说明
 - 仅改 ConfigMap、不重启 AgentServer Pod 时，新白名单不会进入进程环境变量
