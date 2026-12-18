@@ -18,7 +18,12 @@ import time
 from typing import Any
 from uuid import uuid4
 
-from ..containers import main_health_path, main_sse_port, normalize_pod_spec
+from ..containers import (
+    main_health_path,
+    main_sse_port,
+    normalize_pod_spec,
+    project_pod_spec_for_storage,
+)
 from ..errors import DeployFailed, InvalidParams, MaxPodsReached, PodsStartingUp
 from ..link_mtls import LinkMTLSConfig
 from ..spec_fields import deploy_fingerprint
@@ -104,7 +109,8 @@ class ResourceOrchestrator:
                     "session_ttl": int(pool_config.get("session_ttl", 600)),
                     "pod_concurrency": int(pool_config.get("pod_concurrency", 1)),
                     "deploy_ver": deploy_ver,
-                    "pod_spec_json": json.dumps(pod_spec),
+                    "pod_spec_json": json.dumps(
+                        project_pod_spec_for_storage(pod_spec)),
                 },
             )
 
@@ -429,7 +435,8 @@ class ResourceOrchestrator:
         }
         if pod_spec is not None:
             mapping["deploy_ver"] = _deploy_ver(pod_spec)
-            mapping["pod_spec_json"] = json.dumps(pod_spec)
+            mapping["pod_spec_json"] = json.dumps(
+                project_pod_spec_for_storage(pod_spec))
         await self.state.save_scope_config(scope_id, mapping)
         # ---- 日落排空纪元戳记（2026-09-17 优雅排空）：
         # 本次推送后仍有版本(A 类 sync)或代次(refresh / 路由性排除已先 bump)

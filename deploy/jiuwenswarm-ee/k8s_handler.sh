@@ -706,6 +706,166 @@ apply_sandbox_type_extras() { # $@=本次渲染的清单文件名
 #     legacy pod 注解（container.apparmor.security.beta.kubernetes.io/<名>:
 #     unconfined）落地，该字段不经 apiserver
 
+
+# ---------- Lite/OCP 专用安全配置（seLinuxOptions.type / Localhost seccomp） ----------
+
+# 合并 Lite 安全配置到已有 securityContext JSON（深拷贝；其他字段保持不变）：
+# 仅专属类型开启 → seLinuxOptions={"type": approved}；配置 Localhost → 整体替换
+# seccompProfile 为 {"type":"Localhost","localhostProfile": 文件名}。空配置原样返回。
+_merge_lite_security() { # $1=existing_sc_json $2=approved_selinux_type $3=approved_localhost_profile
+  local sc="$1" typ="$2" prof="$3"
+  if [ -z "$typ" ] && [ -z "$prof" ]; then
+    printf '%s' "$sc"
+    return 0
+  fi
+  [ -n "$typ" ] || error "_merge_lite_security: Localhost seccomp 需要同时提供批准的 SELinux 类型"
+  local merged
+  merged=$(printf '%s' "$sc" | LITE_SELINUX_TYPE="$typ" \
+    yq -p=json -o=json -I=0 '.seLinuxOptions = {"type": strenv(LITE_SELINUX_TYPE)}') \
+    || error "_merge_lite_security: 合并 seLinuxOptions 失败"
+  if [ -n "$prof" ]; then
+    merged=$(printf '%s' "$merged" | LITE_SECCOMP_LOCALHOST="$prof" \
+      yq -p=json -o=json -I=0 '.seccompProfile = {"type": "Localhost", "localhostProfile": strenv(LITE_SECCOMP_LOCALHOST)}') \
+      || error "_merge_lite_security: 合并 seccompProfile 失败"
+  fi
+  printf '%s' "$merged"
+}
+
+# 校验 YAML StatefulSet 中 Lite 目标容器安全上下文（唯一目标/字段精确/其他容器无泄漏）
+_verify_lite_yaml_security() { # $1=file $2=type $3=profile
+  local file="$1" typ="$2" prof="$3"
+  local count tgt_type opt_keys sec_type sec_local sec_keys leaks pod_leak approval_env
+  count=$(yq 'select(.kind == "StatefulSet") | .spec.template.spec.containers | map(select(.name == "jiuwenbox")) | length' "$file") \
+    || error "读取 jiuwenbox 容器失败: $file"
+  [ "$count" = "1" ] || error "jiuwenbox sidecar 必须唯一（count=$count）: $file"
+  tgt_type=$(yq 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "jiuwenbox") | .securityContext.seLinuxOptions.type // ""' "$file")
+  opt_keys=$(yq 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "jiuwenbox") | (.securityContext.seLinuxOptions // {} | keys | length)' "$file")
+  sec_type=$(yq 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "jiuwenbox") | .securityContext.seccompProfile.type // ""' "$file")
+  sec_local=$(yq 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "jiuwenbox") | .securityContext.seccompProfile.localhostProfile // ""' "$file")
+  sec_keys=$(yq 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "jiuwenbox") | (.securityContext.seccompProfile // {} | keys | length)' "$file")
+  if [ -n "$typ" ]; then
+    [ "$tgt_type" = "$typ" ] && [ "$opt_keys" = "1" ] \
+      || error "jiuwenbox seLinuxOptions 注入校验失败: $file"
+  else
+    [ -z "$tgt_type" ] && [ "$opt_keys" = "0" ] \
+      || error "jiuwenbox 基线不应包含 seLinuxOptions: $file"
+  fi
+  if [ -n "$prof" ]; then
+    [ "$sec_type" = "Localhost" ] && [ "$sec_local" = "$prof" ] && [ "$sec_keys" = "2" ] \
+      || error "jiuwenbox seccompProfile Localhost 校验失败: $file"
+  else
+    [ "$sec_type" = "Unconfined" ] && [ -z "$sec_local" ] && [ "$sec_keys" = "1" ] \
+      || error "jiuwenbox seccompProfile 基线校验失败: $file"
+  fi
+  # 批准源不得进入子容器 env
+  approval_env=$(yq 'select(.kind == "StatefulSet") | .spec.template.spec.containers[] | select(.name == "jiuwenbox") | (.env // []) | map(select(.name | test("^AGENT_RUNTIME_LITE_"))) | length' "$file")
+  [ "$approval_env" = "0" ] || error "jiuwenbox 子容器 env 不得包含批准源变量: $file"
+  if [ -n "$typ" ]; then
+    leaks=$(SEC_TYPE="$typ" yq 'select(.kind == "StatefulSet") | .spec.template.spec | ((.containers // []) + (.initContainers // []))[] | select(.name != "jiuwenbox") | select((.securityContext.seLinuxOptions.type // "") == strenv(SEC_TYPE)) | .name' "$file" | grep -c . || true)
+    [ "$leaks" = "0" ] || error "专用 Lite SELinux 类型泄漏到其他容器: $file"
+    pod_leak=$(SEC_TYPE="$typ" yq 'select(.kind == "StatefulSet") | .spec.template.spec | (.securityContext // {}) | ((.seLinuxOptions.type // "") == strenv(SEC_TYPE))' "$file")
+    [ "$pod_leak" != "true" ] || error "专用 Lite SELinux 类型泄漏到 Pod 级 securityContext: $file"
+  fi
+  if [ -n "$prof" ]; then
+    leaks=$(SEC_LOCAL="$prof" yq 'select(.kind == "StatefulSet") | .spec.template.spec | ((.containers // []) + (.initContainers // []))[] | select(.name != "jiuwenbox") | select((.securityContext.seccompProfile.localhostProfile // "") == strenv(SEC_LOCAL)) | .name' "$file" | grep -c . || true)
+    [ "$leaks" = "0" ] || error "专用 Localhost seccomp 泄漏到其他容器: $file"
+    pod_leak=$(SEC_LOCAL="$prof" yq 'select(.kind == "StatefulSet") | .spec.template.spec | (.securityContext // {}) | ((.seccompProfile.localhostProfile // "") == strenv(SEC_LOCAL))' "$file")
+    [ "$pod_leak" != "true" ] || error "专用 Localhost seccomp 泄漏到 Pod 级 securityContext: $file"
+  fi
+}
+
+# 校验 full 模式 agentserver.json 中 Lite 目标容器安全上下文（字段精确/唯一/无泄漏）
+_verify_lite_json_security() { # $1=file $2=type $3=profile
+  local file="$1" typ="$2" prof="$3"
+  local count id_count tgt_type opt_keys sec_type sec_local sec_keys leaks badrefs main_refs approval_env tpl_leak
+  count=$(yq -p=json -o=json '[.rawdata.containers[] | select(.name == "jiuwenbox")] | length' "$file") \
+    || error "读取 jiuwenbox 容器失败: $file"
+  id_count=$(yq -p=json -o=json '[.rawdata.containers[] | select(.container_id == "c-jiuwenbox")] | length' "$file")
+  [ "$count" = "1" ] && [ "$id_count" = "1" ] \
+    || error "jiuwenbox sidecar 必须唯一且 container_id=c-jiuwenbox（name=$count id=$id_count）: $file"
+  badrefs=$(yq -p=json -o=json '[.rawdata.templates[] | select((.sidecar_container_ids // []) | contains(["c-jiuwenbox"]) | not)] | length' "$file")
+  [ "$badrefs" = "0" ] || error "agentserver.json 模板未绑定 c-jiuwenbox sidecar: $file"
+  main_refs=$(yq -p=json -o=json '[.rawdata.templates[] | select(.main_container_id == "c-jiuwenbox")] | length' "$file")
+  [ "$main_refs" = "0" ] || error "c-jiuwenbox 不能作为主容器绑定: $file"
+  tgt_type=$(yq -p=json -o=json -r '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | .securityContext.seLinuxOptions.type // ""' "$file")
+  opt_keys=$(yq -p=json -o=json '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | (.securityContext.seLinuxOptions // {} | keys | length)' "$file")
+  sec_type=$(yq -p=json -o=json -r '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | .securityContext.seccompProfile.type // ""' "$file")
+  sec_local=$(yq -p=json -o=json -r '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | .securityContext.seccompProfile.localhostProfile // ""' "$file")
+  sec_keys=$(yq -p=json -o=json '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | (.securityContext.seccompProfile // {} | keys | length)' "$file")
+  if [ -n "$typ" ]; then
+    [ "$tgt_type" = "$typ" ] && [ "$opt_keys" = "1" ] \
+      || error "jiuwenbox seLinuxOptions 注入校验失败: $file"
+  else
+    [ -z "$tgt_type" ] && [ "$opt_keys" = "0" ] \
+      || error "jiuwenbox 基线不应包含 seLinuxOptions: $file"
+  fi
+  if [ -n "$prof" ]; then
+    [ "$sec_type" = "Localhost" ] && [ "$sec_local" = "$prof" ] && [ "$sec_keys" = "2" ] \
+      || error "jiuwenbox seccompProfile Localhost 校验失败: $file"
+  else
+    [ "$sec_type" = "Unconfined" ] && [ -z "$sec_local" ] && [ "$sec_keys" = "1" ] \
+      || error "jiuwenbox seccompProfile 基线校验失败: $file"
+  fi
+  approval_env=$(yq -p=json -o=json '[.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | (.env // [])[] | select(.name | test("^AGENT_RUNTIME_LITE_"))] | length' "$file")
+  [ "$approval_env" = "0" ] || error "jiuwenbox 子容器 env 不得包含批准源变量: $file"
+  tpl_leak=$(yq -p=json -o=json '.rawdata.templates[] | select(has("securityContext") or has("security_context") or ((.seLinuxOptions // {}) | length) > 0 or ((.seccompProfile // {}) | length) > 0) | .template_id' "$file" | grep -c . || true)
+  [ "$tpl_leak" = "0" ] || error "专用 Lite 安全配置泄漏到模板级: $file"
+  if [ -n "$typ" ]; then
+    leaks=$(SEC_TYPE="$typ" yq -p=json -o=json '.rawdata.containers[] | select(.container_id != "c-jiuwenbox") | select((.securityContext.seLinuxOptions.type // "") == strenv(SEC_TYPE)) | .container_id' "$file" | grep -c . || true)
+    [ "$leaks" = "0" ] || error "专用 Lite SELinux 类型泄漏到其他载荷容器: $file"
+  fi
+  if [ -n "$prof" ]; then
+    leaks=$(SEC_LOCAL="$prof" yq -p=json -o=json '.rawdata.containers[] | select(.container_id != "c-jiuwenbox") | select((.securityContext.seccompProfile.localhostProfile // "") == strenv(SEC_LOCAL)) | .container_id' "$file" | grep -c . || true)
+    [ "$leaks" = "0" ] || error "专用 Localhost seccomp 泄漏到其他载荷容器: $file"
+  fi
+}
+
+# full 模式：仅启用新配置时把管理员批准值注入 agent-runtime Deployment
+_apply_runtime_lite_security_env() { # $@=files
+  local typ="${DEPLOY_VARS["JIUWENBOX_LITE_SELINUX_TYPE"]:-}"
+  [ "${DEPLOY_VARS["CLUSTER_TYPE"]}" = openshift ] || return 0
+  [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox-lite ] || return 0
+  [ -n "$typ" ] || return 0
+  [ "${DEPLOY_VARS["AGENT_RUNTIME_DEPLOY_MODE"]}" = full ] || return 0
+  local prof="${DEPLOY_VARS["JIUWENBOX_LITE_SECCOMP_LOCALHOST"]:-}"
+  local img="${DEPLOY_VARS["JIUWENBOX_IMAGE"]:-}"
+  local f found=0
+  for f in "$@"; do
+    [ "$f" = runtime.yaml ] || continue
+    [ -f "$CONF_DIR/$f" ] || continue
+    found=1
+    LITE_TYPE="$typ" LITE_PROFILE="$prof" LITE_IMAGE="$img" yq -i '
+      (select(.kind == "Deployment" and .metadata.name == "jiuwenswarm-agent-runtime").spec.template.spec.containers[] | select(.name == "agent-runtime") | .env) |=
+        (((. // []) | map(select(.name != "AGENT_RUNTIME_LITE_SELINUX_TYPE" and .name != "AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST" and .name != "AGENT_RUNTIME_LITE_APPROVED_IMAGE"))) + [
+          {"name": "AGENT_RUNTIME_LITE_SELINUX_TYPE", "value": strenv(LITE_TYPE)},
+          {"name": "AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST", "value": strenv(LITE_PROFILE)},
+          {"name": "AGENT_RUNTIME_LITE_APPROVED_IMAGE", "value": strenv(LITE_IMAGE)}
+        ])
+    ' "$CONF_DIR/$f" || error "runtime Lite 安全批准 env 注入失败: $f"
+    local got_type got_prof got_img
+    got_type=$(yq 'select(.kind == "Deployment" and .metadata.name == "jiuwenswarm-agent-runtime").spec.template.spec.containers[] | select(.name == "agent-runtime") | .env[] | select(.name == "AGENT_RUNTIME_LITE_SELINUX_TYPE") | .value' "$CONF_DIR/$f")
+    got_prof=$(yq 'select(.kind == "Deployment" and .metadata.name == "jiuwenswarm-agent-runtime").spec.template.spec.containers[] | select(.name == "agent-runtime") | .env[] | select(.name == "AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST") | .value // ""' "$CONF_DIR/$f")
+    got_img=$(yq 'select(.kind == "Deployment" and .metadata.name == "jiuwenswarm-agent-runtime").spec.template.spec.containers[] | select(.name == "agent-runtime") | .env[] | select(.name == "AGENT_RUNTIME_LITE_APPROVED_IMAGE") | .value' "$CONF_DIR/$f")
+    [ "$got_type" = "$typ" ] && [ "$got_prof" = "$prof" ] && [ "$got_img" = "$img" ] \
+      || error "runtime.yaml 批准值校验失败: $f"
+    info "Lite 安全批准 env 注入：agent-runtime（type=$typ, seccomp_localhost=${prof:-<empty>}）"
+  done
+  [ "$found" = "1" ] || error "full 模式启用 Lite 安全配置但缺少 runtime.yaml"
+  # 确保 runtime 批准值与 agentserver.json 实际渲染值一致（同一组变量产物）
+  if [ -f "$CONF_DIR/agentserver.json" ]; then
+    local json_type json_prof json_img
+    json_type=$(yq -p=json -o=json -r '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | .securityContext.seLinuxOptions.type // ""' "$CONF_DIR/agentserver.json")
+    json_prof=$(yq -p=json -o=json -r '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | .securityContext.seccompProfile.localhostProfile // ""' "$CONF_DIR/agentserver.json")
+    json_img=$(yq -p=json -o=json -r '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | .image // ""' "$CONF_DIR/agentserver.json")
+    [ "$json_type" = "$typ" ] && [ "$json_prof" = "$prof" ] && [ "$json_img" = "$img" ] \
+      || error "runtime.yaml 与 agentserver.json 的 Lite 批准值不一致"
+  fi
+}
+
+apply_lite_security_extras() { # $@=本次渲染的清单文件名
+  _apply_runtime_lite_security_env "$@"
+}
+
 # ---------- Kubernetes 集群版本探测与比较 ----------
 # 版本取自 apiserver /version，进程内缓存（多清单渲染只探测一次）；minor 兼容发行版
 # 后缀（如 "31+"、"31.3-gke.0"，取数字前缀）。RENDER_ONLY / 连不上集群 → 保持 unknown，
@@ -760,6 +920,15 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
     sc='{"runAsUser":0,"runAsGroup":0,"capabilities":{"add":["SYS_ADMIN","NET_ADMIN"]},"seccompProfile":{"type":"Unconfined"}}'
     vm='[{"name":"agentserver-data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"hp-cgroup","mountPath":"/sys/fs/cgroup"}]'
   fi
+  local lite_type="" lite_profile=""
+  if [ "$is_lite" -eq 1 ] && [ "${DEPLOY_VARS["CLUSTER_TYPE"]}" = openshift ]; then
+    lite_type="${DEPLOY_VARS["JIUWENBOX_LITE_SELINUX_TYPE"]:-}"
+    lite_profile="${DEPLOY_VARS["JIUWENBOX_LITE_SECCOMP_LOCALHOST"]:-}"
+    if [ -n "$lite_type" ] || [ -n "$lite_profile" ]; then
+      sc=$(_merge_lite_security "$sc" "$lite_type" "$lite_profile") \
+        || error "Lite 安全上下文合并失败: $1"
+    fi
+  fi
   yq -i '
     (select(.kind == "StatefulSet").spec.template.spec.containers) |= (. + [{
       "name": "jiuwenbox",
@@ -782,8 +951,8 @@ _apply_jiuwenbox_sidecar_yaml() { # $1=agentserver.yaml
   if [ "$is_lite" -eq 0 ]; then
     yq -i '(select(.kind == "StatefulSet").spec.template.spec.volumes) |= (. + [{"name": "hp-cgroup", "hostPath": {"path": "/sys/fs/cgroup", "type": "Directory"}}])' "$1"
   fi
-  # 注入校验：jiuwenbox 容器必须有；hp-cgroup 卷仅非 Lite 校验
-  [ "$(yq 'select(.kind == "StatefulSet").spec.template.spec.containers[] | select(.name == "jiuwenbox") | .name' "$1")" = "jiuwenbox" ]     || error "jiuwenbox sidecar 注入校验失败: $1"
+  # 注入校验：jiuwenbox 容器唯一 + 安全字段精确/无泄漏；hp-cgroup 卷仅非 Lite 校验
+  _verify_lite_yaml_security "$1" "$lite_type" "$lite_profile"
   if [ "$is_lite" -eq 0 ]; then
     [ "$(yq 'select(.kind == "StatefulSet").spec.template.spec.volumes[] | select(.name == "hp-cgroup") | .name' "$1")" = "hp-cgroup" ]     || error "hp-cgroup 卷注入校验失败: $1"
   fi
@@ -823,6 +992,15 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
     vm='[{"name":"data","mountPath":"/home/app/.jiuwenswarm/profile"},{"name":"hp-cgroup","mountPath":"/sys/fs/cgroup"}]'
     va='[{"name":"hp-cgroup","hostPath":{"path":"/sys/fs/cgroup","type":"Directory"}}]'
   fi
+  local lite_type="" lite_profile=""
+  if [ "$is_lite" -eq 1 ] && [ "${DEPLOY_VARS["CLUSTER_TYPE"]}" = openshift ]; then
+    lite_type="${DEPLOY_VARS["JIUWENBOX_LITE_SELINUX_TYPE"]:-}"
+    lite_profile="${DEPLOY_VARS["JIUWENBOX_LITE_SECCOMP_LOCALHOST"]:-}"
+    if [ -n "$lite_type" ] || [ -n "$lite_profile" ]; then
+      sc=$(_merge_lite_security "$sc" "$lite_type" "$lite_profile") \
+        || error "Lite 安全上下文合并失败: $1"
+    fi
+  fi
   yq -i -o=json '
     .rawdata.containers += [{
       "container_id": "c-jiuwenbox",
@@ -843,10 +1021,9 @@ _apply_jiuwenbox_sidecar_json() { # $1=agentserver.json
     .rawdata.templates[].sidecar_container_ids = ["c-jiuwenbox"] |
     .rawdata.templates[].volumes += '"$va"'
   ' "$1"
-  # 注入校验：config_sync 载荷须含 c-jiuwenbox 容器 + sidecar_container_ids；
+  # 注入校验：c-jiuwenbox 唯一 + sidecar 绑定 + 安全字段精确/无泄漏；
   # appArmorProfile 为 Unconfined（Lite 与非 Lite 均显式关闭 AppArmor）
-  [ "$(yq -r '.rawdata.containers[].container_id' "$1" | grep -c c-jiuwenbox)" -ge 1 ]     || error "jiuwenbox sidecar 注入校验失败: $1"
-  [ "$(yq -r '.rawdata.templates[0].sidecar_container_ids[]' "$1" | grep -c c-jiuwenbox)" -ge 1 ]     || error "sidecar_container_ids 注入校验失败: $1"
+  _verify_lite_json_security "$1" "$lite_type" "$lite_profile"
   [ "$(yq -r '.rawdata.containers[] | select(.container_id == "c-jiuwenbox") | .securityContext.appArmorProfile.type' "$1")" = "Unconfined" ]     || error "jiuwenbox appArmorProfile 注入校验失败: $1"
 }
 

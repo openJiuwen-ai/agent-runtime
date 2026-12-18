@@ -34,6 +34,7 @@ from .containers import (
     CONTAINER_NAME_RE,
     DEFAULT_IMAGE_PULL_POLICY,
     canonical_env_from,
+    check_lite_secctx_combination,
     DEFAULT_MAIN_NAME,
     DEFAULT_SSE_PORT,
     MAIN_PROBE_DEFAULT,
@@ -43,6 +44,9 @@ from .containers import (
     MAIN_ROLE,
     SIDECAR_ROLE,
     canonical_container,
+    strip_empty_lite_secctx_fields,
+    validate_lite_seccomp_localhost_profile,
+    validate_lite_selinux_type,
 )
 from .errors import fail
 
@@ -109,7 +113,11 @@ _RESTART_POLICIES = frozenset({"Always", "OnFailure", "Never"})
 _SECCTX_PROFILE_TYPES = {"Unconfined": True, "RuntimeDefault": False}
 _SECCTX_WIRE_KEYS = frozenset({
     "runAsUser", "runAsGroup", "privileged", "capabilities",
-    "seccompProfile", "appArmorProfile"})
+    "seccompProfile", "appArmorProfile", "seLinuxOptions"})
+# 受管 Lite 普通 sidecar 的目标容器名与策略路径（部署工具默认生成）
+LITE_SIDECAR_NAME = "jiuwenbox"
+LITE_POLICY_PATH = (
+    "/app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml")
 
 # 模板级 volumes:K8s 卷源键 → 内部 kind
 _VOLUME_WIRE_SOURCES = ("hostPath", "configMap", "secret",
@@ -369,7 +377,12 @@ def _parse_str_list(value: Any, where: str, key: str) -> list[str] | None:
 
 
 def _parse_security_context(value: Any, where: str) -> dict[str, Any]:
-    """securityContext → 内部八键规范形(主/sidecar 同一白名单,决策 B)。"""
+    """securityContext → 内部九键规范形(主/sidecar 同一白名单,决策 B)。
+
+    ``seLinuxOptions.type`` 只接收 type（不接收 user/role/level，保留平台 MCS
+    分配）；``seccompProfile`` 单独支持 ``{type: Localhost, localhostProfile}``，
+    不修改共用 profile 映射，避免 AppArmor 顺带接受 Localhost。
+    """
     out: dict[str, Any] = dict(SECCTX_DEFAULT)
     if value is None:
         return out
@@ -412,10 +425,34 @@ def _parse_security_context(value: Any, where: str) -> dict[str, Any]:
                     f"{where}.securityContext.capabilities.{section} must be "
                     f"a list of non-empty strings, got {caps!r}")
             out[out_key] = list(caps)
+    if "seLinuxOptions" in value:
+        selinux = value["seLinuxOptions"]
+        if not isinstance(selinux, dict) or set(selinux) != {"type"}:
+            raise fail(
+                f"{where}.securityContext.seLinuxOptions must be an object "
+                f"with exactly key 'type', got {selinux!r}")
+        out["selinux_type"] = validate_lite_selinux_type(
+            selinux.get("type"),
+            f"{where}.securityContext.seLinuxOptions.type")
     for wire_key, out_key in (("seccompProfile", "seccomp_unconfined"),
                               ("appArmorProfile", "apparmor_unconfined")):
         profile = value.get(wire_key)
         if profile is None:
+            continue
+        if (wire_key == "seccompProfile"
+                and isinstance(profile, dict)
+                and profile.get("type") == "Localhost"):
+            if set(profile) != {"type", "localhostProfile"}:
+                raise fail(
+                    f"{where}.securityContext.seccompProfile must have "
+                    f"exactly keys 'type' and 'localhostProfile' for "
+                    f"Localhost, got {profile!r}")
+            out["seccomp_unconfined"] = False
+            out["seccomp_localhost_profile"] = (
+                validate_lite_seccomp_localhost_profile(
+                    profile.get("localhostProfile"),
+                    f"{where}.securityContext.seccompProfile."
+                    "localhostProfile"))
             continue
         if not isinstance(profile, dict) or set(profile) != {"type"}:
             raise fail(
@@ -427,6 +464,7 @@ def _parse_security_context(value: Any, where: str) -> dict[str, Any]:
                 f"{where}.securityContext.{wire_key}.type must be one of "
                 f"{sorted(_SECCTX_PROFILE_TYPES)}, got {profile_type!r}")
         out[out_key] = _SECCTX_PROFILE_TYPES[profile_type]
+    check_lite_secctx_combination(out, f"{where}.securityContext")
     return out
 
 
@@ -583,6 +621,9 @@ def parse_container_spec(item: Any, where: str, *, role: str) -> dict[str, Any]:
     volume_mounts = _parse_volume_mounts(item.get("volumeMounts"), where)
     security_context = _parse_security_context(
         item.get("securityContext"), where)
+    _validate_lite_security_target(
+        security_context, container_id=container_id, name=name, role=role,
+        env=env, where=where)
     command = _parse_str_list(item.get("command"), where, "command")
     args = _parse_str_list(item.get("args"), where, "args")
     readiness_probe = _parse_readiness_probe(
@@ -610,6 +651,34 @@ def parse_container_spec(item: Any, where: str, *, role: str) -> dict[str, Any]:
         "readiness_probe": readiness_probe,
         "restart_policy": restart_policy,
     }
+
+
+def _validate_lite_security_target(
+        security_context: dict[str, Any], *, container_id: str, name: str,
+        role: str, env: dict[str, str], where: str) -> None:
+    """Lite 新安全字段只能落在受管目标的普通 sidecar 上（wire 层校验）。
+
+    container_id 不强制等于 c-jiuwenbox：Manager 默认导入会把 ID 映射成
+    deploy-<uuid>，规范化后的 pod_spec 也不携带 ID；角色/名称/策略文件在
+    wire 与模板绑定处校验，运行期由 Runtime 再按批准值核验。
+    """
+    has_fields = bool(security_context.get("selinux_type")
+                      or security_context.get("seccomp_localhost_profile"))
+    if not has_fields:
+        return
+    if role != SIDECAR_ROLE:
+        raise fail(
+            f"{where}: Lite security fields are only allowed on a normal "
+            f"sidecar container (container_id={container_id!r}, role={role!r})")
+    if name != LITE_SIDECAR_NAME:
+        raise fail(
+            f"{where}.name must be {LITE_SIDECAR_NAME!r} when Lite security "
+            f"fields are set, got {name!r}")
+    policy_path = env.get("JIUWENBOX_POLICY_PATH")
+    if policy_path != LITE_POLICY_PATH:
+        raise fail(
+            f"{where}.env JIUWENBOX_POLICY_PATH must be {LITE_POLICY_PATH!r} "
+            f"when Lite security fields are set, got {policy_path!r}")
 
 
 # -------------------------------------------------------------- 模板级 volumes
@@ -912,7 +981,12 @@ def container_row_from_spec(spec: dict[str, Any]) -> dict[str, Any]:
         "image_pull_policy": spec["image_pull_policy"],
     }
     for column in _CONTAINER_SECTION_COLUMNS:
-        row[column] = spec.get(column)
+        value = spec.get(column)
+        if column == "security_context":
+            # 写入边界兼容：未启用的新字段（None）不落库，旧读端不因未知键报错；
+            # 有值的新字段完整保留。
+            value = strip_empty_lite_secctx_fields(value)
+        row[column] = value
     # restart_policy 存预留列 reserve1（schema/canonical 键仍为 restart_policy）
     row[RESTART_POLICY_COLUMN] = spec.get("restart_policy")
     data = spec.get("data")
@@ -954,7 +1028,8 @@ def container_spec_from_row(row: Any) -> Optional[dict[str, Any]]:
     secctx = {key: secctx.get(key, default) for key, default in (
         ("run_as_user", None), ("run_as_group", None), ("privileged", False),
         ("capabilities_add", []), ("capabilities_drop", []),
-        ("seccomp_unconfined", False), ("apparmor_unconfined", False))}
+        ("seccomp_unconfined", False), ("apparmor_unconfined", False),
+        ("selinux_type", None), ("seccomp_localhost_profile", None))}
     probe = getattr(row, "readiness_probe", None)
     if not isinstance(probe, dict):
         probe = {}

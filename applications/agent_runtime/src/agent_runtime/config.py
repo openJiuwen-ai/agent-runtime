@@ -53,6 +53,65 @@ logger = logging.getLogger("agent_runtime.config")
 
 _SA_NS_FILE = "/var/run/secrets/kubernetes.io/serviceaccount/namespace"
 
+# Lite/OCP 专用安全配置：只从 Runtime Deployment 的环境变量传入，默认全空=关闭。
+AGENT_RUNTIME_LITE_SELINUX_TYPE = "AGENT_RUNTIME_LITE_SELINUX_TYPE"
+AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST = "AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST"
+AGENT_RUNTIME_LITE_APPROVED_IMAGE = "AGENT_RUNTIME_LITE_APPROVED_IMAGE"
+
+
+@dataclass(frozen=True)
+class LiteSecurityApproval:
+    """管理员在 Runtime Deployment 上批准的 Lite sidecar 安全配置。"""
+
+    selinux_type: str
+    approved_image: str
+    seccomp_localhost_profile: str | None = None
+
+
+def _env_lite_security() -> LiteSecurityApproval | None:
+    """读取并校验 Lite 安全批准配置；空配置返回 None，部分/非法配置启动即 raise。"""
+    from openjiuwen_runtime.foundation.config_contract.containers import (
+        validate_lite_seccomp_localhost_profile,
+        validate_lite_selinux_type,
+    )
+    from openjiuwen_runtime.foundation.config_contract.errors import (
+        is_contract_error,
+    )
+
+    selinux_type = (os.getenv(AGENT_RUNTIME_LITE_SELINUX_TYPE) or "").strip()
+    localhost = (os.getenv(AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST) or "").strip()
+    image = (os.getenv(AGENT_RUNTIME_LITE_APPROVED_IMAGE) or "").strip()
+    if not (selinux_type or localhost or image):
+        return None
+    if not selinux_type:
+        raise ValueError(
+            f"{AGENT_RUNTIME_LITE_SELINUX_TYPE} is required when Lite security "
+            "settings are configured")
+    if not image:
+        raise ValueError(
+            f"{AGENT_RUNTIME_LITE_APPROVED_IMAGE} is required when "
+            f"{AGENT_RUNTIME_LITE_SELINUX_TYPE} is configured")
+    if len(image) > 512 or any(ch.isspace() for ch in image):
+        raise ValueError(
+            f"invalid {AGENT_RUNTIME_LITE_APPROVED_IMAGE}={image!r}: "
+            "must be a non-empty image reference without whitespace")
+    try:
+        validate_lite_selinux_type(
+            selinux_type, AGENT_RUNTIME_LITE_SELINUX_TYPE)
+        if localhost:
+            validate_lite_seccomp_localhost_profile(
+                localhost, AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST)
+    except Exception as exc:
+        if not is_contract_error(exc):
+            raise
+        raise ValueError(
+            f"invalid Lite security configuration: {exc}") from exc
+    return LiteSecurityApproval(
+        selinux_type=selinux_type,
+        approved_image=image,
+        seccomp_localhost_profile=localhost or None,
+    )
+
 
 def own_namespace() -> str:
     """default_namespace 解析链:POD_NAMESPACE env(显式覆盖/downward API)
@@ -204,6 +263,8 @@ class AgentRuntimeConfig:
                                                # GLM-5.3 需 ~16k);常规模型输出仅
                                                # 数百 token,抬高零日常成本
     eval_pod_budget: int = 0                   # 集群 AgentServer Pod 预算；0=预算规则关闭
+    # Lite/OCP 专用安全批准（默认 None=关闭，行为与历史完全一致）
+    lite_security: LiteSecurityApproval | None = None
 
     @classmethod
     def from_env(cls) -> "AgentRuntimeConfig":
@@ -237,4 +298,5 @@ class AgentRuntimeConfig:
             eval_llm_max_tokens=_env_int(
                 "AGENT_RUNTIME_EVAL_LLM_MAX_TOKENS", 16384),
             eval_pod_budget=_env_int("AGENT_RUNTIME_EVAL_POD_BUDGET", 0),
+            lite_security=_env_lite_security(),
         )

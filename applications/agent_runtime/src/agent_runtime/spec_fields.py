@@ -87,6 +87,13 @@ def deploy_fingerprint(spec: dict[str, Any]) -> str:
         probe = container.get("readiness_probe")
         if isinstance(probe, dict) and probe.get("command") is None:
             probe.pop("command")
+        secctx = container.get("security_context")
+        if isinstance(secctx, dict):
+            projected_secctx = dict(secctx)
+            for key in ("selinux_type", "seccomp_localhost_profile"):
+                if projected_secctx.get(key) is None:
+                    projected_secctx.pop(key, None)
+            container["security_context"] = projected_secctx
     projected = {name: normalized.get(name) for name in DEPLOY_VER_FIELDS}
     if projected.get("pod_labels") == {}:
         projected["pod_labels"] = None

@@ -157,6 +157,7 @@ def build_resources(
             default_namespace=arc.default_namespace,
             link_mtls_config=link_mtls,
             health_probe_timeout=arc.health_probe_timeout,
+            lite_security=arc.lite_security,
         )
     return redis_client, db, k8s
 

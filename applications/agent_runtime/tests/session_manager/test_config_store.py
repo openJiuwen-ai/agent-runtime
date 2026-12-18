@@ -872,7 +872,9 @@ _SIDECAR_CANONICAL = {
                          "capabilities_add": ["NET_ADMIN", "SYS_ADMIN"],
                          "capabilities_drop": [],
                          "seccomp_unconfined": True,
-                         "apparmor_unconfined": True},
+                         "apparmor_unconfined": True,
+                         "selinux_type": None,
+                         "seccomp_localhost_profile": None},
     "host_path_mounts": [{"host_path": "/sys/fs/cgroup",
                           "mount_path": "/sys/fs/cgroup",
                           "read_only": False, "host_path_type": None}],
@@ -1119,7 +1121,11 @@ async def test_route_and_pool_push_carry_sidecars_end_to_end(runtime):
     cfg = await runtime.rm_state.load_scope_config(SCOPE)
     import json
     cached = json.loads(cfg["pod_spec_json"])
-    assert cached["sidecars"] == [_SIDECAR_CANONICAL]
+    # pod_spec_json 持久化边界去掉未启用的 None 新键（兼容旧读端）；其余字段与规范形一致
+    expected_cached = json.loads(json.dumps(_SIDECAR_CANONICAL))
+    expected_cached["security_context"].pop("selinux_type", None)
+    expected_cached["security_context"].pop("seccomp_localhost_profile", None)
+    assert cached["sidecars"] == [expected_cached]
 
 
 @requires_lua

@@ -102,3 +102,57 @@ def test_deploy_mode_invalid_raises(monkeypatch):
     monkeypatch.setenv("AGENT_RUNTIME_DEPLOY_MODE", "external")
     with pytest.raises(ValueError, match="full\\|routing"):
         AgentRuntimeConfig.from_env()
+
+
+# ---- Lite/OCP 专用安全批准配置（默认关闭，部分/非法启动即 raise） ----
+
+def _clear_lite_env(monkeypatch):
+    for name in (
+        "AGENT_RUNTIME_LITE_SELINUX_TYPE",
+        "AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST",
+        "AGENT_RUNTIME_LITE_APPROVED_IMAGE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+
+def test_lite_security_default_disabled(monkeypatch):
+    _clear_lite_env(monkeypatch)
+    assert AgentRuntimeConfig.from_env().lite_security is None
+
+
+def test_lite_security_stage_a_and_b_parse(monkeypatch):
+    _clear_lite_env(monkeypatch)
+    monkeypatch.setenv("AGENT_RUNTIME_LITE_SELINUX_TYPE", "jiuwenbox_lite.process")
+    monkeypatch.setenv("AGENT_RUNTIME_LITE_APPROVED_IMAGE", "sandbox:0.0.1@sha256:abc")
+    cfg = AgentRuntimeConfig.from_env().lite_security
+    assert cfg is not None
+    assert cfg.selinux_type == "jiuwenbox_lite.process"
+    assert cfg.seccomp_localhost_profile is None
+    assert cfg.approved_image == "sandbox:0.0.1@sha256:abc"
+
+    monkeypatch.setenv("AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST", "jiuwenbox-lite.json")
+    cfg = AgentRuntimeConfig.from_env().lite_security
+    assert cfg.seccomp_localhost_profile == "jiuwenbox-lite.json"
+
+
+@pytest.mark.parametrize("env,match", [
+    ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "jiuwenbox_lite.process"},
+     r"APPROVED_IMAGE is required"),
+    ({"AGENT_RUNTIME_LITE_APPROVED_IMAGE": "sandbox:1"},
+     r"SELINUX_TYPE is required"),
+    ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "container_t",
+      "AGENT_RUNTIME_LITE_APPROVED_IMAGE": "sandbox:1"}, r"reserved type"),
+    ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "bad type",
+      "AGENT_RUNTIME_LITE_APPROVED_IMAGE": "sandbox:1"}, r"dot-separated"),
+    ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "jiuwenbox_lite.process",
+      "AGENT_RUNTIME_LITE_APPROVED_IMAGE": "sandbox:1",
+      "AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST": "../evil.json"}, r"relative JSON basename"),
+    ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "jiuwenbox_lite.process",
+      "AGENT_RUNTIME_LITE_APPROVED_IMAGE": "bad image"}, r"whitespace"),
+])
+def test_lite_security_invalid_env_raises(monkeypatch, env, match):
+    _clear_lite_env(monkeypatch)
+    for key, value in env.items():
+        monkeypatch.setenv(key, value)
+    with pytest.raises(ValueError, match=match):
+        AgentRuntimeConfig.from_env()

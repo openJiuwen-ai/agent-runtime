@@ -10,6 +10,9 @@
 #   - 零 K8s 权限形态（routing/off）与 Pod 操作权限形态（full）同一模板交付：
 #     full 模式渲染后由 apply_runtime_mode_extras 注入 SA/Role/RoleBinding 与
 #     serviceAccountName（Pod 增删查），routing/off 保持零 K8s 权限
+#   - OCP Lite 专用安全批准值（AGENT_RUNTIME_LITE_SELINUX_TYPE /
+#     AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST / AGENT_RUNTIME_LITE_APPROVED_IMAGE）仅在
+#     JIUWENBOX_LITE_SELINUX_TYPE 非空时由 apply_lite_security_extras 注入；空配置完全不注入
 apiVersion: apps/v1
 kind: Deployment
 metadata:

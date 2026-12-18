@@ -31,9 +31,11 @@ from ..containers import (
     main_sse_port,
     normalize_pod_spec,
 )
+from ..config import LiteSecurityApproval
 from ..errors import DeployFailed
 from ..link_mtls import LinkMTLSConfig
 from ..mounts import normalize_mounts
+from .lite_security import precheck_lite_security, verify_lite_security
 from .models import POD_LABEL_KEY, POD_LABEL_VALUE, PodDeployInfo, PodInfo
 
 logger = logging.getLogger("agent_runtime.resource_manager")
@@ -371,11 +373,13 @@ class RealK8sPodClient(K8sPodClient):
         default_namespace: str = "default",
         link_mtls_config: LinkMTLSConfig | None = None,
         health_probe_timeout: float = HEALTH_PROBE_TIMEOUT,
+        lite_security: LiteSecurityApproval | None = None,
     ):
         self.kubeconfig = kubeconfig
         self.default_namespace = default_namespace
         self.link_mtls = link_mtls_config or LinkMTLSConfig.from_env()
         self.health_probe_timeout = health_probe_timeout
+        self.lite_security = lite_security
         self._client: Any = None       # kubernetes_asyncio.client 模块
         self._core: Any = None         # CoreV1Api
         self._api_client: Any = None
@@ -474,21 +478,33 @@ class RealK8sPodClient(K8sPodClient):
     @staticmethod
     def _build_security_context(c: Any, secctx: dict[str, Any]) -> Any | None:
         """sidecar 安全上下文(移植老 SDK _build_security_context 精简版):
-        privileged/caps/seccomp/run_as_;apparmor 走 Pod annotation(调用方收集)。"""
+        privileged/caps/seccomp/run_as_/SELinux;apparmor 走 Pod annotation(调用方收集)。"""
         capabilities = None
         if secctx.get("capabilities_add") or secctx.get("capabilities_drop"):
             capabilities = c.V1Capabilities(
                 add=secctx.get("capabilities_add") or None,
                 drop=secctx.get("capabilities_drop") or None,
             )
+        local_profile = secctx.get("seccomp_localhost_profile")
+        if local_profile and secctx.get("seccomp_unconfined"):
+            raise DeployFailed(
+                "conflicting seccomp settings: Localhost profile and Unconfined")
+        seccomp_profile = None
+        if local_profile:
+            seccomp_profile = c.V1SeccompProfile(
+                type="Localhost", localhost_profile=local_profile)
+        elif secctx.get("seccomp_unconfined"):
+            seccomp_profile = c.V1SeccompProfile(type="Unconfined")
         kwargs = {
             "privileged": True if secctx.get("privileged") else None,
             "capabilities": capabilities,
-            "seccomp_profile": (c.V1SeccompProfile(type="Unconfined")
-                                if secctx.get("seccomp_unconfined") else None),
+            "seccomp_profile": seccomp_profile,
             "run_as_user": secctx.get("run_as_user"),
             "run_as_group": secctx.get("run_as_group"),
         }
+        selinux_type = secctx.get("selinux_type")
+        if selinux_type:
+            kwargs["se_linux_options"] = c.V1SELinuxOptions(type=selinux_type)
         if all(value is None for value in kwargs.values()):
             return None
         return c.V1SecurityContext(**kwargs)
@@ -679,9 +695,11 @@ class RealK8sPodClient(K8sPodClient):
         labels[POD_LABEL_KEY] = POD_LABEL_VALUE
         labels["app"] = pod_id
         # pod_spec 可能来自 Redis pod_spec_json 缓存(旧版本写入/手改):
-        # normalize 补缺省键;shape 探测(缺 main_container = 旧扁平缓存)
-        # fail-fast,防渲染出空镜像 Pod
+        # 先核验原始输入（避免损坏的受管目标被 normalize 静默丢弃），再补缺省键，
+        # 最后按批准值核验最终对象；无批准配置时原有行为完全不变。
+        precheck_lite_security(spec, self.lite_security)
         spec = normalize_pod_spec(spec)
+        verify_lite_security(spec, self.lite_security, self.default_namespace)
         main = spec.get("main_container")
         if not isinstance(main, dict):
             raise DeployFailed(
