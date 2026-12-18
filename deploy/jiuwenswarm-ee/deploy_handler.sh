@@ -261,11 +261,11 @@ resolve_agent_memory_target() {
   fi
 }
 
-# A partial up can reuse an existing service only with its tenant key claim.
+# A partial up can reuse an existing service only when its ingress policy is present.
 agent_memory_installed() {
   local probe path code
   for probe in "$(component_probe agent-memory)" "Service/jiuwenswarm-agent-memory" \
-      "PersistentVolumeClaim/$AGENT_MEMORY_KEY_CLAIM"; do
+      "NetworkPolicy/jiuwenswarm-agent-memory"; do
     path=$(kctl_kind_path "${probe%%/*}" "$KCTL_NS") || error "无法解析 $probe"
     code=$(kctl_http GET "$path/${probe#*/}" /dev/null)
     case "$code" in

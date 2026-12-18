@@ -1,3 +1,23 @@
+# Apply the ingress restriction before starting the internal listener.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: jiuwenswarm-agent-memory
+  namespace: "<<NAMESPACE>>"
+spec:
+  podSelector:
+    matchLabels:
+      app: jiuwenswarm-agent-memory
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              jiuwenswarm-component: agentserver
+      ports:
+        - protocol: TCP
+          port: 8137
+---
 # One writer per product namespace. Kubernetes retains its claim on scale-down/deletion.
 apiVersion: v1
 kind: Service
@@ -39,7 +59,7 @@ spec:
             capabilities:
               drop: ["ALL"]
           env:
-            - name: JIUWEN_MEMORY_ISSUE_TENANT_KEYS
+            - name: JIUWEN_MEMORY_EE_INTERNAL
               value: "true"
           ports:
             - name: http
@@ -59,8 +79,6 @@ spec:
           volumeMounts:
             - name: agent-memory-data
               mountPath: /app/agent-memory/data
-            - name: agent-memory-keys
-              mountPath: /run/memory-keys
             - name: agent-memory-config
               mountPath: /tmp/agent-memory-config.yml
               readOnly: true
@@ -78,11 +96,3 @@ spec:
         resources:
           requests:
             storage: "<<AGENT_MEMORY_STORAGE_SIZE>>"
-    - metadata:
-        name: agent-memory-keys
-      spec:
-        storageClassName: <<DATA_STORAGE_CLASS>>
-        accessModes: ["ReadWriteOnce"]
-        resources:
-          requests:
-            storage: 16Mi

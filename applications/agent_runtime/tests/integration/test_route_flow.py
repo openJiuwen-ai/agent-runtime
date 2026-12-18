@@ -243,15 +243,10 @@ async def test_acquire_deploy_failure_raises_no_pod(runtime):
 
 
 @requires_lua
-async def test_route_idempotent_replay_via_handler_idempotency(runtime, monkeypatch):
+async def test_route_idempotent_replay_via_handler_idempotency(runtime):
     """request_id 重试不重复抢额度/扩 Pod（handler 层幂等缓存）。"""
-    from unittest.mock import AsyncMock
-
     from openjiuwen_runtime.service.envelope import Metadata
     from agent_runtime.session_manager.handlers import handle_route
-
-    ensure_key = AsyncMock()
-    monkeypatch.setattr("agent_runtime.session_manager.handlers.ensure_memory_key", ensure_key)
 
     await runtime.seed_template()
 
@@ -286,7 +281,6 @@ async def test_route_idempotent_replay_via_handler_idempotency(runtime, monkeypa
     env = _Env("req-idem-1")
     first = await handle_route(ctx, env)
     second = await handle_route(ctx, env)      # 重试 → 幂等回放（ResponseEnvelope）
-    ensure_key.assert_awaited_once_with("grp", "bot", "user")
     assert second.rawdata["pod_id"] == first["pod_id"]
     assert await runtime.sm_state.redis.scard(
         runtime.sm_state.k.scope_sessions(SCOPE)
