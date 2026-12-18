@@ -25,8 +25,6 @@ export function OtherConfigTab({ instanceId }: Props) {
   const [updatedAt, setUpdatedAt] = useState<string | null | undefined>();
   const [saving, setSaving] = useState(false);
   const [modelResponseLanguage, setModelResponseLanguage] = useState<ModelResponseLanguage>('auto');
-  const [modelResponseLanguageHasRemote, setModelResponseLanguageHasRemote] = useState(false);
-  const [modelResponseLanguageUpdatedAt, setModelResponseLanguageUpdatedAt] = useState<string | null | undefined>();
   const [modelResponseLanguageLoadError, setModelResponseLanguageLoadError] = useState<string | null>(null);
 
   const reloadSeq = useRef(0);
@@ -63,14 +61,10 @@ export function OtherConfigTab({ instanceId }: Props) {
     if (modelResponseLanguageResult.status === 'fulfilled') {
       const data = modelResponseLanguageResult.value;
       setModelResponseLanguage(data.model_response_language);
-      setModelResponseLanguageHasRemote(true);
-      setModelResponseLanguageUpdatedAt(data.updated_at);
     } else {
       const e = modelResponseLanguageResult.reason;
       if (e instanceof ApiError && e.status === 404) {
         setModelResponseLanguage('auto');
-        setModelResponseLanguageHasRemote(false);
-        setModelResponseLanguageUpdatedAt(undefined);
       } else {
         setModelResponseLanguageLoadError(apiErrorDetail(e));
       }
@@ -104,8 +98,6 @@ export function OtherConfigTab({ instanceId }: Props) {
         }).then(
           (data) => {
             setModelResponseLanguage(data.model_response_language);
-            setModelResponseLanguageHasRemote(true);
-            setModelResponseLanguageUpdatedAt(data.updated_at);
             return 'modelResponseLanguage' as const;
           },
           (error: unknown) => Promise.reject({ item: 'modelResponseLanguage' as const, detail: apiErrorDetail(error) }),
@@ -206,22 +198,17 @@ export function OtherConfigTab({ instanceId }: Props) {
         {modelResponseLanguageLoadError ? (
           <p className="text-sm text-danger">{modelResponseLanguageLoadError}</p>
         ) : (
-          <>
-            {modelResponseLanguageHasRemote && modelResponseLanguageUpdatedAt && (
-              <span className="text-[11px] text-muted mono">{formatTime(modelResponseLanguageUpdatedAt)}</span>
-            )}
-            <select
-              className="input w-full max-w-xs"
-              value={modelResponseLanguage}
-              onChange={(e) => setModelResponseLanguage(e.target.value as ModelResponseLanguage)}
-            >
-              {MODEL_RESPONSE_LANGUAGE_OPTIONS.map((opt) => (
-                <option key={opt} value={opt}>
-                  {t(`instanceConfig.other.modelResponseLanguageOptions.${opt}`)}
-                </option>
-              ))}
-            </select>
-          </>
+          <select
+            className="input w-full max-w-xs"
+            value={modelResponseLanguage}
+            onChange={(e) => setModelResponseLanguage(e.target.value as ModelResponseLanguage)}
+          >
+            {MODEL_RESPONSE_LANGUAGE_OPTIONS.map((opt) => (
+              <option key={opt} value={opt}>
+                {t(`instanceConfig.other.modelResponseLanguageOptions.${opt}`)}
+              </option>
+            ))}
+          </select>
         )}
       </div>
     </div>
