@@ -56,6 +56,7 @@ docker run -d --name lite --init   -p 19003:19003 -p 19012:19012 -p 19000:19000 
   `docker exec -it lite bash` 进容器,`docker exec lite ./deploy.sh verify` 七项 e2e
 - 浏览器:管理面前端 :19003(admin/admin)、用户面前端 :19012(user1/user1)
 - 容器内 `SYNC_SERIAL=1`(串行 sync 规避 DNS 抖动)、`BIND_HOST=0.0.0.0`(端口发布);
+- mock 模型的"触发串→固定回复"映射表:`config/mock_llm_replies.json`(子串/`re:` 正则,每次请求热读)——为用例定制回复只改这个文件
   lite 镜像内还内置 `SKIP_PREP=1`(启动零克隆/零更新/零下载)
 - 代码更新:重建对应镜像并重建容器——tool 重跑 init 拉最新 develop,
   lite 重 build 固化新的最新代码;`run/` 卷上的库状态保留,seed 幂等重建绑定
