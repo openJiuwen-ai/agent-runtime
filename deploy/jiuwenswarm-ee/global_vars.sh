@@ -16,7 +16,9 @@ CUSTOM_ENV_FILE="${DEPLOY_ENV_FILE:-$SCRIPT_DIR/.env.custom}"
 # 全部组件的规范依赖序（up 按此序排列；down 倒序）。
 # secret 必须在最前：基础服务与产品组件的密码统一经 jiuwenswarm-secret-configmap 注入；
 # nfs 紧随其后：k8s 形态下 mariadb/mysql/postgresql/minio/agentserver 的数据卷直连挂载 NFS
-ALL_COMPONENTS=(secret nfs nfs-sc mariadb mysql postgresql minio redis loki otel observability runtime agentserver gateway web-server web identity manager-server manager-web)
+ALL_COMPONENTS=(secret nfs nfs-sc mariadb mysql postgresql minio redis loki otel observability agent-memory runtime agentserver gateway web-server web identity manager-server manager-web)
+
+AGENT_MEMORY_KEY_CLAIM="agent-memory-keys-jiuwenswarm-agent-memory-0"
 
 # loki → otel → observability 在产品进程之前（仅 OBSERVABILITY_ENABLED=true 时由
 # filter_targets_by_observability 保留；默认 false 跳过整套观测栈）。
@@ -237,6 +239,8 @@ declare -A DEPLOY_VARS=(
     # 审计日志：Collector / Loki 用公共镜像；观测界面镜像由流水线构建后写入 .env.custom
     ["OTEL_IMAGE"]="otel/opentelemetry-collector-contrib:0.104.0"
     ["LOKI_IMAGE"]="grafana/loki:3.0.0"
+    ["AGENT_MEMORY_IMAGE"]=""
+    ["AGENT_MEMORY_STORAGE_SIZE"]="4Gi"
     ["OBSERVABILITY_IMAGE"]=""
     ["OTEL_NAME"]="jiuwenswarm-otel-collector"
     ["LOKI_NAME"]="jiuwenswarm-loki"

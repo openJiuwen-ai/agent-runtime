@@ -80,6 +80,9 @@ usage() {
                     routing: 同上 + runtime（会话粘性路由，零 K8s 权限）
                     full:    secret → redis → [loki → otel] → runtime → gateway
                              （AgentServer 由 runtime 按需创建，自动注入 Pod 操作 RBAC）
+                    配置 AGENT_MEMORY_IMAGE 后，默认 up 在 runtime/agentserver 前启动 agent-memory。
+                    单独部署 runtime 或 agentserver 时复用已有的 agent-memory，缺失时自动部署。
+                    可单独执行 ./deploy.sh up agent-memory 和 ./deploy.sh down agent-memory，卸载保留数据卷。
                     若 MANAGER_RUNTIME_DEFAULTS_ENABLED=true（默认）且本次目标含runtime，将本次渲染的
                      conf/agentserver.json中的运行时模板写入管理面 DB
   manager up        拉起管理套件与用户面: web-server → web → identity → manager-server → manager-web

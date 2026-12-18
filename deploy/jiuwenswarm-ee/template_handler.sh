@@ -76,25 +76,28 @@ apply_run_as_extras() { # $@=本次渲染的清单文件名
   else
     uid=1000 gid=1000 fsg=1000
   fi
-  local run_as_json fs_group_json f
+  local run_as_json fs_group_json f workload_id
   run_as_json="{\"runAsUser\":$uid,\"runAsGroup\":$gid}"
   fs_group_json="{\"fsGroup\":$fsg}"
   for f in "$@"; do
     case "${f%.yaml}" in
-      gateway|runtime|identity|manager-server|agentserver|web-server) ;;
+      gateway|runtime|identity|manager-server|agentserver|web-server) workload_id=$uid;;
+      # Memory keeps its non-root identity in both modes.
+      agent-memory) workload_id=1000;;
       *) continue;;
     esac
     [ -f "$CONF_DIR/$f" ] || continue
-    RUN_AS_JSON="$run_as_json" FS_GROUP_JSON="$fs_group_json" yq -i '
+    RUN_AS_JSON="{\"runAsUser\":$workload_id,\"runAsGroup\":$workload_id}" \
+    FS_GROUP_JSON="{\"fsGroup\":$workload_id}" yq -i '
       (. | select(.kind == "Deployment" or .kind == "StatefulSet") | .spec.template.spec.securityContext) =
         ((.spec.template.spec.securityContext // {}) + (strenv(FS_GROUP_JSON) | from_json)) |
       (. | select(.kind == "Deployment" or .kind == "StatefulSet") | .spec.template.spec.containers[0].securityContext) =
         ((.spec.template.spec.containers[0].securityContext // {}) + (strenv(RUN_AS_JSON) | from_json))
     ' "$CONF_DIR/$f" || error "runAs 注入失败: $f"
     # 注入校验：fsGroup/主容器 runAsUser 须为数值（from_json 保型，杜绝字符串值入清单）
-    [ "$(yq 'select(.kind == "Deployment" or .kind == "StatefulSet").spec.template.spec.securityContext.fsGroup' "$CONF_DIR/$f")" = "$fsg" ] \
+    [ "$(yq 'select(.kind == "Deployment" or .kind == "StatefulSet").spec.template.spec.securityContext.fsGroup' "$CONF_DIR/$f")" = "$workload_id" ] \
       || error "runAs Pod fsGroup 注入校验失败: $f"
-    [ "$(yq 'select(.kind == "Deployment" or .kind == "StatefulSet").spec.template.spec.containers[0].securityContext.runAsUser' "$CONF_DIR/$f")" = "$uid" ] \
+    [ "$(yq 'select(.kind == "Deployment" or .kind == "StatefulSet").spec.template.spec.containers[0].securityContext.runAsUser' "$CONF_DIR/$f")" = "$workload_id" ] \
       || error "runAs 主容器注入校验失败: $f"
   done
   if [ -f "$CONF_DIR/agentserver.json" ]; then
@@ -107,7 +110,7 @@ apply_run_as_extras() { # $@=本次渲染的清单文件名
     [ "$(yq -r '.rawdata.templates[0].fsGroup' "$CONF_DIR/agentserver.json")" = "$fsg" ] \
       || error "runAs 载荷 fsGroup 注入校验失败: agentserver.json"
   fi
-  info "runAs 注入：k8s + MODE=${DEPLOY_VARS["MODE"]} → 主容器 uid/gid $uid/$gid，Pod fsGroup $fsg"
+  info "runAs 注入：k8s + MODE=${DEPLOY_VARS["MODE"]} → 默认 uid/gid $uid/${gid}，Pod fsGroup $fsg"
 }
 
 # 渲染 TARGETS 所需清单 → conf/：只处理本次目标组件关联的模板
@@ -148,6 +151,46 @@ render_component_files() { # $1=组件 → stdout: 渲染的清单文件名（�
   printf '%s\n' "${files[*]}"
 }
 
+# A ReadWriteOnce claim is shared only on a single node. Never mount it in the sandbox.
+apply_agent_memory_extras() {
+  [ -n "${DEPLOY_VARS[AGENT_MEMORY_IMAGE]}" ] || return 0
+  local f
+  local mount='{"name":"agent-memory-keys","mountPath":"/run/memory-keys","readOnly":true}'
+  local volume='{"name":"agent-memory-keys","persistentVolumeClaim":{"claimName":"'"$AGENT_MEMORY_KEY_CLAIM"'","readOnly":true}}'
+  for f in "$@"; do
+    case "$f" in
+      runtime.yaml)
+        KEY_VOLUME="$volume" yq -i '
+          (select(.kind == "Deployment") | .spec.template.spec) |= (
+            .volumes += [strenv(KEY_VOLUME) | from_json] |
+            (.containers[] | select(.name == "agent-runtime")) |= (
+              .volumeMounts += [{"name":"agent-memory-keys","mountPath":"/run/memory-issuer","subPath":"issuer","readOnly":true}] |
+              .env += [{"name":"JIUWEN_MEMORY_ISSUER_SOCKET","value":"/run/memory-issuer/issue.sock"}]
+            )
+          )
+        ' "$CONF_DIR/$f" || error "Agent Memory 签发通道注入失败: $f";;
+      agentserver-env.configmap.yaml)
+        yq -i '
+          .data.JIUWEN_MEMORY_EXTERNAL_ENABLED = "true" |
+          .data.JIUWEN_MEMORY_BASE_URL = "http://jiuwenswarm-agent-memory:8137" |
+          .data.JIUWEN_MEMORY_EE_KEY_DIR = "/run/memory-keys/tenants"
+        ' "$CONF_DIR/$f" || error "Agent Memory 环境变量注入失败: $f";;
+      agentserver.yaml)
+        KEY_MOUNT="$mount" KEY_VOLUME="$volume" yq -i '
+          (select(.kind == "StatefulSet") | .spec.template.spec) |= (
+            .volumes += [strenv(KEY_VOLUME) | from_json] |
+            (.containers[] | select(.name == "jiuwenswarm-agentserver") | .volumeMounts) += [strenv(KEY_MOUNT) | from_json]
+          )
+        ' "$CONF_DIR/$f" || error "Agent Memory 密钥卷注入失败: $f";;
+      agentserver.json)
+        KEY_MOUNT="$mount" KEY_VOLUME="$volume" yq -i -o=json '
+          .rawdata.templates[].volumes += [strenv(KEY_VOLUME) | from_json] |
+          (.rawdata.containers[] | select(.container_id == "c-agentserver") | .volumeMounts) += [strenv(KEY_MOUNT) | from_json]
+        ' "$CONF_DIR/$f" || error "Agent Memory 密钥卷注入失败: $f";;
+    esac
+  done
+}
+
 render_templates() {
   local comp out f
   local -a wanted=()
@@ -169,6 +212,7 @@ render_templates() {
   apply_jiuwenbox_extras "${wanted[@]}"
   apply_run_as_extras "${wanted[@]}"
   apply_dev_code_mounts "${wanted[@]}"
+  apply_agent_memory_extras "${wanted[@]}"
   render_link_mtls "${wanted[@]}"
   apply_manager_deploy_credentials "${wanted[@]}"
   apply_manager_deploy_env_snapshot "${wanted[@]}"
