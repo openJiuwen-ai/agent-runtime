@@ -50,6 +50,7 @@ echo "$refs" | while IFS= read -r ref; do
 done
 '
 
+
 # 清理通道：纯 kubectl——在目标节点起一次性特权 Pod（hostPath 挂节点根目录，
 # chroot 进节点清理：containerd 用 ctr（随 containerd 自带），CRI-O 用 crictl），
 # k8s / OpenShift 通用，无需 oc 命令、SSH 密钥或节点预装 crictl。
@@ -71,7 +72,7 @@ clean_images_node_pod() { # $1=节点名 → 一次性特权 Pod 进节点清理
   safe="$(printf '%s' "$node" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9-' '-' | sed 's/-\+$//')"
   pod="imgclean-${safe}-$(date +%s)"
   b64="$(printf 'IMG_PATTERN=%s\n%s' "'$IMG_PATTERN'" "$NODE_CLEAN_BODY" | base64 -w0)"
-  c_info "[kubectl pod $node] 清理 tag=:${VERSION} 镜像"
+  c_info "[kubectl pod $node] 清理 tag=:${CLEAN_PATTERN_VERSION} 镜像"
   tpl="conf/imgclean-pod.template.yaml"
   [ -f "$tpl" ] || { c_warn "[$node] 缺少 Pod 模板 $tpl"; return 1; }
   local -A tpl_vars=(
@@ -116,10 +117,48 @@ c_step() { printf "\n\033[1;35m==== %s ====\033[0m\n" "$*"; }
 
 # DEPLOY_DIR 场景（使用预置部署目录）：跳过镜像清理——
 # 该场景下镜像很可能正被运行中的环境使用，删除会影响他人；其余清理照常
-if [ -n "${DEPLOY_DIR:-}" ]; then
-  c_ok "DEPLOY_DIR 场景：跳过镜像清理（镜像可能正被使用）"
+# 镜像清理模式决策（仅 pattern 按 tag 匹配，杜绝全清单误删）：
+#   DEPLOY_DIR + FORCE — 以预置 .env.custom 的 VERSION 字段为准，只清理对应 tag 的镜像
+#                        （基础服务等其它 tag 一律不动；未定义 VERSION 字段则跳过）
+#   每日构建           — 按 tag=:${VERSION}（DAILY_BUILD_VERSION）匹配清理
+#   其余               — 跳过（DEPLOY_DIR 预置 / 非每日构建，未设 FORCE_IMAGE_CLEAN=1）
+CLEAN_MODE=""
+CLEAN_PATTERN_VERSION=""
+if [ "${FORCE_IMAGE_CLEAN:-0}" = "1" ]; then
+  if [ -n "${DEPLOY_DIR:-}" ]; then
+    CLEAN_PATTERN_VERSION=""
+    [ -f "${DEPLOY_DIR}/.env.custom" ] && \
+      CLEAN_PATTERN_VERSION="$(grep -E '^VERSION=' "${DEPLOY_DIR}/.env.custom" | head -n1 | sed -E 's/^VERSION="?([^"]*)"?.*/\1/' | tr -d '[:space:]')"
+    if [ -n "$CLEAN_PATTERN_VERSION" ]; then
+      CLEAN_MODE="pattern"
+      IMG_PATTERN=":$(printf '%s' "$CLEAN_PATTERN_VERSION" | sed 's/[.]/\\./g')(\$|@)"
+      c_warn "FORCE_IMAGE_CLEAN=1：按预置 .env.custom 的 VERSION=${CLEAN_PATTERN_VERSION} 清理对应 tag 镜像"
+    else
+      c_warn "FORCE_IMAGE_CLEAN=1：预置 .env.custom 未定义 VERSION 字段（如 VERSION=\"0.0.50s\"），跳过镜像清理"
+    fi
+  else
+    CLEAN_PATTERN_VERSION="${VERSION:-0.0.1}"
+    CLEAN_MODE="pattern"
+    c_warn "FORCE_IMAGE_CLEAN=1：强制清理镜像（忽略非每日构建限制，使用中镜像仍会被运行时拒绝）"
+  fi
+elif [ -n "${DEPLOY_DIR:-}" ]; then
+  c_ok "DEPLOY_DIR 场景：跳过镜像清理（镜像可能正被使用；FORCE_IMAGE_CLEAN=1 可强制）"
+elif [ "${VERSION:-}" != "${DAILY_BUILD_VERSION:-0.0.1}" ]; then
+  # 只清理每日构建版本（DAILY_BUILD_VERSION，默认 0.0.1）的镜像；测试发布/beta 版本
+  # （如 0.1.0.beta01）时镜像可能是正式产物或他人环境在用，一律不删
+  c_ok "非每日构建版本（VERSION=${VERSION} ≠ ${DAILY_BUILD_VERSION}）：跳过镜像清理（FORCE_IMAGE_CLEAN=1 可强制）"
 else
-  c_step "1.1 删除所有节点上 tag=:${VERSION} 的镜像（精确匹配）"
+  CLEAN_PATTERN_VERSION="${VERSION:-0.0.1}"
+  CLEAN_MODE="pattern"
+fi
+
+if [ -z "$CLEAN_MODE" ]; then
+  c_ok "镜像清理跳过"
+else
+  c_step "1.1 删除所有节点上 tag=:${CLEAN_PATTERN_VERSION} 的镜像（精确匹配）"
+  if [ "$CLEAN_MODE" = "pattern" ] && [ -n "${DEPLOY_DIR:-}" ]; then
+    c_info "清理范围：仅 tag=:${CLEAN_PATTERN_VERSION}（来源：预置 .env.custom 的 VERSION 字段）"
+  fi
   # NODE_LIST 为空必须先兜底：受限账号（auth can-i create pods 可过但 get nodes 被拒）
   # 或 API 抖动时 NODE_LIST 为空而 USE_KUBECTL_NODE=1，若先走通道分支则循环 0 次、
   # 既不清理也不告警地落到「镜像清理完成」——SSH 通道同样依赖 NODE_LIST 里的 IP，
