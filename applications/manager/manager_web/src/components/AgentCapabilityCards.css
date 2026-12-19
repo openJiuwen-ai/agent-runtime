@@ -15,6 +15,79 @@
 .agent-capabilities__toggle:hover { border-color: var(--accent); }
 .agent-capabilities__toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .agent-capabilities__optional:not([hidden]) { display: flex; flex-direction: column; gap: 12px; }
+
+/* 斜杠命令下拉：与扩展配置多选下拉同格式，参数列表行内缩进展开（方案 B） */
+.agent-slash-command__trigger:disabled { opacity: 0.6; cursor: not-allowed; }
+.slash-command-list { display: flex; flex-direction: column; gap: 2px; }
+.slash-command-item { border-radius: var(--radius-sm); }
+.slash-command-row { display: flex; align-items: flex-start; gap: 2px; border-radius: var(--radius-sm); }
+.slash-command-row:hover { background: var(--bg-hover); }
+.slash-command-check {
+  width: 24px; height: 32px; margin-top: 2px; flex-shrink: 0; display: inline-grid; place-items: center;
+  padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; cursor: pointer;
+}
+.slash-command-check:hover .slash-command-checkbox { border-color: var(--accent); }
+.slash-command-check:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.slash-command-checkbox {
+  width: 16px; height: 16px; flex-shrink: 0; display: inline-grid; place-items: center;
+  border: 1.5px solid var(--border-strong); border-radius: 4px; background: transparent; color: transparent;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+.slash-command-checkbox svg { width: 11px; height: 11px; display: block; }
+.slash-command-checkbox[data-state="checked"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+.slash-command-checkbox[data-state="indeterminate"] {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.slash-command-hit {
+  flex: 1; min-width: 0; display: flex; align-items: flex-start; padding: 8px 6px 8px 4px;
+  border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer;
+}
+.slash-command-hit:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.slash-command-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.slash-command-name-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.slash-command-name { font-family: var(--mono); font-size: 13px; font-weight: 600; color: var(--text-strong); line-height: 1.45; }
+.slash-command-count {
+  font-family: var(--mono); font-size: 10.5px; line-height: 1.55; padding: 0 5px; border-radius: 999px;
+  color: var(--accent); border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  background: var(--accent-subtle);
+}
+.slash-command-desc { font-size: 12px; color: var(--muted); line-height: 1.55; }
+.slash-command-arrow {
+  width: 30px; height: 30px; margin: 5px 4px 0 0; flex-shrink: 0; display: inline-grid; place-items: center;
+  padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); cursor: pointer;
+}
+.slash-command-arrow:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--accent); }
+.slash-command-arrow:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.slash-command-arrow svg { width: 15px; height: 15px; transition: transform 160ms ease; }
+.slash-command-arrow.is-open { color: var(--accent); }
+.slash-command-arrow.is-open svg { transform: rotate(90deg); }
+.slash-command-args {
+  display: flex; flex-direction: column; gap: 2px;
+  margin: 0 8px 6px 28px; padding: 6px 4px 4px 10px;
+  border-left: 2px solid color-mix(in srgb, var(--accent) 45%, var(--border));
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+  background: color-mix(in srgb, var(--panel) 75%, transparent);
+}
+.slash-command-args__title {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 2px 6px 4px; color: var(--muted); font-size: 11px; font-weight: 500; letter-spacing: 0.02em;
+}
+.slash-command-args__title code { font-family: var(--mono); color: var(--text); font-size: 11px; }
+.slash-command-arg {
+  display: flex; align-items: flex-start; gap: 9px; width: 100%; padding: 7px 8px;
+  border: 0; border-radius: var(--radius-sm); background: transparent; text-align: left; cursor: pointer;
+}
+.slash-command-arg:hover { background: var(--bg-hover); }
+.slash-command-arg:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.slash-command-arg .slash-command-checkbox { margin-top: 1px; }
+.slash-command-arg-copy { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 1px; }
+.slash-command-arg-name { font-family: var(--mono); font-size: 12px; font-weight: 500; color: var(--text-strong); line-height: 1.5; }
+.slash-command-arg-desc { font-size: 11px; color: var(--muted); line-height: 1.5; }
+.slash-command-check:disabled, .slash-command-hit:disabled, .slash-command-arrow:disabled, .slash-command-arg:disabled {
+  opacity: 0.5; cursor: not-allowed;
+}
 .agent-capability-card .agent-expert-preview__selection { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .agent-template-identity { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 16px; }
 .agent-template-custom-config > summary { cursor: pointer; font-size: 13px; font-weight: 600; }

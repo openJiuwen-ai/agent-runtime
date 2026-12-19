@@ -4,6 +4,7 @@ import { ConfigRefreshCostHint } from '../../components/ConfigRefreshCostHint';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import { useEditorPresentation } from '../../components/InlineEditorContext';
 import { Switch } from '../../components/Switch';
+import { AgentSlashCommandSelect } from '../../components/AgentSlashCommandSelect';
 import { TemplateRefEditor } from '../../components/TemplateRefEditor';
 import { LimitedTextInput } from '../../components/LimitedTextInput';
 import { JsonField } from '../../components/JsonField';
@@ -17,6 +18,11 @@ import {
   normalizeTemplateRefFromApi,
   type TemplateRefMap,
 } from '../../utils/templateRef';
+import {
+  applyAgentSlashCommands,
+  readAgentSlashCommands,
+  type AgentSlashCommandSelection,
+} from '../../utils/agentSlashCommands';
 
 interface Props {
   open: boolean;
@@ -48,6 +54,7 @@ interface FormState {
   upload_local_skill: boolean;
   allow_skill_publish: boolean;
   allow_custom_connector: boolean;
+  slash_commands: AgentSlashCommandSelection;
 }
 
 const empty: FormState = {
@@ -58,6 +65,7 @@ const empty: FormState = {
   upload_local_skill: false,
   allow_skill_publish: false,
   allow_custom_connector: false,
+  slash_commands: {},
 };
 
 function customConfigText(data: AgentTemplate['data']): string {
@@ -105,6 +113,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
           upload_local_skill: sourceTemplate.data?.upload_local_skill === true,
           allow_skill_publish: sourceTemplate.data?.allow_skill_publish === true,
           allow_custom_connector: sourceTemplate.data?.allow_custom_connector === true,
+          slash_commands: readAgentSlashCommands(sourceTemplate.data),
         }
       : empty;
     if (!template && copyFrom) next.template_name = `${next.template_name.slice(0, 117)} - copy`;
@@ -156,7 +165,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
       template_name: form.template_name.trim(),
       description: form.description.trim() || null,
       template_ref: form.template_ref,
-      data: nextData,
+      data: applyAgentSlashCommands(nextData, form.slash_commands),
     };
   };
 
@@ -228,6 +237,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
               (form.upload_local_skill ? 1 : 0)
               + (form.allow_skill_publish ? 1 : 0)
               + (form.allow_custom_connector ? 1 : 0)
+              + Object.keys(form.slash_commands).length
             }
             optionalContent={(
               <>
@@ -272,6 +282,18 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
                       aria-label={t('agentTemplate.allowCustomConnector')}
                     />
                   </div>
+                </section>
+                <section className="agent-capability-card" data-testid="agent-template-slash-commands">
+                  <div className="agent-capability-card__heading">
+                    <strong>{t('agentTemplate.slashCommands')}</strong>
+                    <p>{t('agentTemplate.slashCommandsHint')}</p>
+                  </div>
+                  <AgentSlashCommandSelect
+                    label={t('agentTemplate.slashCommands')}
+                    value={form.slash_commands}
+                    onChange={(value) => update('slash_commands', value)}
+                    disabled={busy}
+                  />
                 </section>
               </>
             )}
