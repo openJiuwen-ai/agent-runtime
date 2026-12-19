@@ -87,7 +87,8 @@ async function withClient(run) {
   });
   try {
     const client = await server.ssrLoadModule('/src/auth/federation/client.ts');
-    await run({ client, calls, user, session, local, handlers });
+    const binding = await server.ssrLoadModule('/src/auth/federation/session.ts');
+    await run({ client, calls, user, session, local, handlers, binding });
   } finally {
     await server.close();
     for (const [name, value] of Object.entries(saved)) {
@@ -107,6 +108,40 @@ test('normal login retains its pending context and uses the login callback', () 
   assert.equal(session.getItem('openjiuwen_oidc_pending'), null);
   assert.equal(calls.filter(([name]) => name === 'loginCallback').length, 1);
   assert.equal(calls.filter(([name]) => name === 'silentCallback').length, 0);
+}));
+
+test('reauthentication prompts only the requested interactive redirect', () => withClient(async ({ client, calls }) => {
+  await client.beginBrowserLogin('enterprise');
+  await client.beginBrowserLogin('enterprise', true);
+  await client.beginBrowserLogin('enterprise');
+  const redirects = calls.filter(([name]) => name === 'redirect').map(([, args]) => args);
+  assert.deepEqual(redirects.map((args) => args.prompt), [undefined, 'login', undefined]);
+  assert.deepEqual(redirects[1].state, { connection_id: 'enterprise' });
+}));
+
+test('only the current provider is eligible for a retry even without token handoff', () => withClient(async ({
+  binding, session, local,
+}) => {
+  assert.equal(binding.isCurrentConnection('enterprise'), false);
+  session.setItem(binding.PENDING_SERVER_CONNECTION, 'enterprise');
+  assert.equal(binding.isCurrentConnection('enterprise'), false);
+  binding.setLoginConnection('enterprise');
+  assert.equal(session.getItem(binding.PENDING_SERVER_CONNECTION), null);
+  assert.equal(local.getItem('openjiuwen_federation'), null);
+  assert.equal(binding.isCurrentConnection('enterprise'), true);
+  assert.equal(binding.isCurrentConnection('other'), false);
+  binding.setLoginConnection(null);
+  assert.equal(binding.isCurrentConnection('enterprise'), false);
+}));
+
+test('existing login sessions reuse only their own provider hint', () => withClient(async ({ binding, local }) => {
+  local.setItem('openjiuwen_oidc_connection', 'enterprise');
+  assert.equal(binding.isCurrentConnection('enterprise'), true);
+  local.setItem('openjiuwen_federation', JSON.stringify({ connection_id: 'other' }));
+  assert.equal(binding.isCurrentConnection('enterprise'), false);
+  assert.equal(binding.isCurrentConnection('other'), true);
+  local.setItem('openjiuwen_federation', 'malformed');
+  assert.equal(binding.isCurrentConnection('other'), false);
 }));
 
 test('silent iframe callback preserves credentials without a pending login', () => withClient(async (context) => {

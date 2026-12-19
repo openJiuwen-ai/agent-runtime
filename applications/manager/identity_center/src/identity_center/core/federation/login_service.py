@@ -277,7 +277,7 @@ class IdentityFederationService:
 
     async def begin_login(
         self, connection_id: str, return_to: str, *, browser_binding: str | None = None,
-        surface: LoginSurface = "user",
+        surface: LoginSurface = "user", reauthenticate: bool = False,
     ) -> str:
         self.require_surface(connection_id, surface)
         coordinator = self._require_coordinator(connection_id)
@@ -306,7 +306,10 @@ class IdentityFederationService:
                 )
             )
         try:
-            return await coordinator.begin_login(connection_id, request_id)
+            url = await coordinator.begin_login(connection_id, request_id)
+            if reauthenticate and surface == "manager" and self.requires_browser_binding(connection_id):
+                return _append_query(url, {"prompt": "login"})
+            return url
         except BaseException:
             await self._handler.delete(
                 FEDERATION_LOGIN_STATE_TABLE_DEF.table_name,

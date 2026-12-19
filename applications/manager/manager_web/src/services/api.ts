@@ -1,5 +1,7 @@
 import i18n from '../i18n';
-import { clearFederationSession, setFederationToken } from '../auth/federation/session';
+import {
+  clearFederationSession, PENDING_SERVER_CONNECTION, setFederationToken, setLoginConnection,
+} from '../auth/federation/session';
 import type { FederationConfiguration, FederationConnection } from '../auth/federation/types';
 import type {
   CreateInstanceBody,
@@ -138,6 +140,7 @@ export function setTokens(access: string | null, refresh?: string | null): void 
 }
 export function clearTokens(): void {
   setTokens(null, null);
+  setLoginConnection(null);
   clearFederationSession();
 }
 export function getAccessToken(): string | null {
@@ -499,6 +502,7 @@ export const AuthApi = {
       throw new ApiError(resp.status, detail);
     }
     const t = (await resp.json()) as TokenResponse;
+    setLoginConnection(null);
     localStorage.removeItem('openjiuwen_oidc_connection');
     localStorage.removeItem('openjiuwen_oidc_renew');
     setTokens(t.access_token, t.refresh_token);
@@ -524,6 +528,7 @@ export const AuthApi = {
     const bundle = await response.json() as TokenResponse;
     setTokens(bundle.access_token, bundle.refresh_token);
     setFederationToken(bundle.federation);
+    setLoginConnection(connectionId);
     try {
       return await withManagerAuthorization(await idpHttp<AuthUser>('/v1/auth/me'));
     } catch (error) {
@@ -531,11 +536,12 @@ export const AuthApi = {
       throw error;
     }
   },
-  beginFederatedLogin: (connectionId: string): void => {
+  beginFederatedLogin: (connectionId: string, reauthenticate = false): void => {
     const connection = encodeURIComponent(connectionId);
-    window.location.assign(
-      `${IDP_BASE}/v1/auth/federation/${connection}/login?surface=manager&return_to=${encodeURIComponent('/auth')}`,
-    );
+    const params = new URLSearchParams({ surface: 'manager', return_to: '/auth' });
+    if (reauthenticate) params.set('prompt', 'login');
+    sessionStorage.setItem(PENDING_SERVER_CONNECTION, connectionId);
+    window.location.assign(`${IDP_BASE}/v1/auth/federation/${connection}/login?${params}`);
   },
   exchangeFederationCode: async (code: string): Promise<AuthUser> => {
     const t = await idpHttp<TokenResponse>('/v1/auth/federation/exchange?surface=manager', {
@@ -544,6 +550,7 @@ export const AuthApi = {
     });
     setTokens(t.access_token, t.refresh_token);
     setFederationToken(t.federation);
+    setLoginConnection(t.federation?.connection_id ?? sessionStorage.getItem(PENDING_SERVER_CONNECTION));
     return withManagerAuthorization(await idpHttp<AuthUser>('/v1/auth/me'));
   },
   me: async () => withManagerAuthorization(await idpHttp<AuthUser>('/v1/auth/me')),

@@ -1054,6 +1054,28 @@ async def oidc_http_fixture(runtime, tmp_path, request):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("oidc_http", ["manager,user"], indirect=True)
+async def test_oidc_reauthentication_only_applies_to_one_manager_login(oidc_http):
+    for surface, prompt in (("manager", None), ("manager", "login"), ("manager", None), ("user", "login")):
+        params = {"surface": surface}
+        if prompt:
+            params["prompt"] = prompt
+        response = await oidc_http.get("login", params=params, headers={"X-Jiuwen-Web-Surface": surface})
+        assert response.status_code == 303
+        query = parse_qs(urlsplit(response.headers["location"]).query)
+        expected = ["login"] if surface == "manager" and prompt else None
+        assert query.get("prompt") == expected
+        assert query["state"] and query["nonce"] and query["code_challenge_method"] == ["S256"]
+
+    invalid = await oidc_http.get("login", params={"surface": "manager", "prompt": "none"})
+    assert invalid.status_code == 422
+    mismatch = await oidc_http.get(
+        "login", params={"surface": "manager", "prompt": "login"}, headers={"X-Jiuwen-Web-Surface": "user"},
+    )
+    assert mismatch.status_code == 403
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("oidc_http", "ingress", "expected"),
     [

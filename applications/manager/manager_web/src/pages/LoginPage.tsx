@@ -6,6 +6,7 @@ import { ApiError, AuthApi, FederationConnection } from '../services/api';
 import { getDocsEntryPath } from '../docs/eeSources';
 import { getProductName } from '../utils/env';
 import { beginBrowserLogin } from '../auth/federation/client';
+import { isCurrentConnection } from '../auth/federation/session';
 import './LoginPage.css';
 
 export function LoginPage({ denied = false }: { denied?: boolean }) {
@@ -73,8 +74,10 @@ export function LoginPage({ denied = false }: { denied?: boolean }) {
     setError('');
     setSubmitting(true);
     try {
-      if (connection.flow === 'browser_pkce') await beginBrowserLogin(connection.connection_id);
-      else AuthApi.beginFederatedLogin(connection.connection_id);
+      const id = connection.connection_id;
+      const reauthenticate = denied && isCurrentConnection(id);
+      if (connection.flow === 'browser_pkce') await beginBrowserLogin(id, reauthenticate);
+      else AuthApi.beginFederatedLogin(id, reauthenticate);
     } catch {
       setError('auth.federationFailed');
       setSubmitting(false);
