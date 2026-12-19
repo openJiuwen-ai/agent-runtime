@@ -39,11 +39,14 @@ function client(connectionId: string): Promise<UserManager> {
   return clients.get(connectionId)!;
 }
 
-export async function beginBrowserLogin(connectionId: string): Promise<void> {
+export async function beginBrowserLogin(connectionId: string, reauthenticate = false): Promise<void> {
   const manager = await client(connectionId);
   await manager.clearStaleState();
   sessionStorage.setItem(PENDING_KEY, connectionId);
-  await manager.signinRedirect({ state: { connection_id: connectionId } });
+  await manager.signinRedirect({
+    state: { connection_id: connectionId },
+    ...(reauthenticate ? { prompt: 'login' } : {}),
+  });
 }
 
 export async function consumeBrowserCallback(connectionId: string): Promise<string> {
