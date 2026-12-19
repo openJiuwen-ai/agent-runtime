@@ -26,10 +26,11 @@ import { findUnsafeTextField } from '../../utils/safeText';
 interface Props {
   open: boolean;
   template: SourceConfigTemplate | null;
+  copyFrom?: SourceConfigTemplate;
   defaultKind?: SourceConfigKind;
   lockKind?: boolean;
   onClose: () => void;
-  onSaved: () => void;
+  onSaved: (saved: SourceConfigTemplate) => void;
 }
 
 const FIELD_MAX_LENGTH = {
@@ -164,6 +165,7 @@ function parseCapabilities(raw: string): string[] {
 export function SourceConfigTemplateModal({
   open,
   template,
+  copyFrom,
   defaultKind = 'connector',
   lockKind = false,
   onClose,
@@ -177,13 +179,14 @@ export function SourceConfigTemplateModal({
 
   useEffect(() => {
     if (!open) return;
-    if (!template) {
+    const sourceTemplate = template ?? copyFrom ?? null;
+    if (!sourceTemplate) {
       const next = emptyForm(defaultKind);
       setForm(next);
       markClean(next);
       return;
     }
-    const entry = template.source_entry || {};
+    const entry = sourceTemplate.source_entry || {};
     const known = new Set([
       'source_id',
       'provider_type',
@@ -224,12 +227,12 @@ export function SourceConfigTemplateModal({
     const caps = Array.isArray(entry.capabilities)
       ? entry.capabilities.map(String).join(', ')
       : '';
-    const kind = (template.kind as SourceConfigKind) || defaultKind;
+    const kind = (sourceTemplate.kind as SourceConfigKind) || defaultKind;
     const providerType = String(entry.provider_type || '');
     const provider = findProvider(kind, providerType);
     const next: FormState = {
-      template_name: template.template_name,
-      description: template.description ?? '',
+      template_name: sourceTemplate.template_name,
+      description: sourceTemplate.description ?? '',
       display_name:
         displayName
         || provider?.default_display_name
@@ -242,9 +245,13 @@ export function SourceConfigTemplateModal({
       allowed_hosts: joinCapabilityList(hosts),
       advanced: safeStringify(advanced, 2),
     };
+    if (!template && copyFrom) {
+      next.template_name = `${next.template_name.slice(0, 117)} - copy`;
+      if (next.display_name) next.display_name = `${next.display_name.slice(0, 123)} copy`;
+    }
     setForm(next);
     markClean(next);
-  }, [open, template, defaultKind, markClean]);
+  }, [open, template, copyFrom, defaultKind, markClean]);
 
   const providerOptions = useMemo(() => {
     const listed = providersForKind(form.kind);
@@ -354,13 +361,11 @@ export function SourceConfigTemplateModal({
 
     setSaving(true);
     try {
-      if (template) {
-        await SourceConfigTemplateApi.update(template.template_id, body);
-      } else {
-        await SourceConfigTemplateApi.create({ ...body, enabled: true } as SourceConfigTemplateCreateBody);
-      }
+      const saved = template
+        ? await SourceConfigTemplateApi.update(template.template_id, body)
+        : await SourceConfigTemplateApi.create({ ...body, enabled: true } as SourceConfigTemplateCreateBody);
       toast('success', t('success.saved'));
-      onSaved();
+      onSaved(saved);
     } catch (error) {
       const detail = error instanceof ApiError ? error.detail : (error as Error).message;
       const detailText = typeof detail === 'string' ? detail : JSON.stringify(detail);

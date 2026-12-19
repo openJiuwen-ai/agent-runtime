@@ -18,18 +18,26 @@ import {
 export interface TemplateOption {
   template_id: string;
   label: string;
+  /** source_config_template.kind，用于把技能源和连接器源拆到不同编辑栏。 */
+  kind?: string;
   /** Already-bound plugin sources stay visible but cannot be newly selected. */
   readOnly?: boolean;
 }
 
-export async function loadTemplateOptions(): Promise<Record<string, TemplateOption[]>> {
+export interface TemplateOptionMap {
+  [slot: string]: TemplateOption[] | Record<string, string>;
+  sourceKindById: Record<string, string>;
+}
+
+export async function loadTemplateOptions(): Promise<TemplateOptionMap> {
   const [models, embeddings, skills, extensions, mcps, sourceConfigs, permissions, executionGuards, advancedConfigs, a2uiTemplates, recommendationTemplates, reacts, a2aPolicies, expertPackages] = await Promise.all([
     collectPages((page, page_size) => ModelTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => EmbeddingTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => SkillPrebuiltTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => ExtensionTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => McpTemplateApi.list({ page, page_size, enabled: true })),
-    collectPages((page, page_size) => SourceConfigTemplateApi.list({ page, page_size, enabled: true })),
+    // 列出全部源配置：已绑定但已禁用的项仍要按 kind 分到对应编辑栏，避免保存时丢失。
+    collectPages((page, page_size) => SourceConfigTemplateApi.list({ page, page_size })),
     collectPages((page, page_size) => PermissionsTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => ExecutionGuardTemplateApi.list({ page, page_size, enabled: true })),
     collectPages((page, page_size) => AdvancedConfigTemplateApi.list({ page, page_size, enabled: true })),
@@ -46,7 +54,7 @@ export async function loadTemplateOptions(): Promise<Record<string, TemplateOpti
   });
 
   const modelOptions = models.map((m) => toOpt(m.template_id, m.template_name));
-  const bySlot: Record<string, TemplateOption[]> = {};
+  const bySlot: TemplateOptionMap = { sourceKindById: {} };
   for (const slot of [
     'default_model',
     'video_model',
@@ -63,14 +71,21 @@ export async function loadTemplateOptions(): Promise<Record<string, TemplateOpti
   bySlot.skill_prebuilt = skills.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.extension_config = extensions.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.mcp = mcps.map((t) => toOpt(t.template_id, t.template_name));
-  bySlot.source_config = sourceConfigs.map((t) => ({
-    ...toOpt(
-      t.template_id,
-      t.kind === 'skill' ? t.template_name : `${t.template_name} · ${t.kind}`,
-    ),
-    // 技能源、连接器源可新选。已绑定的插件源仍在列表中，保存时不会被丢掉。
-    ...(t.kind === 'plugin' ? { readOnly: true } : {}),
-  }));
+  const sourceOption = (t: (typeof sourceConfigs)[number], labelName = t.template_name): TemplateOption => ({
+    ...toOpt(t.template_id, labelName),
+    kind: t.kind,
+  });
+  bySlot.sourceKindById = Object.fromEntries(sourceConfigs.map((t) => [t.template_id, t.kind]));
+  bySlot.source_config = sourceConfigs
+    .filter((t) => t.enabled && (t.kind === 'skill' || t.kind === 'plugin'))
+    .map((t) => ({
+      ...sourceOption(t, t.kind === 'plugin' ? `${t.template_name} · plugin` : t.template_name),
+      // 技能源可新选。已绑定的插件源仍在列表中，保存时不会被丢掉。
+      ...(t.kind === 'plugin' ? { readOnly: true } : {}),
+    }));
+  bySlot.connector_source = sourceConfigs
+    .filter((t) => t.kind === 'connector' && t.enabled)
+    .map((t) => sourceOption(t));
   bySlot.permissions = permissions.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.execution_guard = executionGuards.map((t) => toOpt(t.template_id, t.template_name));
   bySlot.advanced_config = advancedConfigs.map((t) => toOpt(t.template_id, t.template_name));

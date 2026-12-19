@@ -13,7 +13,7 @@ const catalogs: Record<string, { get: (id: string) => Promise<{ template_name: s
   expert_package: { get: id => ExpertPackageTemplateApi.get(id), path: '/expert-package-templates' },
   extension_config: { get: id => ExtensionTemplateApi.get(id), path: '/extension-config-templates' },
   mcp: { get: id => McpTemplateApi.get(id), path: '/mcp-templates' },
-  source_config: { get: id => SourceConfigTemplateApi.get(id), path: '/source-config-templates' },
+  source_config: { get: id => SourceConfigTemplateApi.get(id), path: '/skill-prebuilt-templates?tab=sources' },
   permissions: { get: id => PermissionsTemplateApi.get(id), path: '/safety-guardrails' },
   execution_guard: { get: id => ExecutionGuardTemplateApi.get(id), path: '/execution-guard-templates' },
   advanced_config: { get: id => AdvancedConfigTemplateApi.get(id), path: '/advanced-config-templates' },
@@ -39,7 +39,14 @@ export async function loadAgentReferences(agent: AgentTemplate) {
         try {
           if (!catalog) throw new Error('Unsupported reference type');
           const resource = await catalog.get(id);
-          rows.push({ slot, id, name: resource.template_name, enabled: resource.enabled, path: catalog.path, error: null, dynamic: false });
+          const sourceKind = slot === 'source_config' ? (resource as { kind?: string }).kind : undefined;
+          const displaySlot = sourceKind === 'connector' ? 'connector_source' : slot;
+          const path = sourceKind === 'connector'
+            ? '/mcp-templates?tab=sources'
+            : sourceKind === 'skill'
+              ? '/skill-prebuilt-templates?tab=sources'
+              : catalog.path;
+          rows.push({ slot: displaySlot, id, name: resource.template_name, enabled: resource.enabled, path, error: null, dynamic: false });
         } catch (error) {
           rows.push({ slot, id, name: id, enabled: false, path: catalog?.path, error: (error as Error).message, dynamic: false });
         }

@@ -9,6 +9,7 @@ import {
   AdvancedConfigTemplateApi,
   A2uiTemplateApi,
   RecommendationTemplateApi,
+  SourceConfigTemplateApi,
 } from '../services/api';
 import type {
   ModelTemplate, EmbeddingTemplate, SkillPrebuiltTemplate, ExpertPackageTemplate,
@@ -16,6 +17,8 @@ import type {
   AdvancedConfigTemplate,
   A2uiTemplate,
   RecommendationTemplate,
+  SourceConfigKind,
+  SourceConfigTemplate,
 } from '../types';
 import type { TemplateRefEditorSlot } from '../utils/templateRef';
 import { ModelTemplateModal } from '../pages/templates/ModelTemplateModal';
@@ -24,6 +27,7 @@ import { SkillPrebuiltTemplateModal } from '../pages/templates/SkillPrebuiltTemp
 import { ExpertPackageTemplateModal } from '../pages/templates/ExpertPackageTemplateModal';
 import { ExtensionTemplateModal } from '../pages/templates/ExtensionTemplateModal';
 import { McpTemplateModal } from '../pages/templates/McpTemplateModal';
+import { SourceConfigTemplateModal } from '../pages/templates/SourceConfigTemplateModal';
 import { ExecutionGuardrailsModal } from '../pages/templates/ExecutionGuardrailsModal';
 import { AdvancedConfigModal } from '../pages/templates/AdvancedConfigModal';
 import { A2uiConfigModal } from '../pages/templates/A2uiConfigModal';
@@ -43,15 +47,19 @@ type Resource =
   | { kind: 'a2ui'; value: A2uiTemplate }
   | { kind: 'recommendation'; value: RecommendationTemplate }
   | { kind: 'permissions'; value: PermissionsTemplate }
-  | { kind: 'a2a'; value: A2AAccessPolicyTemplate };
+  | { kind: 'a2a'; value: A2AAccessPolicyTemplate }
+  | { kind: 'source'; value: SourceConfigTemplate };
 
-function resourceKind(slot: TemplateRefEditorSlot): Resource['kind'] {
+/** 技能源 / 连接器源共用 source_config_template，按槽位锁定 kind。 */
+export function resourceKindForEditorSlot(slot: TemplateRefEditorSlot): Resource['kind'] {
   switch (slot) {
     case 'embedding_model': return 'embedding';
     case 'skill_prebuilt': return 'skill';
     case 'expert_package': return 'expert';
     case 'extension_config': return 'extension';
     case 'mcp': return 'mcp';
+    case 'source_config':
+    case 'connector_source': return 'source';
     case 'execution_guard': return 'execution';
     case 'advanced_config': return 'advanced';
     case 'a2ui': return 'a2ui';
@@ -61,6 +69,12 @@ function resourceKind(slot: TemplateRefEditorSlot): Resource['kind'] {
     // case 'a2a_access_policy': return 'a2a';
     default: return 'model';
   }
+}
+
+function sourceKindForSlot(slot: TemplateRefEditorSlot, loaded?: SourceConfigTemplate | null): SourceConfigKind {
+  const loadedKind = loaded?.kind;
+  if (loadedKind === 'skill' || loadedKind === 'connector' || loadedKind === 'plugin') return loadedKind;
+  return slot === 'connector_source' ? 'connector' : 'skill';
 }
 
 async function loadResource(kind: Resource['kind'], id: string): Promise<Resource> {
@@ -77,6 +91,7 @@ async function loadResource(kind: Resource['kind'], id: string): Promise<Resourc
     case 'recommendation': return { kind, value: await RecommendationTemplateApi.get(id) };
     case 'permissions': return { kind, value: await PermissionsTemplateApi.get(id) };
     case 'a2a': return { kind, value: await A2AAccessPolicyTemplateApi.get(id) };
+    case 'source': return { kind, value: await SourceConfigTemplateApi.get(id) };
   }
 }
 
@@ -90,7 +105,7 @@ export function TemplateResourceEditor({ slot, templateId, onClose, onSaved }: {
   const { t, i18n } = useTranslation();
   const parentPresentation = useEditorPresentation();
   const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
-  const kind = resourceKind(slot);
+  const kind = resourceKindForEditorSlot(slot);
   const [resource, setResource] = useState<Resource | null>(null);
   const [mode, setMode] = useState<'create' | 'view' | 'copy'>(templateId ? 'view' : 'create');
   const [loading, setLoading] = useState(!!templateId);
@@ -153,6 +168,17 @@ export function TemplateResourceEditor({ slot, templateId, onClose, onSaved }: {
     case 'mcp': {
       const source = resource?.kind === kind ? resource.value : null;
       editor = <McpTemplateModal {...props} template={mode === 'view' ? source : null} copyFrom={mode === 'copy' ? source ?? undefined : undefined} />;
+      break;
+    }
+    case 'source': {
+      const source = resource?.kind === kind ? resource.value : null;
+      editor = <SourceConfigTemplateModal
+        {...props}
+        template={mode === 'view' ? source : null}
+        copyFrom={mode === 'copy' ? source ?? undefined : undefined}
+        defaultKind={sourceKindForSlot(slot, source)}
+        lockKind
+      />;
       break;
     }
     case 'execution': {
