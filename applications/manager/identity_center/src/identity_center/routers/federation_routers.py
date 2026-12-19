@@ -5,7 +5,7 @@ from __future__ import annotations
 import html
 import re
 import secrets
-from typing import Annotated
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -161,6 +161,7 @@ async def begin_login(
     request: Request,
     service: _Service,
     return_to: str | None = Query(default=None),
+    prompt: Literal["login"] | None = None,
     surface: LoginSurface | None = None,
 ):
     try:
@@ -173,6 +174,7 @@ async def begin_login(
         login_url = await service.begin_login(
             connection_id, return_to or service.login_path(surface), surface=surface,
             browser_binding=binding if bound else None,
+            reauthenticate=prompt == "login",
         )
     except UnknownFederationConnection as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
