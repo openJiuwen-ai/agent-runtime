@@ -1548,6 +1548,7 @@
         "image_gen_model": "Image generation model",
         "skill_prebuilt": "Prebuilt skills",
         "source_config": "Skill sources",
+        "connector_source": "Connector sources",
         "mcp": "Preset connectors",
         "permissions": "Tool Safety Policies",
         "embedding_model": "Embedding Models",
@@ -2447,7 +2448,7 @@
     "subtitle": "Configure preset connectors and connector sources",
     "tabServices": "Preset connectors",
     "tabSources": "Connector sources",
-    "sourcesHint": "Connector sources live in source_config_template (kind=connector). Reference them from the Agent template source_config slot.",
+    "sourcesHint": "Connector sources live in source_config_template (kind=connector). Select them in the Agent template connector source slot.",
     "newSource": "New connector source config"
   },
   "skillsHub": {

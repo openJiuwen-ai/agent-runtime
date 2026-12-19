@@ -1548,6 +1548,7 @@
         "image_gen_model": "生图模型",
         "skill_prebuilt": "预置技能",
         "source_config": "技能源",
+        "connector_source": "连接器源",
         "mcp": "预置连接器",
         "permissions": "工具安全策略",
         "embedding_model": "向量模型",
@@ -2448,7 +2449,7 @@
     "subtitle": "配置预置连接器与连接器源",
     "tabServices": "预置连接器",
     "tabSources": "连接器源",
-    "sourcesHint": "连接器源保存在源配置表（kind=connector）；请在 Agent 模板引用 source_config 槽位。",
+    "sourcesHint": "连接器源保存在源配置表（kind=connector）；请在 Agent 模板的连接器源槽位勾选。",
     "newSource": "新建连接器源配置"
   },
   "skillsHub": {

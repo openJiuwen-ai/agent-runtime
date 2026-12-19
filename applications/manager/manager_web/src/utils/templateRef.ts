@@ -30,6 +30,8 @@ export const TEMPLATE_REF_EDITOR_SLOTS = [
   'image_gen_model',
   'skill_prebuilt',
   'source_config',
+  // 仅编辑器展示：连接器源仍写入 template_ref.source_config
+  'connector_source',
   'mcp',
   'permissions',
   'execution_guard',
@@ -50,6 +52,7 @@ export const MULTI_VALUE_TEMPLATE_REF_SLOTS = new Set<string>([
   'extension_config',
   'mcp',
   'source_config',
+  'connector_source',
 ]);
 
 /** 各槽位至多一条引用：视频/音频/视觉/生图/Embedding 模型、安全护栏、执行护栏、高级配置、A2UI、推荐、React、专家包。 */
@@ -95,6 +98,68 @@ export function isTemplateRefEditorSlot(slot: string): slot is TemplateRefEditor
 
 export function isMultiValueTemplateRefSlot(slot: string): boolean {
   return MULTI_VALUE_TEMPLATE_REF_SLOTS.has(slot.trim());
+}
+
+/** 编辑器里的技能源 / 连接器源选项，带 kind 以便拆开展示。 */
+export interface SourceConfigOptionLike {
+  template_id: string;
+  kind?: string;
+}
+
+function uniqueIds(ids: string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of ids) {
+    const text = id.trim();
+    if (!text || seen.has(text)) continue;
+    seen.add(text);
+    out.push(text);
+  }
+  return out;
+}
+
+/** 用已加载选项判断源配置 ID 属于技能源、连接器源还是插件源。 */
+export function sourceConfigKindById(
+  options: {
+    source_config?: SourceConfigOptionLike[];
+    connector_source?: SourceConfigOptionLike[];
+    sourceKindById?: Record<string, string>;
+  },
+): Map<string, string> {
+  const kindById = new Map<string, string>(Object.entries(options.sourceKindById ?? {}));
+  for (const option of options.source_config ?? []) {
+    if (!kindById.has(option.template_id)) {
+      kindById.set(option.template_id, option.kind || 'skill');
+    }
+  }
+  for (const option of options.connector_source ?? []) {
+    if (!kindById.has(option.template_id)) {
+      kindById.set(option.template_id, option.kind || 'connector');
+    }
+  }
+  return kindById;
+}
+
+/**
+ * 把 template_ref.source_config 拆到编辑器的技能源 / 连接器源两栏。
+ * 插件源和暂时无法识别类型的 ID 留在技能源栏，避免保存时丢失。
+ */
+export function splitSourceConfigEditorIds(
+  ids: string[],
+  kindById: Map<string, string>,
+): { skillIds: string[]; connectorIds: string[] } {
+  const skillIds: string[] = [];
+  const connectorIds: string[] = [];
+  for (const id of uniqueIds(ids)) {
+    if (kindById.get(id) === 'connector') connectorIds.push(id);
+    else skillIds.push(id);
+  }
+  return { skillIds, connectorIds };
+}
+
+/** 保存时把两栏勾选合并回同一个 source_config 槽位。 */
+export function mergeSourceConfigEditorIds(skillIds: string[], connectorIds: string[]): string[] {
+  return uniqueIds([...skillIds, ...connectorIds]);
 }
 
 export type TemplateRefMap = Record<string, string[]>;

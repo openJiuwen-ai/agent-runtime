@@ -11,12 +11,15 @@ import {
   TEMPLATE_REF_EDITOR_SLOTS,
   isMultiValueTemplateRefSlot,
   isTemplateRefEditorSlot,
+  mergeSourceConfigEditorIds,
   parseRefChain,
+  sourceConfigKindById,
+  splitSourceConfigEditorIds,
   type TemplateRefEditorSlot,
   type TemplateRefMap,
 } from '../utils/templateRef';
 
-import { loadTemplateOptions, type TemplateOption } from '../services/templateOptions';
+import { loadTemplateOptions, type TemplateOption, type TemplateOptionMap } from '../services/templateOptions';
 export { loadTemplateOptions } from '../services/templateOptions';
 
 /** 槽位 → 对应资源管理页路径（用于「前往 xxx 页添加配置」引导跳转） */
@@ -32,6 +35,7 @@ const SLOT_CONFIG_PATH: Record<string, string> = {
   extension_config: '/extension-config-templates',
   mcp: '/mcp-templates',
   source_config: '/skill-prebuilt-templates?tab=sources',
+  connector_source: '/mcp-templates?tab=sources',
   permissions: '/safety-guardrails',
   execution_guard: '/execution-guard-templates',
   advanced_config: '/advanced-config-templates',
@@ -54,6 +58,7 @@ const SLOT_HINT_PAGE_KEY: Record<string, string> = {
   extension_config: 'extensionTemplate.title',
   mcp: 'mcpTemplate.title',
   source_config: 'skillsHub.tabSources',
+  connector_source: 'mcpConnectors.tabSources',
   permissions: 'safetyGuardrails.title',
   execution_guard: 'executionGuardrails.title',
   advanced_config: 'advancedConfigTemplates.title',
@@ -107,11 +112,27 @@ function extractTemplateIds(refs: string[] | undefined): string[] {
   return out;
 }
 
-function editorValueFromMap(value: TemplateRefMap): Record<TemplateRefEditorSlot, string[]> {
+function editorValueFromMap(
+  value: TemplateRefMap,
+  options?: TemplateOptionMap,
+): Record<TemplateRefEditorSlot, string[]> {
   const out = {} as Record<TemplateRefEditorSlot, string[]>;
   for (const slot of TEMPLATE_REF_EDITOR_SLOTS) {
     const ids = extractTemplateIds(value[slot]);
     out[slot] = isMultiValueTemplateRefSlot(slot) ? ids : ids.slice(0, 1);
+  }
+  const sourceIds = mergeSourceConfigEditorIds(out.source_config ?? [], out.connector_source ?? []);
+  if (options) {
+    const split = splitSourceConfigEditorIds(sourceIds, sourceConfigKindById({
+      sourceKindById: options.sourceKindById,
+      source_config: Array.isArray(options.source_config) ? options.source_config : [],
+      connector_source: Array.isArray(options.connector_source) ? options.connector_source : [],
+    }));
+    out.source_config = split.skillIds;
+    out.connector_source = split.connectorIds;
+  } else {
+    out.source_config = sourceIds;
+    out.connector_source = [];
   }
   return out;
 }
@@ -131,10 +152,15 @@ function serializeEditorValue(
 ): TemplateRefMap {
   const out: TemplateRefMap = { ...extra };
   for (const slot of TEMPLATE_REF_EDITOR_SLOTS) {
+    if (slot === 'connector_source') continue;
     const ids = editor[slot].map((id) => id.trim()).filter(Boolean);
     if (ids.length) out[slot] = ids;
     else delete out[slot];
   }
+  const sourceIds = mergeSourceConfigEditorIds(editor.source_config ?? [], editor.connector_source ?? []);
+  if (sourceIds.length) out.source_config = sourceIds;
+  else delete out.source_config;
+  delete out.connector_source;
   return out;
 }
 
@@ -311,7 +337,7 @@ export function TemplateRefEditor({
   const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
   const [editor, setEditor] = useState(() => editorValueFromMap(value));
   const extraSlotsRef = useRef<TemplateRefMap>(extraSlotsFromMap(value));
-  const [templateOptions, setTemplateOptions] = useState<Record<string, TemplateOption[]>>({});
+  const [templateOptions, setTemplateOptions] = useState<TemplateOptionMap>({ sourceKindById: {} });
   const [loadingTemplates, setLoadingTemplates] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [revision, setRevision] = useState(0);
@@ -326,8 +352,10 @@ export function TemplateRefEditor({
       // references in other slots instead of flattening them as a side effect.
       const serialized = serializeEditorValue(next, extraSlotsRef.current);
       const updated = { ...value };
-      if (serialized[changedSlot]?.length) updated[changedSlot] = serialized[changedSlot];
-      else delete updated[changedSlot];
+      const persistSlot = changedSlot === 'connector_source' ? 'source_config' : changedSlot;
+      if (serialized[persistSlot]?.length) updated[persistSlot] = serialized[persistSlot];
+      else delete updated[persistSlot];
+      delete updated.connector_source;
       onChange(updated);
     },
     [onChange, value],
@@ -336,10 +364,10 @@ export function TemplateRefEditor({
   useEffect(() => {
     extraSlotsRef.current = extraSlotsFromMap(value);
     setEditor((current) => {
-      const next = editorValueFromMap(value);
+      const next = editorValueFromMap(value, templateOptions);
       return JSON.stringify(current) === JSON.stringify(next) ? current : next;
     });
-  }, [value]);
+  }, [value, templateOptions]);
 
   useEffect(() => {
     let cancelled = false;
@@ -374,7 +402,8 @@ export function TemplateRefEditor({
     vision_model: tr('为图像理解任务选择模型。', 'Choose a model for image understanding.'),
     image_gen_model: tr('为图片生成任务选择模型。', 'Choose a model for image generation.'),
     skill_prebuilt: tr('选择 Agent 可使用的预置技能，可选择多个。', 'Select one or more prebuilt skills for this Agent.'),
-    source_config: tr('选择技能源、连接器源等 SPI 源配置，可选择多个。已绑定的插件源仅保留显示。', 'Select skill and connector SPI source configs; multiple allowed. Bound plugin sources stay visible only.'),
+    source_config: tr('选择 Agent 技能广场可使用的技能源，可选择多个。已绑定的插件源仅保留显示。', 'Select one or more skill sources for this Agent. Bound plugin sources stay visible only.'),
+    connector_source: tr('选择 Agent 连接器广场可使用的连接器源，可选择多个。', 'Select one or more connector sources for this Agent marketplace.'),
     mcp: tr('选择 Agent 可调用的预置连接器，可选择多个。', 'Select one or more preset connectors for this Agent.'),
     permissions: tr('设置 Agent 调用工具时遵循的工具安全策略。', 'Set the tool safety policy for Agent tool calls.'),
     execution_guard: tr('设置模型输出打转、瞬时失败重试和工具循环断路。', 'Set repeat detection, transient retries, and the tool-loop circuit breaker.'),
@@ -387,7 +416,7 @@ export function TemplateRefEditor({
     extension_config: tr('组合可复用的扩展配置，可选择多个。', 'Combine one or more reusable extension configurations.'),
   };
   const renderSlot = (slot: TemplateRefEditorSlot) => {
-    const options = templateOptions[slot] ?? [];
+    const options = Array.isArray(templateOptions[slot]) ? templateOptions[slot] : [];
     const selected = editor[slot] ?? [];
     const multi = isMultiValueTemplateRefSlot(slot);
     const configPath = SLOT_CONFIG_PATH[slot];
@@ -415,7 +444,7 @@ export function TemplateRefEditor({
       </div>}
     </section>;
   };
-  const optionalCount = TEMPLATE_REF_EDITOR_SLOTS.filter(slot => !requiredSlots?.includes(slot) && value[slot]?.length).length + optionalSelectedCount;
+  const optionalCount = TEMPLATE_REF_EDITOR_SLOTS.filter(slot => !requiredSlots?.includes(slot) && editor[slot]?.length).length + optionalSelectedCount;
 
   return (
     <div className="agent-capabilities">
@@ -440,14 +469,14 @@ export function TemplateRefEditor({
       {inline && presentation.readOnly && <ReadOnlyEditorActions>
         {TEMPLATE_REF_EDITOR_SLOTS.filter(slot => editor[slot]?.length).map(slot => <div key={slot} className="inline-editor-linked-resources">
           <strong>{t(`policies.templateRef.slots.${slot}`, { defaultValue: slot })}</strong>
-          {(editor[slot] ?? []).map(id => <button type="button" className="btn sm" key={id} onClick={() => setResourceEditor({ slot, templateId: id })}>{tr('查看详情', 'View details')} · {templateOptions[slot]?.find(item => item.template_id === id)?.label ?? id}</button>)}
+          {(editor[slot] ?? []).map(id => <button type="button" className="btn sm" key={id} onClick={() => setResourceEditor({ slot, templateId: id })}>{tr('查看详情', 'View details')} · {(Array.isArray(templateOptions[slot]) ? templateOptions[slot] : []).find(item => item.template_id === id)?.label ?? id}</button>)}
         </div>)}
       </ReadOnlyEditorActions>}
       {resourceEditor && <TemplateResourceEditor key={`${resourceEditor.slot}:${resourceEditor.templateId ?? 'new'}`} {...resourceEditor}
         onClose={() => setResourceEditor(null)}
         onSaved={(id, name) => {
           const slot = resourceEditor.slot;
-          setTemplateOptions(current => ({ ...current, [slot]: [...(current[slot] ?? []).filter(item => item.template_id !== id), { template_id: id, label: `${name} (${id})` }] }));
+          setTemplateOptions(current => ({ ...current, [slot]: [...(Array.isArray(current[slot]) ? current[slot] : []).filter(item => item.template_id !== id), { template_id: id, label: `${name} (${id})` }] }));
           setSlotIds(slot, isMultiValueTemplateRefSlot(slot) ? [...new Set([...(editor[slot] ?? []), id])] : [id]);
           setResourceEditor(null);
           setRevision(current => current + 1);

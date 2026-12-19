@@ -290,7 +290,7 @@ export function AgentWorkspacePage() {
                         <td>
                           <div className="agent-list-capabilities">
                             {capabilities.slice(0, 3).map(([slot, refs]) => (
-                              <span className="tag" key={slot}>{t(`policies.templateRef.slots.${slot}`, { defaultValue: slot })}{refs.length > 1 ? ` · ${refs.length}` : ''}</span>
+                              <span className="tag" key={slot}>{slot === 'source_config' ? tr('源配置', 'Source configs') : t(`policies.templateRef.slots.${slot}`, { defaultValue: slot })}{refs.length > 1 ? ` · ${refs.length}` : ''}</span>
                             ))}
                             {capabilities.length > 3 && <button className="btn ghost sm" onClick={() => navigate(detailPath(agent.template_id))}>+{capabilities.length - 3}</button>}
                             {!capabilities.length && <span className="text-muted">{tr('待配置资源', 'No resources configured')}</span>}
