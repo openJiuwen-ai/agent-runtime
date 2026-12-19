@@ -34,6 +34,7 @@
         - [Team Quota](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Quota%20Management/Team%20Quota.md)
         - [Swarmflow Configuration](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Quota%20Management/Swarmflow%20Configuration.md)
       - Other Settings
+        - [Content Masking](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Other%20Settings/Content%20Masking.md)
         - [Default Language](Core%20Features/Unified%20Management%20Platform/Cluster%20Management/Other%20Settings/Default%20Language.md)
     - [Deployment Management](Core%20Features/Unified%20Management%20Platform/Deployment%20Management.md)
     - Identity Center
