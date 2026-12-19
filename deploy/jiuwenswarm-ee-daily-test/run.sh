@@ -153,7 +153,7 @@ if [ -n "${DEPLOY_DIR:-}" ]; then
   _preset_base="$(basename "${DEPLOY_DIR%/}")"
   _derived="$(printf '%s' "$_preset_base" | sed -E "s/^JiuwenSwarm_DeployTool_OCP_(.+)_${ARCH}\$/\\1/")"
   if [ "$_derived" != "$_preset_base" ] && [ -n "$_derived" ]; then
-    : "${VERSION:=$_derived}"; export VERSION
+    VERSION="$_derived"; export VERSION   # 显式赋值：config.env 已置默认 0.0.1，若用 := 会空操作导致目录名推导失效
     c_info "VERSION 从预置目录名推导: $VERSION（来源: $_preset_base）"
   fi
   unset _preset_base _derived

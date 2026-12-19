@@ -33,24 +33,24 @@ echo 'sk-xxxx' > conf/model-api-key && chmod 600 conf/model-api-key
 
 - 下载部署工具 zip 并解压部署（包名形如 `JiuwenSwarm_DeployTool_OCP_0.0.1_arm64.zip`）
 - 部署前校验 9 个组件镜像是否为**当日构建**，非当日视为流水线失败并中止（`PREFETCH_STRICT=0` 可降级为警告继续）
+- 适用场景：每天验证当日流水线产物。
 
-适用场景：每天验证当日流水线产物。
+**2. `VERSION=<版本号> ./run.sh`（出包验证）**
 
-**2. `VERSION=<版本号> ./run.sh`（回归历史版本）**
+测试任意指定版本，如 `VERSION=0.1.0.beta01 ./run.sh`（版本号只是举例）：
 
-测试任意指定版本，如 `VERSION=0.0.17g ./run.sh`（`0.0.17g` 只是举例）：
+- 下载部署工具 zip 并解压部署（包名形如 `JiuwenSwarm_DeployTool_OCP_0.1.0.beta01_arm64.zip`）
+- 自动跳过流水线日期检查（该检查仅针对每日构建版本 0.0.1）
+- **默认不清理镜像**（防误删正式产物或他人环境正在使用的镜像）；确需清理：`FORCE_IMAGE_CLEAN=1 ./run.sh`
+- 适用场景：出包后验证该版本可正常部署并端到端跑通。
 
-- 下载部署工具 zip 并解压部署（包名形如 `JiuwenSwarm_DeployTool_OCP_0.0.17g_arm64.zip`）
-- 自动跳过流水线日期检查（历史版本镜像是旧产物属正常）
-
-适用场景：回归测试某个历史版本。
-
-**3. `DEPLOY_DIR=/path/to/dir ./run.sh`** —— 使用已解压好的部署工具目录：
+**3. `DEPLOY_DIR=/path/to/dir ./run.sh`（开发特性后的验证）**
 
 - 跳过下载、解压与镜像清理，直接用该目录里的 deploy.sh 部署
-- **无需指定版本号**：部署的镜像与配置由该目录的 `.env.custom` 决定
+- **禁止与 VERSION 同时指定**：版本从目录名自动推导，部署的镜像与配置由该目录的 `.env.custom` 决定
+- **默认不清理镜像**（预置环境镜像可能正被使用）；确需清理：`FORCE_IMAGE_CLEAN=1 ./run.sh`，清理范围以该目录 `.env.custom` 的 `VERSION` 字段为准（未定义则跳过）
 - 部署前可手动修改该目录的 `.env.custom`（替换镜像、调整参数等），脚本会用改后的配置渲染部署
-- 适用场景：部署包已手动准备好、需要替换镜像或自定义 `.env.custom` 的场景
+- 适用场景：开发特性后的验证——把本地构建/改过的部署工具目录交给脚本，端到端验证特性效果。
 
 > 以上变量也可在 `conf/config.env` 里持久配置。
 
@@ -95,6 +95,7 @@ runs/20261209-153206/
 | `NAMESPACE` | `jiuwenswarmtest` | 部署命名空间 |
 | `MODEL_CRED_FILE` | `conf/model-api-key` | 模型服务凭据文件（不入仓） |
 | `CLEAN_DB` | `1` | 清理时是否删除数据库（`0` 保留，用于兼容性测试） |
+| `FORCE_IMAGE_CLEAN` | `0` | 镜像清理保护开关：非每日构建版本 / 预置 DEPLOY_DIR 场景默认不删镜像，`1` 强制清理 |
 | `PREFETCH_STRICT` | `1` | 流水线检查失败是否中止（`0` 仅警告） |
 | `LOG_RETENTION_DAYS` | `30` | 运行目录保留天数 |
 
