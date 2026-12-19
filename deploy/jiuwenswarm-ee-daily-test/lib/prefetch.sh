@@ -96,6 +96,7 @@ if [ ! -f "$ENV_CUSTOM" ]; then
     "${IMG_BASE}/jiuwenswarm-agent-runtime-ocp-${ARCH}:${VERSION}"
     "${IMG_BASE}/jiuwenswarm-manager-server-ocp-${ARCH}:${VERSION}"
     "${IMG_BASE}/jiuwenswarm-manager-web-ocp-${ARCH}:${VERSION}"
+    "${IMG_BASE}/jiuwenswarm-memory-ocp-${ARCH}:${VERSION}"
   )
 else
   # 只检查 jiuwenswarm 自家组件镜像（基础设施如 mariadb/redis/nfs 等第三方镜像本就不每天重建，不纳入流水线检查）
