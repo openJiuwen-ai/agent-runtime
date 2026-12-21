@@ -80,8 +80,8 @@ items:
     seLinuxContext:
       type: RunAsAny
     seccompProfiles:
-      - RuntimeDefault
-      - Unconfined
+      # OCP 会把大写值写进 legacy 注解并触发 422，只能放行小写 profile 名。
+      # RuntimeDefault / Unconfined 对应小写的 runtime/default / unconfined。
       - runtime/default
       - unconfined
       - localhost/jiuwenbox-lite.json
