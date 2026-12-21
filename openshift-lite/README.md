@@ -10,6 +10,7 @@
 - `install.sh`：把上述资源应用到集群，并在所有 worker 节点安装 SELinux 模块和 seccomp profile。
 - `verify.sh`：检查集群资源和节点文件是否已生效。
 - `rollback.sh`：删除集群资源并卸载节点上的策略和 profile。
+- `evidence/`：复核材料，不参与安装。`enclio-baseline.json` 是实测 worker 导出的 `RuntimeDefault` 基线，`enclio-additions.json` 是实测时整理的增量清单，用于核对 `jiuwenbox-lite.json` 相对基线到底改了什么。
 
 ## 前置条件
 
@@ -73,3 +74,21 @@ JIUWENBOX_LITE_SECCOMP_LOCALHOST=jiuwenbox-lite.json
 - SELinux 模块定义一个专用抽象基础域（含 `domain`、`container_domain`、`svirt_sandbox_domain`、`mcs_constrained_type` 属性及 socket/proc/cpu_online/key 基础权限），再补充 bwrap / Enclio 实测需要的 tmpfs remount、devpts mount/open、oldroot unmount、loopback netlink 配置，以及本地代理和外向连接的端口权限。该模块以实测通过的 `suite-fixed.cil` 为准，仅将 block 名从测试命名改为 `jiuwenbox_lite`。
 - seccomp profile 以该 worker 的 `RuntimeDefault` 为基线，默认动作为 `SCMP_ACT_ERRNO`（errno 38），包含 30 条规则组：显式拒绝一组危险系统调用、放行常规系统调用白名单，并精确放行 bwrap 创建 user namespace 所需的 `clone` 参数、`unshare(CLONE_NEWUSER)`、`personality`、`prctl(PR_SET_NO_NEW_PRIVS)` 和 socket 规则。该 profile 指定 `SCMP_ARCH_AARCH64` / `SCMP_ARCH_ARM`，仅适用于 ARM64 节点。
 - 该 profile 与实测 worker 节点文件 SHA-256 一致；如有替换，请保持文件名 `jiuwenbox-lite.json` 不变，或同时修改应用侧 `JIUWENBOX_LITE_SECCOMP_LOCALHOST` 与本目录脚本中的路径。若目标节点不是 ARM64，需按该架构重新导出 `RuntimeDefault` 并复核参数级规则。
+
+### 哪些是基线自带，哪些是我们新增
+
+两个文件都尽量复用平台已有基线，只在上面加必要权限。评审时可按下面的边界快速定位改动。
+
+**SELinux CIL（`jiuwenbox-lite.cil`）**
+
+- **基线/域定义部分**：`jiuwenbox_lite_base` 抽象块（第 6–19 行）来自实测模块的专用域基础定义，声明 `process`、`socket` 类型，`system_r` 角色，以及 `domain`、`container_domain`、`svirt_sandbox_domain`、`mcs_constrained_type`、`file_type` 属性，并给出 socket、proc、cpu_online、container_runtime key 的基础权限。它没有继承 `container` 域，权限面比通用容器域更小。
+- **我们新增的 13 条**：`jiuwenbox_lite` 块内（第 23–35 行）的 `typetransition` / `allow process …` 规则，是 bwrap 在 OCP 上实测需要的增量：tmpfs 下新建目录/文件选用 `container_file_t`、tmpfs remount、旧根 unmount、devpts mount/open、loopback netlink 配置、本地代理端口与出站连接权限。这 13 条是本次策略的核心改动。
+
+**seccomp（`jiuwenbox-lite.json`）**
+
+- **基线部分**：文件的 26 条原始规则组来自该 ARM64 worker 的 `RuntimeDefault`（默认 `SCMP_ACT_ERRNO`，errno 38），包括危险系统调用拒绝表、常规调用放行白名单、`personality`/`socket` 参数规则、架构声明。成品的 30 条规则组里有 25 条与基线逐字节一致，这部分不是我们写的。
+- **我们做的两处改动**（对照基线文件精确比对得出）：
+  1. **删除 1 条**：基线里禁止 `clone` 带 namespace flags 的规则（`SCMP_CMP_MASKED_EQ`，掩码包含 `CLONE_NEWNS/NEWUTS/NEWIPC/NEWUSER/NEWPID/NEWNET/NEWCGROUP`）被移除，否则 bwrap 建 user namespace 会在 seccomp 阶段就被拒绝。
+  2. **新增 5 条**：`clone` 放行两个实测参数值 `0x3c020011`（1006764049）和 `0x7c020011`（2080505873）、`unshare` 放行 `CLONE_NEWUSER`（`0x10000000`）、`chroot`/`mount`/`mount_setattr`/`pivot_root`/`umount2` 放行、`prctl` 放行 `PR_SET_NO_NEW_PRIVS`（24）。这 5 条与同事实测时整理的增量清单一一对应。
+- 换句话说，seccomp 的 739 行里真正由我们改动的只有“删 1 条 + 加 5 条”，其余都是平台基线；写成完整文件是 seccomp 格式要求，不是额外扩大权限。
+- 复核方法：对比 `evidence/enclio-baseline.json` 与 `jiuwenbox-lite.json` 的 `syscalls` 规则组，成品 30 组中有 25 组与基线逐字节一致；`evidence/enclio-additions.json` 的 5 组都能在成品中找到。差异即上面列出的“删 1 条 + 加 5 条”。
