@@ -44,8 +44,19 @@ const MCP = {
 };
 const TEST_CATALOG = [COMPACT, MCP];
 
-test('batch-1 catalog offers compact with user-facing descriptions and no arguments', () => {
-  assert.deepEqual(AGENT_SLASH_COMMAND_CATALOG, [COMPACT]);
+test('catalog offers compact and mcp with user-facing descriptions and arguments', () => {
+  assert.deepEqual(AGENT_SLASH_COMMAND_CATALOG, [COMPACT, MCP]);
+});
+
+test('default catalog reads and writes mcp argument selection', () => {
+  assert.deepEqual(
+    readAgentSlashCommands({ slash_commands: { mcp: ['show', 'list', 'list_tools'] } }),
+    { mcp: ['list', 'show'] },
+  );
+  assert.deepEqual(
+    applyAgentSlashCommands({ other_setting: true }, { compact: [], mcp: ['show'] }),
+    { other_setting: true, slash_commands: { compact: [], mcp: ['show'] } },
+  );
 });
 
 test('missing, empty or malformed slash_commands all read as unchecked', () => {

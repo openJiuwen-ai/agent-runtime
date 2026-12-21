@@ -8,7 +8,7 @@ from conftest import ManagerApiHarness
 
 pytestmark = pytest.mark.unit
 
-_SLASH_COMMANDS = {"compact": []}
+_SLASH_COMMANDS = {"mcp": ["list", "show"], "compact": []}
 
 
 async def _create(h: ManagerApiHarness, data: dict) -> dict:
@@ -50,9 +50,39 @@ async def test_legacy_and_empty_slash_commands_read_as_unchecked(manager_api: Ma
     assert empty.json()["data"]["data"] == {"slash_commands": {}}
 
 
-@pytest.mark.parametrize("invalid", [
+def test_slash_command_catalog_lists_all_selectable_commands():
+    from manager_server.schemas.template_schemas import AGENT_SLASH_COMMAND_CATALOG
+
+    assert AGENT_SLASH_COMMAND_CATALOG == {"compact": (), "mcp": ("list", "show")}
+
+
+@pytest.mark.parametrize("slash_commands", [
+    {"mcp": ["list"]},
+    {"mcp": ["show"]},
     {"mcp": ["list", "show"]},
+    {"mcp": ["show"], "compact": []},
+])
+@pytest.mark.asyncio
+async def test_mcp_slash_commands_accept_argument_selections(
+    manager_api: ManagerApiHarness, slash_commands,
+):
+    h = manager_api
+    created = await _create(h, {"slash_commands": dict(slash_commands)})
+    assert created["data"]["slash_commands"] == slash_commands
+    path = f"/api/v1/agent-templates/{created['template_id']}"
+    assert (await h.http.get(path)).json()["data"]["data"]["slash_commands"] == slash_commands
+
+
+@pytest.mark.parametrize("invalid", [
     {"mcp": []},
+    {"mcp": ["list_tools"]},
+    {"mcp": ["bogus"]},
+    {"mcp": ["list", "list_tools"]},
+    {"mcp": "list"},
+    {"mcp": {}},
+    {"mcp": None},
+    {"mcp": [1]},
+    {"mcp": ["list"], "bogus": []},
     {"compact": ["list"]},
     {"compact": ["list_tools"]},
     {"compact": "text"},

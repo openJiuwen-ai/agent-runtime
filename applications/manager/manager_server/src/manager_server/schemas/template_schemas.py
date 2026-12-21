@@ -191,14 +191,16 @@ def normalize_model_template_data(value: Any) -> dict[str, Any] | None:
 PRIVATE_AGENT_TEMPLATE_KEYS = ("keycloak_client", "managed_agent_clients")
 AGENT_TEMPLATE_OPERATION_KEY = "_jiuwen_template_operation"
 
-# 可勾选斜杠命令清单（批次一仅 compact，mcp 随批次二加入）。与 manager_web 前端清单
-# src/utils/agentSlashCommands.ts 保持一致（设计 4.2 / 附录 A）。
-# 键为命令名，值为可勾选参数名；compact 无参数。
-AGENT_SLASH_COMMAND_CATALOG: dict[str, tuple[str, ...]] = {"compact": ()}
+# 可勾选斜杠命令清单。与 manager_web 前端清单 src/utils/agentSlashCommands.ts
+# 保持一致。键为命令名，值为可勾选参数名；compact 无参数，mcp 可勾选 list/show。
+AGENT_SLASH_COMMAND_CATALOG: dict[str, tuple[str, ...]] = {
+    "compact": (),
+    "mcp": ("list", "show"),
+}
 
 
 def _validate_agent_slash_commands(value: Any) -> None:
-    """保存时校验 data.slash_commands（设计 4.5）；缺失或空对象按全未勾选。"""
+    """保存时校验 data.slash_commands；缺失或空对象按全未勾选。"""
     if not isinstance(value, dict):
         raise ValueError("data.slash_commands must be an object")
     for command, args in value.items():
@@ -211,6 +213,8 @@ def _validate_agent_slash_commands(value: Any) -> None:
         allowed = AGENT_SLASH_COMMAND_CATALOG[command]
         if any(arg not in allowed for arg in args):
             raise ValueError(f"data.slash_commands.{command} contains unselectable arguments")
+        if allowed and not args:
+            raise ValueError(f"data.slash_commands.{command} must select at least one argument")
 
 
 def validate_agent_template_data(data: dict[str, Any] | None) -> dict[str, Any] | None:

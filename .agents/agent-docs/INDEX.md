@@ -161,6 +161,7 @@ generated: true
 | [F_20261215_1728_react-template-remove-basic-entries](features/F_20261215_1728_react-template-remove-basic-entries.md) | F | React 模板表单裁剪基础与上下文引擎配置入口 | taoliankuan123 | 无独立 D：管理面明确裁剪任务，经 jw-coding-flow 评估不命中 jw-design 触发条件（仅删除 web 表单入口，不新增能力、不改公开契约、不跨模块、无 schema/持久化变化），直接进入 jw-dev。 |
 | [F_20261216_1257_enterprise-web-compact-admin](features/F_20261216_1257_enterprise-web-compact-admin.md) | F | 企业版 Web /compact 命令管理面配置（批次一） | hanxinyang | 无独立 D：无独立 D：按需求实施。 |
 | [F_20261217_1154_ee-agent-memory-deploy](features/F_20261217_1154_ee-agent-memory-deploy.md) | F | JiuwenSwarm 企业版随产品部署 Agent Memory | xy3pe | 无独立 D：按已确认的单副本方案复用产品面组件编排和 Manager 部署参数传递机制，不引入新的调度协议、配置表或页面。 |
+| [F_20261221_1605_enterprise-web-mcp-admin](features/F_20261221_1605_enterprise-web-mcp-admin.md) | F | 企业版 Web /mcp 命令管理面配置（批次二） | hanxinyang | 无独立 D：无独立 D：按需求实施。 |
 
 <a id="module-resource_manager"></a>
 

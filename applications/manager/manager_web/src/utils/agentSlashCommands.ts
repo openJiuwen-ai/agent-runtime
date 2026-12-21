@@ -1,5 +1,5 @@
-// 可勾选斜杠命令清单（批次一仅 compact，mcp 随批次二加入）。与 manager_server 后端清单
-// AGENT_SLASH_COMMAND_CATALOG（template_schemas.py）保持一致（设计 4.2 / 附录 A）。
+// 可勾选斜杠命令清单。与 manager_server 后端清单 AGENT_SLASH_COMMAND_CATALOG
+// （template_schemas.py）保持一致。
 // description_i18n 与用户面 Gateway BUILTIN_COMMANDS_META 保持一致，界面按当前语言展示，
 // 避免管理面与用户面命令解释漂移。
 export interface AgentSlashCommandI18nText {
@@ -26,6 +26,29 @@ export const AGENT_SLASH_COMMAND_CATALOG: readonly AgentSlashCommandDefinition[]
       en: 'Compress conversation history into a summary to save context space',
     },
     args: [],
+  },
+  {
+    name: 'mcp',
+    description_i18n: {
+      zh: '查看当前会话可用的 MCP 服务和工具',
+      en: 'View MCP services and tools available in the current session',
+    },
+    args: [
+      {
+        name: 'list',
+        description_i18n: {
+          zh: '查看当前会话可用的 MCP 列表',
+          en: 'List MCP services',
+        },
+      },
+      {
+        name: 'show',
+        description_i18n: {
+          zh: '查看单个 MCP 的详情和工具名单',
+          en: 'View MCP details',
+        },
+      },
+    ],
   },
 ];
 
