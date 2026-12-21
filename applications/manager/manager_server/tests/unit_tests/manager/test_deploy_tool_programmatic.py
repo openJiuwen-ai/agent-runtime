@@ -14,6 +14,7 @@ import shutil
 from pathlib import Path, PurePosixPath
 
 import pytest
+import yaml
 
 from manager_server.core.deployment.toolkit import resolve_tool_dir
 
@@ -37,6 +38,7 @@ MANAGER_WEB_IMAGE="example/jiuwenswarm-manager-web:1.0"
 AGENT_RUNTIME_IMAGE="example/jiuwenswarm-agent-runtime:1.0"
 AGENT_RUNTIME_DEPLOY_MODE="full"
 CLUSTER_TYPE=k8s
+MANAGER_WEB_RESOLVER=dns.test.invalid
 """
 
 
@@ -51,13 +53,13 @@ pytestmark = [
 ]
 
 
-async def _run_render_only(tmp_path: Path, namespace: str) -> tuple[int, str, Path, Path]:
+async def _run_render_only(tmp_path: Path, namespace: str, extra_env: str = "") -> tuple[int, str, Path, Path]:
     work = tmp_path / "work"
     conf_dir, tmp_dir = work / "conf", work / "tmp"
     conf_dir.mkdir(parents=True)
     tmp_dir.mkdir()
     env_file = work / ".env.custom"
-    env_file.write_text(_MIN_ENV_CUSTOM, encoding="utf-8")
+    env_file.write_text(_MIN_ENV_CUSTOM + extra_env, encoding="utf-8")
 
     sub_env = dict(os.environ)
     sub_env.update(
@@ -66,6 +68,7 @@ async def _run_render_only(tmp_path: Path, namespace: str) -> tuple[int, str, Pa
             "DEPLOY_CONF_DIR": str(conf_dir),
             "DEPLOY_TMP_DIR": str(tmp_dir),
             "DEPLOY_JSON_PROGRESS": "1",
+            "KUBECONFIG": str(work / "unused-kubeconfig"),
         }
     )
     proc = await asyncio.create_subprocess_exec(
@@ -82,6 +85,9 @@ async def _run_render_only(tmp_path: Path, namespace: str) -> tuple[int, str, Pa
 async def test_render_only_isolated_dirs_and_json_progress(tmp_path: Path):
     code, output, conf_dir, work = await _run_render_only(tmp_path, "ut-render")
     assert code == 0, output
+    gateway_env = yaml.safe_load((conf_dir / "gateway-env.configmap.yaml").read_text())["data"]
+    assert "TEAM_SKILLS_HUB_AUTH_MODE" not in gateway_env
+    assert gateway_env["GATEWAY_IDENTITY_CENTER_URL"] == "http://jiuwenswarm-identity:8770"
     assert not (conf_dir / "agent-memory.yaml").exists()
     assert "JIUWEN_MEMORY_" not in (conf_dir / "agentserver-env.configmap.yaml").read_text(encoding="utf-8")
 
@@ -104,6 +110,47 @@ async def test_render_only_isolated_dirs_and_json_progress(tmp_path: Path):
     assert not (resolve_tool_dir() / "conf" / "gateway.yaml").exists()
     # 工作目录无 .env.custom 泄漏到工具树
     assert work.joinpath(".env.custom").is_file()
+
+
+@pytest.mark.parametrize(("platform", "mode"), [("openshift", "full"), ("k8s", "routing")])
+async def test_keycloak_publish_reaches_both_consumers(tmp_path: Path, platform: str, mode: str):
+    identity = "https://identity.example.test/sso"
+    hub = "https://hub.example.test"
+    secret = {"secretRef": {"name": "skill-publish"}}
+    extra = (
+        f"CLUSTER_TYPE={platform}\nAGENT_RUNTIME_DEPLOY_MODE={mode}\n"
+        "CLUSTER_API_SERVER=https://cluster.example.test:6443\n"
+        "TEAM_SKILLS_HUB_AUTH_MODE=keycloak\nTEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF=skill-publish\n"
+        f"GATEWAY_IDENTITY_CENTER_URL={identity}\nTEAM_SKILLS_HUB_BASE_URL={hub}\n"
+    )
+    code, output, conf, _ = await _run_render_only(tmp_path, "ut-publish", extra)
+    assert code == 0, output
+    for file in ("gateway-env.configmap.yaml", "agentserver-env.configmap.yaml"):
+        data = yaml.safe_load((conf / file).read_text())["data"]
+        assert data["TEAM_SKILLS_HUB_BASE_URL"] == hub
+        assert data["TEAM_SKILLS_HUB_AUTH_MODE"] == "keycloak"
+        if file.startswith("gateway"):
+            assert data["GATEWAY_IDENTITY_CENTER_URL"] == identity
+
+    workloads = [("gateway.yaml", "gateway")]
+    if mode == "routing":
+        workloads.append(("agentserver.yaml", "jiuwenswarm-agentserver"))
+    for file, name in workloads:
+        docs = yaml.safe_load_all((conf / file).read_text())
+        obj = next(doc for doc in docs if doc["kind"] in {"Deployment", "StatefulSet"})
+        containers = obj["spec"]["template"]["spec"]["containers"]
+        main = next(container for container in containers if container["name"] == name)
+        assert main["envFrom"].count(secret) == 1
+
+    imported = json.loads((conf / "agentserver.json").read_text())["rawdata"]["containers"]
+    agent = next(container for container in imported if container["container_id"] == "c-agentserver")
+    assert agent["envFrom"].count(secret) == 1
+
+
+async def test_keycloak_publish_requires_https_identity(tmp_path: Path):
+    code, output, _, _ = await _run_render_only(tmp_path, "ut-publish", "TEAM_SKILLS_HUB_AUTH_MODE=keycloak\n")
+    assert code != 0
+    assert "HTTPS GATEWAY_IDENTITY_CENTER_URL" in output
 
 
 async def test_render_only_two_namespaces_parallel(tmp_path: Path):

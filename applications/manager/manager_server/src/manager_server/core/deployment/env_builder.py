@@ -99,6 +99,10 @@ ALLOWED_ENV_KEYS = frozenset(
         "WEB_NODE_PORT",
         "WEB_TLS_VERIFY",
         "WEB_TLS_HOSTS",
+        "GATEWAY_IDENTITY_CENTER_URL",
+        "TEAM_SKILLS_HUB_BASE_URL",
+        "TEAM_SKILLS_HUB_AUTH_MODE",
+        "TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF",
         # openshift 形态集群接入（API 地址 / 自签开关；经快照-defaults-任务链路流动）
         "CLUSTER_API_SERVER",
         "CLUSTER_API_INSECURE",
