@@ -11,6 +11,8 @@
 """
 
 from __future__ import annotations
+from typing import Any
+import tempfile
 
 import os
 from pathlib import Path
@@ -26,7 +28,7 @@ from ..providers.dsh.harness import (
 from ..providers.dsh.options import build_env
 
 
-def make_context(**kwargs: any) -> HarnessContext:
+def make_context(**kwargs: Any) -> HarnessContext:
     defaults: dict[str, any] = {
         "agent_id": "coder",
         "host_session_id": "s-7",
@@ -107,7 +109,7 @@ def test_without_a_working_directory_dsh_home_stays_a_local_temp_directory() -> 
     home = endpoint_harness()._create_dsh_home(make_context(cwd=None))
 
     assert os.path.basename(home).startswith(_DSH_HOME_PREFIX)
-    assert os.path.basename(os.path.dirname(home)) == "tmp"
+    assert os.path.basename(os.path.dirname(home)) == os.path.basename(tempfile.gettempdir())
     assert (Path(home) / "profiles" / "headless" / "cordis.patch.yml").is_file()
 
 

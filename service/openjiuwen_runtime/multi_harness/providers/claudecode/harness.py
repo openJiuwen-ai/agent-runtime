@@ -19,10 +19,8 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
-import re
 import shutil
 import tempfile
 import time
@@ -101,11 +99,7 @@ _CLAUDE_CONFIG_PREFIX = "claude-harness-"
 #: 配置目录在会话工作目录下的子目录名。
 _CLAUDE_CONFIG_DIRNAME = ".claude-home"
 
-#: 可以直接当目录名用的会话标识：字母、数字、``-`` ``_`` ``.``。
-_SAFE_SESSION_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
-#: 目录名的长度上限。常见文件系统是 255 字节，这里留些余量。
-_MAX_SESSION_NAME = 128
 
 
 

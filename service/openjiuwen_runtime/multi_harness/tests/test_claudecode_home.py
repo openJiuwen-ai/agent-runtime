@@ -11,6 +11,8 @@
 """
 
 from __future__ import annotations
+from typing import Any
+import tempfile
 
 import os
 from pathlib import Path
@@ -26,7 +28,7 @@ from ..providers.claudecode.harness import (
 from ..providers.claudecode.options import build_env
 
 
-def make_context(**kwargs: any) -> HarnessContext:
+def make_context(**kwargs: Any) -> HarnessContext:
     defaults: dict[str, any] = {
         "agent_id": "coder",
         "host_session_id": "s-7",
@@ -106,7 +108,7 @@ def test_without_a_working_directory_config_dir_stays_a_local_temp_directory() -
     home = endpoint_harness()._create_config_dir(make_context(cwd=None))
 
     assert os.path.basename(home).startswith(_CLAUDE_CONFIG_PREFIX)
-    assert os.path.basename(os.path.dirname(home)) == "tmp"
+    assert os.path.basename(os.path.dirname(home)) == os.path.basename(tempfile.gettempdir())
 
 
 def test_the_subprocess_is_told_where_config_dir_is(tmp_path: Path) -> None:

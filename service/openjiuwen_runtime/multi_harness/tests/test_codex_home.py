@@ -12,6 +12,7 @@
 """
 
 from __future__ import annotations
+import tempfile
 
 import os
 from pathlib import Path
@@ -106,7 +107,7 @@ def test_without_a_working_directory_codex_home_stays_a_local_temp_directory() -
     home = endpoint_harness()._create_codex_home(make_context(cwd=None))
 
     assert os.path.basename(home).startswith(_CODEX_HOME_PREFIX)
-    assert os.path.basename(os.path.dirname(home)) == "tmp"
+    assert os.path.basename(os.path.dirname(home)) == os.path.basename(tempfile.gettempdir())
     assert (Path(home) / "config.toml").is_file()
 
 

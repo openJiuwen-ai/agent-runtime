@@ -27,7 +27,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import re
@@ -93,11 +92,7 @@ _DSH_HOME_PREFIX = "dsh-harness-"
 #: DSH_HOME 在会话工作目录下的子目录名。
 _DSH_HOME_DIRNAME = ".dsh-home"
 
-#: 可以直接当目录名用的会话标识：字母、数字、``-`` ``_`` ``.``。
-_SAFE_SESSION_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
-#: 目录名的长度上限。常见文件系统是 255 字节，这里留些余量。
-_MAX_SESSION_NAME = 128
 
 _DEFAULT_LINE_LIMIT = 1024 * 1024
 
@@ -648,6 +643,8 @@ class DshHarness(SerialTurnHarness):
         self._resumed_from = None
         self._session_id = None
         await self._cleanup_proc()
+        # 先清掉旧的 DSH_HOME：无 cwd 时是临时目录要删掉，免得泄漏；有 cwd 时是 no-op
+        await self._cleanup_dsh_home()
         # 重新建 DSH_HOME（旧的可能已经不在了）
         context = self.context
         if context is not None and (self._config.api_key or self._config.api_base):

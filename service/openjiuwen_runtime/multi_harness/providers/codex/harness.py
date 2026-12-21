@@ -35,7 +35,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import re
@@ -132,11 +131,7 @@ _CODEX_HOME_PREFIX = "codex-harness-"
 #: CODEX_HOME 在会话工作目录下的子目录名。
 _CODEX_HOME_DIRNAME = ".codex-home"
 
-#: 可以直接当目录名用的会话标识：字母、数字、``-`` ``_`` ``.``。
-_SAFE_SESSION_NAME = re.compile(r"[A-Za-z0-9._-]+")
 
-#: 目录名的长度上限。常见文件系统是 255 字节，这里留些余量。
-_MAX_SESSION_NAME = 128
 
 _SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9_\-]{20,}"),
@@ -213,7 +208,7 @@ class CodexHarness(SerialTurnHarness):
 
     第三方端点：``_open_session`` 时若 ``config.api_key`` 非空，创建 ``CODEX_HOME`` 写好
     config.toml（含 ``[model_providers.<id>]``）。会话有工作目录时它放在工作目录下的
-    ``.codex-home/<会话标识>/``（每个会话一个，见 :meth:`_create_codex_home`），codex 的会话
+    ``.codex-home/``（同租户共享，见 :meth:`_create_codex_home`），codex 的会话
     记录跟着租户走；没有工作目录时才是 Pod 本地的临时目录。
     """
 
