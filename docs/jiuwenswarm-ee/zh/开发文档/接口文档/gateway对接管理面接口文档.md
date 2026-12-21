@@ -53,7 +53,7 @@
 | 绑定/证书不匹配 | **403** | `{ "ok": false, "error": { "code": "LINK_BINDING_MISMATCH", "message": "..." } }`（**非** `{code,message,data}` 信封） |
 
 
-受保护前缀（`_MANAGER_PATH_PREFIXES`）包括：各类 `*-templates`、`a2a-access-policies`、`instance-agent-resources`、`instance-data-lifecycle`、`workspace-quota/`、`team-quota/`、`team-swarmflow/`、`logging`、`task-memory`、`memory`、`cron-policy`、`user-preference-default`、`audit-log`、`log-masking-rules`。
+受保护前缀（`_MANAGER_PATH_PREFIXES`）包括：各类 `*-templates`、`a2a-access-policies`、`instance-agent-resources`、`instance-data-lifecycle`、`workspace-quota/`、`team-quota/`、`team-swarmflow/`、`logging`、`task-memory`、`memory`、`cron-policy`、`user-preference-default`、`model-response-language-default`、`audit-log`、`log-masking-rules`。
 
 - `GET /api/health`、`GET /api/v1/ready` **不在**上述前缀内，可供探活。
 - 业务 Body **不再**做验签/解密（`deps.py`）；历史环境变量 `GATEWAY_CONFIG_VERIFY_*` / `GATEWAY_CONFIG_DEC_*` 见设计文档，勿当作当前 Handler 行为。
@@ -110,7 +110,7 @@ Content-Type: application/json
 - **形态**：仅同步写——`POST` 创建、`PATCH /{id}` 更新、`DELETE /{id}` 删除；**无**列表/详情。
 - **ID**：创建 Body **必须**带 Manager 已生成的 `template_id`（A2A 访问策略为 `policy_id`）。
 - **路径参数**：`template_id` / `policy_id` / `rule_id` / `resource_id` 长度 1–100（规则 ID 上限 64）。
-- **副作用**：多数写成功后 `trigger_runtime_config_update()`，通知 Runtime `config_refresh`；**例外**：`cron-policy`、`user-preference-default`、配额策略/用量、`instance-data-lifecycle` 不走该通知（或按各自服务约定）。
+- **副作用**：多数写成功后 `trigger_runtime_config_update()`，通知 Runtime `config_refresh`；**例外**：`cron-policy`、`user-preference-default`、`model-response-language-default`、配额策略/用量、`instance-data-lifecycle` 不走该通知（或按各自服务约定）。
 
 
 | 操作 | 方法 | 路径模式 |
@@ -1071,6 +1071,32 @@ Manager REST 写
 
 
 
+### 16.5.1 默认模型回复语言（`/api/v1/model-response-language-default`）
+
+写入 Gateway `model_response_language_preference` 的 `__default__` 行；**不**触发 Runtime 刷新。
+
+- **请求方法**：`PUT`
+- **请求路径**：`/api/v1/model-response-language-default`
+- **请求参数**（Body）：
+
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `model_response_language` | string | 是 | `auto` / `zh` / `en` |
+
+
+- **请求示例**：
+
+```json
+{
+  "model_response_language": "auto"
+}
+```
+
+说明：无对应 DELETE；非法取值 **422**，内部失败可能 **500**。
+
+
+
 ### 16.6 Audit Log（`/api/v1/audit-log`）
 
 #### 写入/更新
@@ -1485,7 +1511,8 @@ Manager REST 写
 | `PUT` / `DELETE` | `/api/v1/task-memory` | Task Memory |
 | `PUT` / `DELETE` | `/api/v1/memory` | Memory |
 | `PUT` / `DELETE` | `/api/v1/cron-policy` | Cron 上限 |
-| `PUT` | `/api/v1/user-preference-default` | 默认语言 |
+| `PUT` | `/api/v1/user-preference-default` | 默认界面语言 |
+| `PUT` | `/api/v1/model-response-language-default` | 默认模型回复语言 |
 | `PUT` / `DELETE` | `/api/v1/audit-log` | 审计日志 |
 | `POST` / `PATCH` / `DELETE` | `/api/v1/log-masking-rules[/{id}]` | 日志脱敏 |
 | `PUT` / `DELETE` | `/api/v1/workspace-quota/policies[/{id}]` | 工作区配额策略 |

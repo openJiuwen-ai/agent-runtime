@@ -1801,36 +1801,39 @@ SSE 的 `event` 是事件名，`data` 是事件内容，不再包 `{request_id, 
 | `alias` | string | 是 | 模板名 `template_name`，缺省 `""` |
 | `origin_index` | int | 是 | 在企业库列表中的序号，从 0 起 |
 
-### 10.3 读取界面语言
+### 10.3 读取语言偏好
 
-- **接口名称**：读取界面语言（`locale.get_conf`）
+- **接口名称**：读取语言偏好（`locale.get_conf`）
 - **请求方法**：`GET`
 - **请求路径**：`/api/v1/locale`
 - **请求参数**：无
-- **返回参数**：缺省或非法值归一为 `zh`。
+- **返回参数**：界面语言缺省或非法值归一为 `zh`；企业版同时返回用户生效的模型回复语言（用户未单独配置时回退集群默认，缺省为 `auto`）。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `preferred_language` | string | 是 | `zh` 或 `en` |
+| `preferred_language` | string | 是 | 界面语言：`zh` 或 `en` |
+| `model_response_language` | string | 否 | 企业版返回；模型回复语言：`auto`（跟随提问语言）、`zh` 或 `en` |
 
-### 10.4 设置界面语言
+### 10.4 设置语言偏好
 
-- **接口名称**：设置界面语言（`locale.set_conf`）
+- **接口名称**：设置语言偏好（`locale.set_conf`）
 - **请求方法**：`PUT`
 - **请求路径**：`/api/v1/locale`
-- **请求参数**（Body）：
+- **请求参数**（Body）：企业版至少传 `preferred_language` 或 `model_response_language` 之一，仅写入请求中出现的字段。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `preferred_language` | string | 是 | `zh` 或 `en`（去空白后小写） |
+| `preferred_language` | string | 否 | 界面语言：`zh` 或 `en`（去空白后小写） |
+| `model_response_language` | string | 否 | 企业版支持；模型回复语言：`auto`、`zh` 或 `en`（去空白后小写） |
 
-- **返回参数**：
+- **返回参数**：仅包含本次写入的字段。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `preferred_language` | string | 是 | 写入后的 `zh` 或 `en` |
+| `preferred_language` | string | 否 | 写入后的 `zh` 或 `en` |
+| `model_response_language` | string | 否 | 写入后的 `auto`、`zh` 或 `en` |
 
-- **常见错误**：非法取值 `BAD_REQUEST`
+- **常见错误**：两字段均未传、非法取值或非企业版传入 `model_response_language` 时返回 `BAD_REQUEST`
 
 ## 11. 技能
 
