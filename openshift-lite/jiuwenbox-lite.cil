@@ -1,0 +1,27 @@
+; Dedicated SELinux domain for the JiuwenSwarm jiuwenbox-lite sidecar.
+; The block name determines the process type requested by the runtime:
+;   jiuwenbox_lite.process
+(block jiuwenbox_lite
+  (blockinherit container)
+
+  ; bwrap builds a temporary root on tmpfs and reads files back from it.
+  (typetransition process tmpfs_t dir container_file_t)
+  (typetransition process tmpfs_t file container_file_t)
+  (allow process tmpfs_t (filesystem (remount)))
+  (allow process container_file_t (filesystem (unmount)))
+
+  ; bwrap mounts a fresh devpts and the sandbox process opens the PTY node.
+  (allow process devpts_t (filesystem (mount)))
+  (allow process devpts_t (chr_file (open)))
+
+  ; bwrap configures loopback in a private network namespace.
+  (allow process self (netlink_route_socket (nlmsg_write)))
+
+  ; Enclio local proxy: 127.0.0.1:18080 and outbound connections.
+  (allow process node_t (tcp_socket (node_bind)))
+  (allow process unreserved_port_t (tcp_socket (name_bind)))
+  (allow process self (tcp_socket (listen)))
+  (allow process unreserved_port_t (tcp_socket (name_connect)))
+  (allow process http_port_t (tcp_socket (name_connect)))
+  (allow process ephemeral_port_t (tcp_socket (name_connect)))
+)

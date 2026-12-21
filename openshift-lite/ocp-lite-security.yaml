@@ -1,0 +1,100 @@
+apiVersion: v1
+kind: List
+items:
+  - apiVersion: v1
+    kind: ServiceAccount
+    metadata:
+      name: jiuwenbox-lite-sa
+      namespace: "<<NAMESPACE>>"
+
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: Role
+    metadata:
+      name: jiuwenbox-lite-scc-use
+      namespace: "<<NAMESPACE>>"
+    rules:
+      - apiGroups:
+          - security.openshift.io
+        resources:
+          - securitycontextconstraints
+        resourceNames:
+          - jiuwenbox-lite-scc
+        verbs:
+          - use
+
+  - apiVersion: rbac.authorization.k8s.io/v1
+    kind: RoleBinding
+    metadata:
+      name: jiuwenbox-lite-scc-use
+      namespace: "<<NAMESPACE>>"
+    roleRef:
+      apiGroup: rbac.authorization.k8s.io
+      kind: Role
+      name: jiuwenbox-lite-scc-use
+    subjects:
+      - kind: ServiceAccount
+        name: jiuwenswarm-agent-runtime-sa
+        namespace: "<<NAMESPACE>>"
+      - kind: ServiceAccount
+        name: jiuwenbox-lite-sa
+        namespace: "<<NAMESPACE>>"
+
+  - apiVersion: security.openshift.io/v1
+    kind: SecurityContextConstraints
+    metadata:
+      name: jiuwenbox-lite-scc
+      annotations:
+        kubernetes.io/description: >-
+          SCC for JiuwenSwarm jiuwenbox-lite on OCP. Allows the lite sidecar
+          to use the dedicated SELinux type and the Localhost seccomp profile
+          installed by openshift-lite/install.sh.
+    allowHostDirVolumePlugin: false
+    allowHostIPC: false
+    allowHostNetwork: false
+    allowHostPID: false
+    allowHostPorts: false
+    allowPrivilegeEscalation: true
+    allowPrivilegedContainer: false
+    allowedCapabilities:
+      - SETUID
+      - SETGID
+      - SETFCAP
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - FSETID
+      - KILL
+      - NET_BIND_SERVICE
+      - SYS_CHROOT
+      - MKNOD
+      - AUDIT_WRITE
+    defaultAddCapabilities: null
+    fsGroup:
+      type: RunAsAny
+    groups: []
+    priority: 100
+    readOnlyRootFilesystem: false
+    requiredDropCapabilities: null
+    runAsUser:
+      type: RunAsAny
+    seLinuxContext:
+      type: RunAsAny
+    seccompProfiles:
+      - RuntimeDefault
+      - Unconfined
+      - runtime/default
+      - unconfined
+      - localhost/jiuwenbox-lite.json
+    supplementalGroups:
+      type: RunAsAny
+    users: []
+    volumes:
+      - configMap
+      - csi
+      - downwardAPI
+      - emptyDir
+      - ephemeral
+      - image
+      - persistentVolumeClaim
+      - projected
+      - secret
