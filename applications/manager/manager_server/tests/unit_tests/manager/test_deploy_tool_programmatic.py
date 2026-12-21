@@ -142,9 +142,44 @@ async def test_keycloak_publish_reaches_both_consumers(tmp_path: Path, platform:
         main = next(container for container in containers if container["name"] == name)
         assert main["envFrom"].count(secret) == 1
 
+    runtime = next(doc for doc in yaml.safe_load_all((conf / "runtime.yaml").read_text()) if doc["kind"] == "Deployment")
+    for container in runtime["spec"]["template"]["spec"]["containers"]:
+        assert secret not in container.get("envFrom", [])
+
     imported = json.loads((conf / "agentserver.json").read_text())["rawdata"]["containers"]
     agent = next(container for container in imported if container["container_id"] == "c-agentserver")
     assert agent["envFrom"].count(secret) == 1
+
+
+@pytest.mark.parametrize("data,valid", [
+    ({"JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "dGVzdA=="}, True),
+    ({"JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": ""}, False),
+    ({"JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "dGVzdA==", "EXTRA": "YQ=="}, False),
+    ({"UNRELATED": "dGVzdA=="}, False),
+])
+async def test_keycloak_publish_secret_preflight(tmp_path: Path, data: dict, valid: bool):
+    import subprocess
+
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps({"data": data}))
+    script = """
+        source ./common.sh
+        source ./deploy_handler.sh
+        declare -A DEPLOY_VARS=([TEAM_SKILLS_HUB_AUTH_MODE]=keycloak [TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF]=test-publish)
+        KCTL_NS=test
+        kctl_tmpdir() { echo "$TEST_DIR"; }
+        kctl_kind_path() { echo "/api/v1/namespaces/test/secrets"; }
+        kctl_http() { cp "$TEST_DIR/input.json" "$3" && printf 200; }
+        jq() { exit 127; }
+        check_skill_publish_secret
+    """
+    check = subprocess.run(
+        ["bash", "-c", script], cwd=resolve_tool_dir(), env={**os.environ, "TEST_DIR": str(tmp_path)},
+        capture_output=True, text=True, timeout=10,
+    )
+    assert (check.returncode == 0) == valid
+    assert "dGVzdA==" not in check.stdout + check.stderr
+    assert not list(tmp_path.glob("publish-secret.*"))
 
 
 async def test_keycloak_publish_requires_https_identity(tmp_path: Path):

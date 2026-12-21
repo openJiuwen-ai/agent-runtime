@@ -767,7 +767,11 @@ check_skill_publish_secret() {
     error "Cannot read publishing Secret $KCTL_NS/$ref (HTTP $code)"
   fi
   local valid=0
-  jq -e '.data | keys == ["JIUWENSWARM_GATEWAY_INTERNAL_TOKEN"] and (.JIUWENSWARM_GATEWAY_INTERNAL_TOKEN | type == "string" and length > 0)' "$file" >/dev/null && valid=1
+  yq -p=json -e '
+    ((.data | length) == 1) and
+    ((.data.JIUWENSWARM_GATEWAY_INTERNAL_TOKEN | tag) == "!!str") and
+    ((.data.JIUWENSWARM_GATEWAY_INTERNAL_TOKEN | length) > 0)
+  ' "$file" >/dev/null 2>&1 && valid=1
   rm -f "$file"
   [ "$valid" = 1 ] || error "Publishing Secret $KCTL_NS/$ref must contain only a non-empty JIUWENSWARM_GATEWAY_INTERNAL_TOKEN"
 }

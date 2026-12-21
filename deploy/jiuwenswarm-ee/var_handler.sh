@@ -244,6 +244,7 @@ resolve_skill_publish_config() {
     *) error "TEAM_SKILLS_HUB_AUTH_MODE must be gitcode or keycloak";;
   esac
   [ -n "$explicit" ] || [ "$mode" = keycloak ] || return 0
+  require_cmds python3
   python3 - "$url" "$mode" "${DEPLOY_VARS[TEAM_SKILLS_HUB_BASE_URL]}" <<'PYURL' || error "Invalid Gateway Identity or enterprise SkillHub base URL"
 import sys
 from urllib.parse import urlsplit
