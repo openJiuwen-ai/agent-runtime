@@ -7,6 +7,10 @@
 本模块只负责**按会话有序地存和取**，不规定记录长什么样。唯一的约定是：用户说的话
 标 ``role="user"``、正文放在 ``content``，会话列表靠它取标题。
 
+时间线按"智能体加会话 id"分开存，每个方法都带 ``agent_id``，列表也只列这一个智能体
+名下的。宿主要按租户隔离时，给每个租户一个不同的 ``agent_id`` 就行（见
+:mod:`..app.tenancy`）。
+
 和检查点一样落共享 Gateway DB，理由相同：会话状态不该散在两处。没配库时退化成
 进程内存储，刷新页面后历史就没了，所以 :attr:`GatewayDbJournal.durable` 如实报告。
 """
@@ -80,27 +84,31 @@ class Journal(Protocol):
     #: 重启之后记录还在不在。
     durable: bool
 
-    async def append(self, session_id: str, record: Mapping[str, Any]) -> None:
+    async def append(self, session_id: str, record: Mapping[str, Any], *, agent_id: str) -> None:
         """追加一条记录。"""
         ...
 
-    async def read(self, session_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+    async def read(
+        self, session_id: str, *, agent_id: str, limit: int = 200
+    ) -> list[dict[str, Any]]:
         """读一个会话最近的若干条记录，按时间先后排列。"""
         ...
 
-    async def summary(self, session_id: str) -> dict[str, Any] | None:
+    async def summary(self, session_id: str, *, agent_id: str) -> dict[str, Any] | None:
         """一个会话的摘要：起止时间、标题、条数。从没记录过返回 ``None``。"""
         ...
 
-    async def sessions(self, *, limit: int = 20, offset: int = 0) -> list[dict[str, Any]]:
+    async def sessions(
+        self, *, agent_id: str, limit: int = 20, offset: int = 0
+    ) -> list[dict[str, Any]]:
         """列会话，最近有更新的在前。每项的形状同 :meth:`summary`。"""
         ...
 
-    async def count(self) -> int:
+    async def count(self, *, agent_id: str) -> int:
         """有记录的会话总数。"""
         ...
 
-    async def clear(self, session_id: str) -> None:
+    async def clear(self, session_id: str, *, agent_id: str) -> None:
         """删掉一个会话的全部记录。"""
         ...
 
@@ -116,26 +124,28 @@ class InMemoryJournal:
 
     def __init__(self, *, max_records: int = 50_000) -> None:
         self._max_records = max_records
-        self._sessions: dict[str, list[tuple[float, dict[str, Any]]]] = {}
+        self._sessions: dict[tuple[str, str], list[tuple[float, dict[str, Any]]]] = {}
         self._count = 0
         self._lock = asyncio.Lock()
 
-    async def append(self, session_id: str, record: Mapping[str, Any]) -> None:
+    async def append(self, session_id: str, record: Mapping[str, Any], *, agent_id: str) -> None:
         async with self._lock:
-            rows = self._sessions.get(session_id)
+            rows = self._sessions.get((agent_id, session_id))
             if rows is None:
                 rows = []
-                self._sessions[session_id] = rows
+                self._sessions[(agent_id, session_id)] = rows
             rows.append((time.time(), dict(record)))
             self._count += 1
             self._evict()
 
-    async def read(self, session_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
-        rows = self._sessions.get(session_id) or []
+    async def read(
+        self, session_id: str, *, agent_id: str, limit: int = 200
+    ) -> list[dict[str, Any]]:
+        rows = self._sessions.get((agent_id, session_id)) or []
         return [dict(record) for _, record in rows[-limit:]]
 
-    async def summary(self, session_id: str) -> dict[str, Any] | None:
-        rows = self._sessions.get(session_id) or []
+    async def summary(self, session_id: str, *, agent_id: str) -> dict[str, Any] | None:
+        rows = self._sessions.get((agent_id, session_id)) or []
         if not rows:
             return None
         return _summary(
@@ -146,20 +156,25 @@ class InMemoryJournal:
             _title_of([record for _, record in rows]),
         )
 
-    async def sessions(self, *, limit: int = 20, offset: int = 0) -> list[dict[str, Any]]:
+    async def sessions(
+        self, *, agent_id: str, limit: int = 20, offset: int = 0
+    ) -> list[dict[str, Any]]:
         summaries = [
             summary
-            for session_id in reversed(list(self._sessions))
-            if (summary := await self.summary(session_id)) is not None
+            for owner, session_id in reversed(list(self._sessions))
+            if owner == agent_id
+            and (summary := await self.summary(session_id, agent_id=agent_id)) is not None
         ]
         return summaries[offset:offset + limit]
 
-    async def count(self) -> int:
-        return sum(1 for rows in self._sessions.values() if rows)
+    async def count(self, *, agent_id: str) -> int:
+        return sum(
+            1 for (owner, _), rows in self._sessions.items() if owner == agent_id and rows
+        )
 
-    async def clear(self, session_id: str) -> None:
+    async def clear(self, session_id: str, *, agent_id: str) -> None:
         async with self._lock:
-            rows = self._sessions.pop(session_id, None)
+            rows = self._sessions.pop((agent_id, session_id), None)
             if rows:
                 self._count -= len(rows)
 
@@ -168,10 +183,10 @@ class InMemoryJournal:
 
     def _evict(self) -> None:
         """总量封顶。整会话地淘汰最早写入的那个——按条淘汰会把一个会话的历史拦腰截断。"""
-        for session_id in list(self._sessions):
+        for key in list(self._sessions):
             if self._count <= self._max_records:
                 return
-            self._count -= len(self._sessions.pop(session_id))
+            self._count -= len(self._sessions.pop(key))
 
 
 class GatewayDbJournal:
@@ -179,9 +194,8 @@ class GatewayDbJournal:
 
     durable = True
 
-    def __init__(self, engine: Any, *, agent_id: str) -> None:
+    def __init__(self, engine: Any) -> None:
         self._engine = engine
-        self._agent_id = agent_id
         self._lock = asyncio.Lock()
         self._ready = False
 
@@ -196,7 +210,7 @@ class GatewayDbJournal:
                 await conn.execute(text(statement))
         self._ready = True
 
-    async def append(self, session_id: str, record: Mapping[str, Any]) -> None:
+    async def append(self, session_id: str, record: Mapping[str, Any], *, agent_id: str) -> None:
         from sqlalchemy import text
 
         await self._ensure_table()
@@ -209,8 +223,8 @@ class GatewayDbJournal:
                         f"VALUES (:scope, :agent, :session, :role, :payload, :created_at)"
                     ),
                     {
-                        "scope": scope_key(self._agent_id, session_id),
-                        "agent": self._agent_id,
+                        "scope": scope_key(agent_id, session_id),
+                        "agent": agent_id,
                         "session": session_id,
                         "role": str(record.get("role") or ""),
                         "payload": json.dumps(dict(record), ensure_ascii=False),
@@ -220,7 +234,9 @@ class GatewayDbJournal:
                     },
                 )
 
-    async def read(self, session_id: str, *, limit: int = 200) -> list[dict[str, Any]]:
+    async def read(
+        self, session_id: str, *, agent_id: str, limit: int = 200
+    ) -> list[dict[str, Any]]:
         from sqlalchemy import text
 
         await self._ensure_table()
@@ -231,17 +247,19 @@ class GatewayDbJournal:
                         f"SELECT payload FROM {_TABLE} WHERE scope_key = :scope "
                         f"ORDER BY seq_id DESC LIMIT :limit"
                     ),
-                    {"scope": scope_key(self._agent_id, session_id), "limit": limit},
+                    {"scope": scope_key(agent_id, session_id), "limit": limit},
                 )
             ).fetchall()
         # 取的是"最近 N 条"，库按倒序给的，这里翻回时间先后。
         return [json.loads(row[0]) for row in reversed(rows)]
 
-    async def sessions(self, *, limit: int = 20, offset: int = 0) -> list[dict[str, Any]]:
+    async def sessions(
+        self, *, agent_id: str, limit: int = 20, offset: int = 0
+    ) -> list[dict[str, Any]]:
         from sqlalchemy import text
 
         await self._ensure_table()
-        params = {"agent": self._agent_id, "limit": limit, "offset": offset}
+        params = {"agent": agent_id, "limit": limit, "offset": offset}
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
@@ -254,7 +272,7 @@ class GatewayDbJournal:
                     params,
                 )
             ).fetchall()
-            titles = await self._titles(conn, [str(row[0]) for row in rows])
+            titles = await self._titles(conn, agent_id, [str(row[0]) for row in rows])
 
         return [
             _summary(
@@ -263,7 +281,7 @@ class GatewayDbJournal:
             for row in rows
         ]
 
-    async def summary(self, session_id: str) -> dict[str, Any] | None:
+    async def summary(self, session_id: str, *, agent_id: str) -> dict[str, Any] | None:
         from sqlalchemy import text
 
         await self._ensure_table()
@@ -274,15 +292,15 @@ class GatewayDbJournal:
                         f"SELECT MIN(created_at), MAX(created_at), COUNT(*) FROM {_TABLE} "
                         f"WHERE scope_key = :scope"
                     ),
-                    {"scope": scope_key(self._agent_id, session_id)},
+                    {"scope": scope_key(agent_id, session_id)},
                 )
             ).fetchone()
             if row is None or not row[2]:
                 return None
-            titles = await self._titles(conn, [session_id])
+            titles = await self._titles(conn, agent_id, [session_id])
         return _summary(session_id, to_iso(row[0]), to_iso(row[1]), int(row[2]), titles.get(session_id, ""))
 
-    async def count(self) -> int:
+    async def count(self, *, agent_id: str) -> int:
         from sqlalchemy import text
 
         await self._ensure_table()
@@ -290,12 +308,12 @@ class GatewayDbJournal:
             row = (
                 await conn.execute(
                     text(f"SELECT COUNT(DISTINCT session_id) FROM {_TABLE} WHERE agent_id = :agent"),
-                    {"agent": self._agent_id},
+                    {"agent": agent_id},
                 )
             ).fetchone()
         return int(row[0]) if row else 0
 
-    async def _titles(self, conn: Any, session_ids: list[str]) -> dict[str, str]:
+    async def _titles(self, conn: Any, agent_id: str, session_ids: list[str]) -> dict[str, str]:
         """取每个会话的第一句用户话。分两步查，避免用字符串聚合函数拼 JSON。"""
         from sqlalchemy import bindparam, text
 
@@ -309,7 +327,7 @@ class GatewayDbJournal:
                     f"WHERE agent_id = :agent AND role = 'user' "
                     f"AND session_id IN :ids GROUP BY session_id"
                 ).bindparams(bindparam("ids", expanding=True)),
-                {"agent": self._agent_id, "ids": session_ids},
+                {"agent": agent_id, "ids": session_ids},
             )
         ).fetchall()
         by_seq = {int(seq): str(session_id) for session_id, seq in firsts}
@@ -331,31 +349,30 @@ class GatewayDbJournal:
                 continue
         return titles
 
-    async def clear(self, session_id: str) -> None:
+    async def clear(self, session_id: str, *, agent_id: str) -> None:
         from sqlalchemy import text
 
         await self._ensure_table()
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(f"DELETE FROM {_TABLE} WHERE scope_key = :scope"),
-                {"scope": scope_key(self._agent_id, session_id)},
+                {"scope": scope_key(agent_id, session_id)},
             )
 
     async def close(self) -> None:
         await self._engine.dispose()
 
 
-def build_journal(engine: Any, *, agent_id: str) -> Journal:
+def build_journal(engine: Any) -> Journal:
     """有共享库的连接池就落库，否则用进程内的（重启即失）。
 
     Args:
         engine: :func:`~.checkpoint_store.build_gateway_engine` 的结果；``None`` 表示
             没有共享库。
-        agent_id: 本进程服务的逻辑智能体，时间线按它分作用域。
     """
     if engine is None:
         return InMemoryJournal()
-    return GatewayDbJournal(engine, agent_id=agent_id)
+    return GatewayDbJournal(engine)
 
 
 def _ddl(dialect: str) -> list[str]:

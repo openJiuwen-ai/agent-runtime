@@ -21,7 +21,7 @@
 ``MULTI_HARNESS_AGENT_ID``        本进程服务的逻辑智能体，默认 ``multi-harness``
 ``MULTI_HARNESS_HOST``            监听地址，默认 ``0.0.0.0``
 ``MULTI_HARNESS_PORT``            监听端口，默认 ``8080``
-``MULTI_HARNESS_WORKSPACE``       会话工作目录根，默认临时目录
+``MULTI_HARNESS_WORKSPACE``       租户工作目录根，默认临时目录
 ``MULTI_HARNESS_MAX_SESSIONS``    进程内会话数上限，默认 64
 ``MULTI_HARNESS_MAX_SUBPROC``     子进程预算，默认 32。外挂 CLI 型大厨的真实约束
 ``MULTI_HARNESS_MAX_RSS_MB``      估算常驻内存上限，默认 16384
@@ -32,6 +32,11 @@
 大厨自己的凭据与端点（例如 Claude Code 的 ``ANTHROPIC_AUTH_TOKEN``、
 ``ANTHROPIC_BASE_URL``）不走上面的变量，直接作为容器的环境变量给它。
 
+租户与身份：gateway 认证用户之后，把"组织、机器人、用户"放在 ``X-Group-Id``、
+``X-Bot-Id``、``X-User-Id`` 三个请求头里。除了健康检查和推送通道，端点都先按它认出租户
+（见 :mod:`.tenancy`）：工作目录是 ``<工作目录根>/<租户键>/``，历史、检查点和会话表也按
+租户分开。本进程不认证用户，所以网络上只允许 gateway 访问它。
+
 本模块用 ``starlette``（``fastapi`` 的底座，服务框架已经依赖它），框架核心仍保持
 零外部依赖——只有这个可选的入口模块需要它。
 """
@@ -40,10 +45,8 @@ from __future__ import annotations
 
 import contextlib
 import errno
-import hashlib
 import logging
 import os
-import re
 from pathlib import Path
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping
 
@@ -58,12 +61,12 @@ from ..wire.envelope import error_body, ok_body
 from .chat_service import API_PREFIX, Identity, ChatService, identity_from, sse_frame
 from .redaction import SecretRedactor
 from .sessions_api import SessionCreateError, create_session_payload
+from .tenancy import MissingIdentity, Tenant, tenant_from_headers
 
 __all__ = ["build_app", "main", "provider_options_from_env"]
 
 logger = logging.getLogger(__name__)
 
-_SAFE_NAME = re.compile(r"[A-Za-z0-9._-]+")
 _ERROR_CHARS = 600
 
 
@@ -97,7 +100,7 @@ def provider_options_from_env() -> dict[str, Any]:
 
 
 def _workspace_root() -> Path:
-    """会话工作目录根。建不出来或写不进去就当场失败，并说清楚原因。
+    """租户工作目录根。建不出来或写不进去就当场失败，并说清楚原因。
 
     本进程以非 root 运行。把工作目录放在挂载卷上时，卷里的那个目录得归它所有；新挂上
     的卷根目录通常归 root，直接在上面建子目录会被拒。那会让每个会话都起不来，所以宁可
@@ -132,19 +135,6 @@ def _limits() -> SessionLimits:
     )
 
 
-def _session_dir(root: Path, session_id: str) -> Path:
-    """会话的工作目录。
-
-    会话标识来自请求，不能直接当路径用——带 ``..`` 或分隔符的标识会让会话读到别的
-    目录。只放行由字母、数字、``-`` ``_`` ``.`` 组成且不以点开头的名字，其余的换成摘要。
-    （``.`` 本身得放行，网关生成的会话标识形如 ``web_xxx.yyy``；但 ``..`` 和 ``.ssh``
-    这类以点开头的不能放。）
-    """
-    safe = _SAFE_NAME.fullmatch(session_id) and not session_id.startswith(".")
-    name = session_id if safe else hashlib.sha1(session_id.encode()).hexdigest()
-    return root / name
-
-
 def build_app() -> Any:
     """构造 ASGI 应用。"""
     from starlette.applications import Starlette
@@ -160,7 +150,7 @@ def build_app() -> Any:
 
     engine = build_gateway_engine()
     sink = build_checkpoint_sink(engine)
-    journal = build_journal(engine, agent_id=agent_id)
+    journal = build_journal(engine)
     workspace = _workspace_root()
     redactor = SecretRedactor.from_environ()
 
@@ -177,8 +167,8 @@ def build_app() -> Any:
             "(lost on restart)"
         )
 
-    async def factory(session_id: str):
-        cwd = _session_dir(workspace, session_id)
+    async def factory(tenant: Tenant, session_id: str):
+        cwd = workspace / tenant.key
         cwd.mkdir(parents=True, exist_ok=True)
 
         checkpoint = None
@@ -186,7 +176,9 @@ def build_app() -> Any:
         if loader is not None:
             try:
                 checkpoint = await loader(
-                    provider=provider.card.name, agent_id=agent_id, host_session_id=session_id
+                    provider=provider.card.name,
+                    agent_id=tenant.agent_id,
+                    host_session_id=session_id,
                 )
             except Exception as exc:  # noqa: BLE001 - 检查点是附属品，读不到就新开
                 logger.warning(
@@ -197,13 +189,13 @@ def build_app() -> Any:
 
         harness = provider.create(dict(options))
         context = HarnessContext(
-            agent_id=agent_id,
+            agent_id=tenant.agent_id,
             host_session_id=session_id,
             cwd=str(cwd),
             host_capabilities=frozenset(
                 {HostCapability.CHECKPOINT_SINK, HostCapability.TOOL_APPROVAL}
             ),
-            interactions=service.interaction_handler_for(session_id),
+            interactions=service.interaction_handler_for(tenant, session_id),
             checkpoint_sink=sink,
             checkpoint=checkpoint,
             resume_policy=(
@@ -222,6 +214,13 @@ def build_app() -> Any:
 
     def request_id_of(request: Request) -> str:
         return str(request.headers.get("x-request-id") or "").strip() or "req-unknown"
+
+    def tenant_of(request: Request) -> Tenant:
+        """认出租户。涉及会话的端点都要先过这一关。"""
+        try:
+            return tenant_from_headers(request.headers, agent_id=agent_id)
+        except MissingIdentity as exc:
+            raise ApiError("UNAUTHORIZED", str(exc)) from exc
 
     async def json_body(request: Request) -> dict[str, Any]:
         """请求体不是 JSON 对象时当空对象：调用方少给字段不该变成一次故障。"""
@@ -265,9 +264,11 @@ def build_app() -> Any:
         return max(low, min(high, value))
 
     def unary(
-        handler: Callable[[Request], Awaitable[Mapping[str, Any]]]
+        handler: Callable[[Request, Tenant], Awaitable[Mapping[str, Any]]]
     ) -> Callable[[Request], Awaitable[Response]]:
         """把"返回业务数据"的处理器包成"返回成功信封"，并把一切失败翻成失败信封。
+
+        一元端点都涉及会话，所以先认租户，认不出来按业务上的拒绝回。
 
         失败时按对方要的形式回：要流式的回一帧带 ``is_complete`` 的 ``chat.error``，
         否则回信封。gateway 对没实现的端点也可能按流式调过来。
@@ -276,7 +277,8 @@ def build_app() -> Any:
         async def endpoint(request: Request) -> Response:
             request_id = request_id_of(request)
             try:
-                data = await handler(request)
+                tenant = tenant_of(request)
+                data = await handler(request, tenant)
             except ApiError as exc:
                 return error_response(request, exc.code, exc.message)
             except Exception as exc:  # noqa: BLE001 - 边界必须收敛，不能漏出 5xx
@@ -289,6 +291,18 @@ def build_app() -> Any:
 
         return endpoint
 
+    def streaming(handler: Callable[[Request, Tenant], Response]) -> Callable[[Request], Response]:
+        """流式端点同样先认租户。认不出来就按对方要的形式回一个错误，不让流开起来。"""
+
+        async def endpoint(request: Request) -> Response:
+            try:
+                tenant = tenant_of(request)
+            except ApiError as exc:
+                return error_response(request, exc.code, exc.message)
+            return await handler(request, tenant)
+
+        return endpoint
+
     # ---------- 端点 ----------
 
     async def health(_: Request) -> JSONResponse:
@@ -297,7 +311,7 @@ def build_app() -> Any:
     async def events_stream(_: Request) -> StreamingResponse:
         return sse_response(service.events_stream())
 
-    async def chat(request: Request) -> Response:
+    async def chat(request: Request, tenant: Tenant) -> Response:
         """对话端点。**流式与否看 ``Accept`` 头，不看请求体。** gateway 对流式请求发
         ``Accept: text/event-stream``，请求体里并没有 ``is_stream``。"""
         body = await json_body(request)
@@ -305,9 +319,11 @@ def build_app() -> Any:
             return error_response(
                 request, "BAD_REQUEST", "this runtime serves streaming chat only for now"
             )
-        return sse_response(service.chat_stream(body, headers=dict(request.headers)))
+        return sse_response(
+            service.chat_stream(body, headers=dict(request.headers), tenant=tenant)
+        )
 
-    async def interrupt(request: Request) -> Response:
+    async def interrupt(request: Request, tenant: Tenant) -> Response:
         """停止端点。**回 SSE 还是 JSON 看 ``Accept`` 头**：gateway 以 ``use_sse=False``
         调用时等的是 ``{request_id, ok, data}`` 信封，curl 调试同理；带
         ``Accept: text/event-stream`` 时回 SSE。"""
@@ -315,22 +331,27 @@ def build_app() -> Any:
         body = await json_body(request)
         if wants_sse(request):
             return sse_response(
-                service.interrupt_stream(session_id, headers=dict(request.headers), body=body)
+                service.interrupt_stream(
+                    session_id, headers=dict(request.headers), body=body, tenant=tenant
+                )
             )
         data = await service.interrupt_data(
-            session_id, headers=dict(request.headers), body=body
+            session_id, headers=dict(request.headers), body=body, tenant=tenant
         )
         return JSONResponse(ok_body(request_id_of(request), data))
 
-    async def history(request: Request) -> Response:
+    async def history(request: Request, tenant: Tenant) -> Response:
         session_id = str(request.path_params["session_id"])
         if wants_sse(request):
             return sse_response(
-                service.history_stream(session_id, headers=dict(request.headers))
+                service.history_stream(
+                    session_id, headers=dict(request.headers), tenant=tenant
+                )
             )
-        return JSONResponse(ok_body(request_id_of(request), await service.history_data(session_id)))
+        data = await service.history_data(session_id, tenant=tenant)
+        return JSONResponse(ok_body(request_id_of(request), data))
 
-    async def session_create(request: Request) -> Mapping[str, Any]:
+    async def session_create(request: Request, _tenant: Tenant) -> Mapping[str, Any]:
         """gateway 在第一次对话之前会先调这个，不是可选项。"""
         body = await json_body(request)
         work_mode = body.get("work_mode") or body.get("workMode") or "work"
@@ -341,24 +362,27 @@ def build_app() -> Any:
         except SessionCreateError as exc:
             raise ApiError("BAD_REQUEST", str(exc)) from exc
 
-    async def session_list(request: Request) -> Mapping[str, Any]:
+    async def session_list(request: Request, tenant: Tenant) -> Mapping[str, Any]:
         query = request.query_params
         return await service.session_list(
             limit=clamp(query.get("limit"), 20, low=1, high=200, name="limit"),
             offset=clamp(query.get("offset"), 0, low=0, high=1_000_000, name="offset"),
+            tenant=tenant,
         )
 
-    async def session_metadata(request: Request) -> Mapping[str, Any]:
-        return await service.session_metadata(str(request.path_params["session_id"]))
+    async def session_metadata(request: Request, tenant: Tenant) -> Mapping[str, Any]:
+        session_id = str(request.path_params["session_id"])
+        return await service.session_metadata(session_id, tenant=tenant)
 
-    async def session_delete(request: Request) -> Mapping[str, Any]:
-        return await service.delete_session(str(request.path_params["session_id"]))
+    async def session_delete(request: Request, tenant: Tenant) -> Mapping[str, Any]:
+        session_id = str(request.path_params["session_id"])
+        return await service.delete_session(session_id, tenant=tenant)
 
-    async def session_switch(request: Request) -> Mapping[str, Any]:
+    async def session_switch(request: Request, _tenant: Tenant) -> Mapping[str, Any]:
         session_id = str(request.path_params["session_id"])
         return service.session_switch_data(session_id, await json_body(request))
 
-    async def not_supported(request: Request) -> Mapping[str, Any]:
+    async def not_supported(request: Request, _tenant: Tenant) -> Mapping[str, Any]:
         """gateway 可能调用的端点有两百多个，这里只实现了对话要用的几个。
 
         没实现的必须明确说"不支持"，而不是 404 或 500：前者会被当成路由配错，
@@ -422,16 +446,26 @@ def build_app() -> Any:
                 unary(session_switch),
                 methods=["POST"],
             ),
-            Route(f"{API_PREFIX}/sessions/{{session_id}}/history", history, methods=["GET"]),
+            Route(
+                f"{API_PREFIX}/sessions/{{session_id}}/history",
+                streaming(history),
+                methods=["GET"],
+            ),
             # gateway 拉历史时一律按流式打这个地址，再自己聚合成 JSON。
-            Route(f"{API_PREFIX}/sessions/{{session_id}}/history/stream", history, methods=["GET"]),
+            Route(
+                f"{API_PREFIX}/sessions/{{session_id}}/history/stream",
+                streaming(history),
+                methods=["GET"],
+            ),
             # gateway 的 chat.send 打 /chat/completions、chat.resume 打 /chat/resume
             # （已核对其路由表）；/chat 是本仓另一条非 runtime 路径的形状，便于调试。
-            Route(f"{API_PREFIX}/chat/completions", chat, methods=["POST"]),
-            Route(f"{API_PREFIX}/chat/resume", chat, methods=["POST"]),
-            Route(f"{API_PREFIX}/chat", chat, methods=["POST"]),
+            Route(f"{API_PREFIX}/chat/completions", streaming(chat), methods=["POST"]),
+            Route(f"{API_PREFIX}/chat/resume", streaming(chat), methods=["POST"]),
+            Route(f"{API_PREFIX}/chat", streaming(chat), methods=["POST"]),
             Route(
-                f"{API_PREFIX}/chat/{{session_id}}/actions/interrupt", interrupt, methods=["POST"]
+                f"{API_PREFIX}/chat/{{session_id}}/actions/interrupt",
+                streaming(interrupt),
+                methods=["POST"],
             ),
             # 兜底放在最后：上面的都没匹配上才轮到它。
             Route(f"{API_PREFIX}/{{rest:path}}", unary(not_supported), methods=verbs),

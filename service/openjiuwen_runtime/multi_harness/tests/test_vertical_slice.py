@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 
 from ..app import API_PREFIX, ChatService, sse_frame
+from ..app.tenancy import Tenant
 from ..contract import (
     Checkpoint,
     CheckpointReason,
@@ -45,6 +46,9 @@ from .fake_harness import FakeHarness, FakeNoSteerHarness
 
 #: 假 harness 的默认回答（三段增量拼起来），与 fake_harness 的默认 deltas 一致。
 ANSWER = "看一下差异……"
+
+#: 这组用例里的会话都属于同一个租户。
+TENANT = Tenant(key="demo-tenant", agent_id="demo")
 
 
 # --------------------------------------------------------------------------
@@ -122,10 +126,10 @@ def test_sse_encoding() -> None:
 # --------------------------------------------------------------------------
 
 def make_factory(*, harness_cls: type[FakeHarness] = FakeHarness, **harness_kwargs: Any):
-    async def factory(session_id: str):
+    async def factory(scope: Tenant, session_id: str):
         harness = harness_cls(**harness_kwargs)
         context = HarnessContext(
-            agent_id="demo", host_session_id=session_id, host_capabilities=frozenset()
+            agent_id=scope.agent_id, host_session_id=session_id, host_capabilities=frozenset()
         )
         return harness, context
 
@@ -135,18 +139,37 @@ def make_factory(*, harness_cls: type[FakeHarness] = FakeHarness, **harness_kwar
 @pytest.mark.asyncio
 async def test_registry_reuses_a_live_session() -> None:
     registry = SessionRegistry(make_factory(tool_name=None))
-    first = await registry.acquire("s-1")
-    second = await registry.acquire("s-1")
+    first = await registry.acquire("s-1", scope=TENANT)
+    second = await registry.acquire("s-1", scope=TENANT)
     assert first is second
     assert len(registry) == 1
     await registry.close()
 
 
 @pytest.mark.asyncio
+async def test_the_same_session_id_under_two_scopes_is_two_sessions() -> None:
+    """会话按"作用域加会话 id"认。换了租户，同一个会话 id 是另一个会话，各有各的 harness。"""
+    other = Tenant(key="another-tenant", agent_id="demo:" + "another-tenant")
+    registry = SessionRegistry(make_factory(tool_name=None))
+    mine = await registry.acquire("s-1", scope=TENANT)
+    theirs = await registry.acquire("s-1", scope=other)
+
+    assert mine.harness is not theirs.harness
+    assert len(registry) == 2
+    assert registry.get("s-1", scope=TENANT) is mine
+    assert registry.get("s-1", scope=other) is theirs
+
+    await registry.release("s-1", scope=other)
+    assert registry.get("s-1", scope=other) is None
+    assert registry.get("s-1", scope=TENANT) is mine
+    await registry.close()
+
+
+@pytest.mark.asyncio
 async def test_registry_isolates_sessions() -> None:
     registry = SessionRegistry(make_factory(tool_name=None))
-    a = await registry.acquire("s-1")
-    b = await registry.acquire("s-2")
+    a = await registry.acquire("s-1", scope=TENANT)
+    b = await registry.acquire("s-2", scope=TENANT)
     assert a.harness is not b.harness
     assert len(registry) == 2
     await registry.close()
@@ -162,10 +185,10 @@ async def test_capacity_gate_counts_subprocesses_not_sessions() -> None:
     limits = SessionLimits(max_sessions=100, max_subprocesses=2, max_rss_mb=10_000)
     registry = SessionRegistry(make_factory(tool_name=None), limits=limits)
 
-    await registry.acquire("s-1")
-    await registry.acquire("s-2")
+    await registry.acquire("s-1", scope=TENANT)
+    await registry.acquire("s-2", scope=TENANT)
     with pytest.raises(SessionCapacityError) as excinfo:
-        await registry.acquire("s-3")
+        await registry.acquire("s-3", scope=TENANT)
     assert "subprocess limit" in str(excinfo.value)
 
     capacity = registry.capacity()
@@ -178,9 +201,9 @@ async def test_capacity_gate_counts_subprocesses_not_sessions() -> None:
 async def test_memory_budget_also_gates() -> None:
     limits = SessionLimits(max_sessions=100, max_subprocesses=100, max_rss_mb=200)
     registry = SessionRegistry(make_factory(tool_name=None), limits=limits)
-    await registry.acquire("s-1")  # 120 MiB
+    await registry.acquire("s-1", scope=TENANT)  # 120 MiB
     with pytest.raises(SessionCapacityError) as excinfo:
-        await registry.acquire("s-2")  # 再 120 超过 200
+        await registry.acquire("s-2", scope=TENANT)  # 再 120 超过 200
     assert "memory budget" in str(excinfo.value)
     await registry.close()
 
@@ -198,7 +221,7 @@ async def test_idle_sessions_are_reclaimed() -> None:
     registry = SessionRegistry(
         make_factory(tool_name=None), limits=SessionLimits(idle_ttl_seconds=60.0)
     )
-    entry = await registry.acquire("s-1")
+    entry = await registry.acquire("s-1", scope=TENANT)
     entry.last_used_at -= 120  # 假装闲置了两分钟
     assert await registry.reclaim_idle() == 1
     assert len(registry) == 0
@@ -210,9 +233,9 @@ async def test_idle_sessions_are_reclaimed() -> None:
 async def test_terminated_session_is_replaced_not_reused() -> None:
     """已终止的实例是吸收态，不能复用——必须新建。"""
     registry = SessionRegistry(make_factory(tool_name=None))
-    first = await registry.acquire("s-1")
+    first = await registry.acquire("s-1", scope=TENANT)
     await first.harness.stop()
-    second = await registry.acquire("s-1")
+    second = await registry.acquire("s-1", scope=TENANT)
     assert second.harness is not first.harness
     assert second.harness.state is HarnessState.IDLE
     await registry.close()
@@ -233,7 +256,7 @@ def decode(frames: list[bytes]) -> list[dict[str, Any]]:
 
 
 async def collect(service: ChatService, body: dict[str, Any]) -> list[dict[str, Any]]:
-    return decode([chunk async for chunk in service.chat_stream(body)])
+    return decode([chunk async for chunk in service.chat_stream(body, tenant=TENANT)])
 
 
 @pytest.mark.asyncio
@@ -408,6 +431,7 @@ async def test_identity_comes_from_headers_not_body() -> None:
                 "X-Channel-Id": "web",
                 "X-Session-Id": "s-gw",
             },
+            tenant=TENANT,
         )
     ])
 
@@ -429,6 +453,7 @@ async def test_headers_win_over_body_fields() -> None:
         async for chunk in service.chat_stream(
             {"query": "hi", "session_id": "from-body", "request_id": "from-body"},
             headers={"X-Session-Id": "from-header", "X-Request-Id": "from-header"},
+            tenant=TENANT,
         )
     ])
     assert frames[-1]["request_id"] == "from-header"
@@ -507,7 +532,7 @@ async def _frames_of(
     return decode([
         chunk
         async for chunk in service.chat_stream(
-            body, headers={"X-Session-Id": "s-1", "X-Request-Id": request_id}
+            body, headers={"X-Session-Id": "s-1", "X-Request-Id": request_id}, tenant=TENANT
         )
     ])
 
@@ -515,7 +540,7 @@ async def _frames_of(
 async def _wait_until_running(registry: SessionRegistry) -> None:
     deadline = asyncio.get_running_loop().time() + 3
     while asyncio.get_running_loop().time() < deadline:
-        entry = registry.get("s-1")
+        entry = registry.get("s-1", scope=TENANT)
         if entry is not None and entry.harness.turn_started.is_set():
             return
         await asyncio.sleep(0.01)
@@ -556,7 +581,7 @@ async def test_steer_request_is_merged_into_the_running_turn() -> None:
     assert "顺便看下依赖" in first[-1]["payload"]["content"]
 
     # 历史里两句用户输入都在，插话那句排在助手回答之前。
-    history = await service.history_data("s-1")
+    history = await service.history_data("s-1", tenant=TENANT)
     assert [m["role"] for m in history["messages"]] == ["user", "user", "assistant"]
     assert [m["content"] for m in history["messages"]][:2] == ["原始任务", "顺便看下依赖"]
     await registry.close()
@@ -616,7 +641,7 @@ async def test_pseudosteer_falls_back_on_the_parent_stream() -> None:
     assert kinds.index("chat.input_received") < kinds.index("chat.final")
 
     # 历史按真实顺序落账：第一轮的半截回答、插话那句、回落轮的完整回答。
-    history = await service.history_data("s-1")
+    history = await service.history_data("s-1", tenant=TENANT)
     assert [m["role"] for m in history["messages"]] == [
         "user", "assistant", "user", "assistant",
     ]
@@ -646,7 +671,7 @@ async def test_stop_during_a_pseudosteer_chain_kills_the_pending_followup() -> N
         _frames_of(service, {"query": "顺便看下依赖", "input_mode": "steer"}, "req_steer"),
         timeout=3,
     )
-    await service.interrupt_data("s-1")
+    await service.interrupt_data("s-1", tenant=TENANT)
 
     gate.set()
     first = await asyncio.wait_for(first_task, timeout=3)
@@ -654,7 +679,7 @@ async def test_stop_during_a_pseudosteer_chain_kills_the_pending_followup() -> N
     assert kinds[-1] == "chat.final" and first[-1]["is_complete"] is True
     assert first[-1]["payload"].get("interrupted") is True
     # 插话没有被执行：历史里只有第一轮的一问一半答。
-    history = await service.history_data("s-1")
+    history = await service.history_data("s-1", tenant=TENANT)
     assert [m["role"] for m in history["messages"]] == ["user", "assistant"]
     assert [m["content"] for m in history["messages"]] == ["原始任务", "看一下"]
     await registry.close()

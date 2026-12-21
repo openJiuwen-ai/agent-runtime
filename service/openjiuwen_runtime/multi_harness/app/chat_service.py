@@ -19,6 +19,10 @@
   加失败信封（信封的拼装在 :mod:`..wire.envelope`，端点的包装在 :mod:`.server`）。
 - 流式请求无论中途发生什么都要以一个 ``is_complete`` 的帧收尾，否则页面会一直转圈。
 
+涉及会话的端点都按租户隔离：调用方（:mod:`.server`）先从请求头认出租户，再把
+:class:`~.tenancy.Tenant` 传进来。会话表、等答复的审批、等接棒的插话和历史都按"租户加
+会话 id"认，所以同一个会话 id 出现在两个租户下是两个互不相干的会话。
+
 对话端点同时承担"插话"：请求体带 ``input_mode: "steer"`` 时，这句话并进正在执行的那
 一轮，回执与通知的形状见 :func:`..wire.chat_events.runtime_accepted_frame`。
 
@@ -32,7 +36,7 @@ import contextlib
 import json
 import logging
 from dataclasses import dataclass
-from typing import Any, AsyncIterator, Awaitable, Callable, Mapping
+from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, NamedTuple
 
 from ..contract.card import Capability
 from ..contract.errors import HarnessError, HarnessStateError
@@ -57,6 +61,7 @@ from ..wire.chat_events import (
 )
 from .interaction_bridge import PendingInteraction, SessionInteractionBridge
 from .redaction import SecretRedactor
+from .tenancy import Tenant
 
 __all__ = ["ChatService", "Identity", "API_PREFIX", "sse_frame", "identity_from"]
 
@@ -111,6 +116,13 @@ def identity_from(
     )
 
 
+class _SessionRef(NamedTuple):
+    """进程内认一个会话：租户加会话 id。对外的帧里只出现 ``session_id``。"""
+
+    tenant: Tenant
+    session_id: str
+
+
 @dataclass
 class _TurnOutcome:
     """一轮跑到哪了。``answer`` 是这一轮的完整回答，``None`` 表示没有可回放的回答。"""
@@ -142,7 +154,8 @@ class ChatService:
         mask: 外发文本的脱敏函数。错误信息可能来自子进程 stderr，那里会回显环境
             变量里的凭据，所以**每一帧**外发的文字都要过它。默认按本进程环境变量里
             像是凭据的值做替换。
-        agent_id: 本进程服务的逻辑智能体，时间线按它分作用域。
+        agent_id: 本进程服务的逻辑智能体。gateway 拿会话元数据里的这个字段当智能体身份
+            的兜底，所以回报的是它本身，不是带租户键的那一个。
     """
 
     def __init__(
@@ -158,28 +171,29 @@ class ChatService:
         self._mask = mask if mask is not None else SecretRedactor.from_environ()
         self._agent_id = agent_id
         self._push_queues: set[asyncio.Queue[dict[str, Any]]] = set()
-        self._bridges: dict[str, SessionInteractionBridge] = {}
-        self._suspended: dict[str, _SuspendedTurn] = {}
+        self._bridges: dict[_SessionRef, SessionInteractionBridge] = {}
+        self._suspended: dict[_SessionRef, _SuspendedTurn] = {}
         #: 伪插话（steer_merged=False）的待回落轮次：插话文本按到达顺序排队，由
         #: **正在跑那一轮的请求**（父请求）在自己那条流上接棒提交。正文必须出在父流
         #: ——前端只渲染父流，插话请求自己的流它不画（线上缺陷实测）。
-        self._steer_followups: dict[str, asyncio.Queue[str]] = {}
+        self._steer_followups: dict[_SessionRef, asyncio.Queue[str]] = {}
 
     @property
     def journal(self) -> Journal:
         return self._journal
 
-    def interaction_handler_for(self, session_id: str) -> SessionInteractionBridge:
-        bridge = self._bridges.get(session_id)
+    def interaction_handler_for(self, tenant: Tenant, session_id: str) -> SessionInteractionBridge:
+        key = _SessionRef(tenant, session_id)
+        bridge = self._bridges.get(key)
         if bridge is None:
             bridge = SessionInteractionBridge()
-            self._bridges[session_id] = bridge
+            self._bridges[key] = bridge
         return bridge
 
     async def close(self) -> None:
         """关闭服务前清理所有挂起的审批与事件流。"""
-        for session_id in list(self._suspended):
-            await self._discard_suspended(session_id, reason="service_shutdown")
+        for key in list(self._suspended):
+            await self._discard_suspended(key, reason="service_shutdown")
         for bridge in list(self._bridges.values()):
             bridge.abort_pending("service_shutdown")
         self._bridges.clear()
@@ -229,11 +243,15 @@ class ChatService:
         body: Mapping[str, Any],
         *,
         headers: Mapping[str, str] | None = None,
+        tenant: Tenant,
     ) -> AsyncIterator[bytes]:
         """一轮流式对话。
 
         同一会话的输入是串行的：前一轮还在跑时，这次请求排队等它结束。等待期间
         先告诉页面"已排队"，并定时发保活——中间层对"多久没收到数据"有上限。
+
+        Args:
+            tenant: 这次调用属于哪个租户，由调用方从请求头认出来。
         """
         ident = identity_from(headers, body)
         encode = self._encoder(ident)
@@ -241,15 +259,16 @@ class ChatService:
         if not ident.session_id:
             yield encode(error_frame(message="session_id is required", category="invalid_request"))
             return
+        ref = _SessionRef(tenant, ident.session_id)
 
         try:
-            entry = await self._registry.acquire(ident.session_id)
+            entry = await self._registry.acquire(ref.session_id, scope=ref.tenant)
         except SessionCapacityError as exc:
             # 容量拒绝要可重试——上层编排会换一个副本。
             yield encode(error_frame(message=str(exc), category="rate_limited"))
             return
         except Exception as exc:  # noqa: BLE001 - 边界必须收敛
-            logger.exception("session acquire failed for %s", ident.session_id)
+            logger.exception("session acquire failed for %s", ref.session_id)
             yield encode(error_frame(message=self._error(exc), category="provider_crash"))
             return
 
@@ -276,7 +295,7 @@ class ChatService:
                 except HarnessStateError:
                     pass  # 这一轮在 provider 接手之前结束了
                 except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
-                    logger.warning("steer failed for session %s", ident.session_id, exc_info=True)
+                    logger.warning("steer failed for session %s", ref.session_id, exc_info=True)
                     yield encode(error_frame(message=self._error(exc), category="provider_crash"))
                     return
             if steered:
@@ -291,11 +310,9 @@ class ChatService:
                 #   插话请求自己跑回落轮，回复会发到一条前端不渲染的流上——线上实测
                 #   用户完全看不到任何输出。
                 if merged:
-                    await self._record(ident.session_id, user_record(self._mask(text)))
+                    await self._record(ref, user_record(self._mask(text)))
                 else:
-                    self._steer_followups.setdefault(
-                        ident.session_id, asyncio.Queue()
-                    ).put_nowait(text)
+                    self._steer_followups.setdefault(ref, asyncio.Queue()).put_nowait(text)
                 yield encode(runtime_accepted_frame(request_id=ident.request_id))
                 return
 
@@ -306,39 +323,37 @@ class ChatService:
             yield keepalive
 
         async def on_answer(answer: str) -> None:
-            await self._record(ident.session_id, assistant_record(self._mask(answer)))
+            await self._record(ref, assistant_record(self._mask(answer)))
 
-        bridge = self.interaction_handler_for(ident.session_id)
+        bridge = self.interaction_handler_for(ref.tenant, ref.session_id)
         try:
             entry.touch()
             if is_answer:
                 async for chunk in self._resume_approval(
-                    ident.session_id, entry.harness, body, bridge, encode, outcome
+                    ref, entry.harness, body, bridge, encode, outcome
                 ):
                     yield chunk
             else:
-                if ident.session_id in self._suspended:
-                    await self._discard_suspended(
-                        ident.session_id, reason="superseded by new query"
-                    )
+                if ref in self._suspended:
+                    await self._discard_suspended(ref, reason="superseded by new query")
                     await self._abort_quietly(entry.harness)
                 # 先记用户的话：这一轮哪怕崩了，历史上也看得到当时问了什么。
-                await self._record(ident.session_id, user_record(self._mask(text)))
+                await self._record(ref, user_record(self._mask(text)))
                 try:
                     # 链式回落：伪插话把话登记进待回落队列（见上面的 steer 分支）。
                     # 每一轮跑到终态时若队列里还有插话，_drive_turn 会吞掉这一轮的
                     # 终态帧，由 _chain_followups 接着把插话提交为新轮——回复连续地
                     # 出在同一条流上，直到队列空了才以最后一轮的终态帧收尾。
                     async for chunk in self._run_turn(
-                        ident.session_id, entry.harness, text, bridge, encode, on_answer, outcome
+                        ref, entry.harness, text, bridge, encode, on_answer, outcome
                     ):
                         yield chunk
                     async for chunk in self._chain_followups(
-                        ident.session_id, entry.harness, bridge, encode, on_answer, outcome
+                        ref, entry.harness, bridge, encode, on_answer, outcome
                     ):
                         yield chunk
                 except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
-                    logger.exception("turn failed for session %s", ident.session_id)
+                    logger.exception("turn failed for session %s", ref.session_id)
                     outcome.finished = True
                     yield encode(error_frame(message=self._error(exc), category="provider_crash"))
             entry.touch()
@@ -346,12 +361,12 @@ class ChatService:
             # 对方中途断开时这一轮还在跑。挂起等审批时不能停掉它。
             if not outcome.finished and not outcome.suspended:
                 bridge.abort_pending("client_disconnected")
-                dropped = self._drop_followups(ident.session_id)
+                dropped = self._drop_followups(ref)
                 if dropped:
                     logger.warning(
                         "dropped %d steer followup(s) for session %s: client disconnected",
                         dropped,
-                        ident.session_id,
+                        ref.session_id,
                     )
                 await self._abort_quietly(entry.harness)
             entry.lock.release()
@@ -373,7 +388,7 @@ class ChatService:
 
     async def _run_turn(
         self,
-        session_id: str,
+        ref: _SessionRef,
         harness: Any,
         text: str,
         bridge: SessionInteractionBridge,
@@ -384,7 +399,7 @@ class ChatService:
         """跑一轮并投影事件，直到终态或因交互审批挂起。
 
         只读**这一轮**的事件：更早的轮次里没人看到底的残留事件不归这次请求。中途
-        并进来的插话也在这条流里通知出去，所以要带上 ``session_id``。
+        并进来的插话也在这条流里通知出去，所以要带上会话。
         """
         if harness.state is HarnessState.TERMINATED:
             outcome.finished = True
@@ -402,20 +417,20 @@ class ChatService:
 
         stream = harness.turn_events(receipt.turn_id)
         async for chunk in self._drive_turn(
-            session_id, receipt.turn_id, stream, bridge, encode, on_answer, outcome
+            ref, receipt.turn_id, stream, bridge, encode, on_answer, outcome
         ):
             yield chunk
 
     async def _resume_approval(
         self,
-        session_id: str,
+        ref: _SessionRef,
         harness: Any,
         body: Mapping[str, Any],
         bridge: SessionInteractionBridge,
         encode: Callable[[ChatFrame], bytes],
         outcome: _TurnOutcome,
     ) -> AsyncIterator[bytes]:
-        suspended = self._suspended.pop(session_id, None)
+        suspended = self._suspended.pop(ref, None)
         if suspended is None:
             outcome.finished = True
             yield encode(
@@ -427,7 +442,7 @@ class ChatService:
         if not bridge.resolve(
             request_id=req_id, card_id=card_id, decision=decision, reason=reason
         ):
-            self._suspended[session_id] = suspended
+            self._suspended[ref] = suspended
             outcome.suspended = True
             yield encode(
                 error_frame(
@@ -438,7 +453,7 @@ class ChatService:
 
         try:
             async for chunk in self._drive_turn(
-                session_id,
+                ref,
                 suspended.turn_id,
                 suspended.stream,
                 bridge,
@@ -449,39 +464,39 @@ class ChatService:
             ):
                 yield chunk
         except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
-            logger.exception("resumed turn failed for session %s", session_id)
+            logger.exception("resumed turn failed for session %s", ref.session_id)
             outcome.finished = True
             yield encode(error_frame(message=self._error(exc), category="provider_crash"))
             return
         # 挂起的轮次收尾后，同样要接棒待回落插话（与 chat_stream 的链式回落一致）：
         # 插话可能在恢复驱动的期间登记进来，其回答继续出在本请求这条流上。
         async for chunk in self._chain_followups(
-            session_id, harness, bridge, encode, suspended.on_answer, outcome
+            ref, harness, bridge, encode, suspended.on_answer, outcome
         ):
             yield chunk
 
-    def _peek_followup(self, session_id: str) -> bool:
+    def _peek_followup(self, ref: _SessionRef) -> bool:
         """是否还有待回落插话等着接棒（只看不取）。"""
-        queue = self._steer_followups.get(session_id)
+        queue = self._steer_followups.get(ref)
         return queue is not None and not queue.empty()
 
-    async def _take_followup(self, session_id: str) -> str | None:
+    async def _take_followup(self, ref: _SessionRef) -> str | None:
         """取一条待回落插话；没有了返回 ``None``。"""
-        queue = self._steer_followups.get(session_id)
+        queue = self._steer_followups.get(ref)
         if queue is None or queue.empty():
             return None
         return await queue.get()
 
-    def _drop_followups(self, session_id: str) -> int:
+    def _drop_followups(self, ref: _SessionRef) -> int:
         """清空某会话的待回落插话（轮次已中止，插话无处接棒），返回丢弃条数。"""
-        queue = self._steer_followups.pop(session_id, None)
+        queue = self._steer_followups.pop(ref, None)
         if queue is None:
             return 0
         return queue.qsize()
 
     async def _chain_followups(
         self,
-        session_id: str,
+        ref: _SessionRef,
         harness: Any,
         bridge: SessionInteractionBridge,
         encode: Callable[[ChatFrame], bytes],
@@ -495,7 +510,7 @@ class ChatService:
         的终态帧收尾；队列被并发清空（如用户按了停止）时补一帧"已中断"收尾。
         """
         while not outcome.finished and not outcome.suspended:
-            followup = await self._take_followup(session_id)
+            followup = await self._take_followup(ref)
             if followup is None:
                 outcome.finished = True
                 yield encode(
@@ -506,24 +521,24 @@ class ChatService:
                     )
                 )
                 return
-            await self._record(session_id, user_record(self._mask(followup)))
-            entry = self._registry.get(session_id)
+            await self._record(ref, user_record(self._mask(followup)))
+            entry = self._registry.get(ref.session_id, scope=ref.tenant)
             if entry is not None:
                 entry.touch()
             try:
                 async for chunk in self._run_turn(
-                    session_id, harness, followup, bridge, encode, on_answer, outcome
+                    ref, harness, followup, bridge, encode, on_answer, outcome
                 ):
                     yield chunk
             except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
-                logger.exception("follow-up turn failed for session %s", session_id)
+                logger.exception("follow-up turn failed for session %s", ref.session_id)
                 outcome.finished = True
                 yield encode(error_frame(message=self._error(exc), category="provider_crash"))
                 return
 
     async def _drive_turn(
         self,
-        session_id: str,
+        ref: _SessionRef,
         turn_id: str,
         stream: AsyncIterator[Any],
         bridge: SessionInteractionBridge,
@@ -559,7 +574,7 @@ class ChatService:
                         break
                     finally:
                         event_task = None
-                    frame = project_event(event, session_id=session_id)
+                    frame = project_event(event, session_id=ref.session_id)
                     if frame is None:
                         continue
                     if frame.is_complete and frame.event_type == "chat.final":
@@ -567,7 +582,7 @@ class ChatService:
                         # 先写历史，再发收尾帧。对方一收到收尾帧就会关连接，写在它后面的
                         # 代码不会执行——历史里助手那一半就永远缺着。
                         await on_answer(outcome.answer)
-                    if frame.is_complete and self._peek_followup(session_id):
+                    if frame.is_complete and self._peek_followup(ref):
                         # 伪插话接棒（claudecode）：这一轮被打断收尾了，但用户已插话要
                         # 另起一轮。吞掉本轮终态帧（不发 is_complete，本流不收尾），
                         # 由调用方的链式循环把插话提交为下一轮，回复继续出在本流上。
@@ -590,7 +605,7 @@ class ChatService:
                         prompt_task = asyncio.create_task(bridge.next_prompt())
                         continue
                     if isinstance(pending.request, ToolApprovalRequest):
-                        self._suspended[session_id] = _SuspendedTurn(
+                        self._suspended[ref] = _SuspendedTurn(
                             turn_id=turn_id,
                             stream=stream,
                             event_task=event_task,
@@ -620,7 +635,7 @@ class ChatService:
                 await stream.aclose()
 
         if not completed and not outcome.suspended:
-            if self._peek_followup(session_id):
+            if self._peek_followup(ref):
                 # 终态帧已被吞（伪插话接棒），或流在终态前结束且插话还在排队。
                 # 不在这里收尾——调用方的链式循环会接着提交插话。
                 return
@@ -648,9 +663,9 @@ class ChatService:
                 )
             )
 
-    async def _discard_suspended(self, session_id: str, *, reason: str) -> None:
-        suspended = self._suspended.pop(session_id, None)
-        bridge = self._bridges.get(session_id)
+    async def _discard_suspended(self, ref: _SessionRef, *, reason: str) -> None:
+        suspended = self._suspended.pop(ref, None)
+        bridge = self._bridges.get(ref)
         if bridge is not None:
             bridge.abort_pending(reason)
         if suspended is not None:
@@ -677,6 +692,7 @@ class ChatService:
         *,
         headers: Mapping[str, str] | None = None,
         body: Mapping[str, Any] | None = None,
+        tenant: Tenant,
     ) -> AsyncIterator[bytes]:
         """停止当前这一轮。
 
@@ -685,11 +701,12 @@ class ChatService:
         """
         ident = identity_from(headers, {**(body or {}), "session_id": session_id})
         encode = self._encoder(ident)
+        ref = _SessionRef(tenant, session_id)
 
-        await self._discard_suspended(session_id, reason="turn_aborted")
-        entry = self._registry.get(session_id)
+        await self._discard_suspended(ref, reason="turn_aborted")
+        entry = self._registry.get(session_id, scope=tenant)
         if entry is None or entry.harness.state is HarnessState.TERMINATED:
-            self._drop_followups(session_id)
+            self._drop_followups(ref)
             yield encode(interrupt_result_frame(session_id, success=True))
             return
 
@@ -702,7 +719,7 @@ class ChatService:
             )
             return
         # 用户按了停止：排队等接棒的插话也一并作废，否则停止后还会跑出插话的回答。
-        dropped = self._drop_followups(session_id)
+        dropped = self._drop_followups(ref)
         if dropped:
             logger.warning("dropped %d steer followup(s) for session %s: turn aborted", dropped, session_id)
         yield encode(interrupt_result_frame(session_id, success=True))
@@ -716,6 +733,7 @@ class ChatService:
         *,
         headers: Mapping[str, str] | None = None,
         body: Mapping[str, Any] | None = None,
+        tenant: Tenant,
     ) -> dict[str, Any]:
         """停止当前这一轮，按 JSON 返回。
 
@@ -725,9 +743,9 @@ class ChatService:
 
             {"event_type": "chat.interrupt_result", "session_id": ..., "success": ..., "todos": []}
         """
-        entry = self._registry.get(session_id)
+        entry = self._registry.get(session_id, scope=tenant)
         if entry is None or entry.harness.state is HarnessState.TERMINATED:
-            self._drop_followups(session_id)
+            self._drop_followups(_SessionRef(tenant, session_id))
             return {
                 "event_type": "chat.interrupt_result",
                 "session_id": session_id,
@@ -746,7 +764,7 @@ class ChatService:
                 "error": self._error(exc),
             }
         # 与 interrupt_stream 一致：停止时作废排队中的待回落插话。
-        self._drop_followups(session_id)
+        self._drop_followups(_SessionRef(tenant, session_id))
         return {
             "event_type": "chat.interrupt_result",
             "session_id": session_id,
@@ -759,12 +777,15 @@ class ChatService:
         session_id: str,
         *,
         headers: Mapping[str, str] | None = None,
+        tenant: Tenant,
     ) -> AsyncIterator[bytes]:
         """按 SSE 回放历史：每条记录一帧，最后一条是结束帧。"""
         ident = identity_from(headers, {"session_id": session_id})
         encode = self._encoder(ident)
         try:
-            records = await self._journal.read(session_id, limit=HISTORY_LIMIT)
+            records = await self._journal.read(
+                session_id, agent_id=tenant.agent_id, limit=HISTORY_LIMIT
+            )
         except Exception as exc:  # noqa: BLE001 - 边界必须收敛
             logger.warning("history read failed for session %s", session_id, exc_info=True)
             yield encode(error_frame(message="history is unavailable", category="provider_crash"))
@@ -773,9 +794,11 @@ class ChatService:
             yield encode(history_message_frame(record, session_id=session_id))
         yield encode(history_done_frame(session_id=session_id))
 
-    async def history_data(self, session_id: str) -> dict[str, Any]:
+    async def history_data(self, session_id: str, *, tenant: Tenant) -> dict[str, Any]:
         """按 JSON 回放历史。形状与 gateway 聚合 SSE 帧之后给出的一致。"""
-        records = await self._journal.read(session_id, limit=HISTORY_LIMIT)
+        records = await self._journal.read(
+            session_id, agent_id=tenant.agent_id, limit=HISTORY_LIMIT
+        )
         return {
             "session_id": session_id,
             "messages": records,
@@ -785,10 +808,10 @@ class ChatService:
 
     # ---------- 会话管理 ----------
 
-    async def session_metadata(self, session_id: str) -> dict[str, Any]:
+    async def session_metadata(self, session_id: str, *, tenant: Tenant) -> dict[str, Any]:
         """会话元数据。只报确实知道的字段——本运行时不支持的特性不返回假值。"""
-        summary = await self._journal.summary(session_id)
-        entry = self._registry.get(session_id)
+        summary = await self._journal.summary(session_id, agent_id=tenant.agent_id)
+        entry = self._registry.get(session_id, scope=tenant)
         data: dict[str, Any] = {
             "session_id": session_id,
             "work_mode": "work",
@@ -805,12 +828,14 @@ class ChatService:
             )
         return data
 
-    async def session_list(self, *, limit: int = 20, offset: int = 0) -> dict[str, Any]:
-        """本运行时记得的会话。"""
-        sessions = await self._journal.sessions(limit=limit, offset=offset)
+    async def session_list(
+        self, *, limit: int = 20, offset: int = 0, tenant: Tenant
+    ) -> dict[str, Any]:
+        """本租户在这个运行时里的会话。"""
+        sessions = await self._journal.sessions(agent_id=tenant.agent_id, limit=limit, offset=offset)
         return {
             "sessions": sessions,
-            "total": await self._journal.count(),
+            "total": await self._journal.count(agent_id=tenant.agent_id),
             "limit": limit,
             "offset": offset,
         }
@@ -825,13 +850,14 @@ class ChatService:
             "moa_enabled": False,
         }
 
-    async def delete_session(self, session_id: str) -> dict[str, Any]:
+    async def delete_session(self, session_id: str, *, tenant: Tenant) -> dict[str, Any]:
         """删除会话：放掉它占的子进程，并清掉它的历史。"""
-        await self._discard_suspended(session_id, reason="session_deleted")
-        self._bridges.pop(session_id, None)
-        self._steer_followups.pop(session_id, None)
-        await self._registry.release(session_id)
-        await self._journal.clear(session_id)
+        ref = _SessionRef(tenant, session_id)
+        await self._discard_suspended(ref, reason="session_deleted")
+        self._bridges.pop(ref, None)
+        self._steer_followups.pop(ref, None)
+        await self._registry.release(session_id, scope=tenant)
+        await self._journal.clear(session_id, agent_id=tenant.agent_id)
         return {"session_id": session_id, "deleted": True}
 
     # ---------- 内部 ----------
@@ -886,13 +912,15 @@ class ChatService:
     def _error(self, exc: BaseException) -> str:
         return self._mask(f"{exc}")[:_ERROR_CHARS]
 
-    async def _record(self, session_id: str, record: Mapping[str, Any]) -> None:
+    async def _record(self, ref: _SessionRef, record: Mapping[str, Any]) -> None:
         """记一条时间线。失败只告警：历史回放是附属功能，不能反过来让这一轮失败。"""
         try:
-            await self._journal.append(session_id, record)
+            await self._journal.append(ref.session_id, record, agent_id=ref.tenant.agent_id)
         except Exception as exc:  # noqa: BLE001 - 附属功能的故障不外溢
             logger.warning(
-                "journal append failed for session %s: %s", session_id, exc.__class__.__name__
+                "journal append failed for session %s: %s",
+                ref.session_id,
+                exc.__class__.__name__,
             )
 
 

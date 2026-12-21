@@ -24,6 +24,7 @@ generated: true
 | [manager](#module-manager) |
 | [resource_manager](#module-resource_manager) |
 | [service/openjiuwen_runtime](#module-service-openjiuwen_runtime) |
+| [service/openjiuwen_runtime/multi_harness](#module-service-openjiuwen_runtime-multi_harness) |
 | [session_manager](#module-session_manager) |
 | [tests](#module-tests) |
 | [未分类](#module-unclassified) |
@@ -88,6 +89,7 @@ generated: true
 | [2026-10-health-probe-timeout-config](features/2026-10-health-probe-timeout-config.md) | F | 健康探测超时可配(AGENT_RUNTIME_HEALTH_PROBE_TIMEOUT) | wangmingqi | 无独立 D：硬编码超时参数化，无独立设计 |
 | [2026-10-routing-deploy-mode](features/2026-10-routing-deploy-mode.md) | F | routing 供给模式:外部预建 Pod 只分配不建删(零 K8s 权限) | wangmingqi | [routing-deploy-mode-design](designs/archive/routing-deploy-mode-design.md) |
 | [2026-11-subprocess-deploy-mode](features/2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
+| [2026-12-09-jiuwenswarm-ee-lite-deploy](features/F_20261209_1825_jiuwenswarm-ee-lite-deploy.md) | F | jiuwenswarm 企业版 lite 单机部署:纯 shell 编排 + 三仓克隆 + 一键 init | caoyuzhe | 无独立 D：单机部署编排,无上游设计资产;关键取舍与上游 skew 补偿记录在本文 |
 
 <a id="module-deploy-jiuwenswarm-ee"></a>
 
@@ -185,6 +187,14 @@ generated: true
 | [2026-08-redis-cluster](features/2026-08-redis-cluster.md) | F | Redis Cluster 兼容:键前缀 hash tag 化 + 集群客户端接入 | wangmingqi | [session-manager-design](designs/archive/session-manager-design.md)<br>[resource-manager-design](designs/archive/resource-manager-design.md) |
 | [2026-10-redis-no-lua-compat](features/2026-10-redis-no-lua-compat.md) | F | Redis 无 Lua(EVAL 被禁)兼容模式:AGENT_RUNTIME_REDIS_LUA=off 时 WATCH/MULTI/EXEC 全链等价运行 | wangmingqi | [session-manager-design](designs/archive/session-manager-design.md)<br>[resource-manager-design](designs/archive/resource-manager-design.md) |
 | [2026-11-scope-index-no-scan](features/2026-11-scope-index-no-scan.md) | F | RM scope 枚举去全库 SCAN(索引集合)+ tick 租约/开火判据修正 | wangmingqi | 无独立 D：现网事故修复；方案记录在本文，无独立设计 |
+
+<a id="module-service-openjiuwen_runtime-multi_harness"></a>
+
+## service/openjiuwen_runtime/multi_harness
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261221_1152_multi-harness-tenant-isolation](features/F_20261221_1152_multi-harness-tenant-isolation.md) | F | multi-harness 租户隔离：工作目录、历史、检查点和会话表按租户分开 | wangmingqi | 无独立 D：无独立 D 文档。本模块的设计只在 service/openjiuwen_runtime/multi_harness/ARCHITECTURE.md 第 9 节维护（2026-12-10 由用户确认），本次照它实现。 |
 
 <a id="module-session_manager"></a>
 
