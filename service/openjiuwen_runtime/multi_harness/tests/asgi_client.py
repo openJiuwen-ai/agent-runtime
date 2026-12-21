@@ -5,6 +5,10 @@ asyncio 对象绑定在循环上，换个循环就报错。这里与应用跑在
 
 两种用法：:func:`request` 等响应完整再返回；:func:`open_request` 立刻返回一个
 "会自己填满"的 :class:`Response`，用来测一个请求还在跑时另一个请求进来。
+
+gateway 对每个已认证的请求都带租户身份头，这里默认带一份（:data:`DEFAULT_IDENTITY`），
+免得每个用例都写一遍。要换租户就传同名的头；传空串等于不带这个头。这个用户没有组织，
+所以默认不带 ``X-Group-Id``，和线上的演示用户一样。
 """
 
 from __future__ import annotations
@@ -15,7 +19,10 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-__all__ = ["Response", "request", "open_request"]
+__all__ = ["Response", "request", "open_request", "DEFAULT_IDENTITY"]
+
+#: 默认的租户身份：用户 ``user1``，机器人 ``bot1``。
+DEFAULT_IDENTITY = {"X-User-Id": "user1", "X-Bot-Id": "bot1"}
 
 
 @dataclass
@@ -101,7 +108,7 @@ async def _drive(
         "root_path": "",
         "headers": [
             (name.lower().encode("utf-8"), value.encode("utf-8"))
-            for name, value in (headers or {}).items()
+            for name, value in {**DEFAULT_IDENTITY, **(headers or {})}.items()
         ],
         "client": ("127.0.0.1", 50000),
         "server": ("testserver", 80),

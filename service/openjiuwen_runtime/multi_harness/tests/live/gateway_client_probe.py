@@ -29,6 +29,9 @@ from agent_gateway.extensions.runtime_management_extension.pod_http_client impor
 
 BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080"
 SESSION = f"gw-{uuid.uuid4().hex[:10]}"
+#: gateway 从信封的 ``channel_context.routing`` 取机器人 id。不带的话它不发 ``X-Bot-Id``，
+#: 运行时认不出租户，会拒绝。
+PROBE_ROUTING = {"bot_id": "gw-probe-bot"}
 FAILURES: list[str] = []
 
 
@@ -50,7 +53,7 @@ def envelope(method: str, params: dict[str, Any], *, session_id: str | None = No
         params=params,
         is_stream=is_stream,
         expected_output_modes=[],
-        channel_context={},
+        channel_context={"routing": PROBE_ROUTING},
         a2a_metadata={},
         acp_meta={},
     )

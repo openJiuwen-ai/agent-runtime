@@ -95,49 +95,54 @@ async def test_table_creation_is_idempotent_across_instances(engine: Any) -> Non
     agent = f"t-{uuid.uuid4().hex[:8]}"
     await GatewayDbCheckpointSink(engine)._ensure_table()
     await GatewayDbCheckpointSink(engine)._ensure_table()
-    await GatewayDbJournal(engine, agent_id=agent)._ensure_table()
-    await GatewayDbJournal(engine, agent_id=agent)._ensure_table()
+    await GatewayDbJournal(engine)._ensure_table()
+    await GatewayDbJournal(engine)._ensure_table()
 
 
 async def test_journal_round_trip(engine: Any) -> None:
     agent = f"t-{uuid.uuid4().hex[:8]}"
     # 会话标识故意带上斜杠和中文：作用域键必须是摘要，原样拼接会在字符集上出问题。
     odd = "web_a/b 中文"
-    journal = GatewayDbJournal(engine, agent_id=agent)
+    journal = GatewayDbJournal(engine)
     assert len(scope_key(agent, odd)) == 40
 
-    await journal.append("s-old", {"role": "user", "content": "第一个问题", "timestamp": "2026-01-01T00:00:00+00:00"})
-    await journal.append("s-old", {"role": "assistant", "event_type": "chat.final", "content": "第一个回答", "timestamp": "x"})
-    await journal.append(odd, {"role": "user", "content": "第二个会话的问题", "timestamp": "x"})
-    await journal.append(odd, {"role": "assistant", "event_type": "chat.final", "content": "第二个会话的回答", "timestamp": "x"})
-    await journal.append(odd, {"role": "user", "content": "又问了一句", "timestamp": "x"})
+    await journal.append("s-old", {"role": "user", "content": "第一个问题", "timestamp": "2026-01-01T00:00:00+00:00"}, agent_id=agent)
+    await journal.append("s-old", {"role": "assistant", "event_type": "chat.final", "content": "第一个回答", "timestamp": "x"}, agent_id=agent)
+    await journal.append(odd, {"role": "user", "content": "第二个会话的问题", "timestamp": "x"}, agent_id=agent)
+    await journal.append(odd, {"role": "assistant", "event_type": "chat.final", "content": "第二个会话的回答", "timestamp": "x"}, agent_id=agent)
+    await journal.append(odd, {"role": "user", "content": "又问了一句", "timestamp": "x"}, agent_id=agent)
 
-    records = await journal.read(odd)
+    records = await journal.read(odd, agent_id=agent)
     assert [r["content"] for r in records] == ["第二个会话的问题", "第二个会话的回答", "又问了一句"]
-    assert [r["content"] for r in await journal.read(odd, limit=2)] == ["第二个会话的回答", "又问了一句"]
-    assert await journal.read("never-seen") == []
+    assert [r["content"] for r in await journal.read(odd, agent_id=agent, limit=2)] == ["第二个会话的回答", "又问了一句"]
+    assert await journal.read("never-seen", agent_id=agent) == []
 
-    summary = await journal.summary(odd)
+    summary = await journal.summary(odd, agent_id=agent)
     assert summary is not None
     assert summary["title"] == "第二个会话的问题"
     assert summary["messages"] == 3
     assert summary["created_at"].endswith("+00:00")
 
-    listed = await journal.sessions(limit=10)
+    listed = await journal.sessions(agent_id=agent, limit=10)
     assert [s["session_id"] for s in listed] == [odd, "s-old"]
     assert [s["title"] for s in listed] == ["第二个会话的问题", "第一个问题"]
-    assert [s["session_id"] for s in await journal.sessions(limit=1)] == [odd]
-    assert [s["session_id"] for s in await journal.sessions(limit=1, offset=1)] == ["s-old"]
-    assert await journal.count() == 2
-    assert await journal.summary("never-seen") is None
+    assert [s["session_id"] for s in await journal.sessions(agent_id=agent, limit=1)] == [odd]
+    assert [s["session_id"] for s in await journal.sessions(agent_id=agent, limit=1, offset=1)] == ["s-old"]
+    assert await journal.count(agent_id=agent) == 2
+    assert await journal.summary("never-seen", agent_id=agent) is None
 
-    await journal.clear(odd)
-    assert await journal.read(odd) == []
-    assert await journal.count() == 1
+    await journal.clear(odd, agent_id=agent)
+    assert await journal.read(odd, agent_id=agent) == []
+    assert await journal.count(agent_id=agent) == 1
 
-    # 另一个大厨（agent）看不到这些会话。
-    stranger = GatewayDbJournal(engine, agent_id=f"t-{uuid.uuid4().hex[:8]}")
-    assert await stranger.sessions(limit=10) == []
+    # 另一个智能体名下（另一个租户）看不到这些会话，连同一个会话 id 也读不到、删不掉。
+    stranger = f"t-{uuid.uuid4().hex[:8]}"
+    assert await journal.sessions(agent_id=stranger, limit=10) == []
+    assert await journal.count(agent_id=stranger) == 0
+    assert await journal.read("s-old", agent_id=stranger) == []
+    assert await journal.summary("s-old", agent_id=stranger) is None
+    await journal.clear("s-old", agent_id=stranger)
+    assert len(await journal.read("s-old", agent_id=agent)) == 2
 
 
 async def test_journal_timestamps_are_utc(engine: Any) -> None:
@@ -149,9 +154,10 @@ async def test_journal_timestamps_are_utc(engine: Any) -> None:
     """
     from sqlalchemy.ext.asyncio import create_async_engine
 
-    journal = GatewayDbJournal(engine, agent_id=f"t-{uuid.uuid4().hex[:8]}")
-    await journal.append("s-tz", {"role": "user", "content": "x", "timestamp": "x"})
-    summary = await journal.summary("s-tz")
+    agent = f"t-{uuid.uuid4().hex[:8]}"
+    journal = GatewayDbJournal(engine)
+    await journal.append("s-tz", {"role": "user", "content": "x", "timestamp": "x"}, agent_id=agent)
+    summary = await journal.summary("s-tz", agent_id=agent)
     assert summary is not None
     stored = datetime.fromisoformat(summary["created_at"])
     assert abs((datetime.now(timezone.utc) - stored).total_seconds()) < 120
@@ -170,7 +176,7 @@ async def test_journal_timestamps_are_utc(engine: Any) -> None:
         async with shifted.connect() as conn:
             session_tz = (await conn.execute(text("SELECT @@session.time_zone"))).scalar()
         assert str(session_tz) == "+08:00"
-        again = await GatewayDbJournal(shifted, agent_id=journal._agent_id).summary("s-tz")
+        again = await GatewayDbJournal(shifted).summary("s-tz", agent_id=agent)
     finally:
         await shifted.dispose()
     assert again is not None

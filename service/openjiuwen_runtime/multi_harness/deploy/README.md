@@ -334,6 +334,19 @@ Claude Code 的对话状态在它自己的本地会话记录里，检查点只�
 驱动则启动失败**，不悄悄降级——镜像里的 SQLAlchemy 比开发机新，异步支持成了可选安装项，
 这个坑真机上踩过。
 
+### 租户
+
+运行时按 gateway 发来的请求头认租户：`X-User-Id`、`X-Bot-Id`，组织非空时还有 `X-Group-Id`。
+工作目录是 `MULTI_HARNESS_WORKSPACE/<租户键>/`，一个租户的所有会话共用；历史、检查点和
+会话表也按租户分开。租户键是 `md5("{group_id}::{bot_id}::{user_id}")`，和原生 agent server
+一样。
+
+- 用户或机器人缺了，涉及会话的请求一律回失败信封（错误码 `UNAUTHORIZED`）；健康检查和推送
+  通道不要身份。所以运行时只能让 gateway 访问，直接 curl 调试时记得带上这两个头。
+- 没有组织的用户不带 `X-Group-Id`，组织按 `default` 算。
+- 从按会话分目录的旧版本升上来之后，旧版本写下的历史和检查点读不到了（它们留在原来的
+  `agent_id` 名下），旧的 `<根>/<会话 id>` 目录也不再使用。
+
 ## 环境变量
 
 | 变量 | 默认 | 说明 |
@@ -342,7 +355,7 @@ Claude Code 的对话状态在它自己的本地会话记录里，检查点只�
 | `MULTI_HARNESS_PROVIDER_OPTIONS` | 空 | 大厨的私有配置，一段 JSON。例如 `{"permission_mode": "default"}`；拼错键启动即报错 |
 | `MULTI_HARNESS_AGENT_ID` | `multi-harness` | 本进程服务的逻辑智能体；检查点和历史按它分作用域 |
 | `MULTI_HARNESS_PORT` | `8080` | 监听端口，与 `ports[].containerPort` 一致 |
-| `MULTI_HARNESS_WORKSPACE` | 临时目录 | 会话工作目录根 |
+| `MULTI_HARNESS_WORKSPACE` | 临时目录 | 租户工作目录根 |
 | `MULTI_HARNESS_MAX_SUBPROC` | `32` | **子进程预算，外挂 CLI 型大厨的真实约束** |
 | `MULTI_HARNESS_MAX_RSS_MB` | `16384` | 估算内存预算 |
 | `MULTI_HARNESS_MAX_SESSIONS` | `64` | 会话数兜底上限 |

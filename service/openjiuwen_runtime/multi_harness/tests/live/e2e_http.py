@@ -9,6 +9,9 @@
 
     python3 tests/live/e2e_http.py http://127.0.0.1:8080
 
+每个请求都带租户身份头（见 ``IDENTITY``）：gateway 对已认证的请求都会带 ``X-User-Id`` 和
+``X-Bot-Id``，运行时缺了会拒绝。这里的用户没有组织，所以不带 ``X-Group-Id``。
+
 依次验证：建会话 → 对话（流式增量等于收尾帧正文）→ 再对话（记得上下文）→ 拉历史 →
 列会话 → 会话元数据 → 切换 → 停止一个正在跑的长任务 → 停止后再对话 → 删会话 →
 没实现的端点回失败信封。任何一步不符合预期都会抛断言。
@@ -27,6 +30,7 @@ BASE = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8080"
 API = BASE + "/api/v1"
 SSE = {"Accept": "text/event-stream"}
 SESSION = f"e2e-{int(time.time())}"
+IDENTITY = {"X-User-Id": "user-e2e", "X-Bot-Id": "bot-e2e"}
 
 
 def show(title: str, value: object, limit: int = 300) -> None:
@@ -57,7 +61,7 @@ def stream(client: httpx.Client, method: str, path: str, *, request_id: str, bod
 
 
 def main() -> None:
-    with httpx.Client(timeout=httpx.Timeout(400.0, connect=5.0)) as client:
+    with httpx.Client(timeout=httpx.Timeout(400.0, connect=5.0), headers=IDENTITY) as client:
         show("健康", client.get(API + "/health").json())
 
         created = client.post(API + "/sessions", headers={"X-Request-Id": "c-1", "X-Session-Id": SESSION}, json={})
@@ -90,7 +94,7 @@ def main() -> None:
 
         def run_long() -> None:
             # 同步的 httpx 客户端不能跨线程共用：长任务这条流在别的线程里读。
-            with httpx.Client(timeout=httpx.Timeout(400.0, connect=5.0)) as own:
+            with httpx.Client(timeout=httpx.Timeout(400.0, connect=5.0), headers=IDENTITY) as own:
                 holder["frames"] = stream(
                     own, "POST", "/chat/completions", request_id="chat-long",
                     body={"query": "不要使用任何工具。写一篇 3000 字的长文，论述灯塔的历史。"},

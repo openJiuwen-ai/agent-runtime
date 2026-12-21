@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass, field
-from typing import Any, Awaitable, Callable, Mapping
+from typing import Any, Awaitable, Callable, Generic, Mapping, TypeVar
 
 from ..contract.card import HarnessCard
 from ..contract.errors import HarnessError, HarnessStateError
@@ -87,22 +87,29 @@ class SessionEntry:
         return time.time() - self.last_used_at
 
 
-#: 工厂：给定会话 id，产出一个还没 start 的 harness 和它的启动上下文。
-SessionFactory = Callable[[str], Awaitable[tuple[Harness, HarnessContext]]]
+#: 会话的作用域。由宿主定义，本层不解释它，只拿来认会话。
+Scope = TypeVar("Scope")
+
+#: 工厂：给定会话的作用域和会话 id，产出一个还没 start 的 harness 和它的启动上下文。
+SessionFactory = Callable[[Scope, str], Awaitable[tuple[Harness, HarnessContext]]]
 
 
-class SessionRegistry:
-    """进程内的会话注册表。"""
+class SessionRegistry(Generic[Scope]):
+    """进程内的会话表。
+
+    会话按"作用域加会话 id"认：同一个会话 id 出现在两个作用域下是两个互不相干的会话。
+    资源闸门不管作用域，算的是整个进程。
+    """
 
     def __init__(
         self,
-        factory: SessionFactory,
+        factory: SessionFactory[Scope],
         *,
         limits: SessionLimits | None = None,
     ) -> None:
         self._factory = factory
         self._limits = limits or SessionLimits()
-        self._entries: dict[str, SessionEntry] = {}
+        self._entries: dict[tuple[Scope, str], SessionEntry] = {}
         self._guard = asyncio.Lock()
 
     @property
@@ -112,8 +119,8 @@ class SessionRegistry:
     def __len__(self) -> int:
         return len(self._entries)
 
-    def get(self, session_id: str) -> SessionEntry | None:
-        return self._entries.get(session_id)
+    def get(self, session_id: str, *, scope: Scope) -> SessionEntry | None:
+        return self._entries.get((scope, session_id))
 
     def capacity(self) -> dict[str, Any]:
         """当前占用与上限。
@@ -132,7 +139,7 @@ class SessionRegistry:
             "max_rss_mb": self._limits.max_rss_mb,
         }
 
-    async def acquire(self, session_id: str) -> SessionEntry:
+    async def acquire(self, session_id: str, *, scope: Scope) -> SessionEntry:
         """取出会话；不存在就新建并启动。
 
         Raises:
@@ -141,24 +148,24 @@ class SessionRegistry:
         if not session_id or not session_id.strip():
             raise HarnessStateError("session_id must be non-empty")
 
-        entry = self._entries.get(session_id)
+        entry = self._entries.get((scope, session_id))
         if entry is not None and entry.harness.state is not HarnessState.TERMINATED:
             entry.touch()
             return entry
 
         async with self._guard:
             # 双检：等锁期间别人可能已经建好了。
-            entry = self._entries.get(session_id)
+            entry = self._entries.get((scope, session_id))
             if entry is not None:
                 if entry.harness.state is not HarnessState.TERMINATED:
                     entry.touch()
                     return entry
                 # 已终止的实例不能复用——状态机里它是吸收态。
-                self._entries.pop(session_id, None)
+                self._entries.pop((scope, session_id), None)
 
             await self._reclaim_idle_locked()
 
-            harness, context = await self._factory(session_id)
+            harness, context = await self._factory(scope, session_id)
             self._check_capacity_locked(harness.card)
 
             try:
@@ -169,13 +176,13 @@ class SessionRegistry:
                 raise
 
             entry = SessionEntry(session_id=session_id, harness=harness, card=harness.card)
-            self._entries[session_id] = entry
+            self._entries[(scope, session_id)] = entry
             return entry
 
-    async def release(self, session_id: str) -> None:
+    async def release(self, session_id: str, *, scope: Scope) -> None:
         """显式关闭一个会话。幂等。"""
         async with self._guard:
-            entry = self._entries.pop(session_id, None)
+            entry = self._entries.pop((scope, session_id), None)
         if entry is not None:
             await _safe_stop(entry.harness)
 
@@ -217,13 +224,13 @@ class SessionRegistry:
     async def _reclaim_idle_locked(self) -> int:
         ttl = self._limits.idle_ttl_seconds
         stale = [
-            entry
-            for entry in self._entries.values()
+            (key, entry)
+            for key, entry in self._entries.items()
             if entry.idle_seconds > ttl or entry.harness.state is HarnessState.TERMINATED
         ]
-        for entry in stale:
-            self._entries.pop(entry.session_id, None)
-        for entry in stale:
+        for key, _ in stale:
+            self._entries.pop(key, None)
+        for _, entry in stale:
             await _safe_stop(entry.harness)
         return len(stale)
 

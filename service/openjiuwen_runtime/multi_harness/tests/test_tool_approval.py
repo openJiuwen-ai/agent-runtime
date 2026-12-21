@@ -287,6 +287,55 @@ async def test_interrupt_and_delete_while_pending(make_app: Any) -> None:
 
 
 @pytest.mark.asyncio
+async def test_another_tenant_cannot_answer_or_cancel_a_pending_approval(make_app: Any) -> None:
+    """等答复的审批按"租户加会话 id"认。
+
+    另一个用户拿着同一个会话 id 答不了它，请求号和卡片号都抄对了也不行；按停止键也
+    作废不了它。
+    """
+    app = make_app("t-approve-1")
+    r1 = await request(
+        app, "POST", "/api/v1/chat/completions",
+        headers=_headers("s-apr", "r1"), json_body={"query": "write"},
+    )
+    prompt = r1.sse()[-1]["payload"]
+    assert prompt["event_type"] == "chat.ask_user_question"
+    intruder = {"X-User-Id": "user2"}
+
+    stolen = await request(
+        app,
+        "POST",
+        "/api/v1/chat/completions",
+        headers={**_headers("s-apr", "r-bad"), **intruder},
+        json_body=_answer_body("s-apr", prompt, "allow_once"),
+    )
+    assert stolen.sse()[-1]["payload"]["event_type"] == "chat.error"
+    assert "no pending approval" in stolen.sse()[-1]["payload"]["error"]
+
+    intr = await request(
+        app,
+        "POST",
+        "/api/v1/chat/s-apr/actions/interrupt",
+        headers={**_headers("s-apr", "r-int"), **intruder},
+    )
+    assert intr.sse()[-1]["payload"]["success"] is True
+
+    # 审批还在：本人照常能答，答复落进本人挂起的那一轮。
+    good = await request(
+        app,
+        "POST",
+        "/api/v1/chat/completions",
+        headers=_headers("s-apr", "r-good"),
+        json_body=_answer_body("s-apr", prompt, "allow_once"),
+    )
+    assert good.sse()[-1]["payload"]["event_type"] == "chat.final"
+    assert good.sse()[-1]["payload"]["content"] == "wrote:1:allow"
+
+    hist = await request(app, "GET", "/api/v1/sessions/s-apr/history", headers=intruder)
+    assert hist.json()["data"]["messages"] == []
+
+
+@pytest.mark.asyncio
 async def test_new_query_supersedes_pending_approval(make_app: Any) -> None:
     app = make_app("t-approve-1")
     r1 = await request(

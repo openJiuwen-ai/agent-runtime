@@ -19,14 +19,18 @@ from typing import Any
 
 import pytest
 
-from ..app.server import _session_dir, build_app, provider_options_from_env
+from ..app.server import build_app, provider_options_from_env
+from ..app.tenancy import Tenant, tenant_from_headers
 from ..contract.state import HarnessState
 from ..kit.turn_runtime import PendingTurn
 from ..providers import UnknownProviderError, get_provider, register
-from .asgi_client import open_request, request
+from .asgi_client import DEFAULT_IDENTITY, open_request, request
 from .fake_harness import FakeHarness, FakeProvider
 
 SSE = {"Accept": "text/event-stream"}
+
+#: 默认身份对应的租户。智能体标识是默认值 ``multi-harness``（fixture 里清掉了环境变量）。
+TENANT: Tenant = tenant_from_headers(DEFAULT_IDENTITY, agent_id="multi-harness")
 
 #: 假 harness 的默认回答（三段增量拼起来）。
 ANSWER = "看一下差异……"
@@ -55,7 +59,9 @@ _register("t-leaky", harness_cls=LeakyHarness)
 @pytest.fixture
 async def make_app(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """按给定的测试大厨建应用；用完把会话都收掉。"""
-    for name in ("GATEWAY_DB_HOST", "MULTI_HARNESS_PROVIDER_OPTIONS", "DEMO_API_TOKEN"):
+    for name in (
+        "GATEWAY_DB_HOST", "MULTI_HARNESS_PROVIDER_OPTIONS", "MULTI_HARNESS_AGENT_ID", "DEMO_API_TOKEN"
+    ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("MULTI_HARNESS_WORKSPACE", str(tmp_path / "ws"))
     apps: list[Any] = []
@@ -81,7 +87,7 @@ def chat(session_id: str, text: str, request_id: str = "r-1") -> dict[str, Any]:
 async def wait_for_harness(app: Any, session_id: str, timeout: float = 3.0) -> FakeHarness:
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        entry = app.state.registry.get(session_id)
+        entry = app.state.registry.get(session_id, scope=TENANT)
         if entry is not None:
             assert isinstance(entry.harness, FakeHarness)
             return entry.harness
@@ -173,7 +179,7 @@ async def test_a_crashing_handler_is_a_failure_envelope_not_a_500(make_app: Any)
     app = make_app("t-plain")
 
     class BrokenJournal:
-        async def summary(self, session_id: str) -> Any:
+        async def summary(self, session_id: str, *, agent_id: str) -> Any:
             raise RuntimeError("db exploded")
 
     app.state.service._journal = BrokenJournal()  # noqa: SLF001 - 制造故障
@@ -501,7 +507,7 @@ async def test_session_list_metadata_switch_and_delete(make_app: Any) -> None:
 
     deleted = await request(app, "DELETE", "/api/v1/sessions/web_s1")
     assert deleted.json()["data"] == {"session_id": "web_s1", "deleted": True}
-    assert app.state.registry.get("web_s1") is None
+    assert app.state.registry.get("web_s1", scope=TENANT) is None
     history = await request(app, "GET", "/api/v1/sessions/web_s1/history")
     assert history.json()["data"]["messages"] == []
 
@@ -556,17 +562,6 @@ def test_an_unusable_workspace_fails_startup_with_a_clear_reason(
     monkeypatch.setenv("MULTI_HARNESS_WORKSPACE", str(blocker / "ws"))
     with pytest.raises(RuntimeError, match="workspace root .* is not writable .*uid 1000"):
         build_app()
-
-
-def test_session_directory_cannot_escape_the_workspace(tmp_path: Path) -> None:
-    """会话标识来自请求。直接当路径用，带 ``..`` 的标识就能读到别的目录。"""
-    inside = _session_dir(tmp_path, "web_abc-1.2")
-    assert inside == tmp_path / "web_abc-1.2"
-    for hostile in ("../../etc", "a/b", "..", ".", ".ssh", "a\\b", ""):
-        directory = _session_dir(tmp_path, hostile)
-        assert directory.parent == tmp_path
-        assert directory.name not in ("..", ".", "")
-        assert not directory.name.startswith(".")
 
 
 def test_provider_registry_rejects_unknown_and_silent_overrides() -> None:
