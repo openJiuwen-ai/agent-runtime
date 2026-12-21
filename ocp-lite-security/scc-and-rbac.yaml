@@ -81,9 +81,9 @@ items:
       type: RunAsAny
     seccompProfiles:
       # OCP 会把大写值写进 legacy 注解并触发 422，只能放行小写 profile 名。
-      # RuntimeDefault / Unconfined 对应小写的 runtime/default / unconfined。
+      # 专用 SCC 只放行普通容器的 runtime/default 与 Lite sidecar 的 Localhost
+      # profile；不放行 unconfined，强制 OCP 上 Lite 使用经批准的专用策略。
       - runtime/default
-      - unconfined
       - localhost/jiuwenbox-lite.json
     supplementalGroups:
       type: RunAsAny
