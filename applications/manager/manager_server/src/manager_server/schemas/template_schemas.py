@@ -191,6 +191,31 @@ def normalize_model_template_data(value: Any) -> dict[str, Any] | None:
 PRIVATE_AGENT_TEMPLATE_KEYS = ("keycloak_client", "managed_agent_clients")
 AGENT_TEMPLATE_OPERATION_KEY = "_jiuwen_template_operation"
 
+# 可勾选斜杠命令清单。与 manager_web 前端清单 src/utils/agentSlashCommands.ts
+# 保持一致。键为命令名，值为可勾选参数名；compact 无参数，mcp 可勾选 list/show。
+AGENT_SLASH_COMMAND_CATALOG: dict[str, tuple[str, ...]] = {
+    "compact": (),
+    "mcp": ("list", "show"),
+}
+
+
+def _validate_agent_slash_commands(value: Any) -> None:
+    """保存时校验 data.slash_commands；缺失或空对象按全未勾选。"""
+    if not isinstance(value, dict):
+        raise ValueError("data.slash_commands must be an object")
+    for command, args in value.items():
+        if command not in AGENT_SLASH_COMMAND_CATALOG:
+            raise ValueError(f"data.slash_commands.{command} is not a selectable slash command")
+        if not isinstance(args, list) or any(not isinstance(arg, str) for arg in args):
+            raise ValueError(f"data.slash_commands.{command} must be a list of argument names")
+        if "list_tools" in args:
+            raise ValueError("data.slash_commands must not include list_tools")
+        allowed = AGENT_SLASH_COMMAND_CATALOG[command]
+        if any(arg not in allowed for arg in args):
+            raise ValueError(f"data.slash_commands.{command} contains unselectable arguments")
+        if allowed and not args:
+            raise ValueError(f"data.slash_commands.{command} must select at least one argument")
+
 
 def validate_agent_template_data(data: dict[str, Any] | None) -> dict[str, Any] | None:
     for key in (*PRIVATE_AGENT_TEMPLATE_KEYS, AGENT_TEMPLATE_OPERATION_KEY):
@@ -200,6 +225,8 @@ def validate_agent_template_data(data: dict[str, Any] | None) -> dict[str, Any] 
         config = data["custom_config"]
         if not isinstance(config, list) or any(not isinstance(item, dict) for item in config):
             raise ValueError("data.custom_config must be an array of JSON objects")
+    if data is not None and "slash_commands" in data:
+        _validate_agent_slash_commands(data["slash_commands"])
     return data
 
 

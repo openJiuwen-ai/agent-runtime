@@ -1976,7 +1976,11 @@
     "optionalResources": "Optional capabilities",
     "resourceTabHint": "Resource catalogs open in a new tab. Return here and refresh options to continue without losing your form.",
     "allowCustomConnector": "Allow custom connectors",
-    "allowCustomConnectorHint": "When enabled, users of this template can register custom connectors in the user console (off by default)."
+    "allowCustomConnectorHint": "When enabled, users of this template can register custom connectors in the user console (off by default).",
+    "slashCommands": "Slash commands",
+    "slashCommandsHint": "When selected, Agents using this template can run the corresponding commands on the web. All are off by default.",
+    "slashCommandArgs": "Available arguments",
+    "slashCommandToggleArgs": "Expand or collapse arguments"
   },
   "templateInUse": {
     "agentConfigInstances": "This template is still used by {{count}} instance Agent(s). Remove those references before continuing.",
