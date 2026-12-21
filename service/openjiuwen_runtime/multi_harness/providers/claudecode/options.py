@@ -242,7 +242,12 @@ def build_argv(
     return argv
 
 
-def build_env(config: ClaudeCodeConfig, context_env: Mapping[str, str]) -> dict[str, str]:
+def build_env(
+    config: ClaudeCodeConfig,
+    context_env: Mapping[str, str],
+    *,
+    config_dir: str | None = None,
+) -> dict[str, str]:
     """拼子进程环境变量。
 
     三件事：
@@ -254,6 +259,10 @@ def build_env(config: ClaudeCodeConfig, context_env: Mapping[str, str]) -> dict[
        "不加载本地配置来源"的默认值是一对：那个默认值保证了这里注入的值就是最终值。
        把 ``setting_sources`` 调成非空的部署方，要自己承担被盖掉的风险。
     3. 子进程读不到宿主进程的 ``os.environ`` 更新，所以每次都现取。
+
+    Args:
+        config_dir: harness 管理的 ``CLAUDE_CONFIG_DIR`` 路径。非空时注入为
+            ``CLAUDE_CONFIG_DIR`` 环境变量，让对话记录、技能、MCP 配置都按会话分开。
     """
     import os
 
@@ -268,6 +277,8 @@ def build_env(config: ClaudeCodeConfig, context_env: Mapping[str, str]) -> dict[
         env["ANTHROPIC_BASE_URL"] = config.api_base
     if config.api_key:
         env["ANTHROPIC_AUTH_TOKEN"] = config.api_key
+    if config_dir:
+        env["CLAUDE_CONFIG_DIR"] = config_dir
     return env
 
 

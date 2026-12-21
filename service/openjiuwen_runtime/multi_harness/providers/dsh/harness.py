@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
 import re
@@ -86,11 +87,18 @@ SETTLE_TIMEOUT_SECONDS = 3.0
 #: stderr 缓冲尾巴长度（外发诊断时截取最后这么多字符）。
 _STDERR_TAIL_CHARS = 800
 
-#: 临时 DSH_HOME 目录名前缀。
+#: 临时 DSH_HOME 目录名前缀（会话没有工作目录时才用）。
 _DSH_HOME_PREFIX = "dsh-harness-"
 
-#: StreamReader 单行上限默认值。dsh 的 tool_result 单条 JSON 行可达 64KiB+，
-#: 默认 64KiB 会抛 ValueError。1 MiB 足够覆盖。可被 config.max_line_bytes 覆盖。
+#: DSH_HOME 在会话工作目录下的子目录名。
+_DSH_HOME_DIRNAME = ".dsh-home"
+
+#: 可以直接当目录名用的会话标识：字母、数字、``-`` ``_`` ``.``。
+_SAFE_SESSION_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+#: 目录名的长度上限。常见文件系统是 255 字节，这里留些余量。
+_MAX_SESSION_NAME = 128
+
 _DEFAULT_LINE_LIMIT = 1024 * 1024
 
 #: stderr 脱敏正则：API key（sk-...）、Bearer token、URL 内嵌凭据。
@@ -188,22 +196,30 @@ class DshHarness(SerialTurnHarness):
         dsh 不拉进程，返回的也不是"新会话 id"（dsh 不接受外部指定 session_id），
         而是续跑目标（从检查点取）或 None。
 
-        若 ``config.api_key`` 或 ``config.api_base`` 非空，创建临时 DSH_HOME 写好
+        若 ``config.api_key`` 或 ``config.api_base`` 非空，创建 DSH_HOME 写好
         cordis.patch.yml——DSH 的 model 覆盖靠这个文件。
         """
         resume_id = self._resume_target(context)
         self._resumed_from = resume_id
 
-        # 第三方端点：建临时 DSH_HOME 写 cordis.patch.yml。
+        # 第三方端点：建 DSH_HOME 写 cordis.patch.yml。
         # 即使没有 api_base，有 api_key 也建一个——保证环境干净、不继承宿主的 ~/.dsh。
         if self._config.api_key or self._config.api_base:
-            self._dsh_home = self._create_dsh_home()
+            self._dsh_home = self._create_dsh_home(context)
 
         return resume_id
 
-    def _create_dsh_home(self) -> str:
-        """建临时 DSH_HOME 并写 cordis.patch.yml。"""
-        home = tempfile.mkdtemp(prefix=_DSH_HOME_PREFIX)
+    def _create_dsh_home(self, context: HarnessContext) -> str:
+        """会话有工作目录（上下文的 ``cwd``，宿主按租户给的那个目录）时，把它放在工
+        作目录下的 :data:`_DSH_HOME_DIRNAME` 里：``<cwd>/.dsh-home/``。
+        同租户的所有会话共享这一份 DSH_HOME——会话记录都在里面，新会话能查到同租户的历史。
+        工作目录在持久卷上，Pod 重建后还能续跑。没有工作目录时退回 Pod 本地的临时目录。"""
+        home = (
+            os.path.join(context.cwd, _DSH_HOME_DIRNAME)
+            if context.cwd
+            else tempfile.mkdtemp(prefix=_DSH_HOME_PREFIX)
+        )
+        os.makedirs(home, exist_ok=True)
         # DSH 的 headless profile 配置在 profiles/headless/cordis.patch.yml
         profiles_dir = os.path.join(home, "profiles", "headless")
         os.makedirs(profiles_dir, exist_ok=True)
@@ -232,15 +248,19 @@ class DshHarness(SerialTurnHarness):
     async def _close_session(self) -> None:
         """无长驻进程可关。每轮的进程在 _execute_turn 结束时已清理了。
 
-        清理临时 DSH_HOME（含 session 文件）。
+        清理 Pod 本地的临时 DSH_HOME。工作目录下的那份不删，续跑要靠它。
         """
         await self._cleanup_proc()
         await self._cleanup_dsh_home()
 
     async def _cleanup_dsh_home(self) -> None:
-        if self._dsh_home is not None:
-            path = self._dsh_home
-            self._dsh_home = None
+        """只删 Pod 本地的临时目录。
+
+        工作目录下的那份不删：会话记录在里面，会话被回收或 Pod 重建之后还要靠它续跑。
+        """
+        path = self._dsh_home
+        self._dsh_home = None
+        if path is not None and os.path.basename(path).startswith(_DSH_HOME_PREFIX):
             # 在线程池里删，避免阻塞事件循环（目录里可能有大的 session 文件）。
             await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
 
@@ -628,6 +648,10 @@ class DshHarness(SerialTurnHarness):
         self._resumed_from = None
         self._session_id = None
         await self._cleanup_proc()
+        # 重新建 DSH_HOME（旧的可能已经不在了）
+        context = self.context
+        if context is not None and (self._config.api_key or self._config.api_base):
+            self._dsh_home = self._create_dsh_home(context)
 
     # ---------- 检查点 ----------
 
@@ -635,8 +659,10 @@ class DshHarness(SerialTurnHarness):
         """只存 session_id——DSH 的对话状态在 DSH_HOME 下的 session 文件里。
 
         和 codex 存 thread_id 同理：session_id 是续跑的唯一凭证。
-        session 文件在 DSH_HOME 下，Pod 重建后可能丢失——这时续跑会失败，
-        _execute_turn 会兜底新开一个会话。
+        session 文件在 ``DSH_HOME`` 下。``DSH_HOME`` 按会话放在工作目录下（见
+        :meth:`_create_dsh_home`），工作目录在持久卷上时换副本也能续跑；不在的话换了
+        副本就找不到 session 文件，续跑会退化成新开。无论哪种情况，``_execute_turn``
+        都会在续不上时兜底新开。
         """
         if self._session_id is None:
             return None

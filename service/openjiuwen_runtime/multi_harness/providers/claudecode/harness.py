@@ -19,8 +19,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import os
+import re
+import shutil
 import tempfile
 import time
 from typing import Any, Mapping
@@ -92,6 +95,19 @@ DRAIN_TIMEOUT_SECONDS = 15.0
 #: stdout 关闭之后等进程退出、读完 stderr 的时限。
 SETTLE_TIMEOUT_SECONDS = 2.0
 
+#: Pod 本地的临时配置目录名前缀（会话没有工作目录时才用）。
+_CLAUDE_CONFIG_PREFIX = "claude-harness-"
+
+#: 配置目录在会话工作目录下的子目录名。
+_CLAUDE_CONFIG_DIRNAME = ".claude-home"
+
+#: 可以直接当目录名用的会话标识：字母、数字、``-`` ``_`` ``.``。
+_SAFE_SESSION_NAME = re.compile(r"[A-Za-z0-9._-]+")
+
+#: 目录名的长度上限。常见文件系统是 255 字节，这里留些余量。
+_MAX_SESSION_NAME = 128
+
+
 
 class _ProcessGone(Exception):
     """子进程在轮次中途退出了。"""
@@ -127,6 +143,8 @@ class ClaudeCodeHarness(SerialTurnHarness):
         self._proc: NdjsonProcess | None = None
         self._frames: Any = None
         self._mcp_file: str | None = None
+        # harness 管理的 CLAUDE_CONFIG_DIR（工作目录下的，或没有工作目录时的临时目录）。
+        self._config_dir: str | None = None
         self._session_allow: set[str] = set()
         self._host_approval = False
         self._resumed_from: str | None = None
@@ -150,6 +168,7 @@ class ClaudeCodeHarness(SerialTurnHarness):
     async def _open_session(self, context: HarnessContext) -> str | None:
         self._host_approval = HostCapability.TOOL_APPROVAL in context.host_capabilities
         resume_id = self._resume_target(context)
+        self._config_dir = self._create_config_dir(context)
         await self._launch(context, resume_id)
         self._resumed_from = resume_id
 
@@ -178,6 +197,19 @@ class ClaudeCodeHarness(SerialTurnHarness):
         value = checkpoint.data.get("provider_session_id")
         return str(value) if value else None
 
+    def _create_config_dir(self, context: HarnessContext) -> str:
+        """会话有工作目录（上下文的 ``cwd``，宿主按租户给的那个目录）时，把它放在工作
+        目录下的 :data:`_CLAUDE_CONFIG_DIRNAME` 里：``<cwd>/.claude-home/``。
+        同租户的所有会话共享这一份 CLAUDE_CONFIG_DIR——对话记录、技能、MCP 配置都在里面，
+        新会话能查到同租户的历史。工作目录在持久卷上，Pod 重建后还能续跑。"""
+        home = (
+            os.path.join(context.cwd, _CLAUDE_CONFIG_DIRNAME)
+            if context.cwd
+            else tempfile.mkdtemp(prefix=_CLAUDE_CONFIG_PREFIX)
+        )
+        os.makedirs(home, exist_ok=True)
+        return home
+
     async def _launch(self, context: HarnessContext, resume_id: str | None) -> None:
         """拉起子进程。开会话与"续不上、新开重试"共用这一段。"""
         fresh_id = (
@@ -201,7 +233,7 @@ class ClaudeCodeHarness(SerialTurnHarness):
         self._proc = NdjsonProcess(
             argv,
             cwd=context.cwd,
-            env=build_env(self._config, context.env),
+            env=build_env(self._config, context.env, config_dir=self._config_dir),
             max_line_bytes=self._config.max_line_bytes or DEFAULT_MAX_LINE_BYTES,
         )
         await self._proc.start()
@@ -232,6 +264,17 @@ class ClaudeCodeHarness(SerialTurnHarness):
             except OSError:
                 pass
             self._mcp_file = None
+        await self._cleanup_config_dir()
+
+    async def _cleanup_config_dir(self) -> None:
+        """只删 Pod 本地的临时目录。
+
+        工作目录下的那份不删：对话记录在里面，会话被回收或 Pod 重建之后还要靠它续跑。
+        """
+        path = self._config_dir
+        self._config_dir = None
+        if path is not None and os.path.basename(path).startswith(_CLAUDE_CONFIG_PREFIX):
+            await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
 
     # ---------- 钩子三：跑一轮 ----------
 
@@ -612,6 +655,8 @@ class ClaudeCodeHarness(SerialTurnHarness):
             raise ProviderError("claudecode: session context is missing", category="provider_crash")
         await self._close_session()
         self._resumed_from = None
+        # 重新建配置目录（旧的可能已经不在了）
+        self._config_dir = self._create_config_dir(context)
         await self._launch(context, None)
         self.set_provider_session_id(
             derive_session_id(host_session_id=context.host_session_id, agent_id=context.agent_id)
@@ -623,7 +668,9 @@ class ClaudeCodeHarness(SerialTurnHarness):
     def _checkpoint_data(self) -> Mapping[str, Any] | None:
         """只需要存会话标识——这家 CLI 的对话状态在它自己的本地记录里。
 
-        这也意味着**会话亲和是硬要求**：换了副本就找不到本地记录，续跑会退化成新开。
+        对话记录在 ``CLAUDE_CONFIG_DIR`` 下，按会话放在工作目录下（见
+        :meth:`_create_config_dir`），工作目录在持久卷上时换副本也能续跑；不在的话
+        换了副本就找不到记录，续跑会退化成新开。
         """
         if self.provider_session_id is None:
             return None

@@ -710,9 +710,9 @@ gateway 还发了 `X-Workspace-Key`，这里不用它。它默认是三元组不
 
 删会话不删这个目录，同一个租户的别的会话还在用。
 
-`MULTI_HARNESS_WORKSPACE` 下面只有租户目录和 `CLAUDE_CONFIG_DIR`。部署里通常把后者指到 `<MULTI_HARNESS_WORKSPACE>/.claude`，它和租户目录是同级；租户键是 32 位十六进制，不会和它撞名。
+`MULTI_HARNESS_WORKSPACE` 下面只有租户目录。三个适配器各自的 HOME 目录都放在租户目录里：codex 的 `CODEX_HOME` 是 `.codex-home/`，claudecode 的 `CLAUDE_CONFIG_DIR` 是 `.claude-home/`，dsh 的 `DSH_HOME` 是 `.dsh-home/`。同租户的所有会话共享这一份，跨租户的记录不会混在一起。
 
-Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 还是全进程共用一个，不按租户分，全局的技能和 MCP 配置放在那里，见 8.6。Claude Code 自己按工作目录分开放对话记录：配置目录的 `projects/` 下，每个工作目录一个子目录，里面一个会话一个 `<会话 id>.jsonl`。所以各租户的记录不会混在一起。
+Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 也按租户分：每个租户一份 `.claude-home/`，技能和 MCP 配置跟着租户走，见 8.6。Claude Code 自己按工作目录分开放对话记录：配置目录的 `projects/` 下，每个工作目录一个子目录，里面一个会话一个 `<会话 id>.jsonl`。同一租户跨会话的历史都在这一份 CLAUDE_CONFIG_DIR 里，新会话能查到。
 
 ### 9.3 历史和检查点
 
