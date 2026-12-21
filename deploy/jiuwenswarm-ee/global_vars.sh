@@ -53,6 +53,8 @@ REPLICAS_VARS=(AGENT_SERVER_REPLICAS GATEWAY_REPLICAS WEB_REPLICAS IDENTITY_REPL
 #   留空 → ConfigMap 行删除，走 AgentServer 代码默认不挂载）
 # - AGENT_EXTRA_MODEL_CLIENTS：自定义模型客户端源码文件名（逗号分隔，不带 .py，须为合法
 #   Python 标识符；留空 → ConfigMap 行删除，不加载自定义模型客户端）
+# - AGENT_EXTRA_RAILS：自定义 Rail 扩展模块路径（分号分隔，每模块须暴露 register_rails() 工厂；
+#   留空 → ConfigMap 行删除，会话装配不挂载自定义 Rail）
 # 格式校验与"允许留空"解耦（用户名/URL 不该按 DNS subdomain 误校验）：
 # StorageClass 见 STORAGE_CLASS_VARS（check_storage_class_vars）；其余选填项见 check_optional_vars
 OPTIONAL_VARS=(
@@ -64,7 +66,7 @@ OPTIONAL_VARS=(
     IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS
     TEAM_SKILLS_HUB_BASE_URL
     AGENT_SERVER_REACT_MAX_ITER
-    AGENT_EXTRA_TOOLS AGENT_EXTRA_MODEL_CLIENTS
+    AGENT_EXTRA_TOOLS AGENT_EXTRA_MODEL_CLIENTS AGENT_EXTRA_RAILS
     CURRENT_NODE_NAME
 )
 
@@ -204,6 +206,7 @@ declare -A DEPLOY_VARS=(
     ["AGENT_SERVER_REACT_MAX_ITER"]=""   # 留空=不注入，主 Agent 不限制轮次；正整数=上限
     ["AGENT_EXTRA_TOOLS"]=""             # 留空=不注入，AgentServer 不挂载自定义工具扩展；分号分隔模块路径
     ["AGENT_EXTRA_MODEL_CLIENTS"]=""     # 留空=不注入，不加载自定义模型客户端；逗号分隔源码文件名
+    ["AGENT_EXTRA_RAILS"]=""             # 留空=不注入，会话装配不挂载自定义 Rail；分号分隔模块路径
     ["AGENT_SERVER_REPLICAS"]="1"
     ["GATEWAY_REPLICAS"]="1"
     ["WEB_REPLICAS"]="1"
