@@ -228,13 +228,51 @@ check_storage_class_vars() {
   done
 }
 
+resolve_skill_publish_config() {
+  [ "$CMD" = up ] || return 0
+  local mode="${DEPLOY_VARS[TEAM_SKILLS_HUB_AUTH_MODE]}" ref="${DEPLOY_VARS[TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF]}"
+  local explicit="${DEPLOY_VARS[GATEWAY_IDENTITY_CENTER_URL]}"
+  local url="${explicit:-${DEPLOY_VARS[IDENTITY_SVC_URL]}}"
+  DEPLOY_VARS[GATEWAY_IDENTITY_CENTER_URL]="$url"
+  case "$mode" in
+    ""|gitcode) [ -z "$ref" ] || error "TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF requires keycloak mode";;
+    keycloak)
+      [[ "$url" == https://* ]] || error "Keycloak publishing requires an HTTPS GATEWAY_IDENTITY_CENTER_URL"
+      [[ "${DEPLOY_VARS[TEAM_SKILLS_HUB_BASE_URL]}" == https://* ]] || error "Keycloak publishing requires an HTTPS TEAM_SKILLS_HUB_BASE_URL"
+      [[ ${#ref} -le 253 && "$ref" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$ ]] \
+        || error "Set TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF to a dedicated Secret name";;
+    *) error "TEAM_SKILLS_HUB_AUTH_MODE must be gitcode or keycloak";;
+  esac
+  [ -n "$explicit" ] || [ "$mode" = keycloak ] || return 0
+  python3 - "$url" "$mode" "${DEPLOY_VARS[TEAM_SKILLS_HUB_BASE_URL]}" <<'PYURL' || error "Invalid Gateway Identity or enterprise SkillHub base URL"
+import sys
+from urllib.parse import urlsplit
+
+identity, mode, hub = sys.argv[1:]
+for url in ([identity, hub] if mode == "keycloak" else [identity]):
+    try:
+        parsed = urlsplit(url)
+        valid = (
+            parsed.scheme in {"http", "https"} and parsed.hostname and parsed.port != 0
+            and parsed.username is None and parsed.password is None
+            and not any(char.isspace() or char in "?#\\\"" for char in url)
+        )
+        if mode == "keycloak" and url == hub and parsed.hostname.rstrip(".") == "swarmskills.openjiuwen.com":
+            valid = False
+    except (AttributeError, ValueError):
+        valid = False
+    if not valid:
+        sys.exit(1)
+PYURL
+}
+
 check_optional_vars() {
   local val
   val="${DEPLOY_VARS["OBS_PUBLIC_BASE_URL"]:-}"
   [ -z "$val" ] || [[ "$val" =~ ^(https?://)?[A-Za-z0-9._:/-]+$ ]] \
     || error "OBS_PUBLIC_BASE_URL 非法（须为 http(s) URL 或域名）: $val"
   val="${DEPLOY_VARS["TEAM_SKILLS_HUB_BASE_URL"]:-}"
-  [ -z "$val" ] || [[ "$val" =~ ^(https?://)?[A-Za-z0-9._:/-]+$ ]] \
+  [ "${DEPLOY_VARS[TEAM_SKILLS_HUB_AUTH_MODE]}" = keycloak ] || [ -z "$val" ] || [[ "$val" =~ ^(https?://)?[A-Za-z0-9._:/-]+$ ]] \
     || error "TEAM_SKILLS_HUB_BASE_URL 非法（须为 http(s) URL 或域名）: $val"
   val="${DEPLOY_VARS["OBS_SECURE"]:-}"
   [ -z "$val" ] || [[ "$val" =~ ^(true|false)$ ]] \
@@ -811,6 +849,7 @@ check_vars() {
   check_manager_deploy_switch
   check_manager_runtime_defaults_switch
   check_storage_class_vars
+  resolve_skill_publish_config
   check_optional_vars
   check_identity_sso_vars          # 企业 SSO 三元组"全空或全配"校验（up + identity 时生效，门禁在函数内）
   resolve_dev_mode_vars            # 函数在 k8s_handler.sh（MODE=dev 校验与派生）

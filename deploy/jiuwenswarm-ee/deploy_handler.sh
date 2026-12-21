@@ -757,6 +757,21 @@ sync_manager_server_sa_pull_secrets() {
   [ "$code" = 200 ] || info "manager-server SA imagePullSecrets 同步跳过 (HTTP $code)"
 }
 
+check_skill_publish_secret() {
+  [ "${DEPLOY_VARS[TEAM_SKILLS_HUB_AUTH_MODE]}" = keycloak ] || return 0
+  local ref="${DEPLOY_VARS[TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF]}" file code
+  file=$(mktemp "$(kctl_tmpdir)/publish-secret.XXXXXX") || error "Cannot allocate private file for Secret preflight"
+  code=$(kctl_http GET "$(kctl_kind_path Secret "$KCTL_NS")/$ref" "$file")
+  if [ "$code" != 200 ]; then
+    rm -f "$file"
+    error "Cannot read publishing Secret $KCTL_NS/$ref (HTTP $code)"
+  fi
+  local valid=0
+  jq -e '.data | keys == ["JIUWENSWARM_GATEWAY_INTERNAL_TOKEN"] and (.JIUWENSWARM_GATEWAY_INTERNAL_TOKEN | type == "string" and length > 0)' "$file" >/dev/null && valid=1
+  rm -f "$file"
+  [ "$valid" = 1 ] || error "Publishing Secret $KCTL_NS/$ref must contain only a non-empty JIUWENSWARM_GATEWAY_INTERNAL_TOKEN"
+}
+
 component_prepare() { # $1=组件
   case "$1" in
     gateway) link_mtls_prepare; gateway_user_plane_env_snapshot;;
