@@ -101,8 +101,20 @@ class Settings(BaseSettings):
 
     # ---- 资源服务器：验签认证服务(jiuwenclaw_identity)签发的 RS256 JWT ----
     identity_public_key_url: str = Field(
-        default="http://127.0.0.1:8770/v1/auth/public_key",
+        default="https://127.0.0.1:8770/v1/auth/public_key",
         validation_alias="IDENTITY_PUBLIC_KEY_URL",
+    )
+    # SHA-256（hex，可带冒号/空格）钉住身份服务公钥；配置后每次拉取都会校验。
+    identity_public_key_sha256: str = Field(
+        default="", validation_alias="IDENTITY_PUBLIC_KEY_SHA256"
+    )
+    # 可选私有 CA 文件（PEM），用于校验 Identity HTTPS 证书。
+    identity_public_key_ca_file: str = Field(
+        default="", validation_alias="IDENTITY_PUBLIC_KEY_CA_FILE"
+    )
+    # 仅用于 Identity 尚未提供 TLS 的现有集群部署；默认拒绝明文 HTTP 信任根。
+    identity_public_key_allow_insecure_http: bool = Field(
+        default=False, validation_alias="IDENTITY_PUBLIC_KEY_ALLOW_INSECURE_HTTP"
     )
     jwt_issuer: str = Field(default="openjiuwen-identity", validation_alias="IDENTITY_JWT_ISSUER")
     jwt_audience: str = Field(default="openjiuwen", validation_alias="IDENTITY_JWT_AUDIENCE")

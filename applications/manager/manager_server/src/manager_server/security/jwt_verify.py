@@ -8,7 +8,10 @@ Manager 只验证 Identity 签发的 access JWT 并读取身份 claims（sub / g
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx
 import jwt
@@ -27,18 +30,63 @@ class PublicKeyUnavailableError(RuntimeError):
     """Identity public key cannot be obtained; never bypass authentication."""
 
 
+def _normalized_fingerprint(value: str) -> str:
+    return "".join(ch for ch in (value or "").strip().lower() if ch not in ":- ")
+
+
+def validate_public_key_source() -> None:
+    """Validate the configured public-key URL transport before startup/use."""
+    url = (settings.identity_public_key_url or "").strip()
+    parsed = urlsplit(url)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise ValueError("IDENTITY_PUBLIC_KEY_URL must be an http(s) URL")
+    fingerprint = _normalized_fingerprint(settings.identity_public_key_sha256)
+    if fingerprint and (
+        len(fingerprint) != 64 or any(ch not in "0123456789abcdef" for ch in fingerprint)
+    ):
+        raise ValueError("IDENTITY_PUBLIC_KEY_SHA256 must be a 64-character hex digest")
+    if parsed.scheme != "https" and not fingerprint and not settings.identity_public_key_allow_insecure_http:
+        raise ValueError(
+            "IDENTITY_PUBLIC_KEY_URL must use https://; plain HTTP requires "
+            "IDENTITY_PUBLIC_KEY_SHA256 pinning or explicit "
+            "IDENTITY_PUBLIC_KEY_ALLOW_INSECURE_HTTP=true"
+        )
+
+
+def _verify_public_key_fingerprint(content: bytes) -> None:
+    expected = _normalized_fingerprint(settings.identity_public_key_sha256)
+    if not expected:
+        return
+    actual = hashlib.sha256(content).hexdigest()
+    if not hmac.compare_digest(actual, expected):
+        raise PublicKeyUnavailableError("identity public key fingerprint mismatch")
+
+
 async def _fetch_public_pem() -> bytes:
+    validate_public_key_source()
+    if not settings.identity_public_key_url.strip().lower().startswith("https://"):
+        _log.warning(
+            "[jwt] fetching identity public key over insecure HTTP",
+            url=settings.identity_public_key_url,
+            pinned=bool(_normalized_fingerprint(settings.identity_public_key_sha256)),
+        )
+    verify: bool | str = settings.identity_public_key_ca_file.strip() or True
     last_exc: Exception | None = None
-    async with httpx.AsyncClient(trust_env=False, timeout=5.0) as client:
+    async with httpx.AsyncClient(trust_env=False, timeout=5.0, verify=verify) as client:
         for attempt in range(1, 6):
             try:
                 resp = await client.get(settings.identity_public_key_url)
                 resp.raise_for_status()
-                return resp.content
+                content = resp.content
+                _verify_public_key_fingerprint(content)
+                return content
+            except PublicKeyUnavailableError:
+                raise
             except Exception as e:  # noqa: BLE001
                 last_exc = e
                 _log.warning("[jwt] fetch public key failed", attempt=attempt, err=str(e))
-                await asyncio.sleep(min(2 ** (attempt - 1), 8))
+                if attempt < 5:
+                    await asyncio.sleep(min(2 ** (attempt - 1), 8))
     raise PublicKeyUnavailableError("cannot fetch identity public key") from last_exc
 
 
