@@ -5,8 +5,8 @@
 ## 文件清单
 
 - `ocp-lite-security.yaml`：ServiceAccount、Role、RoleBinding 和专用 SCC。
-- `jiuwenbox-lite.cil`：专用 SELinux 域 `jiuwenbox_lite.process` 的策略模块。
-- `jiuwenbox-lite.json`：节点本地 seccomp profile，文件名为 `jiuwenbox-lite.json`。
+- `jiuwenbox-lite.cil`：专用 SELinux 域 `jiuwenbox_lite.process` 的策略模块。内容来自在 RHCOS + SELinux Enforcing 的 OCP worker 上通过 Enclio 测试套件（306 通过 / 0 失败）的实测模块，仅将 block 名改为产品命名，策略规则逐条保持一致。
+- `jiuwenbox-lite.json`：节点本地 seccomp profile，文件名为 `jiuwenbox-lite.json`。内容为该 worker 上实测通过的完整 profile（基于 ARM64 RuntimeDefault 导出，默认 `SCMP_ACT_ERRNO`，30 条规则组），不是简化版。
 - `install.sh`：把上述资源应用到集群，并在所有 worker 节点安装 SELinux 模块和 seccomp profile。
 - `verify.sh`：检查集群资源和节点文件是否已生效。
 - `rollback.sh`：删除集群资源并卸载节点上的策略和 profile。
@@ -70,6 +70,6 @@ JIUWENBOX_LITE_SECCOMP_LOCALHOST=jiuwenbox-lite.json
 
 ## 策略内容说明
 
-- SELinux 模块以 `container` 基础域为起点，补充 bwrap / Enclio 实测需要的 tmpfs remount、devpts mount/open、oldroot unmount、loopback netlink 配置，以及本地代理和外向连接的端口权限。
-- seccomp profile 以默认允许为基线，保留对危险系统调用的显式拒绝，并精确放行 bwrap 创建 user namespace 所需的 `clone` 参数和 `unshare(CLONE_NEWUSER)`。
-- 如需替换为安全团队批准的更严格 profile，请保持文件名 `jiuwenbox-lite.json` 不变，或同时修改应用侧 `JIUWENBOX_LITE_SECCOMP_LOCALHOST` 与本目录脚本中的路径。
+- SELinux 模块定义一个专用抽象基础域（含 `domain`、`container_domain`、`svirt_sandbox_domain`、`mcs_constrained_type` 属性及 socket/proc/cpu_online/key 基础权限），再补充 bwrap / Enclio 实测需要的 tmpfs remount、devpts mount/open、oldroot unmount、loopback netlink 配置，以及本地代理和外向连接的端口权限。该模块以实测通过的 `suite-fixed.cil` 为准，仅将 block 名从测试命名改为 `jiuwenbox_lite`。
+- seccomp profile 以该 worker 的 `RuntimeDefault` 为基线，默认动作为 `SCMP_ACT_ERRNO`（errno 38），包含 30 条规则组：显式拒绝一组危险系统调用、放行常规系统调用白名单，并精确放行 bwrap 创建 user namespace 所需的 `clone` 参数、`unshare(CLONE_NEWUSER)`、`personality`、`prctl(PR_SET_NO_NEW_PRIVS)` 和 socket 规则。该 profile 指定 `SCMP_ARCH_AARCH64` / `SCMP_ARCH_ARM`，仅适用于 ARM64 节点。
+- 该 profile 与实测 worker 节点文件 SHA-256 一致；如有替换，请保持文件名 `jiuwenbox-lite.json` 不变，或同时修改应用侧 `JIUWENBOX_LITE_SECCOMP_LOCALHOST` 与本目录脚本中的路径。若目标节点不是 ARM64，需按该架构重新导出 `RuntimeDefault` 并复核参数级规则。
