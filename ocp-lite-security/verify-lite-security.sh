@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 NAMESPACE="${1:-${NAMESPACE:-jiuwenswarm}}"
 
 command -v oc >/dev/null 2>&1 || { echo "error: oc not found" >&2; exit 1; }
-for file in ocp-lite-security.yaml jiuwenbox-lite.json; do
+for file in scc-and-rbac.yaml lite-seccomp-profile.json; do
   [ -f "$SCRIPT_DIR/$file" ] || { echo "error: missing $file" >&2; exit 1; }
 done
 
@@ -16,7 +16,7 @@ oc get rolebinding jiuwenbox-lite-scc-use -n "$NAMESPACE" -o yaml | grep -q 'jiu
 oc get scc jiuwenbox-lite-scc -o jsonpath='{.seccompProfiles}' | grep -q 'localhost/jiuwenbox-lite.json'
 echo "cluster resources: OK"
 
-LOCAL_SHA="$(sha256sum "$SCRIPT_DIR/jiuwenbox-lite.json" | awk '{print $1}')"
+LOCAL_SHA="$(sha256sum "$SCRIPT_DIR/lite-seccomp-profile.json" | awk '{print $1}')"
 WORKERS="$(oc get nodes -l node-role.kubernetes.io/worker -o name | sed 's#^node/##')"
 [ -n "$WORKERS" ] || { echo "error: no worker nodes found" >&2; exit 1; }
 

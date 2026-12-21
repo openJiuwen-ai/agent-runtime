@@ -47,7 +47,7 @@ items:
         kubernetes.io/description: >-
           SCC for JiuwenSwarm jiuwenbox-lite on OCP. Allows the lite sidecar
           to use the dedicated SELinux type and the Localhost seccomp profile
-          installed by openshift-lite/install.sh.
+          installed by ocp-lite-security/install-lite-security.sh.
     allowHostDirVolumePlugin: false
     allowHostIPC: false
     allowHostNetwork: false
