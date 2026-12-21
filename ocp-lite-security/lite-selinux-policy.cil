@@ -1,35 +1,64 @@
 ; Dedicated SELinux domain for the JiuwenSwarm jiuwenbox-lite sidecar on OCP.
 ; Derived from the SELinux module that passed the Enclio suite (306/306) on
-; ocp-worker-1 (RHCOS, SELinux Enforcing). Block name is the only change;
-; all type/attribute/allow rules are byte-for-byte identical to the tested module.
+; ocp-worker-1 (RHCOS, SELinux Enforcing). Only the block name differs from
+; the tested module. The complete rule set is preserved and reorganized below
+; by function with the reason for each group; no permission was added, removed
+; or widened.
 ; Runtime config JIUWENBOX_LITE_SELINUX_TYPE must be: jiuwenbox_lite.process
+;
+; Groups: 1) base domain  2) file access  3) filesystem mount
+;         4) devpts device  5) listen/bind  6) outbound connect
 (block jiuwenbox_lite_base
-(type process)
-(type socket)
-(roletype system_r process)
-(typeattributeset domain (process ))
-(typeattributeset container_domain (process ))
-(typeattributeset svirt_sandbox_domain (process ))
-(typeattributeset mcs_constrained_type (process ))
-(typeattributeset file_type (socket ))
-(allow process socket (sock_file (create open getattr setattr read write rename link unlink ioctl lock append)))
-(allow process proc_type (file (getattr open read)))
-(allow process cpu_online_t (file (getattr open read)))
-(allow container_runtime_t process (key (create link read search setattr view write)))
+  ; --- 1. 基础安全域定义 ----------------------------------------------
+  ; 定义 jiuwenbox-lite sidecar 专用进程域与 socket 类型；
+  ; 加入 domain/container/svirt/mcs 属性，使该域受标准容器策略约束并支持 MCS 隔离。
+  (type process)
+  (type socket)
+  (roletype system_r process)
+  (typeattributeset domain (process ))
+  (typeattributeset container_domain (process ))
+  (typeattributeset svirt_sandbox_domain (process ))
+  (typeattributeset mcs_constrained_type (process ))
+  (typeattributeset file_type (socket ))
+
+  ; --- 2. 文件访问权限 -----------------------------------------------
+  ; bwrap 在临时目录创建并读写 socket 文件；
+  ; 沙箱进程读取 /proc 与 CPU 在线状态以完成初始化；
+  ; 访问容器运行时 keyring。以上均为 Enclio 实测模块中的基线文件权限。
+  (allow process socket (sock_file (create open getattr setattr read write rename link unlink ioctl lock append)))
+  (allow process proc_type (file (getattr open read)))
+  (allow process cpu_online_t (file (getattr open read)))
+  (allow container_runtime_t process (key (create link read search setattr view write)))
 )
 (blockabstract jiuwenbox_lite_base)
+
 (block jiuwenbox_lite
   (blockinherit jiuwenbox_lite_base)
+
+  ; --- 3. 文件系统挂载权限 ---------------------------------------------
+  ; bwrap 重建挂载命名空间：把 tmpfs 上创建的目录与文件转换为容器文件类型，
+  ; 随后 remount tmpfs 并卸载 container_file_t。
+  ; 对应 AVC：device_t/proc_t remount、tmpfs 挂载拒绝事件。
   (typetransition process tmpfs_t dir container_file_t)
   (typetransition process tmpfs_t file container_file_t)
   (allow process tmpfs_t (filesystem (remount)))
   (allow process container_file_t (filesystem (unmount)))
+
+  ; --- 4. devpts 设备权限 ------------------------------------------
+  ; bwrap 挂载 devpts 并打开其字符设备，为沙箱内提供 /dev/pts 伪终端。
+  ; 对应 AVC：devpts filesystem mount 拒绝事件。
   (allow process devpts_t (filesystem (mount)))
   (allow process devpts_t (chr_file (open)))
+
+  ; --- 5. 网络监听与端口绑定权限 ------------------------------------------
+  ; 沙箱内服务通过 netlink 配置路由，绑定到节点地址与非保留端口并开始监听。
   (allow process self (netlink_route_socket (nlmsg_write)))
   (allow process node_t (tcp_socket (node_bind)))
   (allow process unreserved_port_t (tcp_socket (name_bind)))
   (allow process self (tcp_socket (listen)))
+
+  ; --- 6. 网络连接权限 -----------------------------------------------
+  ; 沙箱内进程主动连接非保留端口、HTTP 端口与临时端口。
   (allow process unreserved_port_t (tcp_socket (name_connect)))
   (allow process http_port_t (tcp_socket (name_connect)))
   (allow process ephemeral_port_t (tcp_socket (name_connect)))
