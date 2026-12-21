@@ -42,7 +42,7 @@ def check_my_case(ctx):
 | `ctx.seed` | seed.env 全量字典(SEED_JID/SEED_BOT/SEED_ORG/并发参数…) |
 | `ctx.jid / ctx.bot / ctx.org` | 当前实例链的常用取值 |
 | `ctx.admin_token / ctx.user_token` | 预热签发(首次访问自动 mint,缓存复用) |
-| `ctx.mint_token(user, pwd, surface)` | 显式签发(surface='user' 用于用户面) |
+| `ctx.mint_token(user, pwd)` | 按账号密码签发平台访问令牌 |
 | `ctx.get_json(url, token)` | GET + JSON 解析 |
 | `ctx.manager_db() / ctx.gateway_db()` | sqlite 连接(直查落库状态) |
 | `ctx.ws_headers() / ctx.ws_url(port)` | WS 准入头部(token+新旧 cookie)与地址 |

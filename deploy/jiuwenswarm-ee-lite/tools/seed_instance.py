@@ -62,12 +62,9 @@ def main() -> None:
     except Exception as exc:  # noqa: BLE001 - 清场失败不挡播种
         print(f"[seed] 残留实例清理跳过: {exc}")
 
-    # 2) user1 登录(用户面 surface:必须带 X-Jiuwen-Web-Surface: user,
-    #    否则 token surface 缺省落 manager,经 enterprise_backend 的
-    #    user-session(surface=user)校验必 403)
+    # 2) Sign in as the workspace user.
     r = c.post(f"{idp}/v1/auth/token", data={
-        "username": args.user, "password": args.user_password},
-        headers={"X-Jiuwen-Web-Surface": "user"})
+        "username": args.user, "password": args.user_password})
     r.raise_for_status()
     user1 = r.json()["access_token"]
 

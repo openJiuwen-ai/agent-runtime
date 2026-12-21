@@ -28,7 +28,8 @@ async def test_manager_relays_identity_request_and_preserves_response(
     def identity(req: httpx.Request):
         assert req.url == httpx.URL(base).join(path)
         assert req.method == "POST"
-        assert req.headers["x-jiuwen-web-surface"] == "manager"
+        assert req.headers["host"] == "manager"
+        assert "x-jiuwen-web-surface" not in req.headers
         assert req.headers["authorization"] == "Bearer test-token"
         assert req.headers["cookie"] == "state=example"
         assert req.content == b"code=a%2Bb"

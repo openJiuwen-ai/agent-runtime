@@ -11,7 +11,7 @@ JID="$SEED_JID"
 ORG="$SEED_ORG"
 BOT="$SEED_BOT"
 # token 保鲜:identity 重启(密钥状态变化)或 token 过期都会让 seed 时的
-# 旧 token 401——每次聊天前用 surface=user 重新签发(seed 的实例/授权/组织
+# 旧 token 401——每次聊天前重新签发(seed 的实例/授权/组织
 # 数据持久在库,无需重播 60-seed)。
 TOKEN="$("$VENV_JIUWENCLAW_PY" - "$PORT_IDENTITY" "$USER1_PASSWORD" <<'PY'
 import json, sys, urllib.parse, urllib.request
@@ -19,7 +19,7 @@ port, pwd = sys.argv[1], sys.argv[2]
 req = urllib.request.Request(
     f"http://127.0.0.1:{port}/v1/auth/token",
     data=urllib.parse.urlencode({"username": "user1", "password": pwd}).encode(),
-    headers={"X-Jiuwen-Web-Surface": "user"}, method="POST")
+    method="POST")
 print(json.load(urllib.request.urlopen(req))["access_token"])
 PY
 )"

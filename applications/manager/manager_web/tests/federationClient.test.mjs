@@ -185,3 +185,21 @@ test('renewal updates the bound customer token and cleans up its handlers', () =
   assert.equal(handlers.size, 0);
   assert.equal(calls.filter(([name]) => name === 'stopRenew').length, 1);
 }));
+
+test('the manager login page filters buttons without sending a login entry marker', async (t) => {
+  const server = await createServer({ appType: 'custom', configFile: false, server: { middlewareMode: true, ws: false } });
+  const previous = { fetch: globalThis.fetch, localStorage: globalThis.localStorage, document: globalThis.document };
+  t.after(async () => {
+    Object.assign(globalThis, previous);
+    await server.close();
+  });
+  globalThis.document = { documentElement: {} };
+  globalThis.localStorage = memoryStorage();
+  globalThis.fetch = async (url) => {
+    assert.equal(url, '/idp/v1/auth/federation/connections');
+    return Response.json({ connections: [{}, { surface: null }, { surface: 'user' }, { surface: 'manager' }, { surface: 'manager,user' }] });
+  };
+  const { AuthApi } = await server.ssrLoadModule('/src/services/api.ts');
+  const { connections } = await AuthApi.federationConnections();
+  assert.deepEqual(connections.map((c) => c.surface), [undefined, null, 'manager', 'manager,user']);
+});

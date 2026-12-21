@@ -247,10 +247,9 @@ def services_fixture(tmp_path_factory):
                     proc.wait(timeout=5)
 
 
-def login(client, origin, username, password, *, surface="manager"):
+def login(client, origin, username, password):
     response = client.post(
         append_url_path(origin, "/idp/v1/auth/token"),
-        params={"surface": surface},
         data={"username": username, "password": password},
     )
     assert response.status_code == 200, f"Identity login failed with status {response.status_code}"
@@ -271,7 +270,7 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
     client, urls, password, directory = services
     manager, web, user_web = urls["manager"], urls["manager_web"], urls["user_web"]
     admin_session = login(client, web, "admin", password)
-    user_session = login(client, user_web, "user1", password, surface="user")
+    user_session = login(client, user_web, "user1", password)
     admin = {"Authorization": "Bearer " + admin_session["access_token"]}
     user = {"Authorization": "Bearer " + user_session["access_token"]}
 
@@ -351,7 +350,7 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
     assert call("GET", f"/api/v1/model-templates/{tid}")["template_id"] == tid
     call("DELETE", f"/api/v1/model-templates/{tid}")
 
-    # Role changes are authoritative for an ALREADY issued management token.
+    # The same role change applies to both tokens issued before the grant.
     call(
         "POST",
         "/api/v1/authz/roles",
@@ -364,7 +363,7 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
     )
     call("POST", "/api/v1/authz/roles/reader/users", {"user_ids": ["user1"]})
     call("GET", "/api/v1/instances/", headers=management_user)
-    call("GET", "/api/v1/instances/", headers=user, status=403)
+    call("GET", "/api/v1/instances/", headers=user)
     call("GET", append_url_path(scoped, "/workspace-quota/policies"), headers=management_user)
     call(
         "POST",
@@ -382,6 +381,7 @@ def test_login_role_crud_proxy_and_downstream_persistence(services):
         status=403,
     )
     call("PATCH", "/api/v1/authz/roles/reader", {"enabled": False})
+    call("GET", "/api/v1/instances/", headers=user, status=403)
     call("GET", "/api/v1/instances/", headers=management_user, status=403)
     call("PUT", "/api/v1/authz/roles/reader/users", {"user_ids": []})
     call("DELETE", "/api/v1/authz/roles/reader")
@@ -569,13 +569,8 @@ def test_real_access_expiry_refresh_rotation_and_logout(services):
         headers={"Authorization": "Bearer " + token},
     )
     assert response.status_code == 401
-    wrong_surface = client.post(
-        append_url_path(urls["user_web"], "/idp/v1/auth/refresh"),
-        json={"refresh_token": session["refresh_token"]},
-    )
-    assert wrong_surface.status_code == 401
     refreshed = client.post(
-        append_url_path(urls["manager_web"], "/idp/v1/auth/refresh"),
+        append_url_path(urls["user_web"], "/idp/v1/auth/refresh"),
         json={"refresh_token": session["refresh_token"]},
     )
     assert refreshed.status_code == 200

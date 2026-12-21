@@ -39,11 +39,10 @@ class E2EContext:
     def scope_concurrency(self) -> int:
         return int(self.seed.get("SEED_SCOPE_CONCURRENCY", "40"))
 
-    def mint_token(self, user: str, password: str, surface: str | None = None) -> str:
-        headers = {"X-Jiuwen-Web-Surface": surface} if surface else {}
+    def mint_token(self, user: str, password: str) -> str:
         r = httpx.post(f"{self.args.identity}/v1/auth/token",
                        data={"username": user, "password": password},
-                       headers=headers, timeout=10)
+                       timeout=10)
         r.raise_for_status()
         return r.json()["access_token"]
 
@@ -57,7 +56,7 @@ class E2EContext:
     def user_token(self) -> str:
         if not self._user_token:
             self._user_token = self.mint_token(
-                self.args.user, self.args.user_password, surface="user")
+                self.args.user, self.args.user_password)
         return self._user_token
 
     # ---- HTTP ----

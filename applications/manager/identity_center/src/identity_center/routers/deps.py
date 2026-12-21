@@ -3,7 +3,7 @@
 ``oauth2_scheme`` 让 ``/docs`` 出现 Authorize（密码流，tokenUrl 指向 /token）。
 本服务自身验签用本地公钥；claw_manager / 企业版 web 复用同样的验签逻辑（拿公钥）。
 
-目录管理 API 要求管理面登录会话，并通过授权接口确认当前管理资格。
+目录管理 API 通过 Manager 授权接口确认当前用户的管理资格。
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ from identity_center.core.authorization import (
 )
 from identity_center.infrastructure.db import get_db_handler
 from identity_center.infrastructure.logger import get_logger
-from identity_center.security.tokens import LoginSurface, decode_access_token
+from identity_center.security.tokens import decode_access_token
 
 _log = get_logger(__name__)
 
@@ -36,25 +36,11 @@ _CRED_EXC = HTTPException(
 )
 
 
-def login_surface(request: Request, requested: LoginSurface | None = None) -> LoginSurface | None:
-    # The two Web entry points overwrite this header before forwarding to Identity.
-    ingress = request.headers.get("X-Jiuwen-Web-Surface")
-    if ingress is None:
-        return requested
-    if ingress not in ("manager", "user") or (requested is not None and requested != ingress):
-        raise HTTPException(status_code=403, detail="login surface mismatch")
-    return ingress
-
-
 async def get_current_claims(
-    request: Request, token: Annotated[str, Depends(oauth2_scheme)],
+    token: Annotated[str, Depends(oauth2_scheme)],
 ) -> dict[str, Any]:
     try:
-        claims = decode_access_token(token)
-        if claims.get("surface") not in ("manager", "user"):
-            raise _CRED_EXC
-        login_surface(request, claims["surface"])
-        return claims
+        return decode_access_token(token)
     except jwt.PyJWTError as exc:
         raise _CRED_EXC from exc
 
@@ -68,9 +54,7 @@ async def require_admin(
     token: Annotated[str, Depends(oauth2_scheme)],
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ) -> dict[str, Any]:
-    """Require an active manager session and current directory-management eligibility."""
-    if claims.get("surface") != "manager" or not str(claims.get("sub") or "").strip():
-        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="admin required")
+    """Require an active account and current directory-management eligibility."""
     user_id = str(claims["sub"])
     user = await IdentityAuthService(handler).get_user(user_id)
     if user is None or str(getattr(user, "status", "")) != "active":

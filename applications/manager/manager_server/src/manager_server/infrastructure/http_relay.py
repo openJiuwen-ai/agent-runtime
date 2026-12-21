@@ -35,10 +35,11 @@ async def relay(
     identity_base: str | None = None,
 ) -> Response:
     headers = httpx.Headers(request.headers.raw)
-    skip = _hop_headers(headers) | {"host", "content-length", "x-jiuwen-web-surface"}
+    skip = _hop_headers(headers) | {"host", "content-length"}
     outbound = [(name, value) for name, value in headers.multi_items() if name not in skip]
-    if identity_base is not None:
-        outbound.append(("x-jiuwen-web-surface", "manager"))
+    # Preserve the public authority on both hops of the Identity proxy.
+    if request.url.path.startswith("/idp/") and "host" in headers:
+        outbound.append(("host", headers["host"]))
     url = httpx.URL(upstream_url).copy_with(query=request.scope["query_string"] or None)
     body = await request.body()
     try:

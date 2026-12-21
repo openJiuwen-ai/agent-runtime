@@ -23,6 +23,7 @@ class FederationConnectionOut(BaseModel):
     connection_id: str
     name: str
     flow: str = "server_code"
+    surface: str | None = None
 
 
 class FederationBrowserConfiguration(BaseModel):

@@ -16,8 +16,7 @@ from openjiuwen_runtime.service import (
 
 from identity_center.core.federation import IdentityFederationService
 from identity_center.infrastructure.logger import get_logger
-from identity_center.security.tokens import LoginSurface
-from identity_center.routers.deps import get_current_claims, login_surface
+from identity_center.routers.deps import get_current_claims
 from identity_center.schemas.federation_schemas import (
     FederatedTokenResponse,
     FederationAccessToken,
@@ -47,18 +46,17 @@ _Claims = Annotated[dict, Depends(get_current_claims)]
 
 
 @federation_router.get("/connections", response_model=FederationConnectionsOut)
-async def list_connections(request: Request, service: _Service, surface: LoginSurface | None = None):
+async def list_connections(service: _Service):
     """List enabled enterprise login choices without exposing issuer details."""
-    surface = login_surface(request, surface) or "user"
     return FederationConnectionsOut(
         connections=[
             FederationConnectionOut(
                 connection_id=connection.connection_id,
                 name=connection.organization_name,
                 flow=service.flow(connection.connection_id),
+                surface=service.button_surface(connection.connection_id),
             )
             for connection in service.connections
-            if service.supports_surface(connection.connection_id, surface)
         ]
     )
 
@@ -67,12 +65,10 @@ async def list_connections(request: Request, service: _Service, surface: LoginSu
     "/{connection_id}/configuration", response_model=FederationBrowserConfiguration
 )
 async def browser_configuration(
-    connection_id: str, request: Request, response: Response, service: _Service,
-    surface: LoginSurface | None = None,
+    connection_id: str, response: Response, service: _Service,
 ):
     response.headers.update(_PRIVATE_HEADERS)
     try:
-        service.require_surface(connection_id, login_surface(request, surface) or "user")
         return await service.browser_configuration(connection_id)
     except UnknownFederationConnection as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -87,7 +83,6 @@ async def browser_configuration(
 )
 async def browser_token_login(
     connection_id: str, request: Request, response: Response, service: _Service,
-    surface: LoginSurface | None = None,
 ):
     response.headers.update(_PRIVATE_HEADERS)
     scheme, _, token = request.headers.get("Authorization", "").partition(" ")
@@ -98,9 +93,7 @@ async def browser_token_login(
             headers=_PRIVATE_HEADERS,
         )
     try:
-        result = await service.login_with_access_token(
-            connection_id, token.strip(), surface=login_surface(request, surface) or "user",
-        )
+        result = await service.login_with_access_token(connection_id, token.strip())
     except UnknownFederationConnection as exc:
         raise HTTPException(
             status_code=404, detail=str(exc), headers=_PRIVATE_HEADERS
@@ -139,7 +132,6 @@ async def refresh_handoff(
             headers=_PRIVATE_HEADERS,
         )
     try:
-        service.require_surface(connection_id, claims["surface"])
         return await service.refresh_token_handoff(
             connection_id, token.strip(), str(claims["sub"])
         )
@@ -162,17 +154,14 @@ async def begin_login(
     service: _Service,
     return_to: str | None = Query(default=None),
     prompt: Literal["login"] | None = None,
-    surface: LoginSurface | None = None,
 ):
     try:
-        surface = login_surface(request, surface) or "user"
-        service.require_surface(connection_id, surface)
         bound = service.requires_browser_binding(connection_id)
         binding = request.cookies.get(service.browser_cookie_name, "")
         if not re.fullmatch(r"[A-Za-z0-9_-]{43,128}", binding):
             binding = secrets.token_urlsafe(32)
         login_url = await service.begin_login(
-            connection_id, return_to or service.login_path(surface), surface=surface,
+            connection_id, return_to, host=request.headers.get("host", ""),
             browser_binding=binding if bound else None,
             reauthenticate=prompt == "login",
         )
@@ -200,9 +189,6 @@ async def begin_login(
 async def complete_oidc_login(connection_id: str, request: Request, service: _Service):
     """OIDC query callback: only a server-validated identity can create a local code."""
     try:
-        surface = login_surface(request)
-        if surface:
-            service.require_surface(connection_id, surface)
         if not service.requires_browser_binding(connection_id):
             raise HTTPException(
                 status_code=405, detail="this provider requires a POST callback"
@@ -220,7 +206,7 @@ async def complete_oidc_login(connection_id: str, request: Request, service: _Se
             connection_id,
             parameters,
             browser_binding=request.cookies.get(service.browser_cookie_name),
-            surface=surface,
+            host=request.headers.get("host", ""),
         )
     except UnknownFederationConnection as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -229,7 +215,7 @@ async def complete_oidc_login(connection_id: str, request: Request, service: _Se
         _log.warning(
             "federation.oidc_login_failed", connection_id=connection_id, reason=str(exc)
         )
-        login_path = service.callback_error_path(connection_id, surface, exc)
+        login_path = service.callback_error_path(connection_id, request.headers.get("host", ""))
         redirect_url = f"{login_path}?federation_error=authentication_failed"
     return RedirectResponse(
         redirect_url, status_code=status.HTTP_303_SEE_OTHER, headers=_PRIVATE_HEADERS
@@ -293,15 +279,12 @@ async def complete_login(connection_id: str, request: Request, service: _Service
     form_data = await request.form()
     parameters = {key: str(value) for key, value in form_data.items()}
     try:
-        surface = login_surface(request)
-        if surface:
-            service.require_surface(connection_id, surface)
         if service.requires_browser_binding(connection_id):
             raise HTTPException(status_code=405, detail="OIDC requires a GET callback")
         redirect_url, _ = await service.complete_callback(
             connection_id,
             parameters,
-            surface=surface,
+            host=request.headers.get("host", ""),
         )
     except UnknownFederationConnection as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
@@ -318,10 +301,9 @@ async def exchange_code(
     request: Request,
     response: Response,
     service: _Service,
-    surface: LoginSurface | None = None,
 ):
     result = await service.exchange_code(
-        body.code, surface=login_surface(request, surface) or "user",
+        body.code, host=request.headers.get("host", ""),
         browser_binding=request.cookies.get(service.browser_cookie_name),
     )
     if isinstance(result, str):

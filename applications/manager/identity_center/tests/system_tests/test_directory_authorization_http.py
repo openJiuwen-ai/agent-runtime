@@ -4,12 +4,14 @@ from functools import partial
 from types import SimpleNamespace
 
 import httpx
+import jwt
 import pytest
 from fastapi.testclient import TestClient
 
 import identity_center.app as identity_app
 from identity_center.core.authorization import DirectoryAuthorizationClient
 from identity_center.infrastructure.config import settings
+from identity_center.security.jwt_keys import private_pem
 from identity_center.security.tokens import decode_access_token
 
 
@@ -43,13 +45,15 @@ def directory_client(tmp_path, monkeypatch):
         context.client = client
         context.headers = {}
         context.bundles = {}
-        for name, surface in [("admin", "manager"), ("user1", "manager"), ("user1", "user")]:
+        for name, origin in [
+            ("admin", "manager"), ("admin", "user"), ("user1", "manager"), ("user1", "user")
+        ]:
             response = client.post(
                 "/v1/auth/token", data={"username": name, "password": password},
-                headers={"X-Jiuwen-Web-Surface": surface},
+                headers={"Host": origin + ".example.test"},
             )
             assert response.status_code == 200
-            key = name + "_" + surface
+            key = name + "_" + origin
             context.bundles[key] = response.json()
             context.headers[key] = {"Authorization": "Bearer " + response.json()["access_token"]}
         yield context
@@ -116,12 +120,38 @@ def test_authorization_outage_does_not_affect_user_identity_or_refresh(directory
     user_headers = ctx.headers["user1_user"]
     for path in ["/v1/auth/me", "/v1/auth/me/orgs", "/v1/auth/user-session", "/v1/auth/public_key"]:
         assert ctx.client.get(path, headers=user_headers).status_code == 200
-    refresh = ctx.client.post("/v1/auth/refresh?surface=user", json={
+    refresh = ctx.client.post("/v1/auth/refresh", json={
         "refresh_token": ctx.bundles["user1_user"]["refresh_token"],
     })
     assert refresh.status_code == 200
-    assert decode_access_token(refresh.json()["access_token"])["surface"] == "user"
-    assert ctx.client.get("/v1/users/", headers=user_headers).status_code == 403
-    assert ctx.calls == []
+    assert "surface" not in decode_access_token(refresh.json()["access_token"])
+    assert ctx.client.get("/v1/users/", headers=user_headers).status_code == 503
+    assert ctx.calls == ["user1"]
     assert ctx.client.get("/v1/users/", headers=ctx.headers["admin_manager"]).status_code == 503
-    assert ctx.calls == ["admin"]
+    assert ctx.calls == ["user1", "admin"]
+
+
+@pytest.mark.parametrize("name,expected", [("admin", 200), ("user1", 403)])
+@pytest.mark.parametrize("entry", ["user", "manager"])
+def test_directory_authorization_is_independent_of_login_entry(directory_client, name, expected, entry):
+    ctx = directory_client
+    headers = ctx.headers[name + "_" + entry]
+    assert "surface" not in decode_access_token(ctx.bundles[name + "_" + entry]["access_token"])
+    session = ctx.client.get("/v1/auth/user-session", headers=headers)
+    assert session.status_code == 200 and session.json()["user_id"] == name
+    users = ctx.client.get("/v1/users/", headers=headers)
+    assert users.status_code == expected
+    assert ctx.calls == [name]
+
+
+@pytest.mark.parametrize("change", [{"typ": "id"}, {"typ": None}, {"sub": " "}])
+def test_only_access_tokens_with_valid_subject_are_accepted(directory_client, change):
+    ctx = directory_client
+    claims = decode_access_token(ctx.bundles["admin_manager"]["access_token"])
+    claims.update(change)
+    if claims["typ"] is None:
+        del claims["typ"]
+    token = jwt.encode(claims, private_pem(), algorithm="RS256")
+    for path in ("/v1/auth/me", "/v1/auth/user-session", "/v1/users/"):
+        assert ctx.client.get(path, headers={"Authorization": "Bearer " + token}).status_code == 401
+    assert ctx.calls == []
