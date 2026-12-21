@@ -23,6 +23,7 @@ def test_federation_http_flow_issues_normal_identity_token(tmp_path, monkeypatch
     monkeypatch.setattr(settings, "db_type", "sqlite")
     monkeypatch.setattr(settings, "sqlite_path", str(tmp_path / "identity.db"))
     monkeypatch.setattr(settings, "federation_demo_enabled", True)
+    monkeypatch.setattr(settings, "manager_base_url", "")
     monkeypatch.setattr(settings, "federation_public_path_prefix", public_prefix)
     monkeypatch.setattr(settings, "seed_admin", False)
     monkeypatch.setattr(settings, "seed_user1", False)
@@ -36,19 +37,14 @@ def test_federation_http_flow_issues_normal_identity_token(tmp_path, monkeypatch
                     "connection_id": "enterprise-demo",
                     "name": "Enterprise Demo SSO",
                     "flow": "server_code",
+                    "surface": None,
                 }
             ]
         }
 
-        assert client.get("/v1/auth/federation/connections?surface=manager").json() == {"connections": []}
-        assert client.get("/v1/auth/federation/enterprise-demo/login?surface=manager").status_code == 404
-
         login_url = "/v1/auth/federation/enterprise-demo/login"
         for untrusted in ("//other.example/auth", "/other-app/auth"):
             assert client.get(login_url, params={"return_to": untrusted}).status_code == 400
-        assert client.get(
-            login_url, params={"surface": "manager"}, headers={"X-Jiuwen-Web-Surface": "user"},
-        ).status_code == 403
         started = client.get(login_url, follow_redirects=False)
         assert started.status_code == 303
         upstream_url = started.headers["location"]
@@ -80,24 +76,20 @@ def test_federation_http_flow_issues_normal_identity_token(tmp_path, monkeypatch
         )
         code = _query_value(callback.headers["location"], "federation_code")
 
-        wrong_surface = client.post("/v1/auth/federation/exchange?surface=manager", json={"code": code})
-        assert wrong_surface.status_code == 401
-
         exchanged = client.post(
             "/v1/auth/federation/exchange",
             json={"code": code},
         )
         assert exchanged.status_code == 200
         token = exchanged.json()["access_token"]
-        assert decode_access_token(token)["surface"] == "user"
+        assert "surface" not in decode_access_token(token)
         refresh_body = {"refresh_token": exchanged.json()["refresh_token"]}
-        assert client.post("/v1/auth/refresh?surface=manager", json=refresh_body).status_code == 401
-        assert client.post(
-            "/v1/auth/refresh", headers={"X-Jiuwen-Web-Surface": "manager"}, json=refresh_body,
-        ).status_code == 401
-        rotated = client.post("/v1/auth/refresh", json=refresh_body)
+        rotated = client.post(
+            "/v1/auth/refresh", json=refresh_body,
+        )
         assert rotated.status_code == 200
-        assert decode_access_token(rotated.json()["access_token"])["surface"] == "user"
+        assert client.post("/v1/auth/refresh", json=refresh_body).status_code == 401
+        assert "surface" not in decode_access_token(rotated.json()["access_token"])
         switch = client.post(
             "/v1/auth/federation/user-switch", json={"challenge": "a" * 64},
             headers={"Authorization": f"Bearer {token}"},
@@ -123,7 +115,9 @@ def test_federation_http_flow_issues_normal_identity_token(tmp_path, monkeypatch
             "/v1/users/",
             headers={"Authorization": f"Bearer {token}"},
         )
-        assert admin_api.status_code == 403
+        # This isolated Identity service has no Manager to authorize directory access.
+        assert admin_api.status_code == 503
+        assert admin_api.json()["detail"] == "authorization service unavailable"
 
         started_again = client.get(
             "/v1/auth/federation/enterprise-demo/login",
@@ -164,12 +158,12 @@ def test_federation_http_flow_issues_normal_identity_token(tmp_path, monkeypatch
         assert downgraded_me.status_code == 200
         assert downgraded_me.json()["user_id"] == me.json()["user_id"]
         assert downgraded_me.json()["is_admin"] is False
-        # IdP 角色声明不会让用户面会话获得管理面目录访问权。
+        # IdP role claims cannot replace a decision from Manager.
         still_denied = client.get(
             "/v1/users/",
             headers={"Authorization": f"Bearer {downgraded_token}"},
         )
-        assert still_denied.status_code == 403
+        assert still_denied.status_code == 503
 
 
 def test_directory_requires_authorization_without_blocking_identity(tmp_path, monkeypatch):
@@ -186,20 +180,18 @@ def test_directory_requires_authorization_without_blocking_identity(tmp_path, mo
         login = client.post(
             "/v1/auth/token",
             data={"username": "user1", "password": password},
-            headers={"X-Jiuwen-Web-Surface": "manager"},
         )
         assert login.status_code == 200
         token = login.json()["access_token"]
-        assert decode_access_token(token)["surface"] == "manager"
+        assert "surface" not in decode_access_token(token)
 
-        headers = {"Authorization": f"Bearer {token}", "X-Jiuwen-Web-Surface": "manager"}
+        headers = {"Authorization": f"Bearer {token}"}
         assert client.get("/v1/users/", headers=headers).status_code == 503
         assert client.get("/v1/orgs/", headers=headers).status_code == 503
         assert client.get("/v1/auth/me", headers=headers).status_code == 200
 
         user_login = client.post(
             "/v1/auth/token", data={"username": "user1", "password": password},
-            headers={"X-Jiuwen-Web-Surface": "user"},
         )
         assert user_login.status_code == 200
         user_headers = {"Authorization": "Bearer " + user_login.json()["access_token"]}

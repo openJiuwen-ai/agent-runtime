@@ -73,7 +73,7 @@ async def test_web_relays_identity_requests_to_manager(
 
     async def upstream(request: httpx.Request) -> httpx.Response:
         captured["url"] = str(request.url)
-        captured["surface"] = request.headers.get("x-jiuwen-web-surface")
+        captured["host"] = request.headers.get("host")
         return httpx.Response(
             200,
             json={"code": 200, "data": {"contexts": []}},
@@ -88,14 +88,13 @@ async def test_web_relays_identity_requests_to_manager(
     ) as client:
         response = await client.get(
             "/idp/v1/auth/federation/connections",
-            headers={"X-Jiuwen-Web-Surface": "user"},
         )
 
     assert response.status_code == 200
     assert response.json()["data"]["contexts"] == []
     assert captured == {
         "url": "http://manager-api:8765/idp/v1/auth/federation/connections",
-        "surface": None,
+        "host": "manager-web",
     }
 
 

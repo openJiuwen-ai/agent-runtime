@@ -34,7 +34,6 @@ from identity_center.models.identity_models import (
     FEDERATION_ROLE_MAPPING_TABLE_DEF,
 )
 from identity_center.security.federation_code import open_token, seal_token
-from identity_center.security.tokens import LoginSurface
 
 from .connections import (
     ConfiguredFederation,
@@ -46,12 +45,15 @@ from .oidc_provider import ValidatedOidcCallback
 from .store import IdentityCenterFederatedIdentityStore
 
 
-class _OidcCallbackError(FederationError):
-    """Keep the verified entry point after the single-use state has been consumed."""
-
-    def __init__(self, message: str, surface: LoginSurface) -> None:
-        super().__init__(message)
-        self.surface = surface
+def _matches_authority(uri: str, host: str) -> bool:
+    """Match only a configured public authority. Never build a URL from a request header."""
+    parsed = urlsplit(uri)
+    default_port = 443 if parsed.scheme == "https" else 80
+    authority = parsed.netloc.lower()
+    if parsed.port in (None, default_port):
+        name = authority.removesuffix(f":{default_port}")
+        return host.lower() in (name, f"{name}:{default_port}")
+    return host.lower() == authority
 
 
 class IdentityFederationService:
@@ -127,22 +129,32 @@ class IdentityFederationService:
         prefix = prefix.rstrip("/")
         return f"{prefix}{normalized_path}" if prefix else normalized_path
 
-    def login_path(self, surface: LoginSurface) -> str:
-        if surface == "user":
-            public_prefix = self.public_path("/").rstrip("/")
-            if re.fullmatch(r"(?:/[A-Za-z0-9_-][A-Za-z0-9._~-]*)+/idp", public_prefix):
-                return f"{public_prefix.removesuffix('/idp')}/auth"
+    def _callback_uri(self, connection_id: str, host: str | None) -> str | None:
+        if not self.requires_browser_binding(connection_id):
+            return None
+        options = self._registration(connection_id).options
+        if options is None:
+            raise FederationError("missing OIDC callback configuration")
+        matches = [
+            uri for uri in options.callback_uris if host is None or _matches_authority(uri, host)
+        ]
+        if len(matches) != 1:
+            raise FederationError("OIDC callback is missing or ambiguous for this host")
+        return matches[0]
+
+    def login_path(self, callback_uri: str | None = None) -> str:
+        prefix = self.public_path("/").rstrip("/")
+        if callback_uri:
+            prefix = urlsplit(callback_uri).path.rsplit("/v1/auth/federation/", 1)[0]
+        if re.fullmatch(r"(?:/[A-Za-z0-9_-][A-Za-z0-9._~-]*)+/idp", prefix):
+            return f"{prefix.removesuffix('/idp')}/auth"
         return "/auth"
 
-    def callback_error_path(
-        self, connection_id: str, surface: LoginSurface | None, error: FederationError,
-    ) -> str:
-        if surface is not None:
-            return self.login_path(surface)
-        if isinstance(error, _OidcCallbackError):
-            return self.login_path(error.surface)
-        # Missing or invalid state cannot identify the initiating side of a shared connection.
-        return self.login_path("user" if self.supports_surface(connection_id, "user") else "manager")
+    def callback_error_path(self, connection_id: str, host: str) -> str:
+        try:
+            return self.login_path(self._callback_uri(connection_id, host))
+        except FederationError:
+            return self.login_path()
 
     def _registration(self, connection_id: str) -> ConfiguredFederation:
         registration = self._connections.get(connection_id)
@@ -153,13 +165,9 @@ class IdentityFederationService:
     def flow(self, connection_id: str) -> str:
         return self._registration(connection_id).flow
 
-    def supports_surface(self, connection_id: str, surface: LoginSurface) -> bool:
+    def button_surface(self, connection_id: str) -> str | None:
         options = self._registration(connection_id).options
-        return surface in options.allowed_surfaces if options else surface == "user"
-
-    def require_surface(self, connection_id: str, surface: LoginSurface) -> None:
-        if not self.supports_surface(connection_id, surface):
-            raise UnknownFederationConnection("unknown federation connection")
+        return options.surface if options else None
 
     async def browser_configuration(self, connection_id: str) -> dict[str, Any]:
         registration = self._registration(connection_id)
@@ -178,9 +186,8 @@ class IdentityFederationService:
         }
 
     async def login_with_access_token(
-        self, connection_id: str, token: str, *, surface: LoginSurface = "user",
+        self, connection_id: str, token: str,
     ) -> dict[str, Any] | str:
-        self.require_surface(connection_id, surface)
         registration = self._registration(connection_id)
         options = registration.options
         if options is None or options.flow != "browser_pkce":
@@ -196,9 +203,7 @@ class IdentityFederationService:
         principal = await self._store.resolve_or_create(
             registration.connection, identity
         )
-        result = await IdentityAuthService(self._handler).issue_for_user_id(
-            principal.user_id, surface=surface
-        )
+        result = await IdentityAuthService(self._handler).issue_for_user_id(principal.user_id)
         if isinstance(result, dict) and options.handoff_access_token:
             result["federation"] = {
                 "connection_id": connection_id,
@@ -213,12 +218,9 @@ class IdentityFederationService:
     ) -> dict[str, str]:
         registration = self._registration(connection_id)
         options = registration.options
-        if (
-            options is None
-            or options.flow != "browser_pkce"
-            or not options.handoff_access_token
-        ):
-            raise FederationError("connection does not hand off browser tokens")
+        # Both OIDC flows can return a token for downstream services to revalidate.
+        if options is None or not options.handoff_access_token or registration.verifier is None:
+            raise FederationError("connection does not hand off access tokens")
         claims = await registration.verifier.validate_access_token(
             {"access_token": token, "token_type": "Bearer"},
             audience=options.access_token_audience,
@@ -276,15 +278,16 @@ class IdentityFederationService:
         )
 
     async def begin_login(
-        self, connection_id: str, return_to: str, *, browser_binding: str | None = None,
-        surface: LoginSurface = "user", reauthenticate: bool = False,
+        self, connection_id: str, return_to: str | None, *, browser_binding: str | None = None,
+        host: str | None = None, reauthenticate: bool = False,
     ) -> str:
-        self.require_surface(connection_id, surface)
         coordinator = self._require_coordinator(connection_id)
         if self.requires_browser_binding(connection_id) and not browser_binding:
             raise FederationError("OIDC login must be bound to a browser")
-        safe_return_to = _validate_return_to(return_to, self.login_path(surface))
-        state_data = {"surface": surface}
+        redirect_uri = self._callback_uri(connection_id, host)
+        login_path = self.login_path(redirect_uri)
+        safe_return_to = _validate_return_to(return_to or login_path, login_path)
+        state_data = {"redirect_uri": redirect_uri} if redirect_uri else {}
         if browser_binding:
             state_data["browser_hash"] = _hash_code(browser_binding)
         request_id = secrets.token_urlsafe(32)
@@ -307,7 +310,7 @@ class IdentityFederationService:
             )
         try:
             url = await coordinator.begin_login(connection_id, request_id)
-            if reauthenticate and surface == "manager" and self.requires_browser_binding(connection_id):
+            if reauthenticate and self.requires_browser_binding(connection_id):
                 return _append_query(url, {"prompt": "login"})
             return url
         except BaseException:
@@ -341,7 +344,7 @@ class IdentityFederationService:
         parameters: dict[str, str],
         *,
         browser_binding: str | None = None,
-        surface: LoginSurface | None = None,
+        host: str | None = None,
     ) -> tuple[str, LocalPrincipal]:
         coordinator = self._require_coordinator(connection_id)
         if not self.requires_browser_binding(connection_id):
@@ -349,26 +352,22 @@ class IdentityFederationService:
                 connection_id, parameters
             )
             row = await self._take_request(
-                connection_id, authentication.authorization_request_id, surface=surface,
+                connection_id, authentication.authorization_request_id, host=host,
             )
             return await self._finish_callback(connection_id, coordinator, authentication, row)
 
         # Consume before contacting the issuer so only one callback can redeem the state.
         request_id = str(parameters.get("state") or "")
         row = await self._take_request(
-            connection_id, request_id, browser_binding=browser_binding, surface=surface,
+            connection_id, request_id, browser_binding=browser_binding, host=host,
         )
         data = row["data"]
-        try:
-            trusted = ValidatedOidcCallback(parameters, data)
-            authentication = await coordinator.consume_callback(connection_id, trusted)
-            return await self._finish_callback(
-                connection_id, coordinator, authentication, row, code_data={"browser_hash": data["browser_hash"]},
-            )
-        except UnknownFederationConnection:
-            raise
-        except FederationError as exc:
-            raise _OidcCallbackError(str(exc), data["surface"]) from exc
+        trusted = ValidatedOidcCallback(parameters, data)
+        authentication = await coordinator.consume_callback(connection_id, trusted)
+        return await self._finish_callback(
+            connection_id, coordinator, authentication, row,
+            code_data={"browser_hash": data["browser_hash"], "redirect_uri": data["redirect_uri"]},
+        )
 
     async def _finish_callback(
         self,
@@ -402,7 +401,7 @@ class IdentityFederationService:
                 },
             }
         code = await self._create_login_code(
-            principal.user_id, data={**(code_data or {}), "surface": row["data"]["surface"]}
+            principal.user_id, data=code_data or {}
         )
         return _append_query(return_to, {"federation_code": code}), principal
 
@@ -410,7 +409,7 @@ class IdentityFederationService:
         self,
         code: str,
         *,
-        surface: LoginSurface = "user",
+        host: str | None = None,
         browser_binding: str | None = None,
     ) -> dict[str, Any] | str:
         code_hash = _hash_code(code)
@@ -424,7 +423,8 @@ class IdentityFederationService:
             if row is None:
                 return "invalid_federation_code"
             data = row.get("data") or {}
-            if data.get("surface") != surface:
+            redirect_uri = data.get("redirect_uri")
+            if redirect_uri and host is not None and not _matches_authority(redirect_uri, host):
                 return "invalid_federation_code"
             if data.get("browser_hash") and not _matches_browser(data, browser_binding):
                 return "invalid_federation_code"
@@ -438,7 +438,7 @@ class IdentityFederationService:
             if _as_utc(row["expires_at"]) <= utc_now():
                 return "invalid_federation_code"
             user_id = str(row["user_id"])
-        result = await IdentityAuthService(self._handler).issue_for_user_id(user_id, surface=surface)
+        result = await IdentityAuthService(self._handler).issue_for_user_id(user_id)
         if isinstance(result, dict) and data.get("federation_expires_at") is not None:
             result["federation_expires_at"] = data["federation_expires_at"]
         if isinstance(result, dict) and data.get("federation"):
@@ -462,7 +462,7 @@ class IdentityFederationService:
 
     async def _take_request(
         self, connection_id: str, request_id: str, *, browser_binding: str | None = None,
-        surface: LoginSurface | None = None,
+        host: str | None = None,
     ) -> dict[str, Any]:
         async with self._system_context.transaction() as session:
             row = await _one_mapping(
@@ -474,10 +474,8 @@ class IdentityFederationService:
             if row is None or str(row["connection_id"]) != connection_id:
                 raise FederationError("federation login request is missing or expired")
             data = row.get("data") or {}
-            # Only the initiating entry point can complete this login, even for a shared connection.
-            started_on = data.get("surface")
-            if surface is not None and surface != started_on:
-                raise FederationError("federation login surface mismatch")
+            if data.get("redirect_uri") != self._callback_uri(connection_id, host):
+                raise FederationError("OIDC callback mismatch")
             if self.requires_browser_binding(connection_id) and not _matches_browser(
                 data, browser_binding
             ):
@@ -492,9 +490,6 @@ class IdentityFederationService:
             if _as_utc(row["expires_at"]) <= utc_now():
                 raise FederationError("federation login request is missing or expired")
         # A browser-bound request must stay consumed if the connection policy changes.
-        if started_on not in ("manager", "user"):
-            raise FederationError("invalid federation login surface")
-        self.require_surface(connection_id, started_on)
         return dict(row)
 
     async def _create_login_code(

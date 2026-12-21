@@ -3,7 +3,7 @@
 
 用法:
   python chat_ws.py --ws-url "ws://127.0.0.1:19012/ws?user_id=user1&bot_id=<bot>&group_id=<jid>" \
-      --token <user1 surface token> --content "固定台词" [--timeout 300]
+      --token <user1 access token> --content "固定台词" [--timeout 300]
 """
 
 import argparse

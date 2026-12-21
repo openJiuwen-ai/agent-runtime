@@ -1,6 +1,7 @@
 export interface FederationConnection {
   connection_id: string;
   name: string;
+  surface?: 'manager' | 'user' | 'manager,user' | null;
   flow: 'server_code' | 'browser_pkce';
 }
 
