@@ -58,6 +58,8 @@ server {
     # ---------- /idp → Manager Server ----------
     location = /idp { return 307 /idp/; }
     location ^~ /idp/ {
+        proxy_set_header Host $http_host;
+        proxy_set_header Accept-Encoding "";
         proxy_pass ${MANAGER_WEB_PROXY_TARGET};
     }
 

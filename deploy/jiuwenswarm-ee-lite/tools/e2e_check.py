@@ -34,21 +34,18 @@ def check(name: str, ok: bool, detail: str = "") -> None:
         failures.append(name)
 
 
-def token(idp: str, user: str, pwd: str, surface: str | None = None) -> str:
-    headers = {"X-Jiuwen-Web-Surface": surface} if surface else {}
+def token(idp: str, user: str, pwd: str) -> str:
     r = httpx.post(f"{idp}/v1/auth/token",
                    data={"username": user, "password": pwd},
-                   headers=headers, timeout=10)
+                   timeout=10)
     r.raise_for_status()
     return r.json()["access_token"]
 
 
-def get_json(url: str, token: str | None = None, surface: str | None = None):
+def get_json(url: str, token: str | None = None):
     headers = {}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    if surface:
-        headers["X-Jiuwen-Web-Surface"] = surface
     r = httpx.get(url, headers=headers, timeout=10)
     return r.status_code, r.json()
 
@@ -109,7 +106,7 @@ def main() -> int:
     check("① 8 个服务 HTTP 存活", True, "全部 2xx/3xx")
 
     admin = token(a.identity, "admin", a.admin_password)
-    user1 = token(a.identity, a.user, a.user_password, surface="user")
+    user1 = token(a.identity, a.user, a.user_password)
     ha = {"Authorization": f"Bearer {admin}"}
 
     # ② 管理面绑定落库(gateway.db)

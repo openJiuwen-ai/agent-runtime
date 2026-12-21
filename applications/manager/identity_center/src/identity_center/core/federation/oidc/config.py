@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from identity_center.infrastructure.config import LoginSurface, Settings
+from identity_center.infrastructure.config import Settings
 
 
 class OidcConnectionConfig(BaseModel):
@@ -16,12 +16,12 @@ class OidcConnectionConfig(BaseModel):
     connection_id: str = Field(pattern=r"^[A-Za-z0-9_-]{1,64}$")
     name: str = Field(default="Enterprise SSO", min_length=1, max_length=128)
     flow: Literal["server_code", "browser_pkce"] = "browser_pkce"
-    # Omitted in JSON means both entry points. Environment settings provide a single surface.
-    surface: LoginSurface | Literal["manager,user"] | None = None
+    # Only the login pages consume this display preference.
+    surface: Literal["manager", "user", "manager,user"] | None = None
     issuer: str = Field(min_length=1)
     client_id: str = Field(min_length=1)
     client_secret: SecretStr | None = None
-    redirect_uri: str | dict[LoginSurface, str] = ""
+    redirect_uri: str | dict[str, str] = ""
     organization_id: str = Field(min_length=1, max_length=64)
     access_token_audience: str = Field(min_length=1)
     scope: str = "openid email profile"
@@ -35,19 +35,13 @@ class OidcConnectionConfig(BaseModel):
     @field_validator("surface", mode="before")
     @classmethod
     def normalize_surface(cls, value: object) -> str:
-        """Accept a comma-separated list in either order, keeping sessions single-surface."""
+        """Normalize the login button display list in either order."""
         if not isinstance(value, str):
             raise ValueError("surface must be a string")
         names = {name.strip() for name in value.split(",")}
         if not names <= {"manager", "user"}:
             raise ValueError("surface must contain manager, user or both")
         return ",".join(sorted(names))
-
-    @property
-    def allowed_surfaces(self) -> set[LoginSurface]:
-        if self.surface is None or self.surface == "manager,user":
-            return {"manager", "user"}
-        return {self.surface}
 
     @property
     def callback_uris(self) -> tuple[str, ...]:
@@ -69,16 +63,15 @@ class OidcConnectionConfig(BaseModel):
         has_secret = bool(self.client_secret and self.client_secret.get_secret_value())
         if self.flow == "server_code" and (not self.redirect_uri or not has_secret):
             raise ValueError("server_code requires redirect_uri and client_secret")
-        if isinstance(self.redirect_uri, dict):
-            if self.flow != "server_code" or set(self.redirect_uri) != self.allowed_surfaces:
-                raise ValueError("redirect_uri must match the configured server_code surfaces")
+        if isinstance(self.redirect_uri, dict) and self.flow != "server_code":
+            raise ValueError("only server_code accepts multiple callback URLs")
         if self.flow == "browser_pkce" and self.client_secret is not None:
             raise ValueError("browser_pkce uses a public client without a secret")
         return self
 
     @classmethod
     def from_settings(cls, settings: Settings) -> OidcConnectionConfig:
-        """Apply the same entry-point policy to SSO and legacy OIDC settings."""
+        """Build a single connection visible on both login pages."""
         sso = {
             "IDENTITY_SSO_SERVER_URL": settings.sso_server_url.strip(),
             "IDENTITY_SSO_LOGIN_CLIENT_ID": settings.sso_login_client_id.strip(),
@@ -95,7 +88,6 @@ class OidcConnectionConfig(BaseModel):
                 connection_id=settings.federation_oidc_connection_id,
                 name=settings.federation_oidc_name,
                 flow="browser_pkce",
-                surface=settings.federation_oidc_surface,
                 issuer=sso["IDENTITY_SSO_SERVER_URL"],
                 client_id=sso["IDENTITY_SSO_LOGIN_CLIENT_ID"],
                 organization_id=settings.federation_oidc_organization_id,
@@ -105,7 +97,6 @@ class OidcConnectionConfig(BaseModel):
             connection_id=settings.federation_oidc_connection_id,
             name=settings.federation_oidc_name,
             flow=settings.federation_oidc_flow,
-            surface=settings.federation_oidc_surface,
             issuer=settings.federation_oidc_issuer,
             client_id=settings.federation_oidc_client_id,
             client_secret=settings.federation_oidc_client_secret,
