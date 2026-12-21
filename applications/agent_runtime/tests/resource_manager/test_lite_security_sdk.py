@@ -7,6 +7,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 from kubernetes_asyncio import client as k
 
@@ -84,8 +86,8 @@ async def test_build_pod_body_real_sdk_serializes_lite_security(local):
     )
     renderer = RealK8sPodClient(
         default_namespace="zgs", lite_security=approval)
-    renderer._client = k
-    pod = renderer.build_pod_body("pod-sdk-1", _pod_spec(local))
+    with patch.object(renderer, "_client", k):
+        pod = renderer.build_pod_body("pod-sdk-1", _pod_spec(local))
     async with k.ApiClient() as api:
         wire = api.sanitize_for_serialization(pod)
 
@@ -114,7 +116,6 @@ async def test_build_pod_body_real_sdk_serializes_lite_security(local):
 @pytest.mark.asyncio
 async def test_build_pod_body_real_sdk_without_approval_has_no_new_fields():
     renderer = RealK8sPodClient(default_namespace="zgs")
-    renderer._client = k
     spec = _pod_spec(False)
     side = spec["sidecars"][0]
     side["security_context"] = {
@@ -123,7 +124,8 @@ async def test_build_pod_body_real_sdk_without_approval_has_no_new_fields():
         "capabilities_drop": [], "seccomp_unconfined": True,
         "apparmor_unconfined": True,
     }
-    pod = renderer.build_pod_body("pod-sdk-2", spec)
+    with patch.object(renderer, "_client", k):
+        pod = renderer.build_pod_body("pod-sdk-2", spec)
     async with k.ApiClient() as api:
         wire = api.sanitize_for_serialization(pod)
     box_sc = {c["name"]: c for c in wire["spec"]["containers"]}["jiuwenbox"]["securityContext"]

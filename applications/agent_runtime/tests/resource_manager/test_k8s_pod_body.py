@@ -8,6 +8,7 @@ pod_spec 为统一容器规范形(containers.py canonical):main_container + side
 
 from __future__ import annotations
 
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -1115,8 +1116,6 @@ def test_reject_material_helper_name_collision(name):
 
 
 # -------------------------------------------------------------- Lite/OCP 专用安全字段（A/B）
-from copy import deepcopy  # noqa: E402
-
 from agent_runtime.config import LiteSecurityApproval  # noqa: E402
 
 LITE_TYPE = "jiuwenbox_lite.process"
@@ -1271,15 +1270,9 @@ def test_lite_fields_leaking_to_main_init_or_other_sidecar_rejected(client):
 
 
 def test_lite_conflicting_seccomp_settings_rejected():
-    from types import SimpleNamespace
-    c = SimpleNamespace(
-        V1Capabilities=lambda **kw: SimpleNamespace(kwargs=kw),
-        V1SeccompProfile=lambda **kw: SimpleNamespace(kwargs=kw),
-        V1SELinuxOptions=lambda **kw: SimpleNamespace(kwargs=kw),
-        V1SecurityContext=lambda **kw: SimpleNamespace(kwargs=kw),
-    )
-    with pytest.raises(DeployFailed, match="conflicting seccomp"):
-        RealK8sPodClient._build_security_context(c, {
-            "seccomp_localhost_profile": LITE_PROFILE,
-            "seccomp_unconfined": True,
-        })
+    side = _lite_sidecar()
+    side["security_context"]["seccomp_unconfined"] = True
+    side["security_context"]["seccomp_localhost_profile"] = LITE_PROFILE
+    spec = _base_spec(namespace="", sidecars=[side])
+    with pytest.raises(DeployFailed, match="does not match the approved Localhost profile"):
+        _lite_client("local").build("pod-1", spec)

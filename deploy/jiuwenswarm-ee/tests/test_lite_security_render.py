@@ -94,8 +94,11 @@ class LiteSecurityRenderTest(unittest.TestCase):
 
     @staticmethod
     def _json(path: Path, expr: str):
+        yq = shutil.which("yq")
+        if yq is None:
+            raise RuntimeError("yq not found in PATH")
         out = subprocess.run(
-            ["yq", "-o=json", expr, str(path)], capture_output=True,
+            [yq, "-o=json", expr, str(path)], capture_output=True,
             text=True, check=True).stdout
         return json.loads(out)
 

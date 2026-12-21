@@ -77,11 +77,13 @@ def test_approved_fields_change_hash_and_do_not_mutate_source():
 
 
 def _row_with_secctx(secctx: dict | None):
-    base = {name: None for name in (
+    base = {}
+    for name in (
         "container_id", "name", "image", "image_pull_policy", "ports", "env",
         "env_from", "resources", "volume_mounts", "security_context",
         "command", "args", "readiness_probe", "reserve1",
-    )}
+    ):
+        base[name] = None
     base.update(container_id="c", name="jiuwenbox", image="box:1",
                 image_pull_policy="IfNotPresent", env={},
                 security_context=secctx)

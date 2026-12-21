@@ -466,13 +466,15 @@ def _canonical_secctx(value: Any, where: str) -> dict[str, Any]:
     for key in ("seccomp_unconfined", "apparmor_unconfined"):
         out[key] = _bool(
             value.get(key, False), f"{where}.security_context", key)
-    if value.get("selinux_type") is not None:
+    selinux_type = value.get("selinux_type")
+    if selinux_type is not None:
         out["selinux_type"] = validate_lite_selinux_type(
-            value["selinux_type"], f"{where}.security_context.selinux_type")
-    if value.get("seccomp_localhost_profile") is not None:
+            selinux_type, f"{where}.security_context.selinux_type")
+    seccomp_localhost_profile = value.get("seccomp_localhost_profile")
+    if seccomp_localhost_profile is not None:
         out["seccomp_localhost_profile"] = (
             validate_lite_seccomp_localhost_profile(
-                value["seccomp_localhost_profile"],
+                seccomp_localhost_profile,
                 f"{where}.security_context.seccomp_localhost_profile"))
     check_lite_secctx_combination(out, f"{where}.security_context")
     return out
