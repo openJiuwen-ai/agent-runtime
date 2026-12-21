@@ -48,6 +48,8 @@ JIUWENBOX_LITE_SECCOMP_LOCALHOST=jiuwenbox-lite.json
 
 然后执行原有标准部署命令。两个新变量必须同时设置：只设置 seccomp 文件名会被部署脚本拒绝。SELinux 类型必须与本目录 CIL 模块定义的类型一致；seccomp 文件名必须与节点上实际安装的文件名一致。
 
+在 OCP 上两个变量都必须设置：本目录专用 SCC 只放行 `runtime/default` 和 `localhost/jiuwenbox-lite.json`，**不放行 `unconfined`**。若只设置 SELinux 类型而不设置 `JIUWENBOX_LITE_SECCOMP_LOCALHOST`，渲染出的 sidecar 会使用 `seccomp Unconfined`，将被该 SCC 拒绝，Pod 无法创建。代码对“只配 SELinux”的支持仅适用于没有 SCC 限制的普通 Kubernetes；OCP 部署必须同时提供经批准的 Localhost profile。
+
 `AGENT_RUNTIME_LITE_APPROVED_IMAGE` 由部署脚本根据当前批准的 JiuwenBox 镜像自动注入，无需手工修改。
 
 ## 验证
