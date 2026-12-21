@@ -61,7 +61,8 @@ class TestMergeEnv:
         merged = merge_env({"GATEWAY_REPLICAS": "1"}, {"GATEWAY_REPLICAS": "3"})
         assert merged["GATEWAY_REPLICAS"] == "3"
 
-    def test_publish_inputs_reach_tool_without_literal_token(self):
+    @staticmethod
+    def test_publish_inputs_reach_tool_without_literal_token():
         inputs = {
             "TEAM_SKILLS_HUB_AUTH_MODE": "keycloak",
             "TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF": "skill-publish",

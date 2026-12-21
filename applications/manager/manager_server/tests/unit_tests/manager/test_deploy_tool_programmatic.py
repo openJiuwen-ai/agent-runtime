@@ -38,7 +38,6 @@ MANAGER_WEB_IMAGE="example/jiuwenswarm-manager-web:1.0"
 AGENT_RUNTIME_IMAGE="example/jiuwenswarm-agent-runtime:1.0"
 AGENT_RUNTIME_DEPLOY_MODE="full"
 CLUSTER_TYPE=k8s
-MANAGER_WEB_RESOLVER=dns.test.invalid
 """
 
 
@@ -142,7 +141,8 @@ async def test_keycloak_publish_reaches_both_consumers(tmp_path: Path, platform:
         main = next(container for container in containers if container["name"] == name)
         assert main["envFrom"].count(secret) == 1
 
-    runtime = next(doc for doc in yaml.safe_load_all((conf / "runtime.yaml").read_text()) if doc["kind"] == "Deployment")
+    runtime_docs = yaml.safe_load_all((conf / "runtime.yaml").read_text())
+    runtime = next(doc for doc in runtime_docs if doc["kind"] == "Deployment")
     for container in runtime["spec"]["template"]["spec"]["containers"]:
         assert secret not in container.get("envFrom", [])
 
@@ -426,8 +426,6 @@ async def test_down_checks_all_manifests_before_delete(tmp_path: Path, namespace
 
 async def test_agent_memory_deployment_from_manager(tmp_path: Path):
     """Runtime sees the issuer socket, AgentServer sees the read-only keys."""
-    import yaml
-
     from manager_server.core.deployment import env_builder
 
     defaults = env_builder.parse_env_custom_text(_MIN_ENV_CUSTOM)
