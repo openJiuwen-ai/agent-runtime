@@ -279,7 +279,7 @@ function buildQuery(query?: RequestOptions['query']) {
 async function tryRefresh(): Promise<boolean> {
   if (!refreshToken) return false;
   try {
-    const resp = await fetch(`${IDP_BASE}/v1/auth/refresh?surface=manager`, {
+    const resp = await fetch(`${IDP_BASE}/v1/auth/refresh`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ refresh_token: refreshToken }),
@@ -488,7 +488,7 @@ export const AuthApi = {
   /** OAuth2 密码流：表单 POST /token → 存 access+refresh，再取 /me 返回用户。 */
   login: async (username: string, password: string): Promise<AuthUser> => {
     const body = new URLSearchParams({ username, password });
-    const resp = await fetch(`${IDP_BASE}/v1/auth/token?surface=manager`, {
+    const resp = await fetch(`${IDP_BASE}/v1/auth/token`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
       body,
@@ -509,17 +509,19 @@ export const AuthApi = {
     setFederationToken(t.federation);
     return withManagerAuthorization(await idpHttp<AuthUser>('/v1/auth/me'));
   },
-  federationConnections: () =>
-    idpHttp<{ connections: FederationConnection[] }>('/v1/auth/federation/connections?surface=manager'),
+  federationConnections: async () => {
+    const { connections } = await idpHttp<{ connections: FederationConnection[] }>('/v1/auth/federation/connections');
+    return { connections: connections.filter((connection) => connection.surface !== 'user') };
+  },
   federationConfiguration: (connectionId: string) =>
-    idpHttp<FederationConfiguration>(`/v1/auth/federation/${encodeURIComponent(connectionId)}/configuration?surface=manager`),
+    idpHttp<FederationConfiguration>(`/v1/auth/federation/${encodeURIComponent(connectionId)}/configuration`),
   refreshFederationHandoff: (connectionId: string, token: string) =>
     idpHttp<NonNullable<TokenResponse['federation']>>(`/v1/auth/federation/${encodeURIComponent(connectionId)}/token-handoff`, {
       method: 'POST', body: {}, headers: { 'X-User-Token': `Bearer ${token}` },
     }),
   confirmFederationToken: async (connectionId: string, token: string): Promise<AuthUser> => {
     // This endpoint authenticates the customer JWT, not a platform JWT.
-    const response = await fetch(`${IDP_BASE}/v1/auth/federation/${encodeURIComponent(connectionId)}/token-login?surface=manager`, {
+    const response = await fetch(`${IDP_BASE}/v1/auth/federation/${encodeURIComponent(connectionId)}/token-login`, {
       method: 'POST', credentials: 'same-origin',
       headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
       body: '{}',
@@ -538,13 +540,13 @@ export const AuthApi = {
   },
   beginFederatedLogin: (connectionId: string, reauthenticate = false): void => {
     const connection = encodeURIComponent(connectionId);
-    const params = new URLSearchParams({ surface: 'manager', return_to: '/auth' });
+    const params = new URLSearchParams({ return_to: '/auth' });
     if (reauthenticate) params.set('prompt', 'login');
     sessionStorage.setItem(PENDING_SERVER_CONNECTION, connectionId);
     window.location.assign(`${IDP_BASE}/v1/auth/federation/${connection}/login?${params}`);
   },
   exchangeFederationCode: async (code: string): Promise<AuthUser> => {
-    const t = await idpHttp<TokenResponse>('/v1/auth/federation/exchange?surface=manager', {
+    const t = await idpHttp<TokenResponse>('/v1/auth/federation/exchange', {
       method: 'POST',
       body: { code },
     });

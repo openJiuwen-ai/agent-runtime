@@ -13,7 +13,7 @@ JiuwenSwarm Enterprise Edition supports single sign-on (SSO) with an enterprise 
 
 ## Choose a Sign-In Flow
 
-Each connection’s `flow` determines who exchanges the authorization code for tokens at Keycloak. Both flows use the authorization code grant with PKCE (S256). The separate `surface` setting controls where the connection is available.
+Each connection’s `flow` determines who exchanges the authorization code for tokens at Keycloak. Both flows use the authorization code grant with PKCE (S256). The separate The `surface` field only controls which pages show the sign-in button.
 
 When you omit `flow` in JSON, the default is **browser_pkce**. We recommend it for new integrations when your organization allows public clients and enterprise access tokens in the browser, and the browser can reach the Keycloak token endpoint directly.
 
@@ -160,15 +160,15 @@ This example connects only Company A. The two entry points use different domains
 }
 ```
 
-For one entry point, `redirect_uri` can be a single full callback URL. If you use an object, its keys must match the enabled entry points exactly. If you omit `surface`, include both `user` and `manager` keys.
+Set `redirect_uri` to a full callback URL or an object listing multiple URLs. Identity matches the public host and port to exactly one registered URL. Reverse proxies must preserve the original `Host` header, including any non-default port. Object keys are labels independent of button visibility.
 
-**Enterprise access token handoff.** With `server_code`, the client secret stays on the server. The default `handoff_access_token` setting is `true`, so the browser still receives the enterprise access token in the `exchange` response. If your policy prohibits this, confirm that downstream services do not need the token and set `handoff_access_token` to `false`.
+**Enterprise access token handoff.** With `server_code`, the client secret stays on the server. The default `handoff_access_token` setting is `true`, so the browser still receives the enterprise access token in the `exchange` response. In both flows, Gateway can use `token-handoff` to verify that the enterprise access token belongs to the current platform user before submitting a skill. If your policy prohibits sharing this token with the browser, confirm that downstream services do not need the token and set `handoff_access_token` to `false`.
 
 ### Connection Settings and Deployment
 
 - `name` supplies the text that follows **Sign in with**. For example, `"name": "your Company A account"` produces **Sign in with your Company A account**. To rename the button, change only `name`.
 - `connection_id` identifies the connection in JiuwenSwarm and must be unique in the file. `client_id` is the **Client ID** registered in Keycloak.
-- `surface` specifies where the connection is available. In JSON, omit this field or set it to `"manager,user"` or `"user, manager"` to share the connection across both entry points. To enable only one entry point, specify `"user"` or `"manager"`. Enabling the Manager entry point does not grant management permissions.
+- `surface` only controls button visibility. Omit it or set it to `"manager,user"` or `"user, manager"` to show the button on both pages. Set `"user"` or `"manager"` for one page. Hiding a button leaves the connection and APIs available. Manager checks roles and permissions separately.
 - **Account links.** Once employees start using the connection, keep the connection ID, issuer, and target organization stable to preserve existing account links. To add an entry point, update `surface` on the existing connection and register the callbacks for the new entry point according to the selected flow.
 - **Private CA.** If Keycloak uses a private CA, specify the CA file inside the container with `ca_bundle` and configure employees' browsers to trust the CA.
 - **Silent renewal.** Browser PKCE connections enable silent renewal by default. When enabled, register the full URL ending in `/auth/federation/<connection_id>/silent-callback` under **Valid redirect URIs** in Keycloak for that connection. To disable renewal, set `"automatic_silent_renew": false` for the connection.
@@ -176,15 +176,15 @@ For one entry point, `redirect_uri` can be a single full callback URL. If you us
 
 **Upgrading an existing deployment**
 
-Earlier versions enabled only the user console when a JSON file omitted `surface`. After the upgrade, omitting the field enables both entry points. To restrict access to one entry point, set `"surface": "user"` or `"surface": "manager"` before upgrading. An explicit `null` is invalid.
+An explicit `null` is invalid. Omit `surface` to show the button on both pages.
 
-A single connection configured through environment variables still defaults to the user console only. When migrating to JSON or consolidating two connections, keep the `connection_id`, issuer, and organization ID of the accounts you want to retain. For example, if your connection used `keycloak` and `federated-keycloak`, keep those IDs and use `keycloak` in the callback paths. If both entry points share the connection, register callbacks for both and review Manager roles. Accounts, permissions, and history from other connections do not merge automatically.
+When migrating to JSON or consolidating two connections, keep the `connection_id`, issuer, and organization ID of the accounts you want to retain. For example, if your connection used `keycloak` and `federated-keycloak`, keep those IDs and use `keycloak` in the callback paths. If both entry points share the connection, register callbacks for both and review Manager roles. Accounts, permissions, and history from other connections do not merge automatically.
 
 Back up the environment variables, connection file, and client callback settings before upgrading. During a rolling upgrade, older instances do not record the entry point of a pending `server_code` sign-in. New instances reject callbacks for those requests. Restart sign-in after all instances are updated. To roll back, restore the original environment variables, connection file, and callback settings, sign in again, and verify the original platform user ID at each entry point.
 
 Save the configuration and run `./deploy.sh up manager -n <namespace>` to deploy or update the management suite. See the [Cluster Deployment Guide](../../Getting%20Started/Cluster%20Deployment%20Guide.md) for deployment commands and components.
 
-Local accounts can still sign in with a username and password. Manager and the user console maintain independent sessions.
+Local accounts can still sign in with a username and password. Signing in separately to Manager and the user console creates independent browser and refresh sessions. Both entry points accept platform access and refresh tokens. After each refresh, use the newly issued refresh token for the next request.
 
 ## Verify Sign-In and Permissions
 
@@ -193,15 +193,15 @@ These requests do not require sign-in. Use the first two commands to verify each
 ```bash
 USER_URL=https://jiuwen.example.com
 MANAGER_URL=https://manager.example.com
-curl -fsS "$USER_URL/idp/v1/auth/federation/connections?surface=user"
-curl -fsS "$MANAGER_URL/idp/v1/auth/federation/connections?surface=manager"
+curl -fsS "$USER_URL/idp/v1/auth/federation/connections"
+curl -fsS "$MANAGER_URL/idp/v1/auth/federation/connections"
 
 # browser_pkce only
-curl -fsS "$USER_URL/idp/v1/auth/federation/company-a/configuration?surface=user"
-curl -fsS "$MANAGER_URL/idp/v1/auth/federation/company-a/configuration?surface=manager"
+curl -fsS "$USER_URL/idp/v1/auth/federation/company-a/configuration"
+curl -fsS "$MANAGER_URL/idp/v1/auth/federation/company-a/configuration"
 ```
 
-- For a shared connection, verify that both entry points return the same `connection_id`. Sign in to each with the same Keycloak account. The two platform access tokens should have the same `sub` and distinct `surface` values of `user` and `manager`.
+- For a shared connection, verify that both entry points return the same `connection_id`. Sign in to each with the same Keycloak account. Check that both platform access tokens have the same `sub` and different `jti` values. Platform JWTs no longer contain `surface`.
 - With the `server_code` example, both entry points should list only `company-a`. Sign in from each one. Verify that the browser returns to the originating entry point through its own `/idp/v1/auth/federation/company-a/callback` and that `exchange` succeeds.
 - The screenshots and steps below use the two-company `browser_pkce` example.
 
@@ -219,7 +219,7 @@ curl -fsS "$MANAGER_URL/idp/v1/auth/federation/company-a/configuration?surface=m
 
 ## Integration APIs
 
-Both entry points query `connections` first, then use the endpoints for the returned `flow`. Replace `{connection_id}` with the configured connection ID. Requests from the sign-in page specify `?surface=user` for the user console or `?surface=manager` for Manager. Use `"manager,user"` only in the connection configuration. Keycloak redirects to the registered callback URL.
+Both sign-in pages request `connections`, filter buttons by `surface`, and select the login flow by `flow`. Replace `{connection_id}` with the configured connection ID.
 
 | Flow | Method and path | Purpose |
 | --- | --- | --- |
@@ -228,9 +228,9 @@ Both entry points query `connections` first, then use the endpoints for the retu
 | `browser_pkce` | `POST /idp/v1/auth/federation/{connection_id}/token-login` | Send the Keycloak access token in `Authorization: Bearer <access_token>`. On success, receive the platform's `access_token`, `refresh_token`, `token_type`, and `expires_in`. |
 | `server_code` | `GET /idp/v1/auth/federation/{connection_id}/login` | Start sign-in and redirect the browser to Keycloak. |
 | `server_code` | `GET /idp/v1/auth/federation/{connection_id}/callback` | Identity Center receives the Keycloak callback, verifies the login request, and exchanges the authorization code. |
-| `server_code` | `POST /idp/v1/auth/federation/exchange` | The page submits the one-time login code as `code` to obtain platform tokens for the current entry point. |
+| `server_code` | `POST /idp/v1/auth/federation/exchange` | The page submits the one-time login code as `code` to obtain platform tokens. |
 
-With `browser_pkce`, the browser submits the enterprise access token to `token-login`. With `server_code`, Identity Center obtains the tokens directly from Keycloak. Identity Center checks the JWT's RS256 signature against Keycloak's published public keys. It verifies the issuer `iss`, audience `aud`, client identifier `azp`, subject `sub`, and token validity period before issuing platform tokens. Use the user console access token issued by Identity Center for subsequent user console API calls. Manager APIs require a Manager token obtained through a separate sign-in.
+With `browser_pkce`, the browser submits the enterprise access token to `token-login`. With `server_code`, Identity Center obtains the tokens directly from Keycloak. Identity Center checks the JWT's RS256 signature against Keycloak's published public keys. It verifies the issuer `iss`, audience `aud`, client identifier `azp`, subject `sub`, and token validity period before issuing platform tokens. You can use the same platform access token for both APIs. Manager checks current roles and permissions. The user console checks access to individual resources.
 
 ## FAQ
 

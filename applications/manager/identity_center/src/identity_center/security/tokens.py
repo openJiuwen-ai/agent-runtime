@@ -13,7 +13,7 @@ from typing import Any
 
 import jwt
 
-from identity_center.infrastructure.config import LoginSurface, settings
+from identity_center.infrastructure.config import settings
 from identity_center.infrastructure.utils import utc_now
 from identity_center.security.jwt_keys import private_pem, public_pem
 
@@ -26,7 +26,6 @@ def issue_access_token(
     display_name: str | None = None,
     is_admin: bool = False,
     groups: list[str] | None = None,
-    surface: LoginSurface = "manager",
 ) -> tuple[str, int]:
     """返回 (access_token, expires_in_seconds)。"""
     now = utc_now()
@@ -42,7 +41,6 @@ def issue_access_token(
         "exp": now + timedelta(seconds=ttl),
         "jti": str(uuid.uuid4()),
         "typ": "access",
-        "surface": surface,
     }
     token = jwt.encode(payload, private_pem(), algorithm=_ALG)
     return token, ttl
@@ -50,11 +48,14 @@ def issue_access_token(
 
 def decode_access_token(token: str) -> dict[str, Any]:
     """验签 + 校验 iss/aud/exp；失败抛 jwt 异常。返回 claims。"""
-    return jwt.decode(
+    claims = jwt.decode(
         token,
         public_pem(),
         algorithms=[_ALG],
         audience=settings.jwt_audience,
         issuer=settings.jwt_issuer,
-        options={"require": ["exp", "iat", "sub"]},
+        options={"require": ["exp", "iat", "sub", "typ"]},
     )
+    if claims["typ"] != "access" or not isinstance(claims["sub"], str) or not claims["sub"].strip():
+        raise jwt.InvalidTokenError("invalid access token")
+    return claims

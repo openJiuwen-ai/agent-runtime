@@ -32,6 +32,7 @@ from openjiuwen_runtime.service import FederationError
 
 ISSUER = "https://sso.example.test/realms/customer"
 CALLBACK = "https://app.example.test/idp/v1/auth/federation/keycloak/callback"
+CALLBACK_HOSTS = ("app.example.test", "app.example.test:8443", "other.example.test")
 BROWSER = "a-browser-binding-with-at-least-43-characters-01"
 
 
@@ -106,7 +107,7 @@ async def runtime_fixture(tmp_path, monkeypatch):
             assert fields["client_id"] == ["identity-center"]
             assert fields["client_secret"] == ["unit-test-client-secret"]
             context = rt.codes.pop(fields["code"][0])
-            assert fields["redirect_uri"] == [rt.callbacks.get(context.get("surface"), CALLBACK)]
+            assert fields["redirect_uri"] == [context["redirect_uri"]]
             assert fields["code_verifier"] == [context["oidc_verifier"]]
             bundle = rt.bundle_override
             if bundle is None:
@@ -166,8 +167,8 @@ def _bundle(rt, expected_nonce, *, algorithm="RS256", key=None, **changes):
     }
 
 
-async def _begin(rt, surface="user"):
-    url = await rt.service.begin_login("keycloak", "/auth", browser_binding=BROWSER, surface=surface)
+async def _begin(rt, host="app.example.test"):
+    url = await rt.service.begin_login("keycloak", "/auth", browser_binding=BROWSER, host=host)
     query = parse_qs(urlsplit(url).query)
     state = query["state"][0]
     row = await rt.handler.get("federation_login_state", {"request_id": state})
@@ -177,7 +178,7 @@ async def _begin(rt, surface="user"):
 
 
 async def _consume_provider_bundle(rt, bundle, nonce):
-    context = {"oidc_nonce": nonce, "oidc_verifier": "unit-test-pkce-verifier"}
+    context = {"redirect_uri": CALLBACK, "oidc_nonce": nonce, "oidc_verifier": "unit-test-pkce-verifier"}
     code = "unit-test-provider-code"
     rt.codes[code] = context
     rt.bundle_override = bundle
@@ -656,23 +657,12 @@ def _connection_file_settings(tmp_path, **overrides):
     return _settings(IDENTITY_FEDERATION_CONFIG_FILE=str(config))
 
 
-async def _assert_hidden_on_surface(http, runtime, surface):
-    root = "/v1/auth/federation"
-    http.headers["Authorization"] = "Bearer " + _browser_token(runtime)
-    http.headers["X-Jiuwen-Web-Surface"] = surface
-    assert (await http.get(f"{root}/connections")).json() == {"connections": []}
-    assert (await http.get(f"{root}/keycloak/configuration")).status_code == 404
-    assert (await http.get(f"{root}/keycloak/login")).status_code == 404
-    assert (await http.post(f"{root}/keycloak/token-login")).status_code == 404
-    assert not runtime.calls
-
-
 @pytest.mark.asyncio
 async def test_existing_binding_survives_connection_consolidation_and_rollback(runtime, tmp_path):
     token = _browser_token(runtime)
     root = "/v1/auth/federation"
 
-    async def login(connection_id, requested, **config):
+    async def login(connection_id, **config):
         settings = _connection_file_settings(tmp_path, connection_id=connection_id, **config)
         service = await IdentityFederationService.create(runtime.handler, settings)
         try:
@@ -681,23 +671,22 @@ async def test_existing_binding_survives_connection_consolidation_and_rollback(r
                     f"{root}/{connection_id}/token-login",
                     headers={
                         "Authorization": f"Bearer {token}",
-                        "X-Jiuwen-Web-Surface": requested,
                     },
                 )
                 assert response.status_code == 200
                 claims = decode_access_token(response.json()["access_token"])
-                assert claims["surface"] == requested
+                assert "surface" not in claims
                 return claims["sub"]
         finally:
             await service.close()
 
-    original = await login("keycloak", "user", surface="user")
-    separate = await login("kc-manager", "manager", surface="manager")
+    original = await login("keycloak", surface="user")
+    separate = await login("kc-manager", surface="manager")
     assert original != separate
-    assert await login("keycloak", "manager") == original
-    assert await login("keycloak", "user") == original
-    assert await login("keycloak", "user", surface="user") == original
-    assert await login("kc-manager", "manager", surface="manager") == separate
+    assert await login("keycloak") == original
+    assert await login("keycloak") == original
+    assert await login("keycloak", surface="user") == original
+    assert await login("kc-manager", surface="manager") == separate
     bindings = await runtime.handler.list_records("federated_identity", {}, limit=10, offset=0)
     assert {row.connection_id: row.user_id for row in bindings} == {
         "keycloak": original, "kc-manager": separate
@@ -705,19 +694,20 @@ async def test_existing_binding_survives_connection_consolidation_and_rollback(r
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("surface,other", [("user", "manager"), ("manager", "user")])
-async def test_explicit_oidc_surface_still_restricts_access(runtime, tmp_path, surface, other):
-    service = await IdentityFederationService.create(
-        runtime.handler, _connection_file_settings(tmp_path, surface=surface)
-    )
+@pytest.mark.parametrize("surface", ["user", "manager", "manager,user", None])
+async def test_button_visibility_does_not_authorize_login(runtime, tmp_path, surface):
+    settings = _connection_file_settings(tmp_path, **({"surface": surface} if surface else {}))
+    service = await IdentityFederationService.create(runtime.handler, settings)
     root = "/v1/auth/federation"
     try:
         async with _federation_client(service) as http:
-            await _assert_hidden_on_surface(http, runtime, other)
-            http.headers["X-Jiuwen-Web-Surface"] = surface
-            response = await http.post(f"{root}/keycloak/token-login")
+            listed = (await http.get(f"{root}/connections")).json()["connections"]
+            assert listed[0]["surface"] == surface
+            assert (await http.get(f"{root}/keycloak/configuration")).status_code == 200
+            headers = {"Authorization": "Bearer " + _browser_token(runtime)}
+            response = await http.post(f"{root}/keycloak/token-login", headers=headers)
             assert response.status_code == 200
-            assert decode_access_token(response.json()["access_token"])["surface"] == surface
+            assert "surface" not in decode_access_token(response.json()["access_token"])
     finally:
         await service.close()
 
@@ -733,111 +723,94 @@ def _server_settings(tmp_path, **overrides):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("first,second", [("user", "manager"), ("manager", "user")])
-async def test_callback_rejects_connection_reassigned_during_login(
-    runtime, tmp_path, first, second
-):
-    root = "/v1/auth/federation/keycloak"
-    service = await IdentityFederationService.create(
-        runtime.handler, _server_settings(tmp_path, surface=first)
+@pytest.mark.parametrize("ambiguous", [False, True])
+async def test_public_callback_requires_one_match_including_the_default_port(runtime, tmp_path, ambiguous):
+    urls = {"first": CALLBACK}
+    if ambiguous:
+        urls["second"] = CALLBACK.replace("/idp/", ":443/portal/idp/")
+    settings = _connection_file_settings(
+        tmp_path, flow="server_code", redirect_uri=urls, client_secret="unit-test-client-secret",
     )
-    try:
-        async with _federation_client(service) as http:
-            start = await http.get(f"{root}/login", params={"surface": first})
-            assert start.status_code == 303
-            state = parse_qs(urlsplit(start.headers["location"]).query)["state"][0]
-            row = await runtime.handler.get("federation_login_state", {"request_id": state})
-            runtime.codes["pending"] = row.data
-    finally:
-        await service.close()
-
-    # A second replica reads the same pending state with a changed connection policy.
-    updated = await IdentityFederationService.create(
-        runtime.handler, _server_settings(tmp_path, surface=second)
-    )
-    try:
-        async with _federation_client(updated) as http:
-            http.cookies.update(start.cookies)
-            response = await http.get(
-                f"{root}/callback", params={"state": state, "code": "pending"}
-            )
-            assert response.status_code == 404
-            assert not any(path.endswith("/token") for path in runtime.calls)
-            assert not await runtime.handler.list_records(
-                "federation_login_code", {}, limit=1, offset=0
-            )
-            assert await runtime.handler.get(
-                "federation_login_state", {"request_id": state}
-            ) is None
-    finally:
-        await updated.close()
-
-
-@pytest_asyncio.fixture(name="shared_server")
-async def shared_server_fixture(runtime, tmp_path):
-    settings = _server_settings(tmp_path)
     service = await IdentityFederationService.create(runtime.handler, settings)
     try:
-        yield SimpleNamespace(
-            handler=runtime.handler, codes=runtime.codes, settings=settings, service=service
-        )
+        async with _federation_client(service) as http:
+            response = await http.get(
+                "/v1/auth/federation/keycloak/login", headers={"Host": "APP.example.test:443"},
+            )
+            if ambiguous:
+                assert response.status_code == 400
+                assert "location" not in response.headers
+            else:
+                assert response.status_code == 303
+                query = parse_qs(urlsplit(response.headers["location"]).query)
+                assert query["redirect_uri"] == [CALLBACK]
     finally:
         await service.close()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    "surface,other,path", [("manager", "user", "/auth"), ("user", "manager", "/portal/auth")]
-)
-async def test_shared_server_code_binds_initiating_surface(shared_server, surface, other, path):
-    rt = shared_server
-    rt.settings.federation_public_path_prefix = "/portal/idp"
+@pytest.mark.parametrize("host", CALLBACK_HOSTS)
+async def test_server_login_binds_callback_and_code_to_registered_host(runtime, tmp_path, host):
+    urls = {item: CALLBACK.replace("app.example.test", item) for item in CALLBACK_HOSTS}
+    service = await IdentityFederationService.create(runtime.handler, _connection_file_settings(
+        tmp_path, surface="user", flow="server_code", redirect_uri=urls, client_secret="unit-test-client-secret",
+    ))
+    other = "app.example.test" if host != "app.example.test" else "app.example.test:8443"
     root = "/v1/auth/federation"
-    async with _federation_client(rt.service) as http:
-        started = await http.get(f"{root}/keycloak/login", params={"surface": surface})
-        assert started.status_code == 303
-        state = parse_qs(urlsplit(started.headers["location"]).query)["state"][0]
-        row = await rt.handler.get("federation_login_state", {"request_id": state})
-        assert row.data["surface"] == surface
-        rt.codes["test-code"] = row.data
-        callback = await http.get(
-            f"{root}/keycloak/callback",
-            params={"state": state, "code": "test-code", "surface": other},
-        )
-        assert callback.status_code == 303
-        target = urlsplit(callback.headers["location"])
-        assert target.path == path
-        body = {"code": parse_qs(target.query)["federation_code"][0]}
-        exchange = f"{root}/exchange"
-        denied = await http.post(exchange, params={"surface": other}, json=body)
-        assert denied.status_code == 401
-        http.headers["X-Jiuwen-Web-Surface"] = surface
-        result = await http.post(exchange, json=body)
-        assert result.status_code == 200
-        assert decode_access_token(result.json()["access_token"])["surface"] == surface
-        assert (await http.post(exchange, json=body)).status_code == 401
+    try:
+        async with _federation_client(service) as http:
+            http.headers["Host"] = "unregistered.test"
+            http.headers["X-Forwarded-Host"] = host
+            assert (await http.get(f"{root}/keycloak/login")).status_code == 400
+            http.headers["Host"] = host
+            login = await http.get(f"{root}/keycloak/login")
+            query = parse_qs(urlsplit(login.headers["location"]).query)
+            assert query["redirect_uri"] == [urls[host]]
+            state = query["state"][0]
+            row = await runtime.handler.get("federation_login_state", {"request_id": state})
+            assert row.data["redirect_uri"] == urls[host] and "surface" not in row.data
+            runtime.codes["test-code"] = row.data
+            callback = f"{root}/keycloak/callback"
+            params = {"state": state, "code": "test-code"}
+            denied = await http.get(callback, params=params, headers={"Host": other})
+            assert "federation_error=" in denied.headers["location"]
+            assert not any(path.endswith("/token") for path in runtime.calls)
+            response = await http.get(callback, params=params)
+            code = parse_qs(urlsplit(response.headers["location"]).query)["federation_code"][0]
+            replay = await http.get(callback, params=params)
+            assert "federation_error=" in replay.headers["location"]
+            exchange = f"{root}/exchange"
+            body = {"code": code}
+            assert (await http.post(exchange, json=body, headers={"Host": other})).status_code == 401
+            assert (await http.post(exchange, json=body)).status_code == 200
+            assert (await http.post(exchange, json=body)).status_code == 401
+    finally:
+        await service.close()
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("stored", [None, "unknown"])
-async def test_missing_or_invalid_surface_requires_new_oidc_login(shared_server, stored):
-    _, callback, data = await _begin(shared_server)
-    if stored is None:
-        data.pop("surface")
-    else:
-        data["surface"] = stored
-    await shared_server.handler.update(
-        "federation_login_state", {"request_id": callback["state"]}, {"data": data}
+@pytest.mark.parametrize("flow", ["browser_pkce", "server_code"])
+async def test_disabled_handoff_rejects_external_token(runtime, tmp_path, flow):
+    settings = _server_settings if flow == "server_code" else _connection_file_settings
+    service = await IdentityFederationService.create(
+        runtime.handler, settings(tmp_path, handoff_access_token=False)
     )
-    with pytest.raises(FederationError, match="invalid federation login surface"):
-        await shared_server.service.complete_callback(
-            "keycloak", callback, browser_binding=BROWSER
-        )
-    assert callback["code"] in shared_server.codes
-    assert await shared_server.handler.get("federation_login_state", {"request_id": callback["state"]}) is None
-    assert not await shared_server.handler.list_records(
-        "federation_login_code", {}, limit=1, offset=0
-    )
+    try:
+        with pytest.raises(FederationError, match="does not hand off"):
+            await service.refresh_token_handoff("keycloak", _browser_token(runtime), "user1")
+    finally:
+        await service.close()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stored", [None, "https://wrong.example.org"])
+async def test_rejects_changed_callback_before_upstream_exchange(runtime, stored):
+    _, callback, data = await _begin(runtime)
+    data["redirect_uri"] = stored
+    await runtime.handler.update("federation_login_state", {"request_id": callback["state"]}, {"data": data})
+    with pytest.raises(FederationError, match="callback mismatch"):
+        await runtime.service.complete_callback("keycloak", callback, browser_binding=BROWSER)
+    assert not any(path.endswith("/token") for path in runtime.calls)
 
 
 @pytest.mark.asyncio
@@ -860,7 +833,7 @@ async def test_browser_http_contract_and_credential_separation(browser_runtime):
         )
         assert response.status_code == 200
         bundle = response.json()
-        assert decode_access_token(bundle["access_token"])["surface"] == "user"
+        assert "surface" not in decode_access_token(bundle["access_token"])
         assert (
             bundle["access_token"] != raw
             and bundle["federation"]["access_token"] == raw
@@ -892,7 +865,7 @@ async def test_browser_http_contract_and_credential_separation(browser_runtime):
 )
 def test_oidc_surface_normalization(value, expected):
     options = OidcConnectionConfig.from_settings(_settings())
-    assert options.surface == "user"
+    assert options.surface is None
     fields = options.model_dump(exclude={"surface"})
     assert OidcConnectionConfig(**fields, surface=value).surface == expected
 
@@ -905,23 +878,7 @@ def test_oidc_rejects_invalid_surface(value):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("browser_runtime", ["user", "manager"], indirect=True)
-async def test_single_surface_connection_keeps_original_scope(browser_runtime):
-    from openjiuwen_runtime.service import UnknownFederationConnection
-
-    rt = browser_runtime
-    enabled = rt.configured_surface
-    other = "user" if enabled == "manager" else "manager"
-    assert rt.browser.supports_surface("keycloak", enabled)
-    assert not rt.browser.supports_surface("keycloak", other)
-    with pytest.raises(UnknownFederationConnection):
-        await rt.browser.login_with_access_token("keycloak", _browser_token(rt), surface=other)
-    result = await rt.browser.login_with_access_token("keycloak", _browser_token(rt), surface=enabled)
-    assert decode_access_token(result["access_token"])["surface"] == enabled
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("browser_runtime", [" user, manager ", None], indirect=True)
+@pytest.mark.parametrize("browser_runtime", ["user", "manager", " user, manager ", None], indirect=True)
 async def test_shared_browser_connection_isolates_sessions_for_one_subject(browser_runtime):
     from fastapi import FastAPI
     from identity_center.routers.federation_routers import federation_router
@@ -934,8 +891,8 @@ async def test_shared_browser_connection_isolates_sessions_for_one_subject(brows
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app), base_url="https://app.example.test/v1/auth/federation/"
     ) as http:
-        async def login(surface):
-            headers = {"X-Jiuwen-Web-Surface": surface, "Authorization": "Bearer " + token}
+        async def login():
+            headers = {"Authorization": "Bearer " + token}
             listed = (await http.get("connections", headers=headers)).json()["connections"]
             assert [item["connection_id"] for item in listed] == ["keycloak"]
             assert (await http.get("keycloak/configuration", headers=headers)).status_code == 200
@@ -943,86 +900,24 @@ async def test_shared_browser_connection_isolates_sessions_for_one_subject(brows
             assert response.status_code == 200
             bundle = response.json()
             session = await rt.handler.get("auth_session", {"refresh_token": bundle["refresh_token"]})
-            assert session.data["surface"] == surface
+            assert "surface" not in (session.data or {})
             claims = decode_access_token(bundle["access_token"])
             handoff = {
                 "Authorization": "Bearer " + bundle["access_token"],
                 "X-User-Token": "Bearer " + token,
-                "X-Jiuwen-Web-Surface": surface,
             }
             refreshed = await http.post("keycloak/token-handoff", headers=handoff)
             assert refreshed.status_code == 200
             assert refreshed.json()["user_id"] == claims["sub"]
-            handoff["X-Jiuwen-Web-Surface"] = "manager" if surface == "user" else "user"
-            assert (await http.post("keycloak/token-handoff", headers=handoff)).status_code == 403
             return claims
 
-        user, manager = await asyncio.gather(login("user"), login("manager"))
+        user, manager = await asyncio.gather(login(), login())
         assert user["sub"] == manager["sub"]
-        assert (user["surface"], manager["surface"]) == ("user", "manager")
+        assert "surface" not in user and "surface" not in manager
+        assert user["jti"] != manager["jti"]
         assert not user["is_admin"] and not manager["is_admin"]
         for table in ("identity_user", "federated_identity"):
             assert len(await rt.handler.list_records(table, {}, limit=10, offset=0)) == 1
-        mismatch = await http.post(
-            "keycloak/token-login?surface=manager",
-            headers={"X-Jiuwen-Web-Surface": "user", "Authorization": "Bearer " + token},
-        )
-        assert mismatch.status_code == 403
-        assert (await http.get("connections?surface=manager,user")).status_code == 422
-
-
-def test_server_callbacks_must_match_configured_surfaces():
-    options = OidcConnectionConfig.from_settings(_settings())
-    fields = options.model_dump(exclude={"surface", "redirect_uri"})
-    with pytest.raises(ValueError, match="redirect_uri"):
-        OidcConnectionConfig(**fields, surface="manager,user", redirect_uri={"user": CALLBACK})
-    with pytest.raises(ValueError, match="redirect_uri"):
-        OidcConnectionConfig(**fields, redirect_uri={"user": CALLBACK})
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("separate_callbacks", [False, True])
-@pytest.mark.parametrize("explicit_surface", [False, True])
-async def test_shared_server_connection_binds_callback_and_code_to_initiating_surface(
-    runtime, tmp_path, separate_callbacks, explicit_surface,
-):
-    config = tmp_path / "connections.json"
-    options = OidcConnectionConfig.from_settings(_settings())
-    connection = options.model_dump(exclude={"client_secret", "surface"})
-    connection["client_secret"] = options.client_secret.get_secret_value()
-    if explicit_surface:
-        connection["surface"] = "manager,user"
-    if separate_callbacks:
-        runtime.callbacks = {"user": CALLBACK, "manager": CALLBACK.replace("app.", "manager.")}
-        connection["redirect_uri"] = runtime.callbacks
-    config.write_text(json.dumps({"connections": [connection]}), encoding="utf-8")
-    service = await IdentityFederationService.create(
-        runtime.handler, _settings(IDENTITY_FEDERATION_CONFIG_FILE=str(config))
-    )
-    rt = SimpleNamespace(service=service, handler=runtime.handler, codes=runtime.codes)
-    try:
-        subjects = set()
-        for surface, other in (("manager", "user"), ("user", "manager")):
-            url, callback, _ = await _begin(rt, surface)
-            expected = runtime.callbacks.get(surface, CALLBACK)
-            assert parse_qs(urlsplit(url).query)["redirect_uri"] == [expected]
-            callback["surface"] = other
-            with pytest.raises(FederationError, match="surface mismatch"):
-                await service.complete_callback("keycloak", callback, browser_binding=BROWSER, surface=other)
-            target, principal = await service.complete_callback(
-                "keycloak", callback, browser_binding=BROWSER, surface=surface,
-            )
-            code = parse_qs(urlsplit(target).query)["federation_code"][0]
-            invalid = await service.exchange_code(code, browser_binding=BROWSER, surface=other)
-            assert invalid == "invalid_federation_code"
-            bundle = await service.exchange_code(code, browser_binding=BROWSER, surface=surface)
-            claims = decode_access_token(bundle["access_token"])
-            assert claims["surface"] == surface
-            assert claims["sub"] == principal.user_id
-            subjects.add(principal.user_id)
-        assert len(subjects) == 1
-    finally:
-        await service.close()
 
 
 @pytest_asyncio.fixture(name="oidc_http")
@@ -1055,82 +950,32 @@ async def oidc_http_fixture(runtime, tmp_path, request):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("oidc_http", ["manager,user"], indirect=True)
-async def test_oidc_reauthentication_only_applies_to_one_manager_login(oidc_http):
-    for surface, prompt in (("manager", None), ("manager", "login"), ("manager", None), ("user", "login")):
-        params = {"surface": surface}
-        if prompt:
-            params["prompt"] = prompt
-        response = await oidc_http.get("login", params=params, headers={"X-Jiuwen-Web-Surface": surface})
+async def test_reauthentication_is_explicit_and_does_not_persist(oidc_http):
+    for prompt in (None, "login", None):
+        response = await oidc_http.get("login", params={"prompt": prompt} if prompt else {})
         assert response.status_code == 303
         query = parse_qs(urlsplit(response.headers["location"]).query)
-        expected = ["login"] if surface == "manager" and prompt else None
-        assert query.get("prompt") == expected
+        assert query.get("prompt") == (["login"] if prompt else None)
         assert query["state"] and query["nonce"] and query["code_challenge_method"] == ["S256"]
-
-    invalid = await oidc_http.get("login", params={"surface": "manager", "prompt": "none"})
-    assert invalid.status_code == 422
-    mismatch = await oidc_http.get(
-        "login", params={"surface": "manager", "prompt": "login"}, headers={"X-Jiuwen-Web-Surface": "user"},
-    )
-    assert mismatch.status_code == 403
+    assert (await oidc_http.get("login", params={"prompt": "none"})).status_code == 422
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("oidc_http", "ingress", "expected"),
-    [
-        ("manager", None, "/auth"),
-        ("user", None, "/portal/auth"),
-        ("manager,user", "manager", "/auth"),
-        ("manager,user", "user", "/portal/auth"),
-        ("manager,user", None, "/portal/auth"),
-    ],
-    indirect=["oidc_http"],
-)
-async def test_oidc_callback_error_without_state_uses_ingress_or_connection(oidc_http, ingress, expected):
-    headers = {"X-Jiuwen-Web-Surface": ingress} if ingress else {}
-    response = await oidc_http.get("callback", headers=headers, params={"state": "missing", "surface": "manager"})
-    assert response.status_code == 303
-    assert response.headers["location"] == f"{expected}?federation_error=authentication_failed"
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("oidc_http", ["manager,user"], indirect=True)
-@pytest.mark.parametrize(("started_on", "expected"), [("manager", "/auth"), ("user", "/portal/auth")])
-async def test_shared_oidc_callback_error_uses_validated_state(oidc_http, runtime, started_on, expected):
-    login = await oidc_http.get("login", params={"surface": started_on})
-    assert login.status_code == 303
-    state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
-    other = "user" if started_on == "manager" else "manager"
-    params = {"state": state, "error": "access_denied", "surface": other}
-    response = await oidc_http.get("callback", params=params)
-    assert response.status_code == 303
-    assert response.headers["location"] == f"{expected}?federation_error=authentication_failed"
-    assert await runtime.handler.get("federation_login_state", {"request_id": state}) is None
-    assert not await runtime.handler.list_records("federation_login_code", {}, limit=1, offset=0)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("oidc_http", "failure", "expected"),
-    [
-        ("manager", "expired", "/auth"),
-        ("manager,user", "expired", "/portal/auth"),
-        ("manager,user", "unbound", "/portal/auth"),
-    ],
-    indirect=["oidc_http"],
-)
-async def test_oidc_callback_error_ignores_unverified_state(oidc_http, runtime, failure, expected):
-    login = await oidc_http.get("login", params={"surface": "manager"})
-    assert login.status_code == 303
+@pytest.mark.parametrize("oidc_http", ["user", "manager", "manager,user"], indirect=True)
+@pytest.mark.parametrize("failure", ["missing", "expired", "unbound", "denied"])
+async def test_callback_error_uses_registered_path(oidc_http, runtime, failure):
+    login = await oidc_http.get("login")
     state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
     if failure == "expired":
         await _expire_login_state(runtime, state)
-    else:
+    elif failure == "unbound":
         oidc_http.cookies.clear()
-    response = await oidc_http.get("callback", params={"state": state, "code": "unused"})
+    elif failure == "missing":
+        state = "missing"
+    params = {"state": state, "error": "access_denied"} if failure == "denied" else {"state": state, "code": "unused"}
+    response = await oidc_http.get("callback", params=params)
     assert response.status_code == 303
-    assert response.headers["location"] == f"{expected}?federation_error=authentication_failed"
+    assert response.headers["location"] == "/auth?federation_error=authentication_failed"
     assert not any(path.endswith("/token") for path in runtime.calls)
 
 
@@ -1174,9 +1019,8 @@ def test_multiple_connections_and_invalid_configuration(tmp_path):
         load_oidc_connections(settings)
 
 
-async def _environment_login(http, runtime, surface, flow):
+async def _environment_login(http, runtime, flow):
     root = "/v1/auth/federation"
-    http.headers["X-Jiuwen-Web-Surface"] = surface
     listed = (await http.get(f"{root}/connections")).json()["connections"]
     assert [(c["connection_id"], c["flow"]) for c in listed] == [("keycloak", flow)]
     if flow == "server_code":
@@ -1184,7 +1028,7 @@ async def _environment_login(http, runtime, surface, flow):
         assert login.status_code == 303
         state = parse_qs(urlsplit(login.headers["location"]).query)["state"][0]
         row = await runtime.handler.get("federation_login_state", {"request_id": state})
-        assert row.data["surface"] == surface
+        assert row.data["redirect_uri"] == CALLBACK
         runtime.codes["test-code"] = row.data
         callback = await http.get(
             f"{root}/keycloak/callback", params={"state": state, "code": "test-code"}
@@ -1199,7 +1043,7 @@ async def _environment_login(http, runtime, surface, flow):
         )
     assert response.status_code == 200
     claims = decode_access_token(response.json()["access_token"])
-    assert claims["surface"] == surface
+    assert "surface" not in claims
     assert not claims["is_admin"]
     return claims["sub"]
 
@@ -1227,48 +1071,15 @@ async def _environment_login(http, runtime, surface, flow):
     ],
     ids=["legacy-server", "legacy-browser", "sso"],
 )
-@pytest.mark.parametrize(
-    "configured,expected", [(None, "user"), ("", "user"), ("user", "user"), ("manager", "manager")]
-)
-async def test_environment_connection_surface(
-    runtime, monkeypatch, flow, overrides, configured, expected
-):
-    variable = "IDENTITY_FEDERATION_OIDC_SURFACE"
-    if configured is None:
-        monkeypatch.delenv(variable, raising=False)
-    else:
-        monkeypatch.setenv(variable, configured)
+async def test_environment_connections_offer_login_on_both_pages(runtime, flow, overrides):
     service = await IdentityFederationService.create(runtime.handler, _settings(**overrides))
     try:
         async with _federation_client(service) as http:
-            other = "manager" if expected == "user" else "user"
-            await _assert_hidden_on_surface(http, runtime, other)
-            await _environment_login(http, runtime, expected, flow)
+            listed = (await http.get("/v1/auth/federation/connections")).json()["connections"]
+            assert listed[0]["surface"] is None
+            await _environment_login(http, runtime, flow)
     finally:
         await service.close()
-
-
-@pytest.mark.parametrize("value", ["both", "Manager", " "])
-def test_environment_rejects_unknown_surface(monkeypatch, value):
-    from pydantic import ValidationError
-
-    monkeypatch.setenv("IDENTITY_FEDERATION_OIDC_SURFACE", value)
-    with pytest.raises(ValidationError, match="IDENTITY_FEDERATION_OIDC_SURFACE"):
-        _settings()
-
-
-@pytest.mark.parametrize("configured", [None, "", "manager"])
-def test_environment_surface_does_not_enable_or_override_connections(tmp_path, monkeypatch, configured):
-    if configured is None:
-        monkeypatch.delenv("IDENTITY_FEDERATION_OIDC_SURFACE", raising=False)
-    else:
-        monkeypatch.setenv("IDENTITY_FEDERATION_OIDC_SURFACE", configured)
-    disabled = _settings(IDENTITY_FEDERATION_OIDC_ISSUER="")
-    assert federation_connections.load_oidc_connections(disabled) == []
-    shared = _connection_file_settings(tmp_path)
-    assert federation_connections.load_oidc_connections(shared)[0].surface is None
-    restricted = _connection_file_settings(tmp_path, surface="user")
-    assert federation_connections.load_oidc_connections(restricted)[0].surface == "user"
 
 
 @pytest.mark.asyncio
