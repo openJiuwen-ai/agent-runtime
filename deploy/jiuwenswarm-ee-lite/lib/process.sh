@@ -47,6 +47,14 @@ par_run() {
   _PAR_PIDS+=($!); _PAR_NAMES+=("$name"); _PAR_LOGS+=("$log")
 }
 
+# 打印任务日志尾部(CI/容器里 stdout 是唯一可见出口,失败必须带出内容)
+_dump_task_log() {
+  local f="$1" lines="${2:-40}"
+  echo "----- 任务日志尾部($f 最后 $lines 行)-----"
+  tail -n "$lines" "$f" 2>/dev/null || echo "(无日志文件)"
+  echo
+}
+
 par_wait() {
   local rc=0 i
   for i in "${!_PAR_PIDS[@]}"; do
@@ -55,7 +63,9 @@ par_wait() {
       info "[$name] 完成"
     else
       local ec; ec=$(cat "$log.exit" 2>/dev/null || echo '?')
-      fail "[$name] 失败 exit=$ec (日志: $log)"; PAR_FAILED+=("$name"); rc=1
+      fail "[$name] 失败 exit=$ec (日志: $log)"
+      _dump_task_log "$log"
+      PAR_FAILED+=("$name"); rc=1
     fi
   done
   _PAR_PIDS=(); _PAR_NAMES=(); _PAR_LOGS=()

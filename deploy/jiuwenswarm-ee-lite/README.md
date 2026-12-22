@@ -66,6 +66,7 @@ docker run -d --name lite --init   -p 19003:19003 -p 19012:19012 -p 19000:19000 
 | 命令 | 作用 |
 |---|---|
 | `./deploy.sh init` | 一键初始化:90-stop 清场→克隆→同步→构建→全栈→**bind**→聊天验证(有界重试 4 次)。等价 `90-stop + (克隆/同步) + 01-build-web + up + manager up + bind` |
+| `./deploy.sh smoke` | 冒烟自检:同 init 但**不含前端构建**(无需 nodejs);跑完后接 `verify` 全绿即系统可用 |
 | `./deploy.sh up` | 运行面拉起:mock LLM(:65501)+ runtime(:8091)+ gateway(:19000) |
 | `./deploy.sh down` | 停运行面(按端口树杀,含 pod 子树) |
 | `./deploy.sh manager up` | 管理面+用户面拉起:identity(:8770)/ manager(:8765)/ manager_web(:19003)/ user_backend(:19013)/ user_web(:19012) |
@@ -129,10 +130,11 @@ SWARM_CODE_PATH=...
 
 - `RUNTIME_CODE_PATH` 覆盖整个 agent-runtime 仓——runtime、identity、manager、
   manager_web 一并定向(同一仓)
-- dev 且设了路径的仓:克隆/更新与 uv sync 全部跳过(依赖由开发者在自己的
-  检出里 uv sync 到可拉起状态)
-- jiuwenswarm 是 dev 检出时,agent-gateway/foundation 顶升也跳过(venv 归
-  开发者管);仅 gateway 是 dev 检出时,pod 内 sdk 改为 editable 挂向该检出
+- 路径可绝对可相对(相对按 lite 目录解析,如 `../../` 指向本 monorepo 根;
+  工具会统一转为绝对路径)
+- dev 且设了路径的仓:克隆/更新跳过,**uv sync 照常执行**(幂等增量,各仓
+  用各自 uv.lock;CI 上 dev 模式同样自给自足,无需手动 sync)
+- 仅 gateway 是 dev 检出时,pod 内 sdk 改为 editable 挂向该检出
 
 ## 常见问题
 

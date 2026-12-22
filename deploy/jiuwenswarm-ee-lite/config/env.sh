@@ -20,8 +20,8 @@
 
 # ---- dev 模式(.env.custom 可选;见该文件内的规则说明) ----
 # MODE=dev 且设置了对应 *_CODE_PATH 的仓:代码定向到宿主机开发检出,
-# 00-repos.sh 跳过克隆/更新、10-sync.sh 跳过 uv sync(依赖由开发者自行
-# uv sync 到可拉起状态);未设置/留空的仓仍走 repos/ 克隆+同步。
+# 00-repos.sh 跳过克隆/更新;10-sync.sh 照常 uv sync(幂等增量,各仓用
+# 各自 uv.lock);未设置/留空的仓仍走 repos/ 克隆+同步。
 ENV_CUSTOM_FILE="$ROOT/.env.custom"
 [[ -f "$ENV_CUSTOM_FILE" ]] && source "$ENV_CUSTOM_FILE"
 
@@ -45,6 +45,25 @@ if (( _DEV_MODE )); then
   fi
 fi
 unset _DEV_MODE ENV_CUSTOM_FILE
+
+# CODE_PATH 允许相对路径(按本 lite 目录解析)——统一先转绝对:下游
+# venvs.env、spawn 的 cd 与 env <python>、PYTHONPATH 片段都拿它拼路径。
+# 若保持相对,spawn 先 cd 进服务目录、env 里的相对 python 路径仍按 deploy
+# 目录拼就基准漂移——三层深的服务目录(applications/manager/identity_center)
+# 会拼出 applications/applications/... 导致 env: No such file。目录不存在时
+# 保留原值,交给 _check_dev_checkout 报错。
+_lite_abs_dir() {
+  local d="$1" a
+  case "$d" in
+    /*) printf '%s' "$d"; return 0 ;;
+  esac
+  a="$(cd -- "$ROOT/$d" 2>/dev/null && pwd)" \
+    && printf '%s' "$a" || printf '%s' "$d"
+}
+REPO_RUNTIME=$(_lite_abs_dir "$REPO_RUNTIME")
+REPO_GATEWAY=$(_lite_abs_dir "$REPO_GATEWAY")
+REPO_JIUWENCLAW=$(_lite_abs_dir "$REPO_JIUWENCLAW")
+unset -f _lite_abs_dir
 
 # dev 检出有效性校验(目录+git 仓;不通过立即报错,避免半路莫名其妙)
 _check_dev_checkout() {
