@@ -3,9 +3,11 @@
 
 不依赖 metrics-server；用量来自节点 kubelet Summary（经 API Server
 ``nodes/proxy``）。凭证优先级：
-1. ``MANAGER_DEPLOY_KUBECONFIG``（k8s 部署卷）
-2. ``MANAGER_DEPLOY_TOKEN`` + ``MANAGER_DEPLOY_API_SERVER``（OpenShift token 卷）
+1. ``MANAGER_DEPLOY_KUBECONFIG``（k8s 部署卷；集群内会把不可达的 server 改写为 in-cluster 入口）
+2. ``MANAGER_DEPLOY_TOKEN`` + ``MANAGER_DEPLOY_API_SERVER``（OpenShift token 卷，同样改写）
 3. in-cluster ServiceAccount
+
+kubeconfig / token 建连后若列 Pod 仍因 DNS / 连接失败，且进程在集群内，再回落 ServiceAccount。
 
 Token 路径默认校验证书：
 - ``MANAGER_DEPLOY_SSL_CA_CERT``：自定义 CA 文件
@@ -18,8 +20,10 @@ from __future__ import annotations
 import os
 import time
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Literal
 
+from manager_server.infrastructure.k8s.apiserver import in_cluster, rewrite_apiserver_url
 from manager_server.infrastructure.logger import get_logger
 
 _log = get_logger(__name__)
@@ -259,9 +263,32 @@ def _resolve_deploy_ssl_ca_cert() -> str | None:
     return None
 
 
-async def _build_api_client():
+async def _apply_reachable_host(configuration) -> None:
+    original = str(getattr(configuration, "host", "") or "").strip()
+    rewritten = await rewrite_apiserver_url(original)
+    if rewritten and rewritten != original.rstrip("/"):
+        configuration.host = rewritten
+
+
+async def _build_incluster_api_client():
     from kubernetes_asyncio import client, config
     from kubernetes_asyncio.config.config_exception import ConfigException
+
+    try:
+        config.load_incluster_config()
+    except ConfigException as exc:
+        raise RuntimeError(
+            "kubernetes credentials unavailable "
+            "(no deploy kubeconfig/token and not in-cluster)"
+        ) from exc
+    return client.ApiClient()
+
+
+async def _build_api_client(*, prefer_incluster: bool = False):
+    from kubernetes_asyncio import client, config
+
+    if prefer_incluster:
+        return await _build_incluster_api_client(), "incluster"
 
     kubeconfig = (os.getenv("MANAGER_DEPLOY_KUBECONFIG") or "").strip()
     token_path = (os.getenv("MANAGER_DEPLOY_TOKEN") or "").strip()
@@ -269,13 +296,15 @@ async def _build_api_client():
 
     if kubeconfig and os.path.isfile(kubeconfig):
         await config.load_kube_config(config_file=kubeconfig)
-        return client.ApiClient()
+        configuration = client.Configuration.get_default_copy()
+        await _apply_reachable_host(configuration)
+        return client.ApiClient(configuration), "kubeconfig"
 
     if token_path and os.path.isfile(token_path) and api_server:
-        with open(token_path, encoding="utf-8") as handle:
-            token = handle.read().strip()
+        token = Path(token_path).read_text(encoding="utf-8").strip()
         configuration = client.Configuration()
         configuration.host = api_server
+        await _apply_reachable_host(configuration)
         configuration.api_key = {"authorization": f"Bearer {token}"}
         skip_tls = _env_flag_true("MANAGER_DEPLOY_INSECURE_SKIP_TLS_VERIFY")
         if skip_tls:
@@ -297,16 +326,32 @@ async def _build_api_client():
                         "or MANAGER_DEPLOY_INSECURE_SKIP_TLS_VERIFY=true only for non-prod"
                     ),
                 )
-        return client.ApiClient(configuration)
+        return client.ApiClient(configuration), "token"
 
-    try:
-        config.load_incluster_config()
-    except ConfigException as exc:
-        raise RuntimeError(
-            "kubernetes credentials unavailable "
-            "(no deploy kubeconfig/token and not in-cluster)"
-        ) from exc
-    return client.ApiClient()
+    return await _build_incluster_api_client(), "incluster"
+
+
+_CONNECT_FAIL_MARKERS = (
+    "cannot connect",
+    "name or service not known",
+    "no such host",
+    "connection refused",
+    "temporary failure in name resolution",
+    "certificate",
+    "ssl",
+    "timed out",
+    "timeout",
+)
+
+
+def _listed_connect_failed(listed: dict[ComponentType, list[Any] | str]) -> bool:
+    errors = [value for value in listed.values() if isinstance(value, str)]
+    if len(errors) != len(COMPONENT_LABEL_SELECTORS):
+        return False
+    text = " ".join(errors).lower()
+    if "forbidden" in text:
+        return False
+    return any(marker in text for marker in _CONNECT_FAIL_MARKERS)
 
 
 async def _list_pods(api_client, *, namespace: str, label_selector: str) -> list[Any]:
@@ -445,13 +490,69 @@ async def _usage_for_pods(
     return {}, ("; ".join(errors) if errors else "kubelet summary returned no pods")
 
 
+async def _collect_namespace_inventory(api_client, *, namespace: str) -> tuple[
+    NamespaceInventory, dict[ComponentType, list[Any] | str]
+]:
+    listed: dict[ComponentType, list[Any] | str] = {}
+    all_pods: list[Any] = []
+    components: list[ComponentInventory] = []
+    for ctype, selector in COMPONENT_LABEL_SELECTORS.items():
+        try:
+            pods = await _list_pods(
+                api_client, namespace=namespace, label_selector=selector
+            )
+            listed[ctype] = pods
+            all_pods.extend(pods)
+        except Exception as exc:  # noqa: BLE001
+            status = getattr(exc, "status", None)
+            listed[ctype] = (
+                f"pods list forbidden ({status})"
+                if status == 403
+                else f"pods list failed: {exc}"
+            )
+
+    usage_map, metrics_error = await _usage_for_pods(
+        api_client, namespace=namespace, pods=all_pods
+    )
+
+    for ctype in COMPONENT_LABEL_SELECTORS:
+        entry = listed.get(ctype)
+        inventory = ComponentInventory(type=ctype, metrics_error=metrics_error)
+        if isinstance(entry, str):
+            inventory.pods_error = entry
+            components.append(inventory)
+            continue
+        for pod in entry or []:
+            meta = getattr(pod, "metadata", None)
+            status = getattr(pod, "status", None)
+            name = str(getattr(meta, "name", "") or "").strip()
+            if not name:
+                continue
+            cpu_fmt, mem_fmt = usage_map.get(name, (None, None))
+            inventory.pods.append(
+                PodInventoryItem(
+                    name=name,
+                    phase=str(getattr(status, "phase", "") or "") or "Unknown",
+                    ready=_pod_ready(pod),
+                    restarts=_pod_restarts(pod),
+                    started_at=_pod_started_at(pod),
+                    cpu=cpu_fmt,
+                    memory=mem_fmt,
+                    cpu_limit=format_cpu_millicores(_container_limit(pod, "cpu")),
+                    memory_limit=format_memory_mib(_container_limit(pod, "memory")),
+                )
+            )
+        components.append(inventory)
+    return NamespaceInventory(namespace=namespace, components=components), listed
+
+
 async def list_component_inventory(namespace: str) -> NamespaceInventory:
     """按组件 label 拉取指定命名空间的 Pod + kubelet Summary 用量。"""
     ns = str(namespace or "").strip() or "default"
     components: list[ComponentInventory] = []
 
     try:
-        api_client = await _build_api_client()
+        api_client, source = await _build_api_client()
     except Exception as exc:  # noqa: BLE001
         _log.warning("k8s_inventory_client_failed", error=str(exc))
         for ctype in COMPONENT_LABEL_SELECTORS:
@@ -461,58 +562,30 @@ async def list_component_inventory(namespace: str) -> NamespaceInventory:
         return NamespaceInventory(namespace=ns, components=components, k8s_error=str(exc))
 
     try:
-        listed: dict[ComponentType, list[Any] | str] = {}
-        all_pods: list[Any] = []
-        for ctype, selector in COMPONENT_LABEL_SELECTORS.items():
+        inventory, listed = await _collect_namespace_inventory(api_client, namespace=ns)
+        if (
+            source != "incluster"
+            and in_cluster()
+            and _listed_connect_failed(listed)
+        ):
+            _log.warning(
+                "k8s_inventory_fallback_incluster",
+                source=source,
+                namespace=ns,
+            )
+            await api_client.close()
+            api_client = None
             try:
-                pods = await _list_pods(
-                    api_client, namespace=ns, label_selector=selector
+                api_client, _ = await _build_api_client(prefer_incluster=True)
+                inventory, _ = await _collect_namespace_inventory(
+                    api_client, namespace=ns
                 )
-                listed[ctype] = pods
-                all_pods.extend(pods)
             except Exception as exc:  # noqa: BLE001
-                status = getattr(exc, "status", None)
-                listed[ctype] = (
-                    f"pods list forbidden ({status})"
-                    if status == 403
-                    else f"pods list failed: {exc}"
-                )
-
-        usage_map, metrics_error = await _usage_for_pods(
-            api_client, namespace=ns, pods=all_pods
-        )
-
-        for ctype in COMPONENT_LABEL_SELECTORS:
-            entry = listed.get(ctype)
-            inventory = ComponentInventory(type=ctype, metrics_error=metrics_error)
-            if isinstance(entry, str):
-                inventory.pods_error = entry
-                components.append(inventory)
-                continue
-            for pod in entry or []:
-                meta = getattr(pod, "metadata", None)
-                status = getattr(pod, "status", None)
-                name = str(getattr(meta, "name", "") or "").strip()
-                if not name:
-                    continue
-                cpu_fmt, mem_fmt = usage_map.get(name, (None, None))
-                inventory.pods.append(
-                    PodInventoryItem(
-                        name=name,
-                        phase=str(getattr(status, "phase", "") or "") or "Unknown",
-                        ready=_pod_ready(pod),
-                        restarts=_pod_restarts(pod),
-                        started_at=_pod_started_at(pod),
-                        cpu=cpu_fmt,
-                        memory=mem_fmt,
-                        cpu_limit=format_cpu_millicores(_container_limit(pod, "cpu")),
-                        memory_limit=format_memory_mib(_container_limit(pod, "memory")),
-                    )
-                )
-            components.append(inventory)
-        return NamespaceInventory(namespace=ns, components=components)
+                _log.warning("k8s_inventory_incluster_fallback_failed", error=str(exc))
+        return inventory
     finally:
-        await api_client.close()
+        if api_client is not None:
+            await api_client.close()
 
 
 __all__ = (
