@@ -210,6 +210,10 @@ class LiteSecurityRenderTest(unittest.TestCase):
         cases = [
             dict(mode="full", stage="off", cluster_type="k8s",
                  sandbox_type="jiuwenbox"),
+            dict(mode="routing", stage="off", cluster_type="k8s",
+                 sandbox_type="jiuwenbox"),
+            dict(mode="off", stage="off", cluster_type="k8s",
+                 sandbox_type="jiuwenbox"),
             dict(mode="routing", stage="off", cluster_type="openshift",
                  sandbox_type="off"),
             dict(mode="off", stage="off", cluster_type="k8s",
