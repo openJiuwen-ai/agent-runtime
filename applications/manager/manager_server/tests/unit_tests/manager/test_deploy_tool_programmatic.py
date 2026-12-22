@@ -140,22 +140,19 @@ async def test_keycloak_publish_reaches_both_consumers(tmp_path: Path, platform:
         if path.is_file():
             assert b"synthetic-render-marker" not in path.read_bytes()
     secret = {"secretRef": {"name": "skill-publish"}}
-    configs = {}
-    for name in ("gateway", "agentserver"):
-        config = yaml.safe_load((conf / f"{name}-env.configmap.yaml").read_text())
+    gateway_config = yaml.safe_load((conf / "gateway-env.configmap.yaml").read_text())
+    agent_config = yaml.safe_load((conf / "agentserver-env.configmap.yaml").read_text())
+    for config in (gateway_config, agent_config):
         data = config["data"]
         assert data["TEAM_SKILLS_HUB_BASE_URL"] == "https://hub.example.test"
         assert data["TEAM_SKILLS_HUB_AUTH_MODE"] == "keycloak"
         assert "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN" not in data
-        configs[name] = {"configMapRef": {"name": config["metadata"]["name"]}}
-        if name == "gateway":
-            assert data["GATEWAY_IDENTITY_CENTER_URL"] == "http://jiuwenswarm-identity:8770"
-            assert data[_HTTP_OPT_IN] == "true"
-        else:
-            assert _HTTP_OPT_IN not in data
+    assert gateway_config["data"]["GATEWAY_IDENTITY_CENTER_URL"] == "http://jiuwenswarm-identity:8770"
+    assert gateway_config["data"][_HTTP_OPT_IN] == "true"
+    assert _HTTP_OPT_IN not in agent_config["data"]
 
     gateway = next(c for c in _workload_containers(conf / "gateway.yaml") if c["name"] == "gateway")
-    assert configs["gateway"] in gateway["envFrom"]
+    assert {"configMapRef": {"name": gateway_config["metadata"]["name"]}} in gateway["envFrom"]
     assert gateway["envFrom"].count(secret) == 1
     agents = []
     if mode != "full":
@@ -166,8 +163,9 @@ async def test_keycloak_publish_reaches_both_consumers(tmp_path: Path, platform:
             assert secret not in container.get("envFrom", [])
         imported = json.loads((conf / "agentserver.json").read_text())["rawdata"]["containers"]
         agents.append(next(c for c in imported if c["container_id"] == "c-agentserver"))
+    agent_ref = {"configMapRef": {"name": agent_config["metadata"]["name"]}}
     for agent in agents:
-        assert configs["agentserver"] in agent["envFrom"]
+        assert agent_ref in agent["envFrom"]
         assert agent["envFrom"].count(secret) == 1
 
 
