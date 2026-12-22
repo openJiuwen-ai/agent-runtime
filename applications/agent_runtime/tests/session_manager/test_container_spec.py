@@ -615,6 +615,8 @@ def test_build_canonical_main_golden():
         "security_context": {"run_as_user": 1000, "run_as_group": 1000,
                              "privileged": False, "capabilities_add": [],
                              "capabilities_drop": [],
+                             "run_as_non_root": None,
+                             "allow_privilege_escalation": None,
                              "seccomp_unconfined": False,
                              "apparmor_unconfined": False,
                              "selinux_type": None,

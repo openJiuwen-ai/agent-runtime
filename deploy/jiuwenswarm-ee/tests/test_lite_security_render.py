@@ -176,6 +176,27 @@ class LiteSecurityRenderTest(unittest.TestCase):
                                 rt_env.get("AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST", ""),
                                 PROFILE if stage == "local" else "")
 
+    def test_k8s_lite_keeps_original_security_context(self):
+        """普通 K8s Lite 保持改前 root+caps 规格，不受 OCP rootless 改动影响。"""
+        for mode in ("full", "routing", "off"):
+            with self.subTest(mode=mode):
+                code, out, files = self._render(
+                    mode=mode, stage="off", cluster_type="k8s",
+                    sandbox_type="jiuwenbox-lite")
+                self.assertEqual(code, 0, out)
+                _, target = self._target(files["conf"], mode)
+                sec = target["securityContext"]
+                self.assertEqual(sec.get("runAsUser"), 0)
+                self.assertEqual(sec.get("runAsGroup"), 0)
+                self.assertEqual(
+                    set(sec.get("capabilities", {}).get("add") or []),
+                    {"SETUID", "SETGID", "SETFCAP"})
+                self.assertNotIn("runAsNonRoot", sec)
+                self.assertNotIn("allowPrivilegeEscalation", sec)
+                self.assertNotIn("seLinuxOptions", sec)
+                self.assertEqual(sec.get("seccompProfile"),
+                                 {"type": "Unconfined"})
+
     def test_target_is_unique_when_rendered_twice(self):
         for mode in ("full", "routing"):
             with self.subTest(mode=mode):

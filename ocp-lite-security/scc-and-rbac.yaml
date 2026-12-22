@@ -56,9 +56,12 @@ items:
     allowHostPorts: false
     allowPrivilegeEscalation: false
     allowPrivilegedContainer: false
-    allowedCapabilities:
-      - NET_BIND_SERVICE
+    # No container binds a privileged port and the lite sidecar drops ALL,
+    # so no capability may be added back.
+    allowedCapabilities: []
     defaultAddCapabilities: null
+    # OCP skips the deploy tool's runAs injection, so the SCC must assign a
+    # namespace fsGroup for the rootless sidecar's emptyDir/PVC volume access.
     fsGroup:
       type: MustRunAs
     groups: []
@@ -82,9 +85,9 @@ items:
       - localhost/jiuwenbox-lite.json
     supplementalGroups:
       type: RunAsAny
-    # Allow host-level user namespaces so the rootless sidecar can create the
-    # user namespace bwrap needs; validated on OCP 4.22 / RHCOS 9.8.
-    userNamespaceLevel: AllowHostLevel
+    # userNamespaceLevel is omitted on purpose: AllowHostLevel is the OCP 4.22
+    # default and only governs pod-level hostUsers:false, not in-container
+    # unshare(CLONE_NEWUSER) performed by bwrap.
     users: []
     volumes:
       - configMap

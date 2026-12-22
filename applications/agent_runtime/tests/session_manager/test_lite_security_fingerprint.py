@@ -122,6 +122,58 @@ def test_old_row_missing_new_keys_defaults_none_and_new_values_roundtrip():
     assert cont["security_context"]["seccomp_unconfined"] is False
 
 
+def test_full_roundtrip_json_db_restore_normalize_runtime_check():
+    """JSON 解析→DB 行→读取恢复→规范化→Runtime 安全校验：新增字段全程不丢。"""
+    from agent_runtime.config import LiteSecurityApproval
+    from agent_runtime.resource_manager.lite_security import verify_lite_security
+
+    image = "box:1"
+    wire = {
+        "container_id": "c-jiuwenbox", "name": "jiuwenbox", "image": image,
+        "env": [
+            {"name": "JIUWENBOX_POLICY_PATH", "value": POLICY_PATH},
+            {"name": "JIUWENBOX_LISTEN", "value": "http://0.0.0.0:8321"},
+        ],
+        "securityContext": {
+            "runAsNonRoot": True, "allowPrivilegeEscalation": False,
+            "capabilities": {"drop": ["ALL"]},
+            "seLinuxOptions": {"type": TYPE},
+            "seccompProfile": {"type": "Localhost",
+                               "localhostProfile": PROFILE},
+        },
+    }
+    # 1) JSON 解析
+    parsed = parse_container_spec(wire, "containers[1]", role="sidecar")
+    assert parsed["security_context"]["run_as_non_root"] is True
+    assert parsed["security_context"]["allow_privilege_escalation"] is False
+    # 2) 写入数据库记录
+    row = container_row_from_spec(parsed)
+    assert row["security_context"]["run_as_non_root"] is True
+    assert row["security_context"]["allow_privilege_escalation"] is False
+    # 3) 读取恢复（P0: from_row 曾丢字段，导致 Full 模式安全校验失败）
+    restored = container_spec_from_row(SimpleNamespace(**row))
+    assert restored["security_context"]["run_as_non_root"] is True
+    assert restored["security_context"]["allow_privilege_escalation"] is False
+    assert restored == parsed
+    # 4) 规范化
+    box = build_canonical(restored, canonical_volumes([], "volumes"),
+                          "c", role="sidecar")
+    box = normalize_container(box, role="sidecar")
+    assert box["security_context"]["run_as_non_root"] is True
+    assert box["security_context"]["allow_privilege_escalation"] is False
+    # 5) Runtime 安全校验
+    approval = LiteSecurityApproval(
+        selinux_type=TYPE, approved_image=image,
+        seccomp_localhost_profile=PROFILE)
+    pod_spec = {
+        "namespace": "zgs", "pod_labels": {}, "ready_timeout": 300,
+        "ready_poll_interval": 2,
+        "main_container": {"name": "agent", "image": "agentserver:1"},
+        "sidecars": [box],
+    }
+    verify_lite_security(pod_spec, approval, "zgs")
+
+
 def test_illegal_cached_lite_sidecar_raises_instead_of_silent_drop():
     bad = {
         "name": "jiuwenbox", "image": "box:1",

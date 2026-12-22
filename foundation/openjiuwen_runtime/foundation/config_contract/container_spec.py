@@ -1039,6 +1039,7 @@ def container_spec_from_row(row: Any) -> Optional[dict[str, Any]]:
     secctx = {key: secctx.get(key, default) for key, default in (
         ("run_as_user", None), ("run_as_group", None), ("privileged", False),
         ("capabilities_add", []), ("capabilities_drop", []),
+        ("run_as_non_root", None), ("allow_privilege_escalation", None),
         ("seccomp_unconfined", False), ("apparmor_unconfined", False),
         ("selinux_type", None), ("seccomp_localhost_profile", None))}
     probe = getattr(row, "readiness_probe", None)
