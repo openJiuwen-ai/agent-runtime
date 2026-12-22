@@ -539,6 +539,8 @@ claude -p --output-format stream-json --input-format stream-json --verbose
        --include-partial-messages --permission-mode manual
        --permission-prompt-tool stdio
        --setting-sources ""
+       --settings '{"permissions": {"blockReadsOutsideWorkingDirectories": true,
+                                    "blockWritesOutsideWorkingDirectories": true}}'
        --session-id <新的会话标识>  或  --resume <旧的会话标识>
        --mcp-config <临时文件>
 ```
@@ -548,8 +550,9 @@ claude -p --output-format stream-json --input-format stream-json --verbose
 - `--verbose` 和 `--include-partial-messages`：不加的话，命令行模式不输出中间过程，拿不到流式文字。
 - `--permission-prompt-tool stdio`：告诉 CLI 需要审批时来问适配器。`stdio` 是保留值，官方 SDK 也是这么传的。只传 `--permission-prompts host` 不起作用，CLI 会自己拒绝。适配器只在宿主能回答审批时才加这个参数，加了没人答，工具调用会一直等。
 - `--setting-sources ""`：不读机器上的本地配置。企业环境里配置只应该来自宿主，否则本机的一份配置文件就能改掉端点或权限。
+- `--settings`：宿主交给 CLI 的一份权限设置，现在只有"文件工具不读写工作目录之外的路径"一条。它和上一条是两回事：上一条是不读机器上的配置文件，这一条是宿主自己给的。为什么加它见 9.4。
 
-**起子进程。** 工作目录用上下文的 `cwd`。环境变量继承宿主进程的，只去掉这一家自己的前缀，再加上下文的 `env` 和模型端点、令牌（写成 `ANTHROPIC_BASE_URL` 和 `ANTHROPIC_AUTH_TOKEN`）。
+**起子进程。** 工作目录用上下文的 `cwd`。环境变量继承宿主进程的，但先去掉口令类变量，名字里带 `PASSWORD`、`SECRET`、`TOKEN`、`CREDENTIAL`、`API_KEY`、`ACCESS_KEY` 的都不传，只留这家调模型用的 `ANTHROPIC_AUTH_TOKEN` 和 `ANTHROPIC_API_KEY`（原因见 9.4）；再去掉这一家自己的前缀，加上下文的 `env` 和模型端点、令牌（写成 `ANTHROPIC_BASE_URL` 和 `ANTHROPIC_AUTH_TOKEN`）。
 
 上下文里用到的是 `cwd`、`env`、`system_prompt`、`mcp_servers`、`host_capabilities`、`checkpoint`、`resume_policy`。
 
@@ -737,11 +740,22 @@ Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 还是全进程共用一个，�
 
 同一个会话 id 出现在两个租户下，是两个互不相干的会话。
 
-### 9.4 沙箱现在不做
+### 9.4 挡住了什么，还挡不住什么
 
-工作目录分开，保证的是各租户互不干扰，挡不住故意去读：工具拿到路径，就能读到别的租户的目录。子进程还继承着宿主的全部环境变量，数据库口令也在里面。所以现在做到的是"不串"，不是"防读"。
+工作目录分开，保证的是各租户互不干扰。2026-12-22 又加了两条轻量的限制，都只动适配器：
 
-给多个租户放开 Bash 这类工具之前，要重新决定上不上沙箱。本仓的 jiuwenbox 是现成的手段，能不能包住厂商 CLI 没有验证过。
+- **Claude Code 的文件工具只认租户目录。** 宿主启动 CLI 时用 `--settings` 打开 `blockReadsOutsideWorkingDirectories` 和 `blockWritesOutsideWorkingDirectories`。`Read`、`Write` 碰工作目录之外的路径直接被拒绝，不发审批；`Edit` 读不了外面的文件，也就改不了。和权限模式无关，`manual` 和 `bypassPermissions` 下都一样，2.1.332 上两种模式都实测过。符号链接和绝对路径也算外面。工作目录之外确实要读写的目录，在适配器配置的 `add_dirs` 里加。
+- **厂商子进程不再继承口令类环境变量。** 宿主进程的环境里带着整个平台的口令，部署时各组件共用一份 Secret。原先原样传给 CLI，CLI 跑的命令一条 `printenv` 就能读出来。现在名字里带 `PASSWORD`、`SECRET`、`TOKEN`、`CREDENTIAL`、`API_KEY`、`ACCESS_KEY` 的变量都不传，只留各家调模型用的凭据（`providers/env.py`，三个适配器共用）。按名字判断是有意的轻量做法：新增口令变量要照这个命名，否则会漏过去；子进程确实要用的，在适配器配置的 `env` 里显式写。
+
+还挡不住的：
+
+- shell 命令。`cat ../<别的租户>/文件` 不归上面两个开关管。`manual` 模式下读工作目录之外的路径会发审批，但审批问的就是发起人，自己点同意就过；选过一次"本会话始终允许"某个工具之后，适配器按工具名放行它后面的全部调用，不再区分路径。`bypassPermissions` 模式下连审批都没有。
+- 放开了配置来源，共用配置目录就能改掉它。`setting_sources` 里带上 `user` 之后，`CLAUDE_CONFIG_DIR/settings.json` 里写一行 `additionalDirectories` 就能把别的目录加成工作目录，实测过，不用审批。把开关本身关掉不行，命令行上的设置优先。这个目录所有租户共用，所以别放开配置来源；默认是空的，没有这条路。
+- 模型令牌还在子进程的环境里，CLI 调模型要用它。
+- 共用的配置目录里是所有租户的对话记录，用 shell 读得到。
+- codex 和 dsh 的文件工具没有加限制。
+
+要挡住 shell，只能每个租户一个容器。本仓的 jiuwenbox 是现成的手段，能不能包住厂商 CLI 没有验证过。
 
 ### 9.5 改了什么
 
@@ -751,7 +765,7 @@ Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 还是全进程共用一个，�
 |---|---|
 | app | `tenancy.py` 读三个头、算租户键；`server.py` 里一元和流式的包装先认租户，认不出就拒绝；工作目录按租户键派生 |
 | host | 时间线的每个方法带上 `agent_id`；会话表的键加上作用域 |
-| providers | 没改 |
+| providers | 2026-12-21 没改。2026-12-22 加了 9.4 的两条：Claude Code 启动时带 `--settings`；三个适配器拼子进程环境时先去掉口令类变量 |
 
 会话 id 不再出现在路径里，原来的 `_session_dir` 连同它防路径逃逸的逻辑一起删掉了。
 
@@ -766,6 +780,7 @@ Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 还是全进程共用一个，�
 - 在开发集群上，配置经管理面登记，agent-runtime 拉起 Pod，用户在 Web 界面发一句话，3 秒后拿到回答。
 - 停止、历史回放、Pod 重建后续跑，都对着真实的 CLI 验证过。
 - 租户隔离，用假 harness 从 HTTP 入口验证（`tests/test_tenancy.py`）：同一个会话 id 在两个租户下是两个会话，B 列不出、读不到、删不掉、停不了 A 的会话。时间线落库的那部分对着 MariaDB 11.8 验证过。
+- 9.4 的两条限制：假 CLI 的用例，加上本机对真实 CLI（2.1.332）的实测，见 `tests/test_claudecode_live.py`。
 - MCP 和技能从上下文到 Claude Code 的翻译这一步，在本机对着真实的 CLI 走通过。见 8.6。
 
 还没做的：
@@ -774,4 +789,4 @@ Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 还是全进程共用一个，�
 - 工具审批接到页面。
 - 工具调用的卡片，现在只有一行状态提示。
 - 7.4 节列的通用层缺口。
-- 租户隔离还没放到真集群上，用真实的 gateway 跑一遍。
+- 租户隔离和 9.4 的两条限制，都还没放到真集群上用真实的 gateway 跑一遍。

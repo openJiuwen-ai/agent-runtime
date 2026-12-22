@@ -48,7 +48,7 @@ from ..contract import (
 from ..providers.claudecode import CARD, ClaudeCodeConfig, ClaudeCodeHarness, ClaudeCodeProvider
 from ..providers.claudecode import harness as harness_module
 from ..providers.claudecode.mapping import apply_frame, resume_not_found, result_to_outcome
-from ..providers.claudecode.options import build_argv, derive_session_id, mcp_config_payload
+from ..providers.claudecode.options import build_argv, build_env, derive_session_id, mcp_config_payload
 
 # --------------------------------------------------------------------------
 # 真实抓包帧（Claude Code 2.1.332，-p --output-format stream-json
@@ -390,6 +390,76 @@ def test_local_settings_are_not_loaded_by_default() -> None:
     ]
     with pytest.raises(ProtocolError):
         ClaudeCodeConfig(setting_sources=("elsewhere",))
+
+
+#: 宿主经 ``--settings`` 交给 CLI 的权限设置。写死成字面量而不是引用常量：常量里拼错一个键，
+#: 要靠这里发现。
+WORKSPACE_SETTINGS_JSON = json.dumps({
+    "permissions": {
+        "blockReadsOutsideWorkingDirectories": True,
+        "blockWritesOutsideWorkingDirectories": True,
+    }
+})
+
+
+@pytest.mark.parametrize(
+    "config",
+    [
+        ClaudeCodeConfig(),
+        ClaudeCodeConfig(permission_mode="bypassPermissions"),
+        ClaudeCodeConfig(setting_sources=("user",)),
+    ],
+)
+def test_file_tools_are_confined_to_the_working_directory(config: ClaudeCodeConfig) -> None:
+    """已验证（2.1.332，manual 和 bypassPermissions 两种模式）：这两个开关让 Read、Write 直接拒绝工作目录之外的路径。
+
+    工作目录就是租户目录，别的租户和共用的配置目录都在它外面。这是宿主定的边界，
+    权限模式、配置来源、宿主能不能答审批都不该影响它，所以命令行上什么时候都得有，且只有一份。
+    """
+    for argv in (build_argv(config), build_argv(config, host_approval=True, session_id="sid-1")):
+        assert argv.count("--settings") == 1
+        assert argv[argv.index("--settings") + 1] == WORKSPACE_SETTINGS_JSON
+
+
+def test_child_env_drops_platform_credentials_but_keeps_the_model_token(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """宿主环境里带着整个平台的口令，只能把这家调模型用的交给 CLI。"""
+    credentials = ("GATEWAY_DB_PASSWORD", "OBS_SECRET_KEY", "MARIADB_ROOT_PASSWORD", "NPM_TOKEN")
+    for name in credentials:
+        monkeypatch.setenv(name, f"value-of-{name}")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "model-token")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/cfg")
+
+    env = build_env(ClaudeCodeConfig(), {})
+
+    assert not set(credentials) & env.keys()
+    assert env["ANTHROPIC_AUTH_TOKEN"] == "model-token"
+    assert env["PATH"] and env["CLAUDE_CONFIG_DIR"] == "/cfg"
+    # 部署方在配置里点名要传的不拦。
+    explicit = build_env(ClaudeCodeConfig(env={"NPM_TOKEN": "for-this-tenant"}), {})
+    assert explicit["NPM_TOKEN"] == "for-this-tenant"
+    # 配置里的令牌盖过继承来的。
+    assert build_env(ClaudeCodeConfig(api_key="configured"), {})["ANTHROPIC_AUTH_TOKEN"] == "configured"
+
+
+@pytest.mark.asyncio
+async def test_started_process_carries_the_boundary_and_no_credentials(
+    fake_cli: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """走到真进程这一步再看一眼：命令行和环境变量确实是上面两条拼出来的。"""
+    monkeypatch.setenv("GATEWAY_DB_PASSWORD", "db-secret")
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "model-token")
+    harness = make_harness(fake_cli, TEXT_TURN)
+    await harness.start(make_context())
+
+    argv = argv_of(harness)
+    assert argv.count("--settings") == 1
+    assert argv[argv.index("--settings") + 1] == WORKSPACE_SETTINGS_JSON
+    child_env = harness._proc._env  # noqa: SLF001 - 测试断言内部状态
+    assert "GATEWAY_DB_PASSWORD" not in child_env
+    assert child_env["ANTHROPIC_AUTH_TOKEN"] == "model-token"
+    await harness.stop()
 
 
 def test_session_id_and_resume_are_mutually_exclusive() -> None:

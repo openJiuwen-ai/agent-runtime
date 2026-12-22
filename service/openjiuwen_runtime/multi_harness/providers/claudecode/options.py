@@ -9,9 +9,9 @@
     claude -p --output-format stream-json --input-format stream-json \\
            --include-partial-messages --verbose --permission-mode <mode> \\
            [--permission-prompt-tool stdio] --setting-sources "" \\
-           [--session-id <uuid>] [--resume <id>] ...
+           --settings <宿主定的权限设置> [--session-id <uuid>] [--resume <id>] ...
 
-三个参数各有来历：
+四个参数各有来历：
 
 - ``--verbose``：不加它，``--print`` 模式不吐中间帧，只有最终结果。
 - ``--permission-prompt-tool stdio``：``stdio`` 是保留取值，表示"需要审批时经标准
@@ -19,16 +19,21 @@
   审批时才加——加了却没人答，这次工具调用会一直挂着。
 - ``--setting-sources ""``：一个本地配置来源都不加载。企业形态下配置只应来自宿主，
   部署机器上偶然存在的用户配置不该改变权限或端点行为。官方 SDK 的默认值也是空。
+- ``--settings``：宿主交给 CLI 的一份权限设置，和上一条是两回事——上一条是不读机器上的
+  配置文件，这一条是宿主自己给的。现在只有"文件工具不读写工作目录之外的路径"一条，
+  见 ``_WORKSPACE_SETTINGS``。
 """
 
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
 from ...contract.errors import ProtocolError
 from ...contract.protocol import McpServerConfig, McpTransport, ModelChoice
+from ..env import inheritable_env
 
 __all__ = [
     "ClaudeCodeConfig",
@@ -56,6 +61,17 @@ SETTING_SOURCES = ("user", "project", "local")
 #: 系统提示注入方式。
 SYSTEM_PROMPT_MODES = ("append", "replace")
 
+#: 宿主替 CLI 定的权限设置，经 ``--settings`` 传进去，不做成配置项。工作目录就是租户目录，
+#: 别的租户的目录和共用的配置目录都在它外面。已对 2.1.332 实测：``Read``、``Write`` 碰外面的
+#: 路径直接被拒绝，不发审批，符号链接和绝对路径也算外面；``Edit`` 读不了外面的文件也就改不了。
+#: 这一条管不到 shell 命令，那种只受权限模式约束。工作目录之外确实要读写的目录用 ``add_dirs`` 加。
+_WORKSPACE_SETTINGS: Mapping[str, Any] = {
+    "permissions": {
+        "blockReadsOutsideWorkingDirectories": True,
+        "blockWritesOutsideWorkingDirectories": True,
+    }
+}
+
 #: 用于派生确定性会话标识的命名空间。同一个 (宿主会话, agent) 永远得到同一个 uuid，
 #: 这样进程重启后还能 ``--resume`` 回去。
 _SESSION_NAMESPACE = uuid.UUID("6ba7b811-9dad-11d1-80b4-00c04fd430c8")
@@ -80,10 +96,11 @@ class ClaudeCodeConfig:
         setting_sources: 要加载的本地配置来源。默认空：配置只来自宿主。
         system_prompt_mode: ``append`` 保留 CLI 自带人设并追加；``replace`` 整体替换。
         allowed_tools / disallowed_tools: 工具白/黑名单。
-        add_dirs: 额外可访问目录。
+        add_dirs: 工作目录之外还能读写的目录。文件工具不认别的路径，要读共享目录从这里加。
         max_line_bytes: NDJSON 单行上限。
         extra_args: 逃生舱，直接追加到命令行末尾。
-        env: 追加给子进程的环境变量。
+        env: 追加给子进程的环境变量，这里写的原样传下去。从宿主环境继承来的部分会先去掉
+            口令类变量，见 :func:`build_env`。
     """
 
     cli_path: str = "claude"
@@ -211,6 +228,8 @@ def build_argv(
 
     # 空串也要传：CLI 把"没给这个参数"和"给了空串"区别对待，前者等于加载全部来源。
     argv += ["--setting-sources", ",".join(config.setting_sources)]
+    # 和权限模式无关：审批放不开它，bypassPermissions 下同样拒绝（2.1.332 上两种模式都实测过）。
+    argv += ["--settings", json.dumps(_WORKSPACE_SETTINGS)]
 
     if resume_session_id:
         argv += ["--resume", resume_session_id]
@@ -245,21 +264,23 @@ def build_argv(
 def build_env(config: ClaudeCodeConfig, context_env: Mapping[str, str]) -> dict[str, str]:
     """拼子进程环境变量。
 
-    三件事：
+    四件事：
 
-    1. **剥掉继承来的自家前缀变量**。宿主本身可能就跑在这家 CLI 里（开发机上很常见），
+    1. **先去掉口令类变量**。宿主环境里带着整个平台的口令，而 CLI 跑的命令读得到自己进程的
+       环境变量。只留这家调模型用的 ``ANTHROPIC_AUTH_TOKEN`` 和 ``ANTHROPIC_API_KEY``，
+       规则见 :func:`..env.inheritable_env`。
+    2. **剥掉继承来的自家前缀变量**。宿主本身可能就跑在这家 CLI 里（开发机上很常见），
        继承下去会让子进程误认为自己是嵌套会话。
-    2. **外部端点经环境变量注入**。这家 CLI 会在进程环境变量**之后**再应用用户自己的
+    3. **外部端点经环境变量注入**。这家 CLI 会在进程环境变量**之后**再应用用户自己的
        配置文件，用户配置里的同名字段会盖掉环境变量。所以它与 :func:`build_argv` 里
        "不加载本地配置来源"的默认值是一对：那个默认值保证了这里注入的值就是最终值。
        把 ``setting_sources`` 调成非空的部署方，要自己承担被盖掉的风险。
-    3. 子进程读不到宿主进程的 ``os.environ`` 更新，所以每次都现取。
+    4. 子进程读不到宿主进程的 ``os.environ`` 更新，所以每次都现取。
     """
-    import os
 
     env: dict[str, str] = {
         k: v
-        for k, v in os.environ.items()
+        for k, v in inheritable_env(keep=("ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_API_KEY")).items()
         if not (k.startswith("CLAUDE_CODE_") or k.startswith("CLAUDECODE"))
     }
     env.update(config.env)
