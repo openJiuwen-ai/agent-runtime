@@ -140,6 +140,10 @@ class HarnessCard:
     optional_host_capabilities: frozenset[HostCapability] = frozenset()
     resource_profile: ResourceProfile = field(default_factory=ResourceProfile)
     accepted_manifest_sections: frozenset[str] = frozenset({"prompt", "skills", "mcps", "model"})
+    #: 租户目录名前缀。三家 harness 各自不同（``codex_`` / ``claude_`` / ``dsh_``），
+    #: 用来在同一 ``MULTI_HARNESS_WORKSPACE`` 下区分不同 harness 的租户目录，
+    #: 对齐 agentserver 的 ``profile_<tenant_key>`` 命名约定。
+    tenant_dir_prefix: str = ""
     metadata: Mapping[str, Any] = field(default_factory=lambda: MappingProxyType({}))
 
     def __post_init__(self) -> None:

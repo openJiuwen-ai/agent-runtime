@@ -168,7 +168,7 @@ def build_app() -> Any:
         )
 
     async def factory(tenant: Tenant, session_id: str):
-        cwd = workspace / tenant.key
+        cwd = workspace / f"{provider.card.tenant_dir_prefix}{tenant.key}"
         cwd.mkdir(parents=True, exist_ok=True)
 
         checkpoint = None

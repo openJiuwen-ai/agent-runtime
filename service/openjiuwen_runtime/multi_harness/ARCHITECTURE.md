@@ -701,8 +701,45 @@ gateway 还发了 `X-Workspace-Key`，这里不用它。它默认是三元组不
 ### 9.2 工作目录
 
 ```text
-<MULTI_HARNESS_WORKSPACE>/<租户键>/
+<MULTI_HARNESS_WORKSPACE>/<前缀><租户键>/
+    .codex-home/        codex 的 CODEX_HOME（同租户共享）
+    .claude-home/       claudecode 的 CLAUDE_CONFIG_DIR（同租户共享）
+    .dsh-home/          dsh 的 DSH_HOME（同租户共享）
+    .task-registry/     会话→任务目录注册表（<safe_session>.json）
+    projects/<YYYY-MM-DD>/chat-<n>/
+        .session_id     safe_session 标记（分配时碰撞消歧）
+        metadata.json   chat_id / session_id / created_at
+        work/           子进程 cwd（临时工作目录）
+        outputs/        最终交付物目录
 ```
+
+三家 harness 各自的租户目录名前缀（``tenant_dir_prefix``）：
+
+| harness | 前缀 |
+|---|---|
+| codex | ``codex_`` |
+| claudecode | ``claude_`` |
+| dsh | ``dsh_`` |
+
+对齐 agentserver 的 ``profile_<tenant_key>`` 命名约定。同一 ``MULTI_HARNESS_WORKSPACE``
+下不同 harness 的租户目录互不干扰。
+
+任务目录 ``projects/<YYYY-MM-DD>/chat-<n>/{work,outputs}`` 对齐 agentserver 的
+``ProjectlessTaskWorkspace`` 布局，由 :mod:`multi_harness.kit.task_dirs` 统一分配：
+
+- **``chat-<n>``** 是每租户、每日期的顺序计数器（``chat-1``、``chat-2``...），
+  **不是** 真实 session id——后者经 ``slugify_session`` 清洗后只作为注册表文件名
+  （``.task-registry/<safe_session>.json``）和 ``metadata.json`` 的字段。
+- **注册表** 把 ``safe_session`` 绑定到任务目录绝对路径，**同会话跨 pod 重建仍落到同目录**；
+  注册表写在持久卷上的 ``.task-registry/``，分配用临时文件 + ``os.replace`` 原子提交。
+- **``.session_id`` marker** 在分配时碰撞消歧（扫 ``chat-1``/``chat-2``...，命中 marker 复用）。
+- **日期**用当前日期（agentserver 用会话创建日，但 multi_harness 拿不到会话创建时间，
+  这是已知差距；跨天续跑会落到新日期目录）。
+
+子进程 cwd 设为 ``work/``（临时工作目录），``outputs/`` 放最终交付物。系统提示
+追加"中间文件放 work、成品放 outputs"的引导（参照 agentserver ``runtime_prompt_rail.py``）。
+codex 的 ``outputs/`` 经 thread/start 的 ``config.sandbox_workspace_write.writable_roots``
+按会话加为可写根（已验证 Codex 0.175.0）；claudecode/dsh 经 ``--add-dir`` 加为可写根。
 
 一个租户一个目录，这个租户的所有会话共用，租户第一次被用到时建出来。适配器从上下文里拿 `cwd`，启动子进程时直接用，和现在的代码一样，适配器不用改。
 
@@ -710,9 +747,9 @@ gateway 还发了 `X-Workspace-Key`，这里不用它。它默认是三元组不
 
 删会话不删这个目录，同一个租户的别的会话还在用。
 
-`MULTI_HARNESS_WORKSPACE` 下面只有租户目录和 `CLAUDE_CONFIG_DIR`。部署里通常把后者指到 `<MULTI_HARNESS_WORKSPACE>/.claude`，它和租户目录是同级；租户键是 32 位十六进制，不会和它撞名。
+`MULTI_HARNESS_WORKSPACE` 下面只有租户目录。三个适配器各自的 HOME 目录都放在租户目录里：codex 的 `CODEX_HOME` 是 `.codex-home/`，claudecode 的 `CLAUDE_CONFIG_DIR` 是 `.claude-home/`，dsh 的 `DSH_HOME` 是 `.dsh-home/`。同租户的所有会话共享这一份，跨租户的记录不会混在一起。
 
-Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 还是全进程共用一个，不按租户分，全局的技能和 MCP 配置放在那里，见 8.6。Claude Code 自己按工作目录分开放对话记录：配置目录的 `projects/` 下，每个工作目录一个子目录，里面一个会话一个 `<会话 id>.jsonl`。所以各租户的记录不会混在一起。
+Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 也按租户分：每个租户一份 `.claude-home/`，技能和 MCP 配置跟着租户走，见 8.6。Claude Code 自己按工作目录分开放对话记录：配置目录的 `projects/` 下，每个工作目录一个子目录，里面一个会话一个 `<会话 id>.jsonl`。同一租户跨会话的历史都在这一份 CLAUDE_CONFIG_DIR 里，新会话能查到。
 
 ### 9.3 历史和检查点
 
