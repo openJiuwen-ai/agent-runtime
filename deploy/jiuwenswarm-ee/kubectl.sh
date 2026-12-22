@@ -96,7 +96,7 @@ kctl_check_vars() {
 # 路径须位于 $HOME 内且非隐藏（snap 版 yq 沙箱要求），退出时由 EXIT trap 清理
 kctl_tmpdir() {
   KCTL_TMP="$_KCTL_TMP_ROOT/kapply-$$"
-  mkdir -p "$KCTL_TMP"
+  mkdir -p -m 700 "$KCTL_TMP"
   printf '%s' "$KCTL_TMP"
 }
 

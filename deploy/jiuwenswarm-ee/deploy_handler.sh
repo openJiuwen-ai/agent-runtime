@@ -261,11 +261,11 @@ resolve_agent_memory_target() {
   fi
 }
 
-# A partial up can reuse an existing service only with its tenant key claim.
+# A partial up can reuse an existing service only with its ingress policy and gateway Secret.
 agent_memory_installed() {
   local probe path code
   for probe in "$(component_probe agent-memory)" "Service/jiuwenswarm-agent-memory" \
-      "PersistentVolumeClaim/$AGENT_MEMORY_KEY_CLAIM"; do
+      "NetworkPolicy/jiuwenswarm-agent-memory" "Secret/jiuwenswarm-memory-gateway"; do
     path=$(kctl_kind_path "${probe%%/*}" "$KCTL_NS") || error "无法解析 $probe"
     code=$(kctl_http GET "$path/${probe#*/}" /dev/null)
     case "$code" in
@@ -757,8 +757,24 @@ sync_manager_server_sa_pull_secrets() {
   [ "$code" = 200 ] || info "manager-server SA imagePullSecrets 同步跳过 (HTTP $code)"
 }
 
+# Both container templates reference this one-key Secret. Never render the key into conf/.
+prepare_memory_gateway() {
+  local name=jiuwenswarm-memory-gateway value resp code
+  value=$(python3 -c 'import base64, secrets; print(base64.b64encode(secrets.token_hex(32).encode()).decode())') \
+    || error "生成记忆服务凭证失败"
+  if _ensure_deploy_secret_via_kctl "$KCTL_NS" "$name" JIUWEN_MEMORY_API_KEY "$value"; then
+    return 0
+  fi
+  # A concurrent installer or an operator may own the existing Secret.
+  resp="$(kctl_tmpdir)/memory-gateway"
+  code=$(kctl_http GET "/api/v1/namespaces/$KCTL_NS/secrets/$name" "$resp")
+  [ "$code" = 200 ] && yq -e '(.data | length) == 1 and (.data.JIUWEN_MEMORY_API_KEY | length) > 0' \
+    "$resp" >/dev/null || error "记忆服务凭证 $name 不可用"
+}
+
 component_prepare() { # $1=组件
   case "$1" in
+    agent-memory) prepare_memory_gateway;;
     gateway) link_mtls_prepare; gateway_user_plane_env_snapshot;;
     runtime|web-server) link_mtls_prepare;;
     manager-server) link_mtls_prepare;;
@@ -907,14 +923,19 @@ teardown_web_tls() {
 # - 部署凭证 Secret（k8s: MANAGER_DEPLOY_KUBECONFIG_SECRET / openshift: token Secret）：
 #   仅回收带 auto-created 注解的（本工具自动创建）；手工预建的保留
 teardown_manager_server() {
-  local resp secret code
-  resp="$(kctl_tmpdir)/teardown-manager-server"
+  local secret
   if is_k8s_cluster; then
     secret="${DEPLOY_VARS["MANAGER_DEPLOY_KUBECONFIG_SECRET"]}"
   else
     secret="${DEPLOY_VARS["MANAGER_DEPLOY_TOKEN_SECRET"]:-manager-deploy-token}"
   fi
   [ -n "$secret" ] || return 0
+  teardown_deploy_secret "$secret"
+}
+
+teardown_deploy_secret() {
+  local secret="$1" resp code
+  resp="$(kctl_tmpdir)/teardown-deploy-secret"
   code=$(kctl_http GET "/api/v1/namespaces/$KCTL_NS/secrets/$secret" "$resp")
   case "$code" in
     200) ;;
@@ -953,6 +974,9 @@ teardown_link_mtls() { # $1=组件
 # 置为组件实际 ns）
 component_teardown() { # $1=组件
   case "$1" in
+    agent-memory)
+      # A partial down/up must not change the key of a running AgentServer.
+      if [ "$TARGETS_EXPLICIT" = 0 ]; then teardown_deploy_secret jiuwenswarm-memory-gateway; fi;;
     web)            teardown_web_tls;;
     gateway)        teardown_link_mtls "$1";;
     runtime)        teardown_link_mtls "$1";;
