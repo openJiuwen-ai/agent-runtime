@@ -350,18 +350,20 @@ class LinkProfile:
         elif self.role == "gateway":
             allowed = {gateway_peer_role}
         elif self.role == "runtime":
-            allowed = (
-                {"gateway"}
-                if path
-                in {
-                    "/api/session/route",
-                    "/api/session/rebind",
-                    "/api/session/touch",
-                    "/api/session/cleanup",
-                    "/api/session/config_refresh",
-                }
-                else {"manager"}
-            )
+            if path == "/api/session/touch":
+                # Session keepalive also comes from the in-pod agentserver
+                # worker: a live swarmflow run keeps renewing its own lease
+                # while the human approval is pending (B_20261219_1800).
+                allowed = {"gateway", "agentserver"}
+            elif path in {
+                "/api/session/route",
+                "/api/session/rebind",
+                "/api/session/cleanup",
+                "/api/session/config_refresh",
+            }:
+                allowed = {"gateway"}
+            else:
+                allowed = {"manager"}
         elif self.role == "agentserver":
             allowed = {"gateway"}
         else:

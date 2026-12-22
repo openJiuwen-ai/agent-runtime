@@ -65,7 +65,7 @@ Header 由当前角色 profile 或 Manager 的 `instance_link_binding` 记录生
 |---|---|
 | `GET /healthz` | `manager`、`gateway`、`runtime` |
 | `POST /api/session/route` | `gateway` |
-| `POST /api/session/touch` | `gateway` |
+| `POST /api/session/touch` | `gateway`、`agentserver` |
 | `POST /api/session/cleanup` | `gateway` |
 | `POST /api/session/config_refresh` | `gateway` |
 | `POST /api/session/config_sync` | `manager` |
