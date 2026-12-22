@@ -89,8 +89,11 @@ def issue_bundle(
         usages = []
         if role not in {"manager", "web-server"}:
             usages.append(ExtendedKeyUsageOID.SERVER_AUTH)
-        if role != "agentserver":
-            usages.append(ExtendedKeyUsageOID.CLIENT_AUTH)
+        # Every link role acts as a TLS client somewhere: gateway/runtime
+        # southbound, manager control plane, web-server outbound, and (since
+        # B_20261219_1800) the in-pod agentserver renewing its session lease
+        # toward agent-runtime.
+        usages.append(ExtendedKeyUsageOID.CLIENT_AUTH)
         builder = (
             x509.CertificateBuilder()
             .subject_name(x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, role)]))
@@ -223,10 +226,19 @@ def _validate_bundle(bundle, *, now, endpoints, sans):
         expected = set()
         if role not in {"manager", "web-server"}:
             expected.add(ExtendedKeyUsageOID.SERVER_AUTH)
-        if role != "agentserver":
-            expected.add(ExtendedKeyUsageOID.CLIENT_AUTH)
+        expected.add(ExtendedKeyUsageOID.CLIENT_AUTH)
         if usages != expected:
-            raise LinkProfileError("incorrect role certificate usage")
+            # Upgrade compatibility (B_20261219_1800): bundles issued before the
+            # in-pod keepalive carried a serving-only agentserver certificate
+            # (no clientAuth EKU). Accept the legacy shape so an enforce-mode
+            # upgrade is not blocked at ensure(); session-lease renewal toward
+            # agent-runtime additionally needs clientAuth — rotate the binding
+            # (re-run render_link_mtls → ensure) to re-issue the certificate.
+            legacy_agentserver_serving_only = role == "agentserver" and usages == {
+                ExtendedKeyUsageOID.SERVER_AUTH
+            }
+            if not legacy_agentserver_serving_only:
+                raise LinkProfileError("incorrect role certificate usage")
         profile = json.loads(files["profile.json"])
         expected_profile = {
             "version": 1,

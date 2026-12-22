@@ -5,15 +5,22 @@ import json
 import socket
 import ssl
 from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from urllib.parse import urljoin
 
 import httpx
 import pytest
 import uvicorn
+from cryptography import x509
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec
+from cryptography.x509.oid import NameOID
 from fastapi import FastAPI, Request
 from openjiuwen_runtime.foundation.security.link_profile import (
+    PEER_CERT_SCOPE,
     LinkProfile,
     LinkProfileError,
+    fingerprint,
 )
 from starlette.responses import JSONResponse, StreamingResponse
 
@@ -198,6 +205,7 @@ def guarded_app(p):
 
     @app.post("/api/session/route")
     @app.post("/api/session/rebind")
+    @app.post("/api/session/touch")
     async def route():
         return {"ok": True}
 
@@ -271,6 +279,134 @@ def test_actual_tls_roles_pins_headers_stream_and_revocation(bundle):
                 update(runtime, status="revoked")
                 assert (
                     await client.get(urljoin(url, "/probe"), headers=manager.headers())
+                ).status_code == 403
+
+    asyncio.run(run())
+
+
+def _self_signed_identity(tmp_path, name):
+    """Self-signed cert/key; the authorize() unit test never opens a socket."""
+    key = ec.generate_private_key(ec.SECP256R1())
+    now = datetime.now(timezone.utc)
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, name)])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(x509.random_serial_number())
+        .not_valid_before(now - timedelta(minutes=5))
+        .not_valid_after(now + timedelta(days=1))
+        .sign(key, hashes.SHA256())
+    )
+    der = cert.public_bytes(serialization.Encoding.DER)
+    (tmp_path / f"{name}.crt").write_bytes(
+        cert.public_bytes(serialization.Encoding.PEM)
+    )
+    (tmp_path / f"{name}.key").write_bytes(
+        key.private_bytes(
+            serialization.Encoding.PEM,
+            serialization.PrivateFormat.PKCS8,
+            serialization.NoEncryption(),
+        )
+    )
+    return der
+
+
+def test_runtime_touch_allowlist_unit(tmp_path):
+    """authorize() level: touch accepts gateway + agentserver, nothing else.
+
+    Route/rebind stay gateway-only; agentserver keeps no scheduling rights;
+    the non-session runtime surface stays manager-only.
+    """
+    peers = {
+        role: _self_signed_identity(tmp_path, role)
+        for role in ("runtime", "gateway", "agentserver", "manager")
+    }
+    profile_path = tmp_path / "profile.json"
+    profile_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "status": "active",
+                "role": "runtime",
+                "mtls_deployment_id": "test-deployment",
+                "mtls_binding_id": "unit-binding",
+                "mtls_binding_epoch": 1,
+                "tls": {
+                    "ca_file": "runtime.crt",
+                    "cert_file": "runtime.crt",
+                    "key_file": "runtime.key",
+                },
+                "peers": {
+                    role: [fingerprint(der)] for role, der in peers.items()
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    p = LinkProfile.load(str(profile_path), roles={"runtime"})
+    headers = p.headers()
+
+    def authorize(path, der):
+        p.authorize({"path": path, PEER_CERT_SCOPE: der}, headers)
+
+    authorize("/api/session/touch", peers["gateway"])
+    authorize("/api/session/touch", peers["agentserver"])
+    with pytest.raises(LinkProfileError, match="not authorized"):
+        authorize("/api/session/touch", peers["manager"])
+    for path in ("/api/session/route", "/api/session/rebind"):
+        with pytest.raises(LinkProfileError, match="not authorized"):
+            authorize(path, peers["agentserver"])
+    authorize("/api/session/route", peers["gateway"])
+    with pytest.raises(LinkProfileError, match="not authorized"):
+        authorize("/visualization/overview", peers["agentserver"])
+    authorize("/visualization/overview", peers["manager"])
+
+
+def test_runtime_touch_accepts_agentserver_keeps_route_gateway_only(bundle):
+    """In-pod agentserver worker renews its own session lease (keepalive).
+
+    touch accepts gateway + agentserver; route/rebind stay gateway-only and
+    manager stays rejected everywhere.
+    """
+    async def run():
+        runtime = profile(bundle, "runtime")
+        agentserver = profile(bundle, "agentserver")
+        gateway = profile(bundle, "gateway")
+        manager = profile(bundle, "manager")
+        app = guarded_app(runtime)
+        async with serve(app, runtime) as url:
+            async with httpx.AsyncClient(
+                **agentserver.client_kwargs(role="runtime")
+            ) as as_client:
+                assert (
+                    await as_client.post(
+                        urljoin(url, "/api/session/touch"),
+                        headers=agentserver.headers(),
+                    )
+                ).status_code == 200
+                for path in ("/api/session/route", "/api/session/rebind"):
+                    assert (
+                        await as_client.post(
+                            urljoin(url, path), headers=agentserver.headers()
+                        )
+                    ).status_code == 403
+            async with httpx.AsyncClient(
+                **gateway.client_kwargs(role="runtime")
+            ) as gw:
+                assert (
+                    await gw.post(
+                        urljoin(url, "/api/session/touch"), headers=gateway.headers()
+                    )
+                ).status_code == 200
+            async with httpx.AsyncClient(
+                **manager.client_kwargs(role="runtime")
+            ) as mgr:
+                assert (
+                    await mgr.post(
+                        urljoin(url, "/api/session/touch"), headers=manager.headers()
+                    )
                 ).status_code == 403
 
     asyncio.run(run())

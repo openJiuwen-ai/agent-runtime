@@ -38,7 +38,7 @@ author_note: "作者取自本文件在仓库中的首次提交（2026-08-24 18:0
 | 端点 | handler | 行为 |
 |---|---|---|
 | POST /api/session/route | `handle_route` | 同步路由+占额度,返回 `{pod_sse_url, pod_id}`;**幂等键 = metadata.request_id**(框架 idempotency,窗口 60s,回放缓存结果) |
-| POST /api/session/touch | `handle_touch` | 保活/EOS,返回 `{touched}`;False=已过期/不存在(gateway 回退重新 route) |
+| POST /api/session/touch | `handle_touch` | 保活/EOS,返回 `{touched}`;False=已过期/不存在(gateway 回退重新 route)。调用方:`gateway`(轮次级保活)与 `agentserver`(Pod 内 worker 对存活 run 的会话级保活,mTLS 允许集见 link-mtls-contract §4.1) |
 | POST /api/session/rebind | `handle_rebind` | session.create 临时 key 原子改绑为真实 id(2026-09-session-create-rebind):`metadata.session_id`=from,`rawdata.to`=真实 id(**空/缺省=驱逐**,create 失败立即释放槽位);返回 `{action, scope_id, pod_id, remaining}`,action ∈ noop/rubble/evicted/overtaken/rebound;**幂等由 Lua 语义保证**(from 不存在→noop,to 已有绑定→overtaken 仅清 from),不走 request_id 结果缓存——重放无副作用,且避免缓存写失败把已生效改绑变成错误响应 |
 | POST /api/session/config_sync | `handle_config_sync` | 全量配置下发 `{containers, templates, scopes}`(三段式**独占**;无 containers 键的 legacy 内联载荷 → 400),委托 `ConfigStore.config_sync` |
 | POST /api/session/config_refresh | `handle_config_refresh` | 强制刷新(场景 M-R,**无载荷**;rawdata 非空 → 400),委托 `ConfigStore.config_refresh` |
