@@ -99,6 +99,11 @@ ALLOWED_ENV_KEYS = frozenset(
         "WEB_NODE_PORT",
         "WEB_TLS_VERIFY",
         "WEB_TLS_HOSTS",
+        "GATEWAY_IDENTITY_CENTER_URL",
+        "GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP",
+        "TEAM_SKILLS_HUB_BASE_URL",
+        "TEAM_SKILLS_HUB_AUTH_MODE",
+        "TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF",
         # openshift 形态集群接入（API 地址 / 自签开关；经快照-defaults-任务链路流动）
         "CLUSTER_API_SERVER",
         "CLUSTER_API_INSECURE",
@@ -255,6 +260,16 @@ def validate_env_value(key: str, value: str) -> str:
     return text
 
 
+def overlay_deploy_env(defaults: dict, updates: dict) -> dict:
+    """Identity 地址变更时，旧地址的 HTTP 许可不能传给新地址。"""
+    merged = {**defaults, **updates}
+    url = "GATEWAY_IDENTITY_CENTER_URL"
+    allow = "GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP"
+    if url in updates and updates[url] != defaults.get(url) and allow not in updates:
+        merged.pop(allow, None)
+    return merged
+
+
 def merge_env(defaults: dict, overrides: dict) -> dict:
     """默认 env 与请求覆盖合并（白名单过滤 + 逐值校验）。
 
@@ -263,6 +278,7 @@ def merge_env(defaults: dict, overrides: dict) -> dict:
     """
     merged: dict[str, str] = {}
     for source in (defaults or {}, overrides or {}):
+        validated = {}
         for raw_key, raw_value in source.items():
             key = str(raw_key).strip().upper()
             if key in FORCED_KEY_NAMES:
@@ -271,7 +287,8 @@ def merge_env(defaults: dict, overrides: dict) -> dict:
                 raise ValueError(f"不支持的配置键: {key}")
             if raw_value is None:
                 continue
-            merged[key] = validate_env_value(key, str(raw_value))
+            validated[key] = validate_env_value(key, str(raw_value))
+        merged = overlay_deploy_env(merged, validated)
     merged.update(forced_env())
     return merged
 

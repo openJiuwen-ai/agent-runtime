@@ -61,6 +61,30 @@ class TestMergeEnv:
         merged = merge_env({"GATEWAY_REPLICAS": "1"}, {"GATEWAY_REPLICAS": "3"})
         assert merged["GATEWAY_REPLICAS"] == "3"
 
+    @staticmethod
+    def test_publish_inputs_reach_tool_without_literal_token():
+        inputs = {
+            "TEAM_SKILLS_HUB_AUTH_MODE": "keycloak",
+            "TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF": "skill-publish",
+            "TEAM_SKILLS_HUB_BASE_URL": "https://hub.example.test",
+            "GATEWAY_IDENTITY_CENTER_URL": "http://identity.example.test",
+            "GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP": "true",
+        }
+        env_file = build_env_custom(merge_env({}, inputs), namespace="product")
+        for key, value in inputs.items():
+            assert f'{key}="{value}"' in env_file
+        with pytest.raises(ValueError, match="不支持的配置键"):
+            merge_env({}, {"JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "example"})
+
+    @staticmethod
+    def test_http_opt_in_is_scoped_to_identity_address():
+        allow = "GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP"
+        url = "GATEWAY_IDENTITY_CENTER_URL"
+        defaults = {url: "http://original.test", allow: "true"}
+        assert merge_env(defaults, {})[allow] == "true"
+        assert allow not in merge_env(defaults, {url: "http://other.test"})
+        assert merge_env(defaults, {url: "http://other.test", allow: "true"})[allow] == "true"
+
     def test_unsafe_value_rejected(self):
         with pytest.raises(ValueError, match="非法字符"):
             merge_env({}, {"DB_PASSWORD": 'bad"quote'})
