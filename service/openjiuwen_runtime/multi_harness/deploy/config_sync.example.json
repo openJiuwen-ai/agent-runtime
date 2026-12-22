@@ -27,7 +27,6 @@
           {"name": "MULTI_HARNESS_MAX_SUBPROC", "value": "16"},
           {"name": "MULTI_HARNESS_MAX_RSS_MB", "value": "8192"},
           {"name": "MULTI_HARNESS_PROVIDER_OPTIONS", "value": "{\"permission_mode\": \"manual\"}"},
-          {"name": "CLAUDE_CONFIG_DIR", "value": "/mnt/jiuwenswarm/multi-harness/.claude"},
           {"name": "GATEWAY_DB_HOST", "value": "mariadb-headless.default"},
           {"name": "GATEWAY_DB_PORT", "value": "3306"},
           {"name": "GATEWAY_DB_NAME", "value": "jiuwenswarm_gateway"},

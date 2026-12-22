@@ -194,7 +194,8 @@ generated: true
 
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
-| [F_20261221_1152_multi-harness-tenant-isolation](features/F_20261221_1152_multi-harness-tenant-isolation.md) | F | multi-harness 租户隔离：工作目录、历史、检查点和会话表按租户分开 | wangmingqi | 无独立 D：无独立 D 文档。本模块的设计只在 service/openjiuwen_runtime/multi_harness/ARCHITECTURE.md 第 9 节维护（2026-12-10 由用户确认），本次照它实现。 |
+| [F_20261221_1152_multi-harness-tenant-isolation](features/F_20261221_1152_multi-harness-tenant-isolation.md) | F | multi-harness 租户隔离：工作目录、历史、检查点和会话表按租户分开 | wangmingqi | 无独立 D：无独立 D 文档。本模块的设计只在 service/openjiuwen_runtime/multi_harness/ARCHITECTURE.md 第 9 节维护（2026-12-10 由用户确认），本次照它实现。2026-12-22 的修订（Claude Code 保留租户目录作工作目录、配置目录按租户分）同样由用户在对话中确认，记在“实施演进与修订”。 |
+| [F_20261222_1058_multi-harness-tenant-read-hardening](features/F_20261222_1058_multi-harness-tenant-read-hardening.md) | F | multi-harness 轻量加固：Claude Code 文件工具不出租户目录，厂商子进程不带口令 | wangmingqi | 无独立 D：无独立 D 文档。本模块的设计只在 service/openjiuwen_runtime/multi_harness/ARCHITECTURE.md 维护，本次的结论写在第 9.4 节，做到哪一档由用户 2026-12-22 在对话中确认。 |
 
 <a id="module-session_manager"></a>
 

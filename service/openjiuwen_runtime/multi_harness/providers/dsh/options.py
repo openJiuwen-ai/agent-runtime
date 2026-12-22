@@ -38,6 +38,7 @@ from typing import Any, Mapping
 
 from ...contract.errors import ProtocolError
 from ...contract.protocol import ModelChoice
+from ..env import inheritable_env
 
 __all__ = [
     "DshConfig",
@@ -237,24 +238,25 @@ def build_env(
 
     和 codex 同构：
 
-    1. **剥掉继承来的自家前缀变量**（``DSH_``）。宿主本身可能就跑在 dsh 里
+    1. **先去掉口令类变量**。宿主环境里带着整个平台的口令，不该交给自己会跑命令的子进程。
+       只留这家调模型用的 ``OPENAI_API_KEY`` 和 ``DEEPSEEK_API_KEY``，规则见
+       :func:`..env.inheritable_env`。
+    2. **剥掉继承来的自家前缀变量**（``DSH_``）。宿主本身可能就跑在 dsh 里
        （开发机上很常见），继承下去会让子进程误以为自己是嵌套会话。
        **注意**：``DSH_HOME`` 也在剥掉之列——harness 用 ``dsh_home`` 参数
        显式注入自己管理的值，而不是继承宿主的。
-    2. **API key + base URL 注入**：DSH 认 ``DEEPSEEK_API_KEY`` + ``DEEPSEEK_BASE_URL``。
+    3. **API key + base URL 注入**：DSH 认 ``DEEPSEEK_API_KEY`` + ``DEEPSEEK_BASE_URL``。
        Secret 注入的 ``OPENAI_API_KEY``（和 codex/claudecode 对齐）在这里映射到
        ``DEEPSEEK_API_KEY``。base URL 从 ``config.api_base`` 来。
-    3. 子进程读不到宿主进程的 ``os.environ`` 更新，所以每次都现取。
+    4. 子进程读不到宿主进程的 ``os.environ`` 更新，所以每次都现取。
 
     Args:
         dsh_home: harness 管理的临时 DSH_HOME 路径。非空时注入 ``DSH_HOME``
             环境变量。None 时不设（dsh 用默认 ``~/.dsh``）。
     """
-    import os
-
     env: dict[str, str] = {
         k: v
-        for k, v in os.environ.items()
+        for k, v in inheritable_env(keep=("OPENAI_API_KEY", "DEEPSEEK_API_KEY")).items()
         if not k.startswith("DSH_")
     }
     env.update(config.env)

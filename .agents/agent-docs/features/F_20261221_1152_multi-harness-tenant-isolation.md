@@ -14,8 +14,14 @@ files:
   - service/openjiuwen_runtime/multi_harness/host/journal.py
   - service/openjiuwen_runtime/multi_harness/tests/test_tenancy.py
   - service/openjiuwen_runtime/multi_harness/deploy/README.md
+  - service/openjiuwen_runtime/multi_harness/providers/claudecode/harness.py
+  - service/openjiuwen_runtime/multi_harness/providers/claudecode/options.py
+  - service/openjiuwen_runtime/multi_harness/tests/test_claudecode.py
+  - service/openjiuwen_runtime/multi_harness/tests/test_claudecode_home.py
+  - service/openjiuwen_runtime/multi_harness/ARCHITECTURE.md
+  - service/openjiuwen_runtime/multi_harness/deploy/config_sync.example.json
 designs: []
-design_note: 无独立 D 文档。本模块的设计只在 service/openjiuwen_runtime/multi_harness/ARCHITECTURE.md 第 9 节维护（2026-12-10 由用户确认），本次照它实现。
+design_note: 无独立 D 文档。本模块的设计只在 service/openjiuwen_runtime/multi_harness/ARCHITECTURE.md 第 9 节维护（2026-12-10 由用户确认），本次照它实现。2026-12-22 的修订（Claude Code 保留租户目录作工作目录、配置目录按租户分）同样由用户在对话中确认，记在“实施演进与修订”。
 ---
 
 # multi-harness 租户隔离：工作目录、历史、检查点和会话表按租户分开
@@ -88,6 +94,27 @@ design_note: 无独立 D 文档。本模块的设计只在 service/openjiuwen_ru
 | 遗留项 | 未处理原因 / 性质 | 影响与现有处置 | 后续入口 / 条件及所需验证 |
 | --- | --- | --- | --- |
 | 真集群验证 | 未执行 | 换镜像后在 ns `multi-harness` 用两个用户实测 | 构建镜像、导入节点后，照 `tests/live/e2e_http.py` 和 `gateway_client_probe.py` 跑一遍 |
-| 旧数据不迁 | 有意取舍（设计 9.5） | 升级后旧会话的历史和检查点读不到，旧的 `<根>/<会话 id>` 目录不再使用 | 无 |
+| 旧数据不迁 | 有意取舍（设计 9.5） | 升级后旧会话的历史和检查点读不到，旧的 `<根>/<会话 id>` 目录不再使用。2026-12-22 起旧的 `<根>/<租户键>/` 目录也不再使用，Claude Code 升级前的对话记录留在原来给整个进程设的 `CLAUDE_CONFIG_DIR` 里，这些会话续不上 | 无 |
 | 没有路由身份的请求会被拒绝 | 按设计，只有空 group 归一 | 只带 `X-User-Id` 的调用回 `UNAUTHORIZED` | 其他渠道逐个核对它们发的头 |
-| `CLAUDE_CONFIG_DIR` 在工作目录根下面 | 部署配置，设计没规定它的位置 | 它和租户目录同级，多个 Pod 共用 | 需要挪到根目录外时改模板里的环境变量 |
+| `CLAUDE_CONFIG_DIR` 在工作目录根下面（2026-12-22 已不成立） | 部署配置，设计没规定它的位置 | 当时它和租户目录同级，多个 Pod 共用。上游 !1062 之后 Claude Code 的配置目录是每个租户的 `<租户目录>/.claude-home/`，模板里原来给整个进程设的那个不再传给 CLI，留着不起作用。见下面“实施演进与修订” | 无 |
+
+## 实施演进与修订（发生时填写）
+
+### 2026-12-22 合入上游 !1062，Claude Code 保留“子进程直接用租户目录”
+
+- **原结论与适用范围**：本记录依据的设计第 9.2 节——租户的工作目录是 `<根>/<租户键>/`，所有会话共用，不按会话分目录。`CLAUDE_CONFIG_DIR` 的位置设计没有规定，由部署配置决定。
+- **新证据与原因**：上游合并请求 !1062（sandrew0916 提，squash 成 `3e749ce3`，父提交 `8b8e210d`）把三家的布局一起改了：租户目录名加 harness 前缀；HOME 从临时目录或进程级变量改进租户目录，同租户的会话共享；子进程的工作目录改成按会话分的 `projects/<日期>/chat-<n>/work/`，另开 `outputs/`，系统提示后面加一句产物引导。它和 `35038473` 同父并行。最后这一半和 [F_20261222_1058_multi-harness-tenant-read-hardening](F_20261222_1058_multi-harness-tenant-read-hardening.md) 的前提“工作目录就是租户目录”冲突：`--settings` 挡的是工作目录之外，工作目录缩成单个会话的目录之后，新会话的文件工具读不到同一个租户在旧会话里写的文件，“不按会话分目录”的理由也就不成立了。
+- **最终变化**（用户 2026-12-22 在对话里逐条定；已实现，未提交）：只调 Claude Code 一家，codex、dsh 保持上游的做法。
+  - 采用：租户目录 `<根>/claude_<租户键>/`；`CLAUDE_CONFIG_DIR` 是 `<租户目录>/.claude-home/`，一租户一份，由适配器指定，宿主环境里的不传给子进程；关会话只删没有租户目录时用的临时目录。
+  - 不采用：按会话分的 `work/`、用 `--add-dir` 开放 `outputs/`、系统提示后面加引导。子进程仍以租户目录为工作目录，系统提示原样传。
+  - 落点：`git merge up/feature/multi-harness`，一处文本冲突在 `providers/claudecode/options.py` 的 `build_env` 文档串；之后在 `providers/claudecode/harness.py` 和 `options.py` 里去掉任务目录那部分。上游的 `kit/task_dirs.py` 留给 codex、dsh 用。部署示例去掉了给整个进程设的 `CLAUDE_CONFIG_DIR`。
+- **旧结论的效力**：“一个租户一个工作目录、所有会话共用”对 Claude Code 继续有效，目录名多了前缀。“不迁旧数据”的范围扩大，见遗留表。codex、dsh 的工作目录现在是按会话分的，这一点本记录原先的结论没有覆盖，以 `ARCHITECTURE.md` 9.2 为准。
+- **影响与同步**：对 gateway 的接口和契约不变。`ARCHITECTURE.md` 第 5 节的不变量、8.2、8.4、8.6、9.2、9.4、9.5、10 节，`deploy/README.md` 的 Claude Code、续跑、租户、环境变量四处，`deploy/config_sync.example.json` 已同步。新增两条用例：`tests/test_claudecode.py` 的 `test_started_process_runs_in_the_tenant_working_directory_itself`，`tests/test_claudecode_home.py` 的 `test_the_managed_config_dir_replaces_the_one_set_for_the_whole_process`。
+- **验证**：见下表。codex、dsh 的任务目录、`outputs/` 和提示引导只读了代码，没有在真实 CLI 上验证。检视机器人指出的“同租户的会话互相覆写共享 HOME 里的 `config.toml` 和 `cordis.patch.yml`”，在合并后的代码里还在，没有处理，也没有复现。Claude Code 没有这个问题，它的系统提示和 MCP 配置走命令行参数。
+
+| 执行日期 / 验证范围 | 实现版本与环境 | 命令 / 复现步骤 / 记录链接 | 实际结果 | 未覆盖项 / 失败原因 |
+| --- | --- | --- | --- | --- |
+| 2026-12-22 / 单元与 HTTP 入口测试 | 候选工作区（`35038473` 合入 `3e749ce3`，加 Claude Code 的调整，未提交）；Python 3.13.15，依赖取自 `applications/agent_runtime/.venv`；假 CLI | 同“实际执行与证据”第一行 | 通过：351 通过、7 跳过。纯合并状态（不含调整）是 349 通过、7 跳过 | 跳过的 7 个同前：3 个真机用例见下一行，4 个真库用例没有重跑 |
+| 2026-12-22 / 真机用例 | 同上；本机 Claude Code 2.1.332，和 Pod 里同版本 | 设 `MULTI_HARNESS_LIVE=1`，只跑 `tests/test_claudecode_live.py` | 通过：3 个 | 这三条用例自己关了会话持久化，不写对话记录 |
+| 2026-12-22 / 对话记录落在哪、换进程能不能续上、别的租户能不能续 | 同上 | 探测脚本走真实的 `ClaudeCodeHarness`，两个临时目录当两个租户；放在 `/tmp`，没有入库 | 记录在 `<租户目录>/.claude-home/projects/<租户目录编码>/<会话 id>.jsonl`。换进程带检查点续跑，答出了上一个进程告诉它的暗号，会话 id 不变。另一个租户拿这个会话 id 续跑，答“不知道”，换了新的会话 id。宿主进程设的 `CLAUDE_CONFIG_DIR` 全程没被写入 | 没有上真集群 |
+| 2026-12-22 / 新增用例能不能拦住问题 | 同第一行 | 把 Claude Code 的两个文件换回纯合并版本，跑 `tests/test_claudecode.py` 和 `tests/test_claudecode_home.py` | `test_started_process_runs_in_the_tenant_working_directory_itself` 失败，报 cwd 是 `…/chat-1/work`；其余 50 条通过 | 脚本没有入库 |

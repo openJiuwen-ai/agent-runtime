@@ -122,6 +122,21 @@ def test_the_subprocess_is_told_where_config_dir_is(tmp_path: Path) -> None:
     assert env["CLAUDE_CONFIG_DIR"] == str(config_home(tenant_dir))
 
 
+def test_the_managed_config_dir_replaces_the_one_set_for_the_whole_process(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """部署可以给整个进程设 ``CLAUDE_CONFIG_DIR``，所有租户共用一份。子进程不能沿用它。"""
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/mnt/jiuwenswarm/multi-harness/.claude")
+    tenant_dir = tmp_path / ("8" * 32)
+    tenant_dir.mkdir()
+    harness = endpoint_harness()
+    harness._config_dir = harness._create_config_dir(make_context(cwd=str(tenant_dir)))
+
+    env = build_env(harness._config, {}, config_dir=harness._config_dir)
+
+    assert env["CLAUDE_CONFIG_DIR"] == str(config_home(tenant_dir))
+
+
 @pytest.mark.asyncio
 async def test_closing_the_session_keeps_the_config_dir_in_the_working_directory(
     tmp_path: Path,
