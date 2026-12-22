@@ -214,7 +214,13 @@ def build_cordis_patch(config: DshConfig, *, system_prompt: str = "") -> str:
         lines.append(f"    maxTokens: {config.max_tokens}")
     # system-prompt 的 personaPrefix 注入（DSH 无 system prompt 命令行参数）
     if system_prompt:
-        prefix = system_prompt.replace("\\", "\\\\").replace('"', '\\"')
+        # YAML 双引号字符串：转义反斜杠、双引号、换行
+        prefix = (
+            system_prompt
+            .replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\n", "\\n")
+        )
         lines.append("- id: system-prompt")
         lines.append("  config:")
         lines.append(f'    personaPrefix: "{prefix}"')
