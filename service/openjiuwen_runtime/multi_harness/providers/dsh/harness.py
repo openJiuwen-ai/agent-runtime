@@ -27,7 +27,6 @@
 from __future__ import annotations
 
 import asyncio
-import datetime
 import json
 import os
 import re
@@ -42,6 +41,7 @@ from ...contract.events import OutputChannel, TurnPhase
 from ...contract.protocol import AbortMode, HarnessContext, ResumePolicy
 from ...contract.results import TerminationKind, TurnResult
 from ...kit.accumulator import TurnAccumulator
+from ...kit.task_dirs import allocate_task_dirs
 from ...kit.turn_runtime import PendingTurn, SerialTurnHarness
 from . import mapping as wire
 from .options import DshConfig, build_argv, build_cordis_patch, build_env
@@ -237,27 +237,19 @@ class DshHarness(SerialTurnHarness):
         return home
 
     def _prepare_task_dirs(self, context: HarnessContext) -> None:
-        """建任务目录 ``projects/<date>/<host_session_id>/{work,outputs}``。
+        """通过注册表分配任务目录 ``projects/<date>/chat-<n>/{work,outputs}``。
 
-        对齐 agentserver 的 ``ProjectlessTaskWorkspace`` 布局。
-        ``work/`` 是子进程 cwd；``outputs/`` 是最终交付物目录，经 ``--add-dir``
-        加为可写根。没有租户工作目录时不建。
+        对齐 agentserver 的 ``ProjectlessTaskWorkspace``：同 session_id 经
+        注册表绑定到同一目录（pod 重建后仍能找回），目录名用 ASCII 的
+        ``chat-<n>``（不暴露真实 session id）。详见
+        :mod:`multi_harness.kit.task_dirs`。``work/`` 是子进程 cwd；
+        ``outputs/`` 经 ``--add-dir`` 加为可写根。没有租户工作目录时不建。
         """
-        if not context.cwd:
+        dirs = allocate_task_dirs(context.cwd, context.host_session_id)
+        if dirs is None:
             return
-        date_str = datetime.date.today().isoformat()
-        safe_session = re.sub(
-            r"[^A-Za-z0-9_.-]+", "_", context.host_session_id
-        ).strip("._-")
-        if not safe_session:
-            safe_session = "session"
-        base = os.path.join(context.cwd, "projects", date_str, safe_session)
-        work_dir = os.path.join(base, "work")
-        outputs_dir = os.path.join(base, "outputs")
-        os.makedirs(work_dir, exist_ok=True)
-        os.makedirs(outputs_dir, exist_ok=True)
-        self._work_dir = work_dir
-        self._outputs_dir = outputs_dir
+        self._work_dir = dirs.work_dir
+        self._outputs_dir = dirs.outputs_dir
 
     def _task_instructions(self, context: HarnessContext) -> str:
         """把系统提示和产物引导拼起来。

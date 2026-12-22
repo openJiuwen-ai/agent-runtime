@@ -705,7 +705,10 @@ gateway 还发了 `X-Workspace-Key`，这里不用它。它默认是三元组不
     .codex-home/        codex 的 CODEX_HOME（同租户共享）
     .claude-home/       claudecode 的 CLAUDE_CONFIG_DIR（同租户共享）
     .dsh-home/          dsh 的 DSH_HOME（同租户共享）
-    projects/<日期>/<chat-id>/
+    .task-registry/     会话→任务目录注册表（<safe_session>.json）
+    projects/<YYYY-MM-DD>/chat-<n>/
+        .session_id     safe_session 标记（分配时碰撞消歧）
+        metadata.json   chat_id / session_id / created_at
         work/           子进程 cwd（临时工作目录）
         outputs/        最终交付物目录
 ```
@@ -721,8 +724,18 @@ gateway 还发了 `X-Workspace-Key`，这里不用它。它默认是三元组不
 对齐 agentserver 的 ``profile_<tenant_key>`` 命名约定。同一 ``MULTI_HARNESS_WORKSPACE``
 下不同 harness 的租户目录互不干扰。
 
-任务目录 ``projects/<YYYY-MM-DD>/<chat-id>/{work,outputs}`` 对齐 agentserver 的
-``ProjectlessTaskWorkspace`` 布局。``chat-id`` 是 ``context.host_session_id``。
+任务目录 ``projects/<YYYY-MM-DD>/chat-<n>/{work,outputs}`` 对齐 agentserver 的
+``ProjectlessTaskWorkspace`` 布局，由 :mod:`multi_harness.kit.task_dirs` 统一分配：
+
+- **``chat-<n>``** 是每租户、每日期的顺序计数器（``chat-1``、``chat-2``...），
+  **不是** 真实 session id——后者经 ``slugify_session`` 清洗后只作为注册表文件名
+  （``.task-registry/<safe_session>.json``）和 ``metadata.json`` 的字段。
+- **注册表** 把 ``safe_session`` 绑定到任务目录绝对路径，**同会话跨 pod 重建仍落到同目录**；
+  注册表写在持久卷上的 ``.task-registry/``，分配用临时文件 + ``os.replace`` 原子提交。
+- **``.session_id`` marker** 在分配时碰撞消歧（扫 ``chat-1``/``chat-2``...，命中 marker 复用）。
+- **日期**用当前日期（agentserver 用会话创建日，但 multi_harness 拿不到会话创建时间，
+  这是已知差距；跨天续跑会落到新日期目录）。
+
 子进程 cwd 设为 ``work/``（临时工作目录），``outputs/`` 放最终交付物。系统提示
 追加"中间文件放 work、成品放 outputs"的引导（参照 agentserver ``runtime_prompt_rail.py``）。
 codex 的 ``outputs/`` 经 thread/start 的 ``config.sandbox_workspace_write.writable_roots``

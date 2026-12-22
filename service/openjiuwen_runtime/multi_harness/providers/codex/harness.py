@@ -35,7 +35,6 @@
 from __future__ import annotations
 
 import asyncio
-import datetime
 import json
 import os
 import re
@@ -60,6 +59,7 @@ from ...contract.protocol import AbortMode, HarnessContext, ResumePolicy
 from ...contract.results import TerminationKind, TurnResult
 from ...kit.accumulator import TurnAccumulator
 from ...kit.ndjson import DEFAULT_MAX_LINE_BYTES, NdjsonProcess
+from ...kit.task_dirs import allocate_task_dirs
 from ...kit.turn_runtime import PendingTurn, SerialTurnHarness
 from . import mapping as wire
 from .options import (
@@ -324,33 +324,22 @@ class CodexHarness(SerialTurnHarness):
         return home
 
     def _prepare_task_dirs(self, context: HarnessContext) -> None:
-        """建任务目录 ``projects/<date>/<host_session_id>/{work,outputs}``。
+        """通过注册表分配任务目录 ``projects/<date>/chat-<n>/{work,outputs}``。
 
-        对齐 agentserver 的 ``ProjectlessTaskWorkspace`` 布局：
-        ``<tenant-root>/projects/<YYYY-MM-DD>/<chat-id>/{work,outputs}``。
+        对齐 agentserver 的 ``ProjectlessTaskWorkspace``：同 session_id 经
+        注册表（``<tenant-root>/.task-registry/<safe_session>.json``）绑定到同一
+        目录，pod 重建后仍能找回；目录名用 ASCII 的 ``chat-<n>``，不暴露真实
+        session id（后者存在 ``metadata.json``）。详见 :mod:`multi_harness.kit.task_dirs`。
 
-        - ``work/``：子进程 cwd（临时工作目录），sandbox 默认可写。
-        - ``outputs/``：最终交付物目录，按会话追加为可写根（codex thread/start
-          的 ``config`` 参数，已验证 0.175.0）。
-
-        没有租户工作目录时（context.cwd 为 None）退化为不建任务目录，
-        子进程 cwd 仍用 context.cwd（None 时 NdjsonProcess 用 /tmp）。
+        ``work/`` 是子进程 cwd（临时工作目录），sandbox 默认可写；``outputs/``
+        是最终交付物目录，按会话追加为可写根（codex thread/start 的 ``config``
+        参数，已验证 0.175.0）。没有租户工作目录时退化为不建任务目录。
         """
-        if not context.cwd:
+        dirs = allocate_task_dirs(context.cwd, context.host_session_id)
+        if dirs is None:
             return
-        date_str = datetime.date.today().isoformat()
-        safe_session = re.sub(
-            r"[^A-Za-z0-9_.-]+", "_", context.host_session_id
-        ).strip("._-")
-        if not safe_session:
-            safe_session = "session"
-        base = os.path.join(context.cwd, "projects", date_str, safe_session)
-        work_dir = os.path.join(base, "work")
-        outputs_dir = os.path.join(base, "outputs")
-        os.makedirs(work_dir, exist_ok=True)
-        os.makedirs(outputs_dir, exist_ok=True)
-        self._work_dir = work_dir
-        self._outputs_dir = outputs_dir
+        self._work_dir = dirs.work_dir
+        self._outputs_dir = dirs.outputs_dir
 
     def _task_instructions(self, context: HarnessContext) -> str:
         """把系统提示和产物引导拼起来。
