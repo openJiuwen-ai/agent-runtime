@@ -62,6 +62,7 @@ from typing import Any, Mapping, Sequence
 from ...contract.errors import ProtocolError
 from ...contract.interactions import ApprovalDecision
 from ...contract.protocol import McpServerConfig, McpTransport, ModelChoice
+from ..env import inheritable_env
 
 __all__ = [
     "CodexConfig",
@@ -278,24 +279,25 @@ def build_env(
 
     和 claudecode 同构：
 
-    1. **剥掉继承来的自家前缀变量**（``CODEX_`` / ``OPENAI_``）。宿主本身可能
+    1. **先去掉口令类变量**。宿主环境里带着整个平台的口令，不该交给自己会跑命令的子进程。
+       只留这家调模型用的 ``OPENAI_API_KEY``，规则见 :func:`..env.inheritable_env`。
+    2. **剥掉继承来的自家前缀变量**（``CODEX_`` / ``OPENAI_``）。宿主本身可能
        就跑在 codex 里（开发机上很常见），继承下去会让子进程误认为自己是嵌套会话。
        **注意**：``CODEX_HOME`` 也在剥掉之列——harness 用 ``codex_home`` 参数
        显式注入自己管理的值，而不是继承宿主的。
-    2. **API key 经环境变量注入**：``OPENAI_API_KEY``。config.toml 的
+    3. **API key 经环境变量注入**：``OPENAI_API_KEY``。config.toml 的
        ``env_key`` 引用这个名字。**已验证**：codex 不认 ``OPENAI_BASE_URL``，
        base_url 必须走 config.toml 的 ``[model_providers.<id>]``。
-    3. 子进程读不到宿主进程的 ``os.environ`` 更新，所以每次都现取。
+    4. 子进程读不到宿主进程的 ``os.environ`` 更新，所以每次都现取。
 
     Args:
         codex_home: harness 管理的临时 CODEX_HOME 路径。非空时注入为 ``CODEX_HOME``
             环境变量。None 时不设（codex 用默认 ``~/.codex``）。
     """
-    import os
 
     env: dict[str, str] = {
         k: v
-        for k, v in os.environ.items()
+        for k, v in inheritable_env(keep=("OPENAI_API_KEY",)).items()
         if not k.startswith("CODEX_")
     }
     env.update(config.env)
