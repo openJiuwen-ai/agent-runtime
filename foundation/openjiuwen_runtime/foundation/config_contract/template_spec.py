@@ -121,6 +121,16 @@ def hydrate_containers(
     ``Always``(k8s 对 initContainers 的唯一合法值)。
     """
     init_specs = list(init_sidecar_specs or [])
+    for role_name, candidate in (("main_container", main_spec),
+                                 *(("init_sidecars", spec) for spec in init_specs)):
+        secctx = (candidate.get("security_context")
+                  if isinstance(candidate, dict) else None)
+        if isinstance(secctx, dict) and (
+                secctx.get("selinux_type")
+                or secctx.get("seccomp_localhost_profile")):
+            fail(
+                f"{where}.{role_name} cannot carry Lite security fields "
+                "(only a normal jiuwenbox sidecar is supported)")
     main = build_canonical(main_spec, volumes, where, role=MAIN_ROLE)
     init_names = {
         spec["name"] for spec in init_specs

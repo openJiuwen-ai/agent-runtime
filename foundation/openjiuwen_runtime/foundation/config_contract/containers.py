@@ -20,7 +20,7 @@ canonical 容器字段::
   ``name="sse"``(gateway 直连契约)+ 至多一个 ``name="http"``,固定序
   ``[sse, http?]``;sidecar 至多一个**无名**端口(纯声明性)。
 - ``nfs_mounts``:主容器与 sidecar 均支持的 NFS 挂载列表。
-- ``security_context``:7 键恒满,主/sidecar 全量一致(2026-09-11 决策 B:
+- ``security_context``:9 键恒满,主/sidecar 全量一致(2026-09-11 决策 B:
   主容器特权面放开,安全策略归管理面)。``readiness_probe``:6 键恒满;main 恒 http 且 ``timeout=None``
   (= 不支持,非未设置),sidecar 可 tcp/http/exec 缺省带 timeout(period 默认
   main 5 / sidecar 10,历史默认不得拉平);``command`` 仅 exec 探针携带,
@@ -95,7 +95,10 @@ SIDECAR_PROBE_DEFAULT: dict[str, Any] = {
 SECCTX_DEFAULT: dict[str, Any] = {
     "run_as_user": None, "run_as_group": None, "privileged": False,
     "capabilities_add": [], "capabilities_drop": [],
-    "seccomp_unconfined": False, "apparmor_unconfined": False}
+    "run_as_non_root": None, "allow_privilege_escalation": None,
+    "seccomp_unconfined": False, "apparmor_unconfined": False,
+    # Lite/OCP 专用安全字段：默认 None == 旧行为；非空值只在运行时批准后生效。
+    "selinux_type": None, "seccomp_localhost_profile": None}
 RESOURCES_DEFAULT: dict[str, Any] = {
     "cpu_request": None, "memory_request": None,
     "cpu_limit": None, "memory_limit": None}
@@ -118,6 +121,105 @@ _PROBE_KEYS = frozenset(
     {"probe_type", "path", "initial_delay", "period", "timeout", "command"})
 _SECCTX_KEYS = frozenset(SECCTX_DEFAULT)
 _PORT_KEYS = frozenset({"name", "container_port"})
+
+# Lite sidecar 专用安全字段（OCP SELinux 类型 / Localhost seccomp 文件名）。
+# 共享解析层只做语法与互斥校验；运行时批准值由 Runtime Deployment 注入并比对。
+LITE_SELINUX_TYPE_MAX_LEN = 128
+LITE_SELINUX_TYPE_RE = re.compile(
+    r"^[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z0-9_]+)*$")
+LITE_SELINUX_RESERVED_TYPES = frozenset(
+    {"container_t", "spc_t", "unconfined_t"})
+LITE_SECCOMP_LOCALHOST_MAX_LEN = 128
+LITE_SECCOMP_LOCALHOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.json$")
+LITE_SECURITY_KEYS = ("selinux_type", "seccomp_localhost_profile")
+_OPTIONAL_STORAGE_KEYS = LITE_SECURITY_KEYS + (
+    "run_as_non_root", "allow_privilege_escalation",
+)
+
+
+def validate_lite_selinux_type(value: Any, where: str) -> str:
+    """SELinux 类型：点分标识符，长度 ≤128，拒绝非专用保留类型。"""
+    if not isinstance(value, str) or not value:
+        raise fail(f"{where} must be a non-empty string, got {value!r}")
+    if (len(value) > LITE_SELINUX_TYPE_MAX_LEN
+            or not LITE_SELINUX_TYPE_RE.fullmatch(value)):
+        raise fail(
+            f"{where} must be a dot-separated identifier starting with a "
+            f"letter or underscore (max {LITE_SELINUX_TYPE_MAX_LEN} chars), "
+            f"got {value!r}")
+    if value in LITE_SELINUX_RESERVED_TYPES:
+        raise fail(
+            f"{where} must be a dedicated SELinux type, got reserved type "
+            f"{value!r}")
+    return value
+
+
+def validate_lite_seccomp_localhost_profile(value: Any, where: str) -> str:
+    """Localhost seccomp 文件名：仅相对 JSON basename，无路径/`..`/空格。"""
+    if not isinstance(value, str) or not value:
+        raise fail(f"{where} must be a non-empty string, got {value!r}")
+    if (len(value) > LITE_SECCOMP_LOCALHOST_MAX_LEN
+            or ".." in value
+            or not LITE_SECCOMP_LOCALHOST_RE.fullmatch(value)):
+        raise fail(
+            f"{where} must be a relative JSON basename "
+            f"([A-Za-z0-9][A-Za-z0-9_.-]*.json, max "
+            f"{LITE_SECCOMP_LOCALHOST_MAX_LEN} chars), got {value!r}")
+    return value
+
+
+def check_lite_secctx_combination(secctx: dict[str, Any], where: str) -> None:
+    """校验 Lite 安全字段的组合约束（语法之外的不变量）。"""
+    selinux_type = secctx.get("selinux_type")
+    local_profile = secctx.get("seccomp_localhost_profile")
+    if not selinux_type and not local_profile:
+        return
+    if secctx.get("privileged"):
+        raise fail(
+            f"{where}: Lite security fields cannot be combined with "
+            "privileged=true")
+    if local_profile and not selinux_type:
+        raise fail(
+            f"{where}.seccomp_localhost_profile requires selinux_type")
+    if local_profile and secctx.get("seccomp_unconfined"):
+        raise fail(
+            f"{where}: seccomp_localhost_profile conflicts with "
+            "seccomp_unconfined=true")
+
+
+def strip_empty_lite_secctx_fields(secctx: Any) -> Any:
+    """持久化/共享投影：去掉值为 None 的新增安全字段，保留旧 7 键兼容。"""
+    if not isinstance(secctx, dict):
+        return secctx
+    if not any(key in secctx and secctx.get(key) is None
+               for key in _OPTIONAL_STORAGE_KEYS):
+        return secctx
+    return {key: value for key, value in secctx.items()
+            if not (key in _OPTIONAL_STORAGE_KEYS and value is None)}
+
+
+def strip_empty_lite_security_fields(container: dict[str, Any]) -> dict[str, Any]:
+    """容器 JSON 投影：不改原对象，仅移除值为 None 的新增安全字段。"""
+    secctx = container.get("security_context")
+    projected = strip_empty_lite_secctx_fields(secctx)
+    if projected is secctx:
+        return container
+    out = dict(container)
+    out["security_context"] = projected
+    return out
+
+
+def project_pod_spec_for_storage(spec: dict[str, Any]) -> dict[str, Any]:
+    """pod_spec 持久化投影（不改原对象）：未启用的新字段 None 不落 Redis JSON。"""
+    out = dict(spec)
+    for key in ("main_container", "sidecars", "init_sidecars"):
+        value = out.get(key)
+        if isinstance(value, dict):
+            out[key] = strip_empty_lite_security_fields(value)
+        elif isinstance(value, list):
+            out[key] = [strip_empty_lite_security_fields(item)
+                        if isinstance(item, dict) else item for item in value]
+    return out
 
 
 # -------------------------------------------------------------- 基础校验
@@ -342,7 +444,7 @@ def _canonical_str_list(value: Any, where: str, key: str) -> Optional[list[str]]
 
 
 def _canonical_secctx(value: Any, where: str) -> dict[str, Any]:
-    """securityContext → 7 键规范形(主/sidecar 全量一致——2026-09-11 决策 B
+    """securityContext → 9 键规范形(主/sidecar 全量一致——2026-09-11 决策 B
     放开主容器特权面,安全策略归管理面,runtime 只做键合法性与值类型校验)。"""
     if value is None:
         value = {}
@@ -357,7 +459,7 @@ def _canonical_secctx(value: Any, where: str) -> dict[str, Any]:
     out = dict(SECCTX_DEFAULT)
     for key in ("run_as_user", "run_as_group"):
         if value.get(key) is not None:
-            out[key] = _int(value[key], f"{where}.security_context", key,
+            out[key] = _int(value.get(key), f"{where}.security_context", key,
                             minimum=0)
     out["privileged"] = _bool(
         value.get("privileged", False), f"{where}.security_context",
@@ -368,6 +470,20 @@ def _canonical_secctx(value: Any, where: str) -> dict[str, Any]:
     for key in ("seccomp_unconfined", "apparmor_unconfined"):
         out[key] = _bool(
             value.get(key, False), f"{where}.security_context", key)
+    for key in ("run_as_non_root", "allow_privilege_escalation"):
+        if value.get(key) is not None:
+            out[key] = _bool(value.get(key), f"{where}.security_context", key)
+    selinux_type = value.get("selinux_type")
+    if selinux_type is not None:
+        out["selinux_type"] = validate_lite_selinux_type(
+            selinux_type, f"{where}.security_context.selinux_type")
+    seccomp_localhost_profile = value.get("seccomp_localhost_profile")
+    if seccomp_localhost_profile is not None:
+        out["seccomp_localhost_profile"] = (
+            validate_lite_seccomp_localhost_profile(
+                seccomp_localhost_profile,
+                f"{where}.security_context.seccomp_localhost_profile"))
+    check_lite_secctx_combination(out, f"{where}.security_context")
     return out
 
 
@@ -578,6 +694,14 @@ def normalize_container(value: Any, *, role: str) -> Optional[dict[str, Any]]:
         return canonical_container(value, where, role=role)
     except Exception as exc:
         if not is_contract_error(exc):
+            raise
+        # 新增 Lite 安全字段出现非法非空值时显式失败，不静默丢弃目标 sidecar
+        # （普通旧字段仍沿用既有宽容防御行为）。
+        raw_secctx = value.get("security_context") if isinstance(value, dict) else None
+        if isinstance(raw_secctx, dict) and any(
+                raw_secctx.get(key) is not None for key in LITE_SECURITY_KEYS):
+            logger.error("invalid Lite security fields, refusing to drop "
+                         "container: %s", exc)
             raise
         if role == MAIN_ROLE:
             logger.warning("invalid main container spec, fallback to "

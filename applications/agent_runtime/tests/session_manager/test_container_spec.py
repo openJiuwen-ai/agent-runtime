@@ -241,7 +241,7 @@ def test_main_security_context_full_parity():
 
 
 @pytest.mark.parametrize("profile,match", [
-    ({"seccompProfile": {"type": "Localhost"}}, r"must be one of"),
+    ({"seccompProfile": {"type": "Localhost"}}, r"localhostProfile"),
     ({"seccompProfile": {"type": "Unconfined", "extra": 1}}, r"exactly key"),
     ({"capabilities": {"add": [""]}}, r"non-empty strings"),
     ({"runAsUser": -1}, r"integer in"),
@@ -615,8 +615,12 @@ def test_build_canonical_main_golden():
         "security_context": {"run_as_user": 1000, "run_as_group": 1000,
                              "privileged": False, "capabilities_add": [],
                              "capabilities_drop": [],
+                             "run_as_non_root": None,
+                             "allow_privilege_escalation": None,
                              "seccomp_unconfined": False,
-                             "apparmor_unconfined": False},
+                             "apparmor_unconfined": False,
+                             "selinux_type": None,
+                             "seccomp_localhost_profile": None},
         "readiness_probe": {"probe_type": "http", "path": "/api/v1/health",
                             "initial_delay": 6, "period": 7, "timeout": None,
                             "command": None},
@@ -662,7 +666,9 @@ def test_build_canonical_sidecar_matches_containers_module():
                              "capabilities_add": ["NET_ADMIN", "SYS_ADMIN"],
                              "capabilities_drop": [],
                              "seccomp_unconfined": True,
-                             "apparmor_unconfined": True},
+                             "apparmor_unconfined": True,
+                             "selinux_type": None,
+                             "seccomp_localhost_profile": None},
         "readiness_probe": {"probe_type": "tcp", "path": "/health",
                             "initial_delay": 10, "period": 5, "timeout": 3},
     }, "w", role=SIDECAR_ROLE)

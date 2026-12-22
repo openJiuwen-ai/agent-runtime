@@ -427,8 +427,21 @@ def match_scope(
 # -------------------------------------------------------------- Template ↔ JSON(快照载体)
 
 def template_to_json(template: Template) -> dict[str, Any]:
-    """Template 全字段 → dict(快照存储;含 kubeconfig,仅内部控制面可见)。"""
-    return {name: getattr(template, name) for name in _TEMPLATE_FIELDS}
+    """Template 全字段 → dict(快照存储;含 kubeconfig,仅内部控制面可见)。
+
+    未启用的新增 Lite 安全字段（None）不写入共享快照，旧读端可继续解析。
+    """
+    from ..containers import strip_empty_lite_security_fields
+
+    out = {name: getattr(template, name) for name in _TEMPLATE_FIELDS}
+    for key in ("main_container", "sidecars", "init_sidecars"):
+        value = out.get(key)
+        if isinstance(value, dict):
+            out[key] = strip_empty_lite_security_fields(value)
+        elif isinstance(value, list):
+            out[key] = [strip_empty_lite_security_fields(item)
+                        if isinstance(item, dict) else item for item in value]
+    return out
 
 
 def template_from_json(payload: dict[str, Any]) -> Template:

@@ -59,6 +59,13 @@ def test_no_secret_preserves_pre_upgrade_pod_hash(sidecars):
         container.get("readiness_probe", {}).pop("command", None)
         # 2026-12 CSI 挂载族同理:上线前存量 pod_spec_json 不携带 csi_mounts
         container.pop("csi_mounts", None)
+        # 2026-12 Lite/OCP 专用安全字段(D8):未启用时 None 不出现在旧 pod_spec_json
+        secctx = container.get("security_context")
+        if isinstance(secctx, dict):
+            secctx.pop("selinux_type", None)
+            secctx.pop("run_as_non_root", None)
+            secctx.pop("allow_privilege_escalation", None)
+            secctx.pop("seccomp_localhost_profile", None)
     if legacy.get("pod_labels") == {}:
         legacy["pod_labels"] = None  # pod_labels 上线前存量的投影口径
     persisted_hash = fingerprint({k: legacy[k] for k in DEPLOY_VER_FIELDS})
@@ -90,7 +97,9 @@ def test_init_sidecars_absent_matches_pre_init_container_hash():
         "security_context": {"run_as_user": None, "run_as_group": None,
                              "privileged": False, "capabilities_add": [],
                              "capabilities_drop": [], "seccomp_unconfined": False,
-                             "apparmor_unconfined": False},
+                             "apparmor_unconfined": False,
+                             "selinux_type": None,
+                             "seccomp_localhost_profile": None},
         "readiness_probe": {"probe_type": "exec", "path": None,
                             "initial_delay": 5, "period": 10, "timeout": 3,
                             "command": ["test", "-S", "/s"]},

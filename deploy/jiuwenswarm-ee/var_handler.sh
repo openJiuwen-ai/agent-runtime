@@ -96,6 +96,35 @@ resolve_sandbox_type_vars() {
     DEPLOY_VARS["SANDBOX_TYPE"]="$val"
     info "SANDBOX_TYPE 未设置，按 CLUSTER_TYPE 派生: $val"
   fi
+  # OCP Lite 专用安全配置组合校验（空值兼容：都未设置时不改变既有任何路径）
+  local lite_type="${DEPLOY_VARS["JIUWENBOX_LITE_SELINUX_TYPE"]:-}"
+  local lite_seccomp="${DEPLOY_VARS["JIUWENBOX_LITE_SECCOMP_LOCALHOST"]:-}"
+  if [ -n "$lite_type" ] || [ -n "$lite_seccomp" ]; then
+    [ "${DEPLOY_VARS["CLUSTER_TYPE"]:-}" = openshift ] \
+      || error "JIUWENBOX_LITE_SELINUX_TYPE/JIUWENBOX_LITE_SECCOMP_LOCALHOST 仅支持 CLUSTER_TYPE=openshift"
+    [ "$val" = jiuwenbox-lite ] \
+      || error "JIUWENBOX_LITE_SELINUX_TYPE/JIUWENBOX_LITE_SECCOMP_LOCALHOST 仅支持 SANDBOX_TYPE=jiuwenbox-lite（当前: $val）"
+    [ -n "$lite_type" ] \
+      || error "JIUWENBOX_LITE_SECCOMP_LOCALHOST 需要同时配置 JIUWENBOX_LITE_SELINUX_TYPE"
+    [[ "$lite_type" =~ ^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z0-9_]+)*$ ]] \
+      || error "JIUWENBOX_LITE_SELINUX_TYPE 非法（须为以字母/下划线开头的点分标识符）: $lite_type"
+    [ "${#lite_type}" -le 128 ] \
+      || error "JIUWENBOX_LITE_SELINUX_TYPE 长度不能超过 128: $lite_type"
+    case "$lite_type" in
+      container_t|spc_t|unconfined_t)
+        error "JIUWENBOX_LITE_SELINUX_TYPE 必须为预装的专用类型，禁止保留类型: $lite_type";;
+    esac
+    if [ -n "$lite_seccomp" ]; then
+      [ "${#lite_seccomp}" -le 128 ] \
+        || error "JIUWENBOX_LITE_SECCOMP_LOCALHOST 长度不能超过 128: $lite_seccomp"
+      [[ "$lite_seccomp" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*\.json$ ]] \
+        || error "JIUWENBOX_LITE_SECCOMP_LOCALHOST 非法（仅接受单个相对 JSON 文件名）: $lite_seccomp"
+      case "$lite_seccomp" in
+        *..*)
+          error "JIUWENBOX_LITE_SECCOMP_LOCALHOST 不能包含 '..': $lite_seccomp";;
+      esac
+    fi
+  fi
   case "$val" in
     off|kata) ;;
     jiuwenbox|jiuwenbox-lite)

@@ -125,4 +125,30 @@ try {
     assert.deepEqual(result.data.config_sync, { source_template_id: 'source' }); result.data.custom.keep = false;
     assert.equal(row.data.custom.keep, true); assert.equal(row.data.config_sync.containers.length, 1);
   });
+  test('unrelated edits preserve dedicated seLinuxOptions type and Localhost profile', () => {
+    const row = source();
+    row.security_context = {
+      ...row.security_context,
+      seLinuxOptions: { type: 'jiuwenbox_lite.process' },
+      seccompProfile: { type: 'Localhost', localhostProfile: 'jiuwenbox-lite.json' },
+    };
+    const form = containerTemplateForm(row);
+    form.cpu_request = '750m';
+    const result = containerTemplateBody(form, row);
+    assert.deepEqual(result.security_context.seLinuxOptions, { type: 'jiuwenbox_lite.process' });
+    assert.deepEqual(result.security_context.seccompProfile, { type: 'Localhost', localhostProfile: 'jiuwenbox-lite.json' });
+  });
+  test('switching seccomp type away from Localhost clears localhostProfile but keeps seLinuxOptions', () => {
+    const row = source();
+    row.security_context = {
+      ...row.security_context,
+      seLinuxOptions: { type: 'jiuwenbox_lite.process' },
+      seccompProfile: { type: 'Localhost', localhostProfile: 'jiuwenbox-lite.json' },
+    };
+    const form = containerTemplateForm(row);
+    form.seccomp_type = 'Unconfined';
+    const result = containerTemplateBody(form, row);
+    assert.deepEqual(result.security_context.seLinuxOptions, { type: 'jiuwenbox_lite.process' });
+    assert.deepEqual(result.security_context.seccompProfile, { type: 'Unconfined' });
+  });
 } finally { await server.close(); }

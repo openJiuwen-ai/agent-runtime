@@ -8,6 +8,7 @@ pod_spec 为统一容器规范形(containers.py canonical):main_container + side
 
 from __future__ import annotations
 
+from copy import deepcopy
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -85,6 +86,7 @@ def _fake_client_module() -> SimpleNamespace:
         "V1SecurityContext",
         "V1Capabilities",
         "V1SeccompProfile",
+        "V1SELinuxOptions",
         "V1HostPathVolumeSource",
         "V1ConfigMapVolumeSource",
         "V1KeyToPath",
@@ -1111,3 +1113,168 @@ def test_reject_material_helper_name_collision(name):
     client = _TestPodClient(link_mtls_config=link)
     with pytest.raises(DeployFailed, match="reserved"):
         client.build("pod-1", _base_spec(main_container=_main(name=name)))
+
+
+# -------------------------------------------------------------- Lite/OCP 专用安全字段（A/B）
+from agent_runtime.config import LiteSecurityApproval  # noqa: E402
+
+LITE_TYPE = "jiuwenbox_lite.process"
+LITE_PROFILE = "jiuwenbox-lite.json"
+LITE_IMAGE = "sandbox:0.0.1@sha256:abcd"
+LITE_POLICY_PATH = (
+    "/app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml")
+
+
+def _lite_sidecar(**overrides) -> dict:
+    sc = {
+        "privileged": False, "run_as_non_root": True,
+        "allow_privilege_escalation": False,
+        "capabilities_add": [], "capabilities_drop": ["ALL"],
+        "seccomp_unconfined": True,
+        "apparmor_unconfined": True, "selinux_type": LITE_TYPE,
+        "seccomp_localhost_profile": None,
+    }
+    side = {
+        "name": "jiuwenbox",
+        "image": LITE_IMAGE,
+        "env": {
+            "JIUWENBOX_LISTEN": "http://0.0.0.0:8321",
+            "JIUWENSWARM_DATA_DIR": "/home/app/.jiuwenswarm",
+            "JIUWENBOX_POLICY_PATH": LITE_POLICY_PATH,
+            "TZ": "Asia/Shanghai",
+        },
+        "security_context": sc,
+        "empty_dir_mounts": [
+            {"volume_name": "jiuwenswarm-home",
+             "mount_path": "/home/app/.jiuwenswarm", "read_only": False},
+        ],
+    }
+    side.update(overrides)
+    return side
+
+
+def _approval(stage: str) -> LiteSecurityApproval:
+    return LiteSecurityApproval(
+        selinux_type=LITE_TYPE,
+        approved_image=LITE_IMAGE,
+        seccomp_localhost_profile=LITE_PROFILE if stage == "local" else None,
+    )
+
+
+def _lite_client(stage: str | None) -> _TestPodClient:
+    return _TestPodClient(
+        default_namespace="zgs",
+        lite_security=_approval(stage) if stage else None,
+    )
+
+
+def test_lite_stage_a_renders_selinux_type_and_keeps_unconfined(client):
+    spec = _base_spec(namespace="", sidecars=[_lite_sidecar()])
+    pod = _lite_client("type").build("pod-1", spec)
+    pod_spec = pod.kwargs["spec"].kwargs
+    main, box = pod_spec["containers"]
+    assert main.kwargs["security_context"] is None
+    sec = box.kwargs["security_context"].kwargs
+    assert sec["se_linux_options"].kwargs == {"type": LITE_TYPE}
+    assert sec["seccomp_profile"].kwargs == {"type": "Unconfined"}
+    # Lite sidecar stays rootless.
+    assert sec["run_as_non_root"] is True
+    assert sec["allow_privilege_escalation"] is False
+    assert set(sec["capabilities"].kwargs.get("add") or []) == set()
+    assert set(sec["capabilities"].kwargs["drop"]) == {"ALL"}
+
+
+def test_lite_stage_b_renders_localhost_profile(client):
+    side = _lite_sidecar()
+    side["security_context"]["seccomp_unconfined"] = False
+    side["security_context"]["seccomp_localhost_profile"] = LITE_PROFILE
+    spec = _base_spec(namespace="", sidecars=[side])
+    pod = _lite_client("local").build("pod-1", spec)
+    box = pod.kwargs["spec"].kwargs["containers"][1]
+    sec = box.kwargs["security_context"].kwargs
+    assert sec["se_linux_options"].kwargs == {"type": LITE_TYPE}
+    assert sec["seccomp_profile"].kwargs == {
+        "type": "Localhost", "localhost_profile": LITE_PROFILE}
+
+
+def test_lite_no_approval_template_without_fields_unchanged(client):
+    # 批准配置启用，但模板不含 jiuwenbox sidecar：保持原有行为
+    pod = _lite_client("type").build("pod-1", _base_spec(namespace="", sidecars=[]))
+    assert [c.kwargs["name"] for c in pod.kwargs["spec"].kwargs["containers"]] == ["agent"]
+
+
+def test_lite_fields_without_runtime_approval_rejected(client):
+    spec = _base_spec(namespace="", sidecars=[_lite_sidecar()])
+    with pytest.raises(DeployFailed, match="no approved Lite security configuration"):
+        client.build("pod-1", spec)
+
+
+@pytest.mark.parametrize("stage,side_overrides,spec_overrides,match", [
+    ("type", {"security_context": {**_lite_sidecar()["security_context"],
+                                   "selinux_type": None}}, {},
+     "missing approved Lite security fields"),
+    ("type", {"security_context": {**_lite_sidecar()["security_context"],
+                                   "selinux_type": "other.process"}}, {}, "SELinux type"),
+    ("local", {}, {}, "seccomp profile"),  # 缺 Localhost 文件名
+    ("type", {"security_context": {**_lite_sidecar()["security_context"],
+                                   "seccomp_localhost_profile": LITE_PROFILE}}, {}, "seccomp"),
+    ("type", {"image": "evil/image:1"}, {}, "not approved"),
+    ("type", {}, {"namespace": "other-ns"}, "approved project"),
+    ("type", {}, {"namespace": "default"}, "approved project"),
+    ("type", {"command": ["/bin/sh"]}, {}, "command or args"),
+    ("type", {"args": ["-c", "id"]}, {}, "command or args"),
+    ("type", {"host_path_mounts": [
+        {"host_path": "/", "mount_path": "/host", "read_only": False,
+         "host_path_type": None}]}, {}, "hostPath"),
+    ("type", {"pvc_mounts": [
+        {"claim_name": "data", "mount_path": "/data", "read_only": False}]},
+     {}, "outside the approved Lite"),
+    ("type", {"env": {**_lite_sidecar()["env"], "LD_PRELOAD": "/x.so"}}, {},
+     "unapproved keys"),
+    ("type", {"env": {**_lite_sidecar()["env"],
+                      "JIUWENBOX_POLICY_PATH": "/tmp/evil.yaml"}}, {},
+     "managed lite-policy.yaml"),
+    ("type", {"security_context": {**_lite_sidecar()["security_context"],
+                                   "capabilities_add": ["SYS_ADMIN"]}},
+     {}, "unapproved capabilities"),
+    ("type", {"security_context": {**_lite_sidecar()["security_context"],
+                                   "privileged": True}}, {}, "privileged"),
+])
+def test_lite_target_contract_rejections(client, stage, side_overrides,
+                                          spec_overrides, match):
+    side = _lite_sidecar()
+    side.update(side_overrides)
+    spec = _base_spec(namespace="", sidecars=[side])
+    spec.update(spec_overrides)
+    with pytest.raises(DeployFailed, match=match):
+        _lite_client(stage).build("pod-1", spec)
+
+
+def test_lite_fields_leaking_to_main_init_or_other_sidecar_rejected(client):
+    bad_side = _lite_sidecar()
+    # main 带新字段
+    main = _main(security_context={
+        "selinux_type": LITE_TYPE, "seccomp_unconfined": True})
+    with pytest.raises(DeployFailed, match="only allowed on the 'jiuwenbox' sidecar"):
+        _lite_client("type").build("pod-1", _base_spec(namespace="", main_container=main,
+                                                       sidecars=[_lite_sidecar()]))
+    # init 带新字段
+    init = dict(deepcopy(bad_side), name="jiuwenbox")
+    with pytest.raises(DeployFailed, match="not allowed on init containers"):
+        _lite_client("type").build("pod-1", _base_spec(
+            namespace="", sidecars=[_lite_sidecar()], init_sidecars=[init]))
+    # 其他名字 sidecar 带新字段
+    other = deepcopy(bad_side)
+    other["name"] = "helper"
+    with pytest.raises(DeployFailed, match="only allowed on the 'jiuwenbox' sidecar"):
+        _lite_client("type").build("pod-1", _base_spec(
+            namespace="", sidecars=[_lite_sidecar(), other]))
+
+
+def test_lite_conflicting_seccomp_settings_rejected():
+    side = _lite_sidecar()
+    side["security_context"]["seccomp_unconfined"] = True
+    side["security_context"]["seccomp_localhost_profile"] = LITE_PROFILE
+    spec = _base_spec(namespace="", sidecars=[side])
+    with pytest.raises(DeployFailed, match="does not match the approved Localhost profile"):
+        _lite_client("local").build("pod-1", spec)

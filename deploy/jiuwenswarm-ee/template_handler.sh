@@ -231,6 +231,7 @@ render_templates() {
   apply_runtime_mode_extras "${wanted[@]}"
   apply_sandbox_type_extras "${wanted[@]}"
   apply_jiuwenbox_extras "${wanted[@]}"
+  apply_lite_security_extras "${wanted[@]}"
   apply_run_as_extras "${wanted[@]}"
   apply_dev_code_mounts "${wanted[@]}"
   apply_skill_publish_credentials "${wanted[@]}"

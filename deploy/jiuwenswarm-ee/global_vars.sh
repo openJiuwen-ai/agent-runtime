@@ -224,6 +224,10 @@ declare -A DEPLOY_VARS=(
     ["JIUWENBOX_IMAGE"]=""
     # jiuwenbox 沙箱监听端口（与 ee 部署约定一致）
     ["JIUWENBOX_PORT"]="8321"
+    # OCP Lite 专用安全配置（仅 CLUSTER_TYPE=openshift 且 SANDBOX_TYPE=jiuwenbox-lite 生效；
+    # 留空 = 完全保持原有行为：不输出 seLinuxOptions，seccomp 仍为 Unconfined）
+    ["JIUWENBOX_LITE_SELINUX_TYPE"]=""
+    ["JIUWENBOX_LITE_SECCOMP_LOCALHOST"]=""
     # 禁 EVAL 兼容模式（on 与历史行为一致；客户 Redis 禁用 EVAL 时设 off）
     ["AGENT_RUNTIME_REDIS_LUA"]="off"
     ["SANDBOX_TYPE"]=""                    # 留空按 CLUSTER_TYPE 派生（k8s→jiuwenbox、openshift→off）

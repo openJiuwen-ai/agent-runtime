@@ -261,3 +261,96 @@ async def test_sync_runtime_config_posts_to_instance_runtime_host(monkeypatch):
         "templates": [],
         "scopes": [],
     }
+
+
+# ---- Lite/OCP 专用安全字段（Manager 保存/重新打开/同步） ----
+
+_LITE_TYPE = "jiuwenbox_lite.process"
+_LITE_PROFILE = "jiuwenbox-lite.json"
+_LITE_POLICY = (
+    "/app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml")
+
+
+def _lite_container_row(**overrides):
+    base = dict(
+        container_id="c-jiuwenbox",
+        name="jiuwenbox",
+        image="sandbox:0.0.1@sha256:abcd",
+        image_pull_policy="IfNotPresent",
+        ports=[{"containerPort": 8321}],
+        env=[{"name": "JIUWENBOX_POLICY_PATH", "value": _LITE_POLICY}],
+        env_from=None,
+        resources=None,
+        volume_mounts=None,
+        security_context={
+            "runAsUser": 0,
+            "runAsGroup": 0,
+            "capabilities": {"add": ["SETUID", "SETGID", "SETFCAP"]},
+            "seLinuxOptions": {"type": _LITE_TYPE},
+            "seccompProfile": {"type": "Localhost",
+                               "localhostProfile": _LITE_PROFILE},
+        },
+        command=None,
+        args=None,
+        readiness_probe=None,
+    )
+    base.update(overrides)
+    return SimpleNamespace(**base)
+
+
+def test_lite_security_context_wire_row_roundtrip():
+    from manager_server.core.template.service_config_container import (
+        row_to_wire,
+        wire_to_row,
+    )
+
+    wire = {
+        "container_id": "c-jiuwenbox",
+        "name": "jiuwenbox",
+        "image": "sandbox:0.0.1@sha256:abcd",
+        "env": [{"name": "JIUWENBOX_POLICY_PATH", "value": _LITE_POLICY}],
+        "securityContext": {
+            "runAsUser": 0,
+            "seLinuxOptions": {"type": _LITE_TYPE},
+            "seccompProfile": {"type": "Localhost",
+                               "localhostProfile": _LITE_PROFILE},
+        },
+    }
+    row = wire_to_row(wire)
+    assert row["security_context"] == wire["securityContext"]
+    assert row_to_wire(SimpleNamespace(**row))["securityContext"] == wire["securityContext"]
+
+
+def test_preflight_accepts_valid_lite_template_and_rejects_bad_values():
+    from manager_server.core.instance_resource.runtime_config_sync import (
+        preflight_template_binding,
+    )
+    from manager_server.core.template.service_config_container import row_to_wire
+
+    main_wire = row_to_wire(_CONTAINERS["c-agentserver"])
+    container_wire = row_to_wire(_lite_container_row())
+    preflight_template_binding(_template_row(), [main_wire, container_wire])
+
+    bad = dict(container_wire, securityContext={
+        "seLinuxOptions": {"type": _LITE_TYPE, "level": "s0"}})
+    with pytest.raises(ValueError, match="exactly key 'type'"):
+        preflight_template_binding(_template_row(), [main_wire, bad])
+    bad2 = dict(container_wire, securityContext={
+        "seLinuxOptions": {"type": "container_t"}})
+    with pytest.raises(ValueError, match="reserved type"):
+        preflight_template_binding(_template_row(), [main_wire, bad2])
+
+
+@pytest.mark.asyncio
+async def test_build_runtime_config_preserves_lite_security_context():
+    handler = FakeHandler(containers={
+        "c-agentserver": _CONTAINERS["c-agentserver"],
+        "c-jiuwenbox": _lite_container_row(),
+    })
+    payload = await build_runtime_config(handler, "jid-lite")
+    box = [c for c in payload["containers"]
+           if c["container_id"] == "c-jiuwenbox"][0]
+    assert box["securityContext"]["seLinuxOptions"] == {"type": _LITE_TYPE}
+    assert box["securityContext"]["seccompProfile"] == {
+        "type": "Localhost", "localhostProfile": _LITE_PROFILE}
+    assert payload["templates"][0]["sidecar_container_ids"] == ["c-jiuwenbox"]
