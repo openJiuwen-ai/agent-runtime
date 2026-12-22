@@ -12,7 +12,7 @@ from openjiuwen_runtime.service.context.primitives.pubsub import PubSub
 
 @pytest.mark.unit
 async def test_publish_subscribe_roundtrip():
-    shared = fakeredis.aioredis.FakeServer()
+    shared = fakeredis.FakeServer()
     pub = PubSub(fakeredis.aioredis.FakeRedis(server=shared), prefix="svc")
     sub = PubSub(fakeredis.aioredis.FakeRedis(server=shared), prefix="svc")
 
