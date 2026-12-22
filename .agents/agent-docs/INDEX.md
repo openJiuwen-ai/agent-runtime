@@ -99,6 +99,8 @@ generated: true
 | [2026-11-subprocess-deploy-mode](features/2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
 | [2026-12-09-jiuwenswarm-ee-lite-deploy](features/F_20261209_1825_jiuwenswarm-ee-lite-deploy.md) | F | jiuwenswarm 企业版 lite 单机部署:纯 shell 编排 + 三仓克隆 + 一键 init | caoyuzhe | 无独立 D：单机部署编排,无上游设计资产;关键取舍与上游 skew 补偿记录在本文 |
 | [F_20261217_1154_ee-agent-memory-deploy](features/F_20261217_1154_ee-agent-memory-deploy.md) | F | JiuwenSwarm 企业版随产品部署 Agent Memory | xy3pe | 无独立 D：按已确认的单副本方案复用产品面组件编排和 Manager 部署参数传递机制，不引入新的调度协议、配置表或页面。 |
+| [B_20261222_1456_keycloak-skill-publish](bugfix/deploy/B_20261222_1456_keycloak-skill-publish.md) | B | 企业版部署清单遗漏 Keycloak Skill 发布配置 | yandong1109 | 无独立 D：依据 agent-runtime issue 254 补齐已有业务配置的传递与校验。 |
+| [S_02_keycloak-skill-publish](specs/deploy/S_02_keycloak-skill-publish.md) | S | 企业版 Keycloak Skill 发布配置渲染规约 | yandong1109 | — |
 
 <a id="module-deploy-jiuwenswarm-ee"></a>
 
@@ -150,6 +152,8 @@ generated: true
 | [F_20261215_1715_retire-agent-client-registration](features/F_20261215_1715_retire-agent-client-registration.md) | F | 移除 Manager 的 Keycloak Agent 注册与凭据下发 | u010240195 | 无独立 D：按已确认的分步回退要求执行，保留 MCP 用户令牌，未单独立项设计。 |
 | [F_20261215_1728_react-template-remove-basic-entries](features/F_20261215_1728_react-template-remove-basic-entries.md) | F | React 模板表单裁剪基础与上下文引擎配置入口 | taoliankuan123 | 无独立 D：管理面明确裁剪任务，经 jw-coding-flow 评估不命中 jw-design 触发条件（仅删除 web 表单入口，不新增能力、不改公开契约、不跨模块、无 schema/持久化变化），直接进入 jw-dev。 |
 | [F_20261217_1154_ee-agent-memory-deploy](features/F_20261217_1154_ee-agent-memory-deploy.md) | F | JiuwenSwarm 企业版随产品部署 Agent Memory | xy3pe | 无独立 D：按已确认的单副本方案复用产品面组件编排和 Manager 部署参数传递机制，不引入新的调度协议、配置表或页面。 |
+| [B_20261222_1456_keycloak-skill-publish](bugfix/deploy/B_20261222_1456_keycloak-skill-publish.md) | B | 企业版部署清单遗漏 Keycloak Skill 发布配置 | yandong1109 | 无独立 D：依据 agent-runtime issue 254 补齐已有业务配置的传递与校验。 |
+| [S_02_keycloak-skill-publish](specs/deploy/S_02_keycloak-skill-publish.md) | S | 企业版 Keycloak Skill 发布配置渲染规约 | yandong1109 | — |
 
 <a id="module-resource_manager"></a>
 

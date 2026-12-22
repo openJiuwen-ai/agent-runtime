@@ -26,8 +26,9 @@ data:
   GATEWAY_PG_SCHEMA: <<GATEWAY_PG_SCHEMA>>
   GATEWAY_HOST: 0.0.0.0
   # 企业版用户面认证（runtime 模式下启用）：gateway 自己校验平台会话并读取 Manager 库的实例授权视图，
-  # 身份中心地址与数据库账号沿用 user-backend 的取值
-  GATEWAY_IDENTITY_CENTER_URL: <<IDENTITY_SVC_URL>>
+  # Identity 默认沿用管理面服务发现，Keycloak 发布可显式指定 Gateway 访问地址
+  GATEWAY_IDENTITY_CENTER_URL: "<<GATEWAY_IDENTITY_CENTER_URL>>"
+  GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP: "<<GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP>>"
   GATEWAY_INSTANCE_ID: jiuwenswarm-gateway-<<NAMESPACE>>
   GATEWAY_MANAGER_DB_HOST: <<DB_HOST>>
   GATEWAY_MANAGER_DB_NAME: <<MANAGER_DB_NAME>>
@@ -81,5 +82,6 @@ data:
   WEB_HOST: 0.0.0.0
   WEB_PORT: "19000"
   WORKSPACE_QUOTA_ENABLED: "<<WORKSPACE_QUOTA_ENABLED>>"
+  TEAM_SKILLS_HUB_AUTH_MODE: "<<TEAM_SKILLS_HUB_AUTH_MODE>>"
   # TeamSkills Hub 基址；留空不注入，走代码默认 https://swarmskills.openjiuwen.com
   TEAM_SKILLS_HUB_BASE_URL: "<<TEAM_SKILLS_HUB_BASE_URL>>"

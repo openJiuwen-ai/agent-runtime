@@ -772,6 +772,25 @@ prepare_memory_gateway() {
     "$resp" >/dev/null || error "记忆服务凭证 $name 不可用"
 }
 
+check_skill_publish_secret() {
+  [ "${DEPLOY_VARS[TEAM_SKILLS_HUB_AUTH_MODE]}" = keycloak ] || return 0
+  local ref="${DEPLOY_VARS[TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF]}" file code
+  file=$(mktemp "$(kctl_tmpdir)/publish-secret.XXXXXX") || error "Cannot allocate private file for Secret preflight"
+  code=$(kctl_http GET "$(kctl_kind_path Secret "$KCTL_NS")/$ref" "$file")
+  if [ "$code" != 200 ]; then
+    rm -f "$file"
+    error "Cannot read publishing Secret $KCTL_NS/$ref (HTTP $code)"
+  fi
+  local valid=0
+  yq -p=json -e '
+    ((.data | length) == 1) and
+    ((.data.JIUWENSWARM_GATEWAY_INTERNAL_TOKEN | tag) == "!!str") and
+    ((.data.JIUWENSWARM_GATEWAY_INTERNAL_TOKEN | length) > 0)
+  ' "$file" >/dev/null 2>&1 && valid=1
+  rm -f "$file"
+  [ "$valid" = 1 ] || error "Publishing Secret $KCTL_NS/$ref must contain only a non-empty JIUWENSWARM_GATEWAY_INTERNAL_TOKEN"
+}
+
 component_prepare() { # $1=组件
   case "$1" in
     agent-memory) prepare_memory_gateway;;
