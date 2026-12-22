@@ -132,6 +132,9 @@ LITE_SELINUX_RESERVED_TYPES = frozenset(
 LITE_SECCOMP_LOCALHOST_MAX_LEN = 128
 LITE_SECCOMP_LOCALHOST_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]*\.json$")
 LITE_SECURITY_KEYS = ("selinux_type", "seccomp_localhost_profile")
+_OPTIONAL_STORAGE_KEYS = LITE_SECURITY_KEYS + (
+    "run_as_non_root", "allow_privilege_escalation",
+)
 
 
 def validate_lite_selinux_type(value: Any, where: str) -> str:
@@ -189,10 +192,10 @@ def strip_empty_lite_secctx_fields(secctx: Any) -> Any:
     if not isinstance(secctx, dict):
         return secctx
     if not any(key in secctx and secctx.get(key) is None
-               for key in LITE_SECURITY_KEYS):
+               for key in _OPTIONAL_STORAGE_KEYS):
         return secctx
     return {key: value for key, value in secctx.items()
-            if not (key in LITE_SECURITY_KEYS and value is None)}
+            if not (key in _OPTIONAL_STORAGE_KEYS and value is None)}
 
 
 def strip_empty_lite_security_fields(container: dict[str, Any]) -> dict[str, Any]:

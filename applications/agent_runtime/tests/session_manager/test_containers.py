@@ -38,6 +38,7 @@ JIUWENBOX = {
                          "seccomp_unconfined": True,
                          "apparmor_unconfined": True,
                          "selinux_type": None,
+                         "run_as_non_root": None, "allow_privilege_escalation": None,
                          "seccomp_localhost_profile": None},
     "host_path_mounts": [
         {"host_path": "/sys/fs/cgroup", "mount_path": "/sys/fs/cgroup"}],
@@ -76,6 +77,7 @@ MAIN_FULL = {
                          "seccomp_unconfined": False,
                          "apparmor_unconfined": False,
                          "selinux_type": None,
+                         "run_as_non_root": None, "allow_privilege_escalation": None,
                          "seccomp_localhost_profile": None},
     "readiness_probe": {"probe_type": "http", "path": "/api/v1/health",
                         "initial_delay": 5, "period": 5, "timeout": None,

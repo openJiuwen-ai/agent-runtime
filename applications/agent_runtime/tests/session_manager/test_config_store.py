@@ -874,6 +874,7 @@ _SIDECAR_CANONICAL = {
                          "seccomp_unconfined": True,
                          "apparmor_unconfined": True,
                          "selinux_type": None,
+                         "run_as_non_root": None, "allow_privilege_escalation": None,
                          "seccomp_localhost_profile": None},
     "host_path_mounts": [{"host_path": "/sys/fs/cgroup",
                           "mount_path": "/sys/fs/cgroup",
@@ -1123,6 +1124,8 @@ async def test_route_and_pool_push_carry_sidecars_end_to_end(runtime):
     cached = json.loads(cfg["pod_spec_json"])
     # pod_spec_json 持久化边界去掉未启用的 None 新键（兼容旧读端）；其余字段与规范形一致
     expected_cached = json.loads(json.dumps(_SIDECAR_CANONICAL))
+    expected_cached["security_context"].pop("run_as_non_root")
+    expected_cached["security_context"].pop("allow_privilege_escalation")
     expected_cached["security_context"].pop("selinux_type", None)
     expected_cached["security_context"].pop("seccomp_localhost_profile", None)
     assert cached["sidecars"] == [expected_cached]

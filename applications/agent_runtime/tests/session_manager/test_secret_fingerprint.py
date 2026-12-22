@@ -63,6 +63,8 @@ def test_no_secret_preserves_pre_upgrade_pod_hash(sidecars):
         secctx = container.get("security_context")
         if isinstance(secctx, dict):
             secctx.pop("selinux_type", None)
+            secctx.pop("run_as_non_root", None)
+            secctx.pop("allow_privilege_escalation", None)
             secctx.pop("seccomp_localhost_profile", None)
     if legacy.get("pod_labels") == {}:
         legacy["pod_labels"] = None  # pod_labels 上线前存量的投影口径
