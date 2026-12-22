@@ -79,6 +79,9 @@ main() {
     resolve_storage_class_vars      # 存储类派生（nfs-sc 在目标或集群已存在时自动填充），渲染前执行
     resolve_targets        # 可拉起依赖（redis）集群缺失时自动纳入
     info "部署目标: ${TARGETS[*]}"
+    if in_array gateway "${TARGETS[@]}" || in_array agentserver "${TARGETS[@]}" || in_array runtime "${TARGETS[@]}"; then
+      check_skill_publish_secret
+    fi
     ensure_manager_deploy_credentials   # 部署凭证 Secret 缺失时自动创建（双形态，manager up 前置）。
                                         # 必须先于渲染：凭证不可得时置空/标记不可用，
                                         # apply_manager_deploy_credentials 渲染时据此跳过卷注入——

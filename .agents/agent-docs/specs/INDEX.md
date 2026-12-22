@@ -18,6 +18,7 @@ generated: true
 | [deploy](#module-deploy) |
 | [evaluation](#module-evaluation) |
 | [jiuwenswarm/channels/web/enterprise_web_server](#module-jiuwenswarm-channels-web-enterprise_web_server) |
+| [manager](#module-manager) |
 | [resource_manager](#module-resource_manager) |
 | [session_manager](#module-session_manager) |
 | [tests](#module-tests) |
@@ -41,6 +42,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [S_01_lite-user-plane-view-contract](deploy/S_01_lite-user-plane-view-contract.md) | S | lite 部署工具与用户面 Catalog 的视图契约(强耦合) | caoyuzhe | — |
+| [S_02_keycloak-skill-publish](deploy/S_02_keycloak-skill-publish.md) | S | 企业版 Keycloak Skill 发布配置渲染规约 | yandong1109 | — |
 
 <a id="module-evaluation"></a>
 
@@ -57,6 +59,14 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [S_01_lite-user-plane-view-contract](deploy/S_01_lite-user-plane-view-contract.md) | S | lite 部署工具与用户面 Catalog 的视图契约(强耦合) | caoyuzhe | — |
+
+<a id="module-manager"></a>
+
+## manager
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [S_02_keycloak-skill-publish](deploy/S_02_keycloak-skill-publish.md) | S | 企业版 Keycloak Skill 发布配置渲染规约 | yandong1109 | — |
 
 <a id="module-resource_manager"></a>
 

@@ -286,6 +286,10 @@ async def test_create_with_env_custom_text_import(manager_api, tool_available):
         "# 注释行忽略\n"
         'GATEWAY_REPLICAS="3"\n'
         "WEB_REPLICAS=2\n"
+        "TEAM_SKILLS_HUB_AUTH_MODE=keycloak\n"
+        "TEAM_SKILLS_HUB_BASE_URL=https://hub.example.test\n"
+        "TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF=skill-publish\n"
+        "GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP=true\n"
         "JIUWENBOX_IMAGE=swr.example/jiuwenswarm-sandbox:1.0\n"   # k8s 派生沙箱需镜像（不依赖本地 .env.custom 播种）
         'MARIADB_ROOT_PASSWORD="Imported@123"\n'
         "CLUSTER_TYPE=k8s\n"          # 强制键：merge 时忽略
@@ -308,6 +312,10 @@ async def test_create_with_env_custom_text_import(manager_api, tool_available):
     task_env = detail["params"]["env"]
     assert task_env["GATEWAY_REPLICAS"] == "5"
     assert task_env["WEB_REPLICAS"] == "2"
+    assert task_env["TEAM_SKILLS_HUB_AUTH_MODE"] == "keycloak"
+    assert task_env["TEAM_SKILLS_HUB_BASE_URL"] == "https://hub.example.test"
+    assert task_env["TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF"] == "skill-publish"
+    assert task_env["GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP"] == "true"
     assert task_env["JIUWENBOX_IMAGE"].startswith("swr.example/")
     assert task_env["MARIADB_ROOT_PASSWORD"] == "******"   # 敏感键出参掩码
     assert "CLUSTER_TYPE" not in task_env
