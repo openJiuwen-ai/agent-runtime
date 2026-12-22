@@ -413,7 +413,7 @@ WORKSPACE_SETTINGS_JSON = json.dumps({
 def test_file_tools_are_confined_to_the_working_directory(config: ClaudeCodeConfig) -> None:
     """已验证（2.1.332，manual 和 bypassPermissions 两种模式）：这两个开关让 Read、Write 直接拒绝工作目录之外的路径。
 
-    工作目录就是租户目录，别的租户和共用的配置目录都在它外面。这是宿主定的边界，
+    工作目录就是租户目录，别的租户的目录都在它外面。这是宿主定的边界，
     权限模式、配置来源、宿主能不能答审批都不该影响它，所以命令行上什么时候都得有，且只有一份。
     """
     for argv in (build_argv(config), build_argv(config, host_approval=True, session_id="sid-1")):
@@ -459,6 +459,33 @@ async def test_started_process_carries_the_boundary_and_no_credentials(
     child_env = harness._proc._env  # noqa: SLF001 - 测试断言内部状态
     assert "GATEWAY_DB_PASSWORD" not in child_env
     assert child_env["ANTHROPIC_AUTH_TOKEN"] == "model-token"
+    await harness.stop()
+
+
+@pytest.mark.asyncio
+async def test_started_process_runs_in_the_tenant_working_directory_itself(
+    fake_cli: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """子进程的工作目录就是租户目录本身，不是它下面按会话分出来的子目录。
+
+    ``--settings`` 挡的是工作目录之外。工作目录一旦缩成单个会话的 ``work/``，新会话的
+    文件工具就读不到同一个租户在上一个会话里写的文件。所以这一家不按会话分任务目录，
+    不追加可写目录，也不往系统提示后面加产物引导。
+    """
+    monkeypatch.setenv("ANTHROPIC_AUTH_TOKEN", "model-token")
+    tenant_dir = tmp_path / "claude_tenant"
+    tenant_dir.mkdir()
+    prompt = "你是代码审查专家。"
+    harness = make_harness(fake_cli, TEXT_TURN)
+    await harness.start(make_context(cwd=str(tenant_dir), system_prompt=prompt))
+
+    assert harness._proc._cwd == str(tenant_dir)  # noqa: SLF001 - 测试断言内部状态
+    argv = argv_of(harness)
+    assert argv[argv.index("--append-system-prompt") + 1] == prompt
+    assert "--add-dir" not in argv
+    assert harness._proc._env["CLAUDE_CONFIG_DIR"] == str(tenant_dir / ".claude-home")  # noqa: SLF001
+    for name in ("projects", ".task-registry"):
+        assert not (tenant_dir / name).exists()
     await harness.stop()
 
 

@@ -62,7 +62,7 @@ SETTING_SOURCES = ("user", "project", "local")
 SYSTEM_PROMPT_MODES = ("append", "replace")
 
 #: 宿主替 CLI 定的权限设置，经 ``--settings`` 传进去，不做成配置项。工作目录就是租户目录，
-#: 别的租户的目录和共用的配置目录都在它外面。已对 2.1.332 实测：``Read``、``Write`` 碰外面的
+#: 别的租户的目录都在它外面，本租户的配置目录 ``.claude-home/`` 在它里面。已对 2.1.332 实测：``Read``、``Write`` 碰外面的
 #: 路径直接被拒绝，不发审批，符号链接和绝对路径也算外面；``Edit`` 读不了外面的文件也就改不了。
 #: 这一条管不到 shell 命令，那种只受权限模式约束。工作目录之外确实要读写的目录用 ``add_dirs`` 加。
 _WORKSPACE_SETTINGS: Mapping[str, Any] = {
@@ -195,7 +195,6 @@ def build_argv(
     system_prompt: str = "",
     mcp_config_file: str | None = None,
     host_approval: bool = False,
-    extra_add_dirs: tuple[str, ...] = (),
 ) -> list[str]:
     """拼出完整命令行。
 
@@ -205,8 +204,6 @@ def build_argv(
     Args:
         host_approval: 宿主能回答工具审批。为真时把审批交给宿主；为假时 CLI 对需要
             审批的调用一律自动拒绝（权限模式自己就能放行的调用不受影响）。
-        extra_add_dirs: 按会话追加的可写目录（如 task outputs/），追加在
-            ``config.add_dirs`` 之后。
     """
     if session_id and resume_session_id:
         raise ProtocolError("claudecode: session_id and resume_session_id are mutually exclusive")
@@ -257,8 +254,6 @@ def build_argv(
         argv += ["--disallowed-tools", *config.disallowed_tools]
     for directory in config.add_dirs:
         argv += ["--add-dir", directory]
-    for directory in extra_add_dirs:
-        argv += ["--add-dir", directory]
     if mcp_config_file:
         argv += ["--mcp-config", mcp_config_file]
 
@@ -289,7 +284,7 @@ def build_env(
 
     Args:
         config_dir: harness 管理的 ``CLAUDE_CONFIG_DIR`` 路径。非空时注入为
-            ``CLAUDE_CONFIG_DIR`` 环境变量，让对话记录、技能、MCP 配置都按会话分开。
+            ``CLAUDE_CONFIG_DIR`` 环境变量，让对话记录、技能、MCP 配置都按租户分开。
     """
 
     env: dict[str, str] = {

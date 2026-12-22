@@ -341,7 +341,7 @@ app 装配端点，涉及会话的先从请求头认出租户（第 9 节）。�
 | 先写历史，再发收尾帧 | 客户端一收到收尾帧就断开，之后写的代码不会执行。联调时历史里只有用户的话，没有回答 |
 | 客户端断开时，停掉被放弃的那一轮 | 没人听的这一轮继续占着会话和子进程，下一句话得排在它后面 |
 | 每帧外发的文字先脱敏 | 子进程的报错里可能带着令牌，原样显示给用户 |
-| 会话 id 不进路径，工作目录是 `<根>/<租户键>/` | 会话标识里带 `..`，能走到别的目录 |
+| 会话 id 不进路径，工作目录是 `<根>/<前缀><租户键>/` | 会话标识里带 `..`，能走到别的目录 |
 | 工作目录不可写时启动失败 | 服务"健康"但每个会话都起不来。联调时数据卷根目录归 root，启动即崩溃 |
 
 ## 6. 一次请求怎么走
@@ -552,7 +552,7 @@ claude -p --output-format stream-json --input-format stream-json --verbose
 - `--setting-sources ""`：不读机器上的本地配置。企业环境里配置只应该来自宿主，否则本机的一份配置文件就能改掉端点或权限。
 - `--settings`：宿主交给 CLI 的一份权限设置，现在只有"文件工具不读写工作目录之外的路径"一条。它和上一条是两回事：上一条是不读机器上的配置文件，这一条是宿主自己给的。为什么加它见 9.4。
 
-**起子进程。** 工作目录用上下文的 `cwd`。环境变量继承宿主进程的，但先去掉口令类变量，名字里带 `PASSWORD`、`SECRET`、`TOKEN`、`CREDENTIAL`、`API_KEY`、`ACCESS_KEY` 的都不传，只留这家调模型用的 `ANTHROPIC_AUTH_TOKEN` 和 `ANTHROPIC_API_KEY`（原因见 9.4）；再去掉这一家自己的前缀，加上下文的 `env` 和模型端点、令牌（写成 `ANTHROPIC_BASE_URL` 和 `ANTHROPIC_AUTH_TOKEN`）。
+**起子进程。** 工作目录用上下文的 `cwd`。环境变量继承宿主进程的，但先去掉口令类变量，名字里带 `PASSWORD`、`SECRET`、`TOKEN`、`CREDENTIAL`、`API_KEY`、`ACCESS_KEY` 的都不传，只留这家调模型用的 `ANTHROPIC_AUTH_TOKEN` 和 `ANTHROPIC_API_KEY`（原因见 9.4）；再去掉这一家自己的前缀，加上下文的 `env` 和模型端点、令牌（写成 `ANTHROPIC_BASE_URL` 和 `ANTHROPIC_AUTH_TOKEN`）。`CLAUDE_CONFIG_DIR` 不继承宿主的：适配器把它指到 `<cwd>/.claude-home`，原因见 9.2。
 
 上下文里用到的是 `cwd`、`env`、`system_prompt`、`mcp_servers`、`host_capabilities`、`checkpoint`、`resume_policy`。
 
@@ -642,7 +642,7 @@ CLI 不理会中断时，适配器不会一直等。发出中断后最多等 5 �
 
 ### 8.4 `_close_session`：关会话
 
-关闭 CLI 的标准输入，等它自己退出，最多 5 秒。没退出就发终止信号，再等 5 秒。还没退出就强制结束。最后删掉开会话时写的 MCP 临时文件。
+关闭 CLI 的标准输入，等它自己退出，最多 5 秒。没退出就发终止信号，再等 5 秒。还没退出就强制结束。最后删掉开会话时写的 MCP 临时文件。租户目录下的 `.claude-home/` 不删，对话记录在里面；只有会话没有租户目录时用的临时配置目录才删。
 
 分步退出而不是直接强杀，是因为强杀会丢掉 CLI 最后发出的那一帧，也来不及让它保存自己的记录。
 
@@ -673,7 +673,7 @@ CLI 不理会中断时，适配器不会一直等。发出中断后最多等 5 �
 
 宿主审批能不能放行 MCP 工具，没有单独测。CLI 的审批通道只用 Bash 测过。
 
-只配环境变量也能让全局的 MCP 和技能生效：`extra_args` 里带 `--mcp-config` 和配置文件的位置，`allowed_tools` 列出工具名，`setting_sources` 设成 `["user"]`，技能包放进配置目录。本机按运行时的真实代码走通过，集群上没有试。这些是这一家的私有开关，不属于第 7 节的通用方法。
+只配环境变量也能让全局的 MCP 和技能生效：`extra_args` 里带 `--mcp-config` 和配置文件的位置，`allowed_tools` 列出工具名，`setting_sources` 设成 `["user"]`，技能包放进配置目录。配置目录每个租户一份（见 9.2），所以技能要逐个租户地放，没有所有租户共用的位置。本机按运行时的真实代码走通过，集群上没有试。这些是这一家的私有开关，不属于第 7 节的通用方法。
 
 ### 8.7 代码量
 
@@ -708,8 +708,8 @@ gateway 还发了 `X-Workspace-Key`，这里不用它。它默认是三元组不
     .codex-home/        codex 的 CODEX_HOME（同租户共享）
     .claude-home/       claudecode 的 CLAUDE_CONFIG_DIR（同租户共享）
     .dsh-home/          dsh 的 DSH_HOME（同租户共享）
-    .task-registry/     会话→任务目录注册表（<safe_session>.json）
-    projects/<YYYY-MM-DD>/chat-<n>/
+    .task-registry/     会话→任务目录注册表（codex、dsh 用，<safe_session>.json）
+    projects/<YYYY-MM-DD>/chat-<n>/    codex、dsh 的任务目录，见下
         .session_id     safe_session 标记（分配时碰撞消歧）
         metadata.json   chat_id / session_id / created_at
         work/           子进程 cwd（临时工作目录）
@@ -727,7 +727,9 @@ gateway 还发了 `X-Workspace-Key`，这里不用它。它默认是三元组不
 对齐 agentserver 的 ``profile_<tenant_key>`` 命名约定。同一 ``MULTI_HARNESS_WORKSPACE``
 下不同 harness 的租户目录互不干扰。
 
-任务目录 ``projects/<YYYY-MM-DD>/chat-<n>/{work,outputs}`` 对齐 agentserver 的
+租户目录第一次被用到时建出来，删会话不删它，同一个租户的别的会话还在用。三个适配器各自的 HOME 都放在租户目录里，同租户的所有会话共享一份，跨租户的记录不会混在一起。会话没有租户目录时（直接拿适配器做测试），HOME 退回 Pod 本地的临时目录，关会话时删掉。
+
+codex 和 dsh 的子进程不直接用租户目录，而是用下面按会话分出的任务目录。任务目录 ``projects/<YYYY-MM-DD>/chat-<n>/{work,outputs}`` 对齐 agentserver 的
 ``ProjectlessTaskWorkspace`` 布局，由 :mod:`multi_harness.kit.task_dirs` 统一分配：
 
 - **``chat-<n>``** 是每租户、每日期的顺序计数器（``chat-1``、``chat-2``...），
@@ -739,20 +741,15 @@ gateway 还发了 `X-Workspace-Key`，这里不用它。它默认是三元组不
 - **日期**用当前日期（agentserver 用会话创建日，但 multi_harness 拿不到会话创建时间，
   这是已知差距；跨天续跑会落到新日期目录）。
 
-子进程 cwd 设为 ``work/``（临时工作目录），``outputs/`` 放最终交付物。系统提示
+这两家的子进程 cwd 设为 ``work/``（临时工作目录），``outputs/`` 放最终交付物。系统提示
 追加"中间文件放 work、成品放 outputs"的引导（参照 agentserver ``runtime_prompt_rail.py``）。
 codex 的 ``outputs/`` 经 thread/start 的 ``config.sandbox_workspace_write.writable_roots``
-按会话加为可写根（已验证 Codex 0.175.0）；claudecode/dsh 经 ``--add-dir`` 加为可写根。
+按会话加为可写根（已验证 Codex 0.175.0）；dsh 经 ``--add-dir`` 加为可写根。dsh 没有系统提示的
+命令行参数，那句引导写进 ``cordis.patch.yml`` 的 ``system-prompt.personaPrefix``。
 
-一个租户一个目录，这个租户的所有会话共用，租户第一次被用到时建出来。适配器从上下文里拿 `cwd`，启动子进程时直接用，和现在的代码一样，适配器不用改。
+Claude Code 的子进程直接拿租户目录当工作目录，不另分，配置目录也不继承宿主的。有两个原因。一是用户在上一个会话里让模型写的文件，换一个会话还要能用，原生也是这么放的：`~/.jiuwenswarm/profile/profile_<租户键>/agent/workspace`。二是 9.4 的两个开关挡的是工作目录之外，工作目录要是缩成单个会话的目录，新会话的文件工具就读不到旧文件。
 
-不按会话分目录，是因为用户在上一个会话里让模型写的文件，换一个会话还要能用。原生也是这么放的：`~/.jiuwenswarm/profile/profile_<租户键>/agent/workspace`。
-
-删会话不删这个目录，同一个租户的别的会话还在用。
-
-`MULTI_HARNESS_WORKSPACE` 下面只有租户目录。三个适配器各自的 HOME 目录都放在租户目录里：codex 的 `CODEX_HOME` 是 `.codex-home/`，claudecode 的 `CLAUDE_CONFIG_DIR` 是 `.claude-home/`，dsh 的 `DSH_HOME` 是 `.dsh-home/`。同租户的所有会话共享这一份，跨租户的记录不会混在一起。
-
-Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 也按租户分：每个租户一份 `.claude-home/`，技能和 MCP 配置跟着租户走，见 8.6。Claude Code 自己按工作目录分开放对话记录：配置目录的 `projects/` 下，每个工作目录一个子目录，里面一个会话一个 `<会话 id>.jsonl`。同一租户跨会话的历史都在这一份 CLAUDE_CONFIG_DIR 里，新会话能查到。
+Claude Code 的对话记录在它自己的配置目录里：`projects/` 下每个工作目录一个子目录，里面一个会话一个 `<会话 id>.jsonl`。同一个租户的会话记录都在 `.claude-home/` 这一份里，换个进程能续跑。别的租户的 CLI 在自己的配置目录里找不到它，拿着别人的会话 id 也续不上，2.1.332 上实测过。技能和 MCP 配置也跟着租户走，见 8.6。
 
 ### 9.3 历史和检查点
 
@@ -787,9 +784,9 @@ Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 也按租户分：每个租户�
 还挡不住的：
 
 - shell 命令。`cat ../<别的租户>/文件` 不归上面两个开关管。`manual` 模式下读工作目录之外的路径会发审批，但审批问的就是发起人，自己点同意就过；选过一次"本会话始终允许"某个工具之后，适配器按工具名放行它后面的全部调用，不再区分路径。`bypassPermissions` 模式下连审批都没有。
-- 放开了配置来源，共用配置目录就能改掉它。`setting_sources` 里带上 `user` 之后，`CLAUDE_CONFIG_DIR/settings.json` 里写一行 `additionalDirectories` 就能把别的目录加成工作目录，实测过，不用审批。把开关本身关掉不行，命令行上的设置优先。这个目录所有租户共用，所以别放开配置来源；默认是空的，没有这条路。
+- 放开了配置来源，就能把别的目录加回来。`setting_sources` 里带上 `user` 之后，`CLAUDE_CONFIG_DIR/settings.json` 里写一行 `additionalDirectories` 就能把别的目录加成工作目录，实测过，不用审批。把开关本身关掉不行，命令行上的设置优先。这份配置目录现在每个租户一份（见 9.2），写它只影响自己；但放开之后租户照样能借此读到别的租户，所以别放开配置来源，默认是空的，没有这条路。
 - 模型令牌还在子进程的环境里，CLI 调模型要用它。
-- 共用的配置目录里是所有租户的对话记录，用 shell 读得到。
+- 各租户的对话记录都在同一块卷上，用 shell 读得到别的租户的。
 - codex 和 dsh 的文件工具没有加限制。
 
 要挡住 shell，只能每个租户一个容器。本仓的 jiuwenbox 是现成的手段，能不能包住厂商 CLI 没有验证过。
@@ -802,11 +799,13 @@ Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 也按租户分：每个租户�
 |---|---|
 | app | `tenancy.py` 读三个头、算租户键；`server.py` 里一元和流式的包装先认租户，认不出就拒绝；工作目录按租户键派生 |
 | host | 时间线的每个方法带上 `agent_id`；会话表的键加上作用域 |
-| providers | 2026-12-21 没改。2026-12-22 加了 9.4 的两条：Claude Code 启动时带 `--settings`；三个适配器拼子进程环境时先去掉口令类变量 |
+| providers | 2026-12-21 没改。2026-12-22 加了 9.4 的两条：Claude Code 启动时带 `--settings`；三个适配器拼子进程环境时先去掉口令类变量。同一天合入上游的 !1062：三家把 HOME 放进租户目录，codex、dsh 另有按会话分的任务目录（见 9.2） |
 
 会话 id 不再出现在路径里，原来的 `_session_dir` 连同它防路径逃逸的逻辑一起删掉了。
 
 已有的开发数据不迁。历史和检查点留在原来的 `agent_id` 名下，新代码读不到；旧的 `<根>/<会话 id>` 目录也不再使用。
+
+租户目录名带上前缀之后，旧的 `<根>/<租户键>/` 目录也不再使用。Claude Code 升级前的对话记录留在原来给整个进程设的 `CLAUDE_CONFIG_DIR` 里，这些会话续不上，按新开处理。
 
 核对过的只有 Web 渠道：gateway 给运行时拼请求头的函数是 `identity_headers`（`southbound/data/rest_map.py`），用户和机器人非空就发，组织为空不发。没有路由身份的请求只有 `X-User-Id`，会被拒绝。别的渠道没核对过。
 
@@ -818,6 +817,7 @@ Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 也按租户分：每个租户�
 - 停止、历史回放、Pod 重建后续跑，都对着真实的 CLI 验证过。
 - 租户隔离，用假 harness 从 HTTP 入口验证（`tests/test_tenancy.py`）：同一个会话 id 在两个租户下是两个会话，B 列不出、读不到、删不掉、停不了 A 的会话。时间线落库的那部分对着 MariaDB 11.8 验证过。
 - 9.4 的两条限制：假 CLI 的用例，加上本机对真实 CLI（2.1.332）的实测，见 `tests/test_claudecode_live.py`。
+- Claude Code 的子进程以租户目录为工作目录，对话记录落在租户目录的 `.claude-home/` 里，换个进程能续跑；别的租户拿着同一个会话 id 续不上。假 CLI 的用例，加上本机对真实 CLI（2.1.332）的实测。
 - MCP 和技能从上下文到 Claude Code 的翻译这一步，在本机对着真实的 CLI 走通过。见 8.6。
 
 还没做的：
@@ -826,4 +826,4 @@ Claude Code 的配置目录 `CLAUDE_CONFIG_DIR` 也按租户分：每个租户�
 - 工具审批接到页面。
 - 工具调用的卡片，现在只有一行状态提示。
 - 7.4 节列的通用层缺口。
-- 租户隔离和 9.4 的两条限制，都还没放到真集群上用真实的 gateway 跑一遍。
+- 租户目录名带前缀、每租户一份 HOME、租户隔离和 9.4 的两条限制，都还没放到真集群上用真实的 gateway 跑一遍。

@@ -21,7 +21,6 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-import re
 import shutil
 import tempfile
 import time
@@ -44,7 +43,6 @@ from ...contract.protocol import AbortMode, HarnessContext, HarnessInput, Resume
 from ...contract.results import TerminationKind, TurnResult
 from ...kit.accumulator import TurnAccumulator
 from ...kit.ndjson import DEFAULT_MAX_LINE_BYTES, NdjsonProcess
-from ...kit.task_dirs import allocate_task_dirs
 from ...kit.turn_runtime import PendingTurn, SerialTurnHarness
 from . import mapping as wire
 from .options import (
@@ -103,11 +101,8 @@ SETTLE_TIMEOUT_SECONDS = 2.0
 #: Pod 本地的临时配置目录名前缀（会话没有工作目录时才用）。
 _CLAUDE_CONFIG_PREFIX = "claude-harness-"
 
-#: 配置目录在会话工作目录下的子目录名。
+#: 配置目录在租户工作目录下的子目录名。
 _CLAUDE_CONFIG_DIRNAME = ".claude-home"
-
-
-
 
 
 class _ProcessGone(Exception):
@@ -146,10 +141,6 @@ class ClaudeCodeHarness(SerialTurnHarness):
         self._mcp_file: str | None = None
         # harness 管理的 CLAUDE_CONFIG_DIR（工作目录下的，或没有工作目录时的临时目录）。
         self._config_dir: str | None = None
-        # 任务目录（projects/<date>/<host_session_id>/{work,outputs}）。
-        # 子进程 cwd = work/，outputs/ 是最终交付物目录（--add-dir 加为可写根）。
-        self._work_dir: str | None = None
-        self._outputs_dir: str | None = None
         self._session_allow: set[str] = set()
         self._host_approval = False
         self._resumed_from: str | None = None
@@ -174,7 +165,6 @@ class ClaudeCodeHarness(SerialTurnHarness):
         self._host_approval = HostCapability.TOOL_APPROVAL in context.host_capabilities
         resume_id = self._resume_target(context)
         self._config_dir = self._create_config_dir(context)
-        self._prepare_task_dirs(context)
         await self._launch(context, resume_id)
         self._resumed_from = resume_id
 
@@ -216,34 +206,6 @@ class ClaudeCodeHarness(SerialTurnHarness):
         os.makedirs(home, exist_ok=True)
         return home
 
-    def _prepare_task_dirs(self, context: HarnessContext) -> None:
-        """通过注册表分配任务目录 ``projects/<date>/chat-<n>/{work,outputs}``。
-
-        对齐 agentserver 的 ``ProjectlessTaskWorkspace``：同 session_id 经
-        注册表绑定到同一目录（pod 重建后仍能找回），目录名用 ASCII 的
-        ``chat-<n>``（不暴露真实 session id）。详见
-        :mod:`multi_harness.kit.task_dirs`。``work/`` 是子进程 cwd；
-        ``outputs/`` 经 ``--add-dir`` 加为可写根。没有租户工作目录时不建。
-        """
-        dirs = allocate_task_dirs(context.cwd, context.host_session_id)
-        if dirs is None:
-            return
-        self._work_dir = dirs.work_dir
-        self._outputs_dir = dirs.outputs_dir
-
-    def _task_instructions(self, context: HarnessContext) -> str:
-        """把系统提示和产物引导拼起来。
-
-        参照 agentserver ``runtime_prompt_rail.py``：有 task work/outputs 目录时
-        追加"中间文件放 work、成品放 outputs"的引导。
-        """
-        parts: list[str] = [context.system_prompt] if context.system_prompt else []
-        if self._work_dir and self._outputs_dir:
-            parts.append(
-                "\n中间文件放在 work，未指定位置的成品放在 outputs。"
-            )
-        return "".join(parts)
-
     async def _launch(self, context: HarnessContext, resume_id: str | None) -> None:
         """拉起子进程。开会话与"续不上、新开重试"共用这一段。"""
         fresh_id = (
@@ -256,20 +218,17 @@ class ClaudeCodeHarness(SerialTurnHarness):
         if context.mcp_servers and self._mcp_file is None:
             self._mcp_file = self._write_mcp_config(context)
 
-        task_cwd = self._work_dir or context.cwd
-        extra_dirs = (self._outputs_dir,) if self._outputs_dir else ()
         argv = build_argv(
             self._config,
             session_id=fresh_id,
             resume_session_id=resume_id,
-            system_prompt=self._task_instructions(context),
+            system_prompt=context.system_prompt,
             mcp_config_file=self._mcp_file,
             host_approval=self._host_approval,
-            extra_add_dirs=extra_dirs,
         )
         self._proc = NdjsonProcess(
             argv,
-            cwd=task_cwd,
+            cwd=context.cwd,
             env=build_env(self._config, context.env, config_dir=self._config_dir),
             max_line_bytes=self._config.max_line_bytes or DEFAULT_MAX_LINE_BYTES,
         )
@@ -694,7 +653,6 @@ class ClaudeCodeHarness(SerialTurnHarness):
         self._resumed_from = None
         # 重新建配置目录（旧的可能已经不在了）
         self._config_dir = self._create_config_dir(context)
-        self._prepare_task_dirs(context)
         await self._launch(context, None)
         self.set_provider_session_id(
             derive_session_id(host_session_id=context.host_session_id, agent_id=context.agent_id)
@@ -706,7 +664,7 @@ class ClaudeCodeHarness(SerialTurnHarness):
     def _checkpoint_data(self) -> Mapping[str, Any] | None:
         """只需要存会话标识——这家 CLI 的对话状态在它自己的本地记录里。
 
-        对话记录在 ``CLAUDE_CONFIG_DIR`` 下，按会话放在工作目录下（见
+        对话记录在 ``CLAUDE_CONFIG_DIR`` 下，按租户放在工作目录下（见
         :meth:`_create_config_dir`），工作目录在持久卷上时换副本也能续跑；不在的话
         换了副本就找不到记录，续跑会退化成新开。
         """

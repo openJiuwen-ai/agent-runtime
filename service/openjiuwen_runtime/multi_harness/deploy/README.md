@@ -262,7 +262,11 @@ kubectl -n <ns> exec <agentserver Pod> -c jiuwenswarm-agentserver -- \
 在 `MULTI_HARNESS_PROVIDER_OPTIONS` 的 `add_dirs` 里加。shell 命令不受这条限制，仍按
 `permission_mode` 走审批；选 `bypassPermissions` 等于 shell 命令完全不问。
 
-别在 `setting_sources` 里放开 `user`：共用的 `CLAUDE_CONFIG_DIR` 里一份 `settings.json` 就能用
+Claude Code 的工作目录就是租户目录，一个租户的所有会话共用。它的配置和对话记录在租户目录下的
+`.claude-home/` 里，每个租户一份，适配器启动 CLI 时自己指定；给 Pod 设的 `CLAUDE_CONFIG_DIR`
+不会传给 CLI。
+
+别在 `setting_sources` 里放开 `user`：`CLAUDE_CONFIG_DIR` 里一份 `settings.json` 就能用
 `additionalDirectories` 把别的租户目录加成工作目录。默认不放开，没有这条路。
 
 ### Codex
@@ -339,8 +343,9 @@ templates[].pod_concurrency  ≈  env.MULTI_HARNESS_MAX_SUBPROC
 
 Claude Code 的对话状态在它自己的本地会话记录里，检查点只存会话标识。Pod 重建后记录
 要是没了，续跑会退化成新开一个会话（上下文没了，但不会报错）。要让上下文活得比 Pod
-久，把两样东西都放到持久卷上：检查点走共享 Gateway DB（`GATEWAY_DB_*`），会话记录走
-`CLAUDE_CONFIG_DIR`。
+久，把两样东西都放到持久卷上：检查点走共享 Gateway DB（`GATEWAY_DB_*`），会话记录在
+`MULTI_HARNESS_WORKSPACE/<前缀><租户键>/.claude-home/` 里，所以 `MULTI_HARNESS_WORKSPACE`
+要落在持久卷上。
 
 没配 `GATEWAY_DB_HOST` 时检查点和历史都只在进程内，启动日志会明确告警。**配了却连不上
 驱动则启动失败**，不悄悄降级——镜像里的 SQLAlchemy 比开发机新，异步支持成了可选安装项，
@@ -358,6 +363,8 @@ Claude Code 的对话状态在它自己的本地会话记录里，检查点只�
 - 没有组织的用户不带 `X-Group-Id`，组织按 `default` 算。
 - 从按会话分目录的旧版本升上来之后，旧版本写下的历史和检查点读不到了（它们留在原来的
   `agent_id` 名下），旧的 `<根>/<会话 id>` 目录也不再使用。
+- 租户目录名带上前缀之后，旧的 `<根>/<租户键>/` 目录不再使用。Claude Code 升级前的对话记录
+  留在原来给 Pod 设的 `CLAUDE_CONFIG_DIR` 里，这些会话续不上，按新开处理。
 
 ### 子进程环境
 
@@ -383,7 +390,7 @@ Claude Code 的对话状态在它自己的本地会话记录里，检查点只�
 | `MULTI_HARNESS_MAX_SESSIONS` | `64` | 会话数兜底上限 |
 | `MULTI_HARNESS_IDLE_TTL` | `1800` | 会话空闲回收秒数，**不允许小于 60** |
 | `GATEWAY_DB_*` | — | 共享库，存检查点和会话历史 |
-| `CLAUDE_CONFIG_DIR` | 未设 | CLI 自己的配置与对话记录目录；要跨 Pod 重建续跑就指到持久卷上 |
+| `CLAUDE_CONFIG_DIR` | 不用设 | Claude Code 的配置和对话记录在租户目录下的 `.claude-home/` 里，由适配器指定；给 Pod 设了这个变量也不会传给 CLI |
 
 ## 自检
 
