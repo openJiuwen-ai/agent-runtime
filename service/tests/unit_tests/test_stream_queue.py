@@ -63,3 +63,28 @@ async def test_ack_makes_message_not_redelivered():
         redelivered.append(item.data)
         break
     assert redelivered == []
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("decode_responses", [True, False])
+async def test_pending_pages_are_delivered_before_new_messages(decode_responses):
+    client = fakeredis.aioredis.FakeRedis(decode_responses=decode_responses)
+    queue = StreamQueue(client, prefix="svc")
+    for number in range(5):
+        await queue.enqueue("tasks", {"n": number})
+
+    # Leave five unacknowledged entries for this consumer, then enqueue one new entry.
+    await client.xgroup_create("svc:tasks", "g1", id="0")
+    await client.xreadgroup("g1", "c1", {"svc:tasks": ">"}, count=5)
+    await queue.enqueue("tasks", {"n": 5})
+
+    received = []
+    async for item in queue.consume("g1", "c1", stream="tasks", count=2):
+        received.append(item.data["n"])
+        # One unacked item must not cause pagination to restart from zero.
+        if item.data["n"] != 0:
+            await item.ack()
+        assert len(received) <= 6
+
+    assert received == list(range(6))
+    assert (await client.xpending("svc:tasks", "g1"))["pending"] == 1
