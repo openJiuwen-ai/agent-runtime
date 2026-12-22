@@ -318,7 +318,7 @@ PVC
 
 ### 4.1 安装数据服务、运行服务和管理面
 
-回到控制节点的安装目录。先限制入口访问范围，初始口令修改前只允许安装人员访问管理面和用户面。工具还会为 MariaDB、MinIO API 和 MinIO 控制台分配节点端口，请在第一批安装前设置好内网访问限制，安装后核对实际端口。
+回到控制节点的安装目录。先限制入口访问范围，初始口令修改前只允许安装人员访问管理面和用户面。部署工具还会为 MariaDB、MinIO API 和 MinIO 控制台分配节点端口。第一批安装前，请通过防火墙或安全组限制这些端口的访问来源。例如，按第 2.3 节固定端口后，可仅允许运维网段访问 MinIO 控制台（示例端口 `30002`），禁止员工网段直连数据库（示例端口 `30000`）。安装后按第 4.2 节核对实际端口。
 
 部署工具会在每一批安装时重新读取 `site.env`。如果预览后修改过配置，请重新执行第 2.3～2.4 节，按第 3 节补齐新增镜像。
 
@@ -371,9 +371,23 @@ kubectl -n "$WS_NS" rollout status deployment/jiuwenswarm-web-server --timeout=3
 | 管理面（企业管理台） | `http://<节点IP>:30411` | `jiuwenswarm-manager-web:5273` |
 | 用户面（员工工作台） | `https://swarm.example.com:30410/auth` | `jiuwenswarm-web:5173` |
 
-`WEB_TLS_VERIFY=true` 为用户面启用 HTTPS。使用工具签发的证书时，核对 `conf/web-ca.crt` 的来源并按组织的证书管理流程配置信任。访问域名需与证书匹配，反向代理需支持 WebSocket。管理面的 HTTP 入口仅限受控内网使用，跨网络访问时应通过 HTTPS 代理接入。
+`WEB_TLS_VERIFY=true` 为用户面启用 HTTPS。使用工具签发的证书时，核对 `conf/web-ca.crt` 的来源并按组织的证书管理流程配置信任。访问域名需与证书匹配，反向代理需支持 WebSocket。管理面的 HTTP 入口不加密传输内容，仅限在受控内网使用。跨网络访问时应通过 HTTPS 代理接入。
 
-首次登录时，使用管理员账号 `admin` 和交付的初始口令进入管理面，立即修改口令并停用闲置示例账号。0.0.17g 的初始账号配置位于工具包的 `templates/identity.template.yaml`。在 `site.env` 中设置 `IDENTITY_ADMIN_PASSWORD` 或 `IDENTITY_USER1_PASSWORD` 不会改写本版本模板中的初始口令。复用已有身份库时，请使用库中已设置的账号和口令。
+**通过本机端口转发首次登录管理面（可选）**
+
+在已配置 `kubectl` 且有端口转发权限的管理终端上执行以下命令，将本机端口 `15273` 转发到管理面服务的 `5273` 端口。请将 `jiuwenswarm-ee` 替换为实际业务命名空间。
+
+```bash
+kubectl -n jiuwenswarm-ee port-forward --address 127.0.0.1 service/jiuwenswarm-manager-web 15273:5273
+```
+
+看到 `Forwarding from 127.0.0.1:15273` 后，保持命令运行，在同一台电脑的浏览器中打开 `http://127.0.0.1:15273`。端口转发不会关闭管理面的节点端口，仍需按第 4.1 节限制访问。
+
+**首次登录并修改口令**
+
+使用管理员账号 `admin` 和交付的初始口令进入管理面，立即修改口令并停用闲置示例账号。如使用了端口转发，完成后回到终端按 `Ctrl+C` 停止转发。
+
+0.0.17g 的初始账号配置位于工具包的 `templates/identity.template.yaml`。在 `site.env` 中设置 `IDENTITY_ADMIN_PASSWORD` 或 `IDENTITY_USER1_PASSWORD` 不会改写本版本模板中的初始口令。复用已有身份库时，请使用库中已设置的账号和口令。
 
 ### 5.2 配置助手模板并授权
 
