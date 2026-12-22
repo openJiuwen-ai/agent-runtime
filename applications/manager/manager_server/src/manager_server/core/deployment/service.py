@@ -121,7 +121,7 @@ class DeploymentService:
         defaults = {**env_builder.manager_plane_defaults(defaults), **defaults}
         # .env.custom 全量文本导入：解析后作为覆盖基底，显式 env 键优先于文本键
         parsed_text = env_builder.parse_env_custom_text(body.env_custom_text or "")
-        overrides = {**parsed_text, **dict(body.env or {})}
+        overrides = env_builder.overlay_deploy_env(parsed_text, dict(body.env or {}))
         deploy_mode = str(body.deploy_mode or "full").strip()
         overrides.setdefault("AGENT_RUNTIME_DEPLOY_MODE", deploy_mode)
         merged = merge_env(defaults, overrides)
@@ -153,7 +153,7 @@ class DeploymentService:
         persist_text = {
             k: v for k, v in parsed_text.items() if k not in env_builder.FORCED_KEY_NAMES
         }
-        params["env"] = {**persist_text, **dict(params.get("env") or {})}
+        params["env"] = env_builder.overlay_deploy_env(persist_text, dict(params.get("env") or {}))
         params["env"]["AGENT_RUNTIME_DEPLOY_MODE"] = deploy_mode
         action_value = str(getattr(body, "action", "up") or "up")
         params["action"] = action_value
@@ -324,7 +324,7 @@ class DeploymentService:
             if v is not None and v != "******"
         }
         validated = merge_env({}, incoming)
-        merged = {**current, **validated}
+        merged = env_builder.overlay_deploy_env(current, validated)
         # 强制键由服务端在每次部署时写死，不得落入存储（历史 bug：merge_env 的返回值
         # 含 FORCED_ENV，曾随本接口写库，导致后续任务创建报"不支持的配置键"）
         for forced_key in env_builder.FORCED_KEY_NAMES:
@@ -372,7 +372,7 @@ async def sync_defaults_from_snapshot(handler: DBHandler) -> int:
     if not updates:
         return 0
     current = await DeploymentService(handler).get_defaults()
-    merged = {**current, **updates}
+    merged = env_builder.overlay_deploy_env(current, updates)
     await handler.update(
         _DEFAULTS_TABLE,
         {"id": _DEFAULTS_ROW_ID},

@@ -15,7 +15,9 @@ generated: true
 | 模块 |
 |---|
 | [applications/manager/identity_center](#module-applications-manager-identity_center) |
+| [deploy](#module-deploy) |
 | [deploy/jiuwenswarm-ee](#module-deploy-jiuwenswarm-ee) |
+| [manager](#module-manager) |
 
 <a id="module-applications-manager-identity_center"></a>
 
@@ -25,6 +27,14 @@ generated: true
 |---|---|---|---|---|
 | [B_20261216_1808_oidc_login_surface](identity_center/B_20261216_1808_oidc_login_surface.md) | B | 修复 OIDC 登录回调丢失发起入口和切换入口时的账号连续性问题 | zhangmeiliang | 无独立 D：依据工单 246 的复现结果和已有联合身份映射契约修复，未另建仓内设计。 |
 
+<a id="module-deploy"></a>
+
+## deploy
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [B_20261222_1456_keycloak-skill-publish](deploy/B_20261222_1456_keycloak-skill-publish.md) | B | 企业版部署清单遗漏 Keycloak Skill 发布配置 | yandong1109 | 无独立 D：依据 agent-runtime issue 254 补齐已有业务配置的传递与校验。 |
+
 <a id="module-deploy-jiuwenswarm-ee"></a>
 
 ## deploy/jiuwenswarm-ee
@@ -32,3 +42,11 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [B_20261208_2145_gateway-user-plane-env](deploy/B_20261208_2145_gateway-user-plane-env.md) | B | 部署模板缺少 Gateway 企业版用户面认证所需的环境变量 | yechenzhen | 无独立 D：部署侧补齐配置，没有独立设计；行为来自 agent-gateway 仓库的设计 D-20261205-1646-enterprise-user-plane-auth（企业版用户面认证与准入收进 Gateway）。 |
+
+<a id="module-manager"></a>
+
+## manager
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [B_20261222_1456_keycloak-skill-publish](deploy/B_20261222_1456_keycloak-skill-publish.md) | B | 企业版部署清单遗漏 Keycloak Skill 发布配置 | yandong1109 | 无独立 D：依据 agent-runtime issue 254 补齐已有业务配置的传递与校验。 |

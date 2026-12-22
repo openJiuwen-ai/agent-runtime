@@ -14,6 +14,7 @@ import shutil
 from pathlib import Path
 
 import pytest
+import yaml
 
 from manager_server.core.deployment.toolkit import resolve_tool_dir
 
@@ -82,6 +83,9 @@ async def _run_render_only(tmp_path: Path, namespace: str) -> tuple[int, str, Pa
 async def test_render_only_isolated_dirs_and_json_progress(tmp_path: Path):
     code, output, conf_dir, work = await _run_render_only(tmp_path, "ut-render")
     assert code == 0, output
+    gateway_env = yaml.safe_load((conf_dir / "gateway-env.configmap.yaml").read_text())["data"]
+    assert "TEAM_SKILLS_HUB_AUTH_MODE" not in gateway_env
+    assert gateway_env["GATEWAY_IDENTITY_CENTER_URL"] == "http://jiuwenswarm-identity:8770"
     assert not (conf_dir / "agent-memory.yaml").exists()
     assert "JIUWEN_MEMORY_" not in (conf_dir / "agentserver-env.configmap.yaml").read_text(encoding="utf-8")
 
@@ -104,6 +108,155 @@ async def test_render_only_isolated_dirs_and_json_progress(tmp_path: Path):
     assert not (resolve_tool_dir() / "conf" / "gateway.yaml").exists()
     # 工作目录无 .env.custom 泄漏到工具树
     assert work.joinpath(".env.custom").is_file()
+
+
+_PUBLISH_ENV = (
+    "TEAM_SKILLS_HUB_AUTH_MODE=keycloak\n"
+    "TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF=skill-publish\n"
+    "TEAM_SKILLS_HUB_BASE_URL=https://hub.example.test\n"
+)
+_HTTP_OPT_IN = "GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP"
+
+
+def _workload_containers(path: Path) -> list[dict]:
+    docs = yaml.safe_load_all(path.read_text(encoding="utf-8"))
+    obj = next(doc for doc in docs if doc["kind"] in {"Deployment", "StatefulSet"})
+    return obj["spec"]["template"]["spec"]["containers"]
+
+
+@pytest.mark.parametrize("platform", ["openshift", "k8s"])
+@pytest.mark.parametrize("mode", ["full", "routing", "off"])
+async def test_keycloak_publish_reaches_both_consumers(tmp_path: Path, platform: str, mode: str):
+    env = _MIN_ENV_CUSTOM.replace("CLUSTER_TYPE=k8s", f"CLUSTER_TYPE={platform}")
+    env = env.replace('AGENT_RUNTIME_DEPLOY_MODE="full"', f"AGENT_RUNTIME_DEPLOY_MODE={mode}")
+    env += _PUBLISH_ENV + "CLUSTER_API_SERVER=https://cluster.example.test:6443\n"
+    env += f"{_HTTP_OPT_IN}=true\nJIUWENSWARM_GATEWAY_INTERNAL_TOKEN=synthetic-render-marker\n"
+    args = ["-n", "ut-publish", "up", "--render-only"]
+    code, output = _run_render_only_sync(env, args, tmp_path)
+    assert code == 0, output
+    conf = tmp_path / "conf"
+    assert "synthetic-render-marker" not in output
+    for path in conf.iterdir():
+        if path.is_file():
+            assert b"synthetic-render-marker" not in path.read_bytes()
+    secret = {"secretRef": {"name": "skill-publish"}}
+    gateway_config = yaml.safe_load((conf / "gateway-env.configmap.yaml").read_text())
+    agent_config = yaml.safe_load((conf / "agentserver-env.configmap.yaml").read_text())
+    for config in (gateway_config, agent_config):
+        data = config["data"]
+        assert data["TEAM_SKILLS_HUB_BASE_URL"] == "https://hub.example.test"
+        assert data["TEAM_SKILLS_HUB_AUTH_MODE"] == "keycloak"
+        assert "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN" not in data
+    assert gateway_config["data"]["GATEWAY_IDENTITY_CENTER_URL"] == "http://jiuwenswarm-identity:8770"
+    assert gateway_config["data"][_HTTP_OPT_IN] == "true"
+    assert _HTTP_OPT_IN not in agent_config["data"]
+
+    gateway = next(c for c in _workload_containers(conf / "gateway.yaml") if c["name"] == "gateway")
+    assert {"configMapRef": {"name": gateway_config["metadata"]["name"]}} in gateway["envFrom"]
+    assert gateway["envFrom"].count(secret) == 1
+    agents = []
+    if mode != "full":
+        containers = _workload_containers(conf / "agentserver.yaml")
+        agents.append(next(c for c in containers if c["name"] == "jiuwenswarm-agentserver"))
+    if mode != "off":
+        for container in _workload_containers(conf / "runtime.yaml"):
+            assert secret not in container.get("envFrom", [])
+        imported = json.loads((conf / "agentserver.json").read_text())["rawdata"]["containers"]
+        agents.append(next(c for c in imported if c["container_id"] == "c-agentserver"))
+    agent_ref = {"configMapRef": {"name": agent_config["metadata"]["name"]}}
+    for agent in agents:
+        assert agent_ref in agent["envFrom"]
+        assert agent["envFrom"].count(secret) == 1
+
+
+async def test_publish_from_manager_repeated_render(tmp_path: Path, monkeypatch):
+    from manager_server.core.deployment import env_builder
+
+    monkeypatch.setenv("MANAGER_PLANE_NS", "management")
+    defaults = env_builder.parse_env_custom_text(_MIN_ENV_CUSTOM)
+    overrides = env_builder.parse_env_custom_text(_PUBLISH_ENV + f"{_HTTP_OPT_IN}=1\n")
+    merged = env_builder.merge_env(defaults, overrides)
+    env = env_builder.build_env_custom(merged, namespace="ut-publish")
+    conf = tmp_path / "conf"
+    for _ in range(2):
+        code, output = _run_render_only_sync(env, ["up", "--render-only"], tmp_path)
+        assert code == 0, output
+        data = yaml.safe_load((conf / "gateway-env.configmap.yaml").read_text())["data"]
+        assert data["GATEWAY_IDENTITY_CENTER_URL"] == "http://jiuwenswarm-identity.management:8770"
+        assert data[_HTTP_OPT_IN] == "true"
+        assert data["TEAM_SKILLS_HUB_AUTH_MODE"] == "keycloak"
+        for file in ("gateway.yaml", "agentserver.json"):
+            assert (conf / file).read_text().count("skill-publish") == 1
+
+    merged["TEAM_SKILLS_HUB_AUTH_MODE"] = "gitcode"
+    env = env_builder.build_env_custom(merged, namespace="ut-publish")
+    code, output = _run_render_only_sync(env, ["up", "--render-only"], tmp_path)
+    assert code == 0, output
+    data = yaml.safe_load((conf / "gateway-env.configmap.yaml").read_text())["data"]
+    assert data["TEAM_SKILLS_HUB_AUTH_MODE"] == "gitcode"
+    assert _HTTP_OPT_IN not in data
+    for file in ("gateway.yaml", "agentserver.json"):
+        assert "skill-publish" not in (conf / file).read_text()
+
+
+@pytest.mark.parametrize("url", ["https://identity.example.test/sso", "http://[::1]:8770"])
+async def test_publish_identity_without_http_exception(tmp_path: Path, url: str):
+    env = _MIN_ENV_CUSTOM + _PUBLISH_ENV + f"GATEWAY_IDENTITY_CENTER_URL={url}\n"
+    code, output = _run_render_only_sync(env, ["-n", "ut-gw", "up", "gateway", "--render-only"], tmp_path)
+    assert code == 0, output
+    data = yaml.safe_load((tmp_path / "conf/gateway-env.configmap.yaml").read_text())["data"]
+    assert data["GATEWAY_IDENTITY_CENTER_URL"] == url
+    assert _HTTP_OPT_IN not in data
+
+
+@pytest.mark.parametrize("extra, expected", [
+    ("", _HTTP_OPT_IN),
+    (f"{_HTTP_OPT_IN}=false", _HTTP_OPT_IN),
+    (f"{_HTTP_OPT_IN}=invalid", _HTTP_OPT_IN),
+    ("TEAM_SKILLS_HUB_AUTH_MODE=invalid", "TEAM_SKILLS_HUB_AUTH_MODE"),
+    ("TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF=", "TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF"),
+    ("TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF=bad/name", "TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF"),
+    ("TEAM_SKILLS_HUB_BASE_URL=https://swarmskills.openjiuwen.com", "TEAM_SKILLS_HUB_BASE_URL"),
+    ("TEAM_SKILLS_HUB_BASE_URL=http://hub.example.test", "TEAM_SKILLS_HUB_BASE_URL"),
+    ("GATEWAY_IDENTITY_CENTER_URL=https://user@host", "GATEWAY_IDENTITY_CENTER_URL"),
+])
+async def test_invalid_publish_config_fails_before_render(tmp_path: Path, extra: str, expected: str):
+    env = _MIN_ENV_CUSTOM + _PUBLISH_ENV + extra + "\n"
+    code, output = _run_render_only_sync(env, ["-n", "ut-invalid", "up", "--render-only"], tmp_path)
+    assert code != 0
+    assert expected in output
+    assert not (tmp_path / "conf/gateway.yaml").exists()
+
+
+@pytest.mark.parametrize("data,valid", [
+    ({"JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "dGVzdA=="}, True),
+    ({"JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": ""}, False),
+    ({"JIUWENSWARM_GATEWAY_INTERNAL_TOKEN": "dGVzdA==", "EXTRA": "YQ=="}, False),
+    ({"UNRELATED": "dGVzdA=="}, False),
+])
+async def test_keycloak_publish_secret_preflight(tmp_path: Path, data: dict, valid: bool):
+    import subprocess
+
+    source = tmp_path / "input.json"
+    source.write_text(json.dumps({"data": data}))
+    script = """
+        source ./common.sh
+        source ./deploy_handler.sh
+        declare -A DEPLOY_VARS=([TEAM_SKILLS_HUB_AUTH_MODE]=keycloak [TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF]=test-publish)
+        KCTL_NS=test
+        kctl_tmpdir() { echo "$TEST_DIR"; }
+        kctl_kind_path() { echo "/api/v1/namespaces/test/secrets"; }
+        kctl_http() { cp "$TEST_DIR/input.json" "$3" && printf 200; }
+        jq() { exit 127; }
+        check_skill_publish_secret
+    """
+    check = subprocess.run(
+        ["bash", "-c", script], cwd=resolve_tool_dir(), env={**os.environ, "TEST_DIR": str(tmp_path)},
+        capture_output=True, text=True, timeout=10,
+    )
+    assert (check.returncode == 0) == valid
+    assert "dGVzdA==" not in check.stdout + check.stderr
+    assert not list(tmp_path.glob("publish-secret.*"))
 
 
 async def test_render_only_two_namespaces_parallel(tmp_path: Path):
@@ -140,6 +293,9 @@ async def test_manager_render_injects_env_snapshot(tmp_path: Path):
         _MIN_ENV_CUSTOM
         + 'MARIADB_ROOT_PASSWORD="Root@123456"\n'
         + 'DB_TYPE="mysql"\n'
+        + _PUBLISH_ENV
+        + f"{_HTTP_OPT_IN}=true\n"
+        + "JIUWENSWARM_GATEWAY_INTERNAL_TOKEN=synthetic-render-marker\n"
         + 'MODE=product\n',
         encoding="utf-8",
     )
@@ -174,6 +330,9 @@ async def test_manager_render_injects_env_snapshot(tmp_path: Path):
     snapshot = json.loads(value)
     assert snapshot["GATEWAY_IMAGE"].endswith(":1.0")
     assert snapshot["DB_TYPE"] == "mysql"
+    assert snapshot["TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF"] == "skill-publish"
+    assert snapshot[_HTTP_OPT_IN] == "true"
+    assert "synthetic-render-marker" not in stdout.decode() + manifest.read_text()
     assert "MARIADB_ROOT_PASSWORD" not in snapshot   # 敏感键剔除
     assert "MODE" not in snapshot                     # 工具内部/强制键剔除（管理面恒 product）
     assert "CLUSTER_TYPE" not in snapshot             # 工具内部键剔除
@@ -346,8 +505,6 @@ async def test_down_checks_all_manifests_before_delete(tmp_path: Path, namespace
 
 async def test_agent_memory_deployment_from_manager(tmp_path: Path):
     """Only AgentServer Pods can reach the internal service. No credential volumes are needed."""
-    import yaml
-
     from manager_server.core.deployment import env_builder
 
     defaults = env_builder.parse_env_custom_text(_MIN_ENV_CUSTOM)
