@@ -1127,9 +1127,10 @@ LITE_POLICY_PATH = (
 
 def _lite_sidecar(**overrides) -> dict:
     sc = {
-        "run_as_user": 0, "run_as_group": 0, "privileged": False,
-        "capabilities_add": ["SETUID", "SETGID", "SETFCAP"],
-        "capabilities_drop": [], "seccomp_unconfined": True,
+        "privileged": False, "run_as_non_root": True,
+        "allow_privilege_escalation": False,
+        "capabilities_add": [], "capabilities_drop": ["ALL"],
+        "seccomp_unconfined": True,
         "apparmor_unconfined": True, "selinux_type": LITE_TYPE,
         "seccomp_localhost_profile": None,
     }
@@ -1176,10 +1177,11 @@ def test_lite_stage_a_renders_selinux_type_and_keeps_unconfined(client):
     sec = box.kwargs["security_context"].kwargs
     assert sec["se_linux_options"].kwargs == {"type": LITE_TYPE}
     assert sec["seccomp_profile"].kwargs == {"type": "Unconfined"}
-    # 其他安全设置保持基线
-    assert sec["run_as_user"] == 0 and sec["run_as_group"] == 0
-    assert set(sec["capabilities"].kwargs["add"]) == {"SETUID", "SETGID", "SETFCAP"}
-    assert sec["capabilities"].kwargs["drop"] is None
+    # Lite sidecar stays rootless.
+    assert sec["run_as_non_root"] is True
+    assert sec["allow_privilege_escalation"] is False
+    assert set(sec["capabilities"].kwargs.get("add") or []) == set()
+    assert set(sec["capabilities"].kwargs["drop"]) == {"ALL"}
 
 
 def test_lite_stage_b_renders_localhost_profile(client):

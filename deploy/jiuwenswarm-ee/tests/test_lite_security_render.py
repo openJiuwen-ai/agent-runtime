@@ -141,11 +141,16 @@ class LiteSecurityRenderTest(unittest.TestCase):
                                 sec["seccompProfile"],
                                 {"type": "Localhost",
                                  "localhostProfile": PROFILE})
-                    # 其他安全设置保持基线
+                    # Lite sidecar must stay rootless in every mode/stage.
                     self.assertNotEqual(sec.get("privileged"), True)
+                    self.assertIs(sec.get("runAsNonRoot"), True)
+                    self.assertIs(sec.get("allowPrivilegeEscalation"), False)
                     self.assertEqual(
                         set(sec.get("capabilities", {}).get("add") or []),
-                        {"SETUID", "SETGID", "SETFCAP"})
+                        set())
+                    self.assertEqual(
+                        set(sec.get("capabilities", {}).get("drop") or []),
+                        {"ALL"})
                     if mode == "full":
                         box = next(c for c in doc["rawdata"]["containers"]
                                    if c["container_id"] == "c-jiuwenbox")

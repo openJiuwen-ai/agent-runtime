@@ -95,6 +95,7 @@ SIDECAR_PROBE_DEFAULT: dict[str, Any] = {
 SECCTX_DEFAULT: dict[str, Any] = {
     "run_as_user": None, "run_as_group": None, "privileged": False,
     "capabilities_add": [], "capabilities_drop": [],
+    "run_as_non_root": None, "allow_privilege_escalation": None,
     "seccomp_unconfined": False, "apparmor_unconfined": False,
     # Lite/OCP 专用安全字段：默认 None == 旧行为；非空值只在运行时批准后生效。
     "selinux_type": None, "seccomp_localhost_profile": None}
@@ -466,6 +467,9 @@ def _canonical_secctx(value: Any, where: str) -> dict[str, Any]:
     for key in ("seccomp_unconfined", "apparmor_unconfined"):
         out[key] = _bool(
             value.get(key, False), f"{where}.security_context", key)
+    for key in ("run_as_non_root", "allow_privilege_escalation"):
+        if value.get(key) is not None:
+            out[key] = _bool(value[key], f"{where}.security_context", key)
     selinux_type = value.get("selinux_type")
     if selinux_type is not None:
         out["selinux_type"] = validate_lite_selinux_type(

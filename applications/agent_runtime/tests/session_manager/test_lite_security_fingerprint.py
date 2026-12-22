@@ -92,8 +92,9 @@ def _row_with_secctx(secctx: dict | None):
 
 def test_old_row_missing_new_keys_defaults_none_and_new_values_roundtrip():
     restored = container_spec_from_row(_row_with_secctx({
-        "run_as_user": 0, "run_as_group": 0, "privileged": False,
-        "capabilities_add": ["SETUID"], "capabilities_drop": [],
+        "privileged": False, "run_as_non_root": True,
+        "allow_privilege_escalation": False,
+        "capabilities_add": [], "capabilities_drop": ["ALL"],
         "seccomp_unconfined": True, "apparmor_unconfined": True,
     }))
     sec = restored["security_context"]
@@ -104,8 +105,8 @@ def test_old_row_missing_new_keys_defaults_none_and_new_values_roundtrip():
         "container_id": "c-jiuwenbox", "name": "jiuwenbox", "image": "box:1",
         "env": [{"name": "JIUWENBOX_POLICY_PATH", "value": POLICY_PATH}],
         "securityContext": {
-            "runAsUser": 0,
-            "capabilities": {"add": ["SETUID", "SETGID", "SETFCAP"]},
+            "runAsNonRoot": True, "allowPrivilegeEscalation": False,
+            "capabilities": {"drop": ["ALL"]},
             "seLinuxOptions": {"type": TYPE},
             "seccompProfile": {"type": "Localhost",
                                "localhostProfile": PROFILE},

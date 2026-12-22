@@ -45,48 +45,46 @@ items:
       name: jiuwenbox-lite-scc
       annotations:
         kubernetes.io/description: >-
-          SCC for JiuwenSwarm jiuwenbox-lite on OCP. Allows the lite sidecar
-          to use the dedicated SELinux type and the Localhost seccomp profile
-          installed by ocp-lite-security/install-lite-security.sh.
+          Rootless SCC for JiuwenSwarm jiuwenbox-lite on OCP. Requires a
+          non-root user, drops all capabilities and disables privilege
+          escalation. Allows the dedicated SELinux type and the Localhost
+          seccomp profile installed by ocp-lite-security/install-lite-security.sh.
     allowHostDirVolumePlugin: false
     allowHostIPC: false
     allowHostNetwork: false
     allowHostPID: false
     allowHostPorts: false
-    allowPrivilegeEscalation: true
+    allowPrivilegeEscalation: false
     allowPrivilegedContainer: false
     allowedCapabilities:
-      - SETUID
-      - SETGID
-      - SETFCAP
-      - CHOWN
-      - DAC_OVERRIDE
-      - FOWNER
-      - FSETID
-      - KILL
       - NET_BIND_SERVICE
-      - SYS_CHROOT
-      - MKNOD
-      - AUDIT_WRITE
     defaultAddCapabilities: null
     fsGroup:
-      type: RunAsAny
+      type: MustRunAs
     groups: []
     priority: 100
     readOnlyRootFilesystem: false
-    requiredDropCapabilities: null
+    requiredDropCapabilities:
+      - ALL
     runAsUser:
-      type: RunAsAny
+      type: MustRunAsRange
+    # The lite sidecar carries a dedicated SELinux type (jiuwenbox_lite.process).
+    # MustRunAs would force the namespace default container_t, so RunAsAny is
+    # required here; the exact type is still pinned by the runtime approval.
     seLinuxContext:
       type: RunAsAny
     seccompProfiles:
-      # OCP 会把大写值写进 legacy 注解并触发 422，只能放行小写 profile 名。
-      # 专用 SCC 只放行普通容器的 runtime/default 与 Lite sidecar 的 Localhost
-      # profile；不放行 unconfined，强制 OCP 上 Lite 使用经批准的专用策略。
+      # OCP writes uppercase values into a legacy annotation and rejects them
+      # with HTTP 422, so only lowercase profile names are accepted. This SCC
+      # allows runtime/default for ordinary containers and the Localhost profile
+      # for the lite sidecar; unconfined is deliberately not allowed.
       - runtime/default
       - localhost/jiuwenbox-lite.json
     supplementalGroups:
       type: RunAsAny
+    # Allow host-level user namespaces so the rootless sidecar can create the
+    # user namespace bwrap needs; validated on OCP 4.22 / RHCOS 9.8.
+    userNamespaceLevel: AllowHostLevel
     users: []
     volumes:
       - configMap

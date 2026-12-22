@@ -24,11 +24,11 @@ POLICY_PATH = (
 
 def _security_context(local: bool) -> dict:
     return {
-        "run_as_user": 0,
-        "run_as_group": 0,
         "privileged": False,
-        "capabilities_add": ["SETUID", "SETGID", "SETFCAP"],
-        "capabilities_drop": [],
+        "run_as_non_root": True,
+        "allow_privilege_escalation": False,
+        "capabilities_add": [],
+        "capabilities_drop": ["ALL"],
         "seccomp_unconfined": not local,
         "apparmor_unconfined": True,
         "selinux_type": TYPE,
@@ -107,9 +107,11 @@ async def test_build_pod_body_real_sdk_serializes_lite_security(local):
     pod_sc = wire["spec"].get("securityContext") or {}
     assert "seLinuxOptions" not in pod_sc
     assert "seccompProfile" not in pod_sc
-    # 其余安全设置保持基线
-    assert box_sc["runAsUser"] == 0 and box_sc["runAsGroup"] == 0
-    assert set(box_sc["capabilities"]["add"]) == {"SETUID", "SETGID", "SETFCAP"}
+    # Lite sidecar stays rootless.
+    assert box_sc["runAsNonRoot"] is True
+    assert box_sc["allowPrivilegeEscalation"] is False
+    assert set(box_sc["capabilities"].get("add") or []) == set()
+    assert set(box_sc["capabilities"]["drop"]) == {"ALL"}
     assert box_sc.get("privileged") is not True
 
 
@@ -119,10 +121,10 @@ async def test_build_pod_body_real_sdk_without_approval_has_no_new_fields():
     spec = _pod_spec(False)
     side = spec["sidecars"][0]
     side["security_context"] = {
-        "run_as_user": 0, "run_as_group": 0, "privileged": False,
-        "capabilities_add": ["SETUID", "SETGID", "SETFCAP"],
-        "capabilities_drop": [], "seccomp_unconfined": True,
-        "apparmor_unconfined": True,
+        "privileged": False, "run_as_non_root": True,
+        "allow_privilege_escalation": False,
+        "capabilities_add": [], "capabilities_drop": ["ALL"],
+        "seccomp_unconfined": True, "apparmor_unconfined": True,
     }
     with patch.object(renderer, "_client", k):
         pod = renderer.build_pod_body("pod-sdk-2", spec)

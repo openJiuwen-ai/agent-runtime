@@ -501,6 +501,9 @@ class RealK8sPodClient(K8sPodClient):
             "seccomp_profile": seccomp_profile,
             "run_as_user": secctx.get("run_as_user"),
             "run_as_group": secctx.get("run_as_group"),
+            "run_as_non_root": secctx.get("run_as_non_root"),
+            "allow_privilege_escalation":
+                secctx.get("allow_privilege_escalation"),
         }
         selinux_type = secctx.get("selinux_type")
         if selinux_type:

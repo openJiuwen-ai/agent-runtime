@@ -20,7 +20,7 @@ LITE_ALLOWED_ENV_KEYS = frozenset({
     "JIUWENBOX_LISTEN", "JIUWENBOX_POLICY_PATH", "JIUWENSWARM_DATA_DIR",
     "TZ", "POD_NAME",
 })
-LITE_ALLOWED_CAPABILITIES = frozenset({"SETUID", "SETGID", "SETFCAP"})
+LITE_ALLOWED_CAPABILITIES = frozenset()
 LITE_MOUNT_ROOT = "/home/app/.jiuwenswarm"
 _MOUNT_KEYS = (
     "host_path_mounts", "configmap_mounts", "secret_mounts", "pvc_mounts",
@@ -135,6 +135,13 @@ def _verify_target(target: dict[str, Any], approval: LiteSecurityApproval) -> No
         raise DeployFailed("jiuwenbox sidecar is missing security_context")
     if secctx.get("privileged"):
         raise DeployFailed("Lite sidecar must not be privileged")
+    if secctx.get("run_as_non_root") is not True:
+        raise DeployFailed("Lite sidecar must set run_as_non_root=true")
+    if secctx.get("allow_privilege_escalation") is not False:
+        raise DeployFailed(
+            "Lite sidecar must set allow_privilege_escalation=false")
+    if "ALL" not in set(secctx.get("capabilities_drop") or []):
+        raise DeployFailed("Lite sidecar must drop ALL capabilities")
     caps = set(secctx.get("capabilities_add") or [])
     if not caps <= LITE_ALLOWED_CAPABILITIES:
         raise DeployFailed(

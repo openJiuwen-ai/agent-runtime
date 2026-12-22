@@ -112,7 +112,8 @@ _EXEC_KEYS = frozenset({"command"})
 _RESTART_POLICIES = frozenset({"Always", "OnFailure", "Never"})
 _SECCTX_PROFILE_TYPES = {"Unconfined": True, "RuntimeDefault": False}
 _SECCTX_WIRE_KEYS = frozenset({
-    "runAsUser", "runAsGroup", "privileged", "capabilities",
+    "runAsUser", "runAsGroup", "runAsNonRoot", "allowPrivilegeEscalation",
+    "privileged", "capabilities",
     "seccompProfile", "appArmorProfile", "seLinuxOptions"})
 # 受管 Lite 普通 sidecar 的目标容器名与策略路径（部署工具默认生成）
 LITE_SIDECAR_NAME = "jiuwenbox"
@@ -398,6 +399,16 @@ def _parse_security_context(value: Any, where: str) -> dict[str, Any]:
                               ("runAsGroup", "run_as_group")):
         if value.get(wire_key) is not None:
             out[out_key] = _int(value[wire_key], where, wire_key, minimum=0)
+    for wire_key, out_key in (("runAsNonRoot", "run_as_non_root"),
+                              ("allowPrivilegeEscalation",
+                               "allow_privilege_escalation")):
+        if value.get(wire_key) is not None:
+            flag = value[wire_key]
+            if not isinstance(flag, bool):
+                raise fail(
+                    f"{where}.securityContext.{wire_key} must be a boolean, "
+                    f"got {flag!r}")
+            out[out_key] = flag
     if value.get("privileged") is not None:
         privileged = value["privileged"]
         if not isinstance(privileged, bool):

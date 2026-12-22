@@ -90,7 +90,8 @@ def deploy_fingerprint(spec: dict[str, Any]) -> str:
         secctx = container.get("security_context")
         if isinstance(secctx, dict):
             projected_secctx = dict(secctx)
-            for key in ("selinux_type", "seccomp_localhost_profile"):
+            for key in ("selinux_type", "seccomp_localhost_profile",
+                        "run_as_non_root", "allow_privilege_escalation"):
                 if projected_secctx.get(key) is None:
                     projected_secctx.pop(key, None)
             container["security_context"] = projected_secctx
