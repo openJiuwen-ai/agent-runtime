@@ -228,13 +228,68 @@ check_storage_class_vars() {
   done
 }
 
+resolve_skill_publish_config() {
+  [ "$CMD" = up ] || return 0
+  local mode="${DEPLOY_VARS[TEAM_SKILLS_HUB_AUTH_MODE]}"
+  local ref="${DEPLOY_VARS[TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF]}"
+  local url="${DEPLOY_VARS[GATEWAY_IDENTITY_CENTER_URL]:-${DEPLOY_VARS[IDENTITY_SVC_URL]}}"
+  local allow="${DEPLOY_VARS[GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP]}"
+  DEPLOY_VARS[GATEWAY_IDENTITY_CENTER_URL]="${DEPLOY_VARS[IDENTITY_SVC_URL]}"
+  # 仅向需要明文例外的 Gateway 下发许可，HTTPS 和回环地址不继承该开关。
+  DEPLOY_VARS[GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP]=""
+  case "$mode" in
+    ""|gitcode) return 0;;
+    keycloak) ;;
+    *) error "TEAM_SKILLS_HUB_AUTH_MODE 仅支持 gitcode 或 keycloak";;
+  esac
+  case "${allow,,}" in
+    true|1|yes|on|enabled) allow=true;;
+    ""|false|0|no|off|disabled) allow=false;;
+    *) error "GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP 须为布尔值（建议 true 或 false）";;
+  esac
+  [[ ${#ref} -le 253 && "$ref" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$ ]] \
+    || error "TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF 须为发布专用 Secret 名称"
+  require_cmds python3
+  local needs_http
+  needs_http=$(python3 - "$url" "${DEPLOY_VARS[TEAM_SKILLS_HUB_BASE_URL]}" <<'PYURL'
+import sys
+from urllib.parse import urlsplit
+
+
+def parse_url(value, key):
+    try:
+        parsed = urlsplit(value)
+        if (parsed.scheme in {"http", "https"} and parsed.hostname and parsed.port != 0
+                and parsed.username is None and parsed.password is None
+                and not any(c.isspace() or c in '?#\\"' for c in value)):
+            return parsed
+    except ValueError:
+        pass
+    sys.exit(f"{key} 须为有效的 HTTP(S) 基地址")
+
+
+identity = parse_url(sys.argv[1], "GATEWAY_IDENTITY_CENTER_URL")
+hub = parse_url(sys.argv[2], "TEAM_SKILLS_HUB_BASE_URL")
+if hub.scheme != "https" or hub.hostname.rstrip(".") == "swarmskills.openjiuwen.com":
+    sys.exit("TEAM_SKILLS_HUB_BASE_URL 须为企业 SkillHub HTTPS 地址")
+if identity.scheme == "http" and identity.hostname not in {"localhost", "127.0.0.1", "::1"}:
+    print("true")
+PYURL
+  ) || error "Keycloak 发布地址校验失败"
+  DEPLOY_VARS[GATEWAY_IDENTITY_CENTER_URL]="$url"
+  if [ "$needs_http" = true ]; then
+    [ "$allow" = true ] || error "Keycloak 发布访问非回环 Identity HTTP 地址需显式设置 GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP=true，或改用 HTTPS"
+    DEPLOY_VARS[GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP]=true
+  fi
+}
+
 check_optional_vars() {
   local val
   val="${DEPLOY_VARS["OBS_PUBLIC_BASE_URL"]:-}"
   [ -z "$val" ] || [[ "$val" =~ ^(https?://)?[A-Za-z0-9._:/-]+$ ]] \
     || error "OBS_PUBLIC_BASE_URL 非法（须为 http(s) URL 或域名）: $val"
   val="${DEPLOY_VARS["TEAM_SKILLS_HUB_BASE_URL"]:-}"
-  [ -z "$val" ] || [[ "$val" =~ ^(https?://)?[A-Za-z0-9._:/-]+$ ]] \
+  [ "${DEPLOY_VARS[TEAM_SKILLS_HUB_AUTH_MODE]}" = keycloak ] || [ -z "$val" ] || [[ "$val" =~ ^(https?://)?[A-Za-z0-9._:/-]+$ ]] \
     || error "TEAM_SKILLS_HUB_BASE_URL 非法（须为 http(s) URL 或域名）: $val"
   val="${DEPLOY_VARS["OBS_SECURE"]:-}"
   [ -z "$val" ] || [[ "$val" =~ ^(true|false)$ ]] \
@@ -807,6 +862,7 @@ check_vars() {
   check_manager_deploy_switch
   check_manager_runtime_defaults_switch
   check_storage_class_vars
+  resolve_skill_publish_config
   check_optional_vars
   check_identity_sso_vars          # 企业 SSO 三元组"全空或全配"校验（up + identity 时生效，门禁在函数内）
   resolve_dev_mode_vars            # 函数在 k8s_handler.sh（MODE=dev 校验与派生）

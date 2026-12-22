@@ -191,6 +191,27 @@ apply_agent_memory_extras() {
   done
 }
 
+# Manager 容器模板通过 envFrom 导入凭据。两类工作负载均引用同一个单键 Secret。
+apply_skill_publish_credentials() {
+  [ "${DEPLOY_VARS[TEAM_SKILLS_HUB_AUTH_MODE]}" = keycloak ] || return 0
+  local file container
+  for file in "$@"; do
+    case "$file" in
+      gateway.yaml) container=gateway;;
+      agentserver.yaml) container=jiuwenswarm-agentserver;;
+      agentserver.json)
+        PUBLISH_REF="${DEPLOY_VARS[TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF]}" yq -i -o=json \
+          '(.rawdata.containers[] | select(.container_id == "c-agentserver")).envFrom += [{"secretRef":{"name":strenv(PUBLISH_REF)}}]' \
+          "$CONF_DIR/$file" || error "Cannot render publishing credential reference in $file"
+        continue;;
+      *) continue;;
+    esac
+    PUBLISH_CONTAINER="$container" PUBLISH_REF="${DEPLOY_VARS[TEAM_SKILLS_HUB_PUBLISH_CREDENTIAL_REF]}" yq -i \
+      '(select(.kind == "Deployment" or .kind == "StatefulSet").spec.template.spec.containers[] | select(.name == strenv(PUBLISH_CONTAINER))).envFrom += [{"secretRef":{"name":strenv(PUBLISH_REF)}}]' \
+      "$CONF_DIR/$file" || error "Cannot render publishing credential reference in $file"
+  done
+}
+
 render_templates() {
   local comp out f
   local -a wanted=()
@@ -212,6 +233,7 @@ render_templates() {
   apply_jiuwenbox_extras "${wanted[@]}"
   apply_run_as_extras "${wanted[@]}"
   apply_dev_code_mounts "${wanted[@]}"
+  apply_skill_publish_credentials "${wanted[@]}"
   apply_agent_memory_extras "${wanted[@]}"
   render_link_mtls "${wanted[@]}"
   apply_manager_deploy_credentials "${wanted[@]}"
