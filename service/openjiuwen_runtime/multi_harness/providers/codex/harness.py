@@ -59,6 +59,7 @@ from ...contract.protocol import AbortMode, HarnessContext, ResumePolicy
 from ...contract.results import TerminationKind, TurnResult
 from ...kit.accumulator import TurnAccumulator
 from ...kit.ndjson import DEFAULT_MAX_LINE_BYTES, NdjsonProcess
+from ...kit.task_dirs import allocate_task_dirs
 from ...kit.turn_runtime import PendingTurn, SerialTurnHarness
 from . import mapping as wire
 from .options import (
@@ -78,6 +79,10 @@ from .options import (
 )
 
 __all__ = ["CodexHarness", "CARD", "ABORT_GRACE_SECONDS"]
+
+#: 租户目录名前缀。对齐 agentserver 的 ``profile_<tenant_key>`` 命名。
+#: server.py 的 factory 用 ``f"{prefix}{tenant.key}"`` 拼租户目录名。
+TENANT_DIR_PREFIX = "codex_"
 
 CARD = HarnessCard(
     name="codex",
@@ -110,6 +115,7 @@ CARD = HarnessCard(
     # 资源闸门看不见并发轮次这件事。
     resource_profile=ResourceProfile(subprocesses=1, rss_mb=350),
     accepted_manifest_sections=frozenset({"prompt", "skills", "mcps", "model"}),
+    tenant_dir_prefix=TENANT_DIR_PREFIX,
 )
 
 #: 发出中断后给 codex 多长时间自己收尾。超时就不等了：这一轮按中断结算，
@@ -125,10 +131,14 @@ SETTLE_TIMEOUT_SECONDS = 3.0
 #: stderr 缓冲尾巴长度（外发诊断时截取最后这么多字符）。
 _STDERR_TAIL_CHARS = 800
 
-#: 临时 CODEX_HOME 目录名前缀。
+#: Pod 本地的临时 CODEX_HOME 目录名前缀（会话没有工作目录时才用）。
 _CODEX_HOME_PREFIX = "codex-harness-"
 
-#: stderr 脱敏正则：API key（sk-...）、Bearer token、URL 内嵌凭证。
+#: CODEX_HOME 在会话工作目录下的子目录名。
+_CODEX_HOME_DIRNAME = ".codex-home"
+
+
+
 _SECRET_PATTERNS = (
     re.compile(r"sk-[A-Za-z0-9_\-]{20,}"),
     re.compile(r"Bearer\s+[A-Za-z0-9_\-\.]+", re.IGNORECASE),
@@ -202,8 +212,10 @@ class CodexHarness(SerialTurnHarness):
     ``_open_session`` 拉起进程并做 initialize → thread/start 握手；
     ``_execute_turn`` 发 turn/start 读到终态；``_close_session`` 关进程。
 
-    第三方端点：``_open_session`` 时若 ``config.api_key`` 非空，创建临时
-    ``CODEX_HOME`` 写好 config.toml（含 ``[model_providers.<id>]``）。
+    第三方端点：``_open_session`` 时若 ``config.api_key`` 非空，创建 ``CODEX_HOME`` 写好
+    config.toml（含 ``[model_providers.<id>]``）。会话有工作目录时它放在工作目录下的
+    ``.codex-home/``（同租户共享，见 :meth:`_create_codex_home`），codex 的会话
+    记录跟着租户走；没有工作目录时才是 Pod 本地的临时目录。
     """
 
     card = CARD
@@ -214,8 +226,12 @@ class CodexHarness(SerialTurnHarness):
         # NdjsonProcess 双向通信进程（长驻，跨轮存活）。
         self._proc: NdjsonProcess | None = None
         self._frames: Any = None
-        # harness 管理的临时 CODEX_HOME。
+        # harness 管理的 CODEX_HOME（工作目录下的，或没有工作目录时的临时目录）。
         self._codex_home: str | None = None
+        # 任务目录（projects/<date>/<host_session_id>/{work,outputs}）。
+        # 子进程 cwd = work/，outputs/ 是最终交付物目录（按会话加为可写根）。
+        self._work_dir: str | None = None
+        self._outputs_dir: str | None = None
         # MCP 配置覆盖串。
         self._mcp_overrides: tuple[str, ...] = ()
         # 续跑目标 + 已取到的 thread_id / turn_id。
@@ -257,9 +273,12 @@ class CodexHarness(SerialTurnHarness):
         if context.mcp_servers:
             self._mcp_overrides = mcp_overrides_for(context.mcp_servers)
 
-        # 第三方端点：建临时 CODEX_HOME 写 config.toml。
+        # 第三方端点：建 CODEX_HOME 写 config.toml。
         if self._config.api_key or self._config.api_base:
-            self._codex_home = self._create_codex_home()
+            self._codex_home = self._create_codex_home(context)
+
+        # 建任务目录 projects/<date>/<host_session_id>/{work,outputs}。
+        self._prepare_task_dirs(context)
 
         await self._launch(context, resume_id)
         self._resumed_from = resume_id
@@ -284,21 +303,65 @@ class CodexHarness(SerialTurnHarness):
         value = checkpoint.data.get("thread_id")
         return str(value) if value else None
 
-    def _create_codex_home(self) -> str:
-        """建临时 CODEX_HOME 并写 config.toml。"""
-        home = tempfile.mkdtemp(prefix=_CODEX_HOME_PREFIX)
+    def _create_codex_home(self, context: HarnessContext) -> str:
+        """会话有工作目录（上下文的 ``cwd``，宿主按租户给的那个目录）时，把它放在工作目录下的
+        :data:`_CODEX_HOME_DIRNAME` 里：``<cwd>/.codex-home/``。同租户的所有会话共享这一份
+        CODEX_HOME——codex 的会话记录（rollout）、threads 索引库（``state_5.sqlite``）都在里面，
+        新会话能查到同租户的历史 thread。工作目录在持久卷上，Pod 重建后还能续跑。
+
+        按租户（而不是按会话）分目录：codex 的写锁是 per-thread 的
+        （``thread-writer-locks/<thread_id>.lock``），不同会话写不同 thread，锁不冲突；
+        同租户共享一份 CODEX_HOME 才能保留跨会话历史。跨租户隔离由 cwd 不同保证。"""
+        home = (
+            os.path.join(context.cwd, _CODEX_HOME_DIRNAME)
+            if context.cwd
+            else tempfile.mkdtemp(prefix=_CODEX_HOME_PREFIX)
+        )
+        os.makedirs(home, exist_ok=True)
         toml = build_config_toml(self._config, mcp_overrides=self._mcp_overrides)
         with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as f:
             f.write(toml)
         return home
 
+    def _prepare_task_dirs(self, context: HarnessContext) -> None:
+        """通过注册表分配任务目录 ``projects/<date>/chat-<n>/{work,outputs}``。
+
+        对齐 agentserver 的 ``ProjectlessTaskWorkspace``：同 session_id 经
+        注册表（``<tenant-root>/.task-registry/<safe_session>.json``）绑定到同一
+        目录，pod 重建后仍能找回；目录名用 ASCII 的 ``chat-<n>``，不暴露真实
+        session id（后者存在 ``metadata.json``）。详见 :mod:`multi_harness.kit.task_dirs`。
+
+        ``work/`` 是子进程 cwd（临时工作目录），sandbox 默认可写；``outputs/``
+        是最终交付物目录，按会话追加为可写根（codex thread/start 的 ``config``
+        参数，已验证 0.175.0）。没有租户工作目录时退化为不建任务目录。
+        """
+        dirs = allocate_task_dirs(context.cwd, context.host_session_id)
+        if dirs is None:
+            return
+        self._work_dir = dirs.work_dir
+        self._outputs_dir = dirs.outputs_dir
+
+    def _task_instructions(self, context: HarnessContext) -> str:
+        """把系统提示和产物引导拼起来。
+
+        参照 agentserver ``runtime_prompt_rail.py``：有 task work/outputs 目录时
+        追加"中间文件放 work、成品放 outputs"的引导。
+        """
+        parts: list[str] = [context.system_prompt] if context.system_prompt else []
+        if self._work_dir and self._outputs_dir:
+            parts.append(
+                "\n中间文件放在 work，未指定位置的成品放在 outputs。"
+            )
+        return "".join(parts)
+
     async def _launch(self, context: HarnessContext, resume_id: str | None) -> None:
         """拉起 app-server 子进程。开会话、续不上重试共用这一段。"""
-        argv = build_argv(self._config, cwd=context.cwd)
+        task_cwd = self._work_dir or context.cwd
+        argv = build_argv(self._config, cwd=task_cwd)
         env = build_env(self._config, context.env, codex_home=self._codex_home)
         self._proc = NdjsonProcess(
             argv,
-            cwd=context.cwd,
+            cwd=task_cwd,
             env=env,
             max_line_bytes=self._config.max_line_bytes or DEFAULT_MAX_LINE_BYTES,
         )
@@ -331,15 +394,18 @@ class CodexHarness(SerialTurnHarness):
             )
 
         # 2. thread/start 或 thread/resume
+        task_cwd = self._work_dir or context.cwd
+        writable = (self._outputs_dir,) if self._outputs_dir else ()
         if resume_id:
             thread_req = build_thread_resume_request(
-                resume_id, self._config, cwd=context.cwd
+                resume_id, self._config, cwd=task_cwd, extra_writable_roots=writable
             )
         else:
             thread_req = build_thread_start_request(
                 self._config,
-                cwd=context.cwd,
-                base_instructions=context.system_prompt,
+                cwd=task_cwd,
+                base_instructions=self._task_instructions(context),
+                extra_writable_roots=writable,
             )
         await proc.send(thread_req)
         thread_resp = await self._read_response(thread_req["id"], timeout=10.0)
@@ -409,7 +475,7 @@ class CodexHarness(SerialTurnHarness):
     # ---------- 钩子二：关会话 ----------
 
     async def _close_session(self) -> None:
-        """关掉长驻子进程，清理临时 CODEX_HOME。"""
+        """关掉长驻子进程，清掉 Pod 本地的那份临时 CODEX_HOME。"""
         if self._proc is not None:
             await self._proc.close()
             self._proc = None
@@ -418,9 +484,14 @@ class CodexHarness(SerialTurnHarness):
         await self._cleanup_codex_home()
 
     async def _cleanup_codex_home(self) -> None:
-        if self._codex_home is not None:
-            path = self._codex_home
-            self._codex_home = None
+        """只删 Pod 本地的临时目录。
+
+        工作目录下的那份不删：codex 的会话记录（rollout）在里面，会话被回收或 Pod 重建之后
+        还要靠它续跑。它跟着租户目录走，删租户时才一起没。
+        """
+        path = self._codex_home
+        self._codex_home = None
+        if path is not None and os.path.basename(path).startswith(_CODEX_HOME_PREFIX):
             await asyncio.to_thread(shutil.rmtree, path, ignore_errors=True)
 
     # ---------- 钩子三：跑一轮 ----------
@@ -820,7 +891,8 @@ class CodexHarness(SerialTurnHarness):
         self._turn_id = None
         # 重新建 CODEX_HOME（旧的可能已经不在了）
         if self._config.api_key or self._config.api_base:
-            self._codex_home = self._create_codex_home()
+            self._codex_home = self._create_codex_home(context)
+        self._prepare_task_dirs(context)
         await self._launch(context, None)
         await self._handshake(context, None)
 
@@ -829,9 +901,10 @@ class CodexHarness(SerialTurnHarness):
     def _checkpoint_data(self) -> Mapping[str, Any] | None:
         """只存 thread_id——codex 的对话状态在 rollout 文件里。
 
-        rollout 文件在 CODEX_HOME 下，Pod 重建后可能丢失——这时续跑会失败，
-        _execute_turn 会兜底新开一个会话。这也意味着**会话亲和是硬要求**：
-        换了副本就找不到 rollout 文件，续跑会退化成新开。和 claudecode 一样。
+        rollout 文件在 ``CODEX_HOME`` 下。``CODEX_HOME`` 按会话放在工作目录下（见
+        :meth:`_create_codex_home`），工作目录在持久卷上时换副本也能续跑；不在的话换了副本
+        就找不到 rollout 文件，续跑会退化成新开一个会话。无论哪种情况，``_execute_turn``
+        都会在续不上时兜底新开。
         """
         if self._thread_id is None:
             return None

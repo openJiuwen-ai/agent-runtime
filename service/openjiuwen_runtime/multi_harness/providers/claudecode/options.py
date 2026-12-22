@@ -195,6 +195,7 @@ def build_argv(
     system_prompt: str = "",
     mcp_config_file: str | None = None,
     host_approval: bool = False,
+    extra_add_dirs: tuple[str, ...] = (),
 ) -> list[str]:
     """拼出完整命令行。
 
@@ -204,6 +205,8 @@ def build_argv(
     Args:
         host_approval: 宿主能回答工具审批。为真时把审批交给宿主；为假时 CLI 对需要
             审批的调用一律自动拒绝（权限模式自己就能放行的调用不受影响）。
+        extra_add_dirs: 按会话追加的可写目录（如 task outputs/），追加在
+            ``config.add_dirs`` 之后。
     """
     if session_id and resume_session_id:
         raise ProtocolError("claudecode: session_id and resume_session_id are mutually exclusive")
@@ -254,6 +257,8 @@ def build_argv(
         argv += ["--disallowed-tools", *config.disallowed_tools]
     for directory in config.add_dirs:
         argv += ["--add-dir", directory]
+    for directory in extra_add_dirs:
+        argv += ["--add-dir", directory]
     if mcp_config_file:
         argv += ["--mcp-config", mcp_config_file]
 
@@ -261,7 +266,12 @@ def build_argv(
     return argv
 
 
-def build_env(config: ClaudeCodeConfig, context_env: Mapping[str, str]) -> dict[str, str]:
+def build_env(
+    config: ClaudeCodeConfig,
+    context_env: Mapping[str, str],
+    *,
+    config_dir: str | None = None,
+) -> dict[str, str]:
     """拼子进程环境变量。
 
     四件事：
@@ -276,6 +286,10 @@ def build_env(config: ClaudeCodeConfig, context_env: Mapping[str, str]) -> dict[
        "不加载本地配置来源"的默认值是一对：那个默认值保证了这里注入的值就是最终值。
        把 ``setting_sources`` 调成非空的部署方，要自己承担被盖掉的风险。
     4. 子进程读不到宿主进程的 ``os.environ`` 更新，所以每次都现取。
+
+    Args:
+        config_dir: harness 管理的 ``CLAUDE_CONFIG_DIR`` 路径。非空时注入为
+            ``CLAUDE_CONFIG_DIR`` 环境变量，让对话记录、技能、MCP 配置都按会话分开。
     """
 
     env: dict[str, str] = {
@@ -289,6 +303,8 @@ def build_env(config: ClaudeCodeConfig, context_env: Mapping[str, str]) -> dict[
         env["ANTHROPIC_BASE_URL"] = config.api_base
     if config.api_key:
         env["ANTHROPIC_AUTH_TOKEN"] = config.api_key
+    if config_dir:
+        env["CLAUDE_CONFIG_DIR"] = config_dir
     return env
 
 

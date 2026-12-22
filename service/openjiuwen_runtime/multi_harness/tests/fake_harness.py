@@ -325,7 +325,9 @@ class FakeProvider:
 
     @property
     def card(self) -> HarnessCard:
-        return self._harness_cls.card
+        cls = self._harness_cls
+        # harness_cls may be a factory lambda (no .card attr); fall back to FakeHarness.card.
+        return getattr(cls, "card", None) or FakeHarness.card
 
     def create(self, config: Mapping[str, Any]) -> FakeHarness:
         kwargs: dict[str, Any] = {**self._defaults, **dict(config)}

@@ -141,6 +141,7 @@ def build_argv(
     resume_session_id: str | None = None,
     cwd: str | None = None,
     dsh_home_managed: bool = False,
+    extra_add_dirs: tuple[str, ...] = (),
 ) -> list[str]:
     """拼出完整命令行（**不含 prompt**——prompt 走 stdin）。
 
@@ -157,6 +158,8 @@ def build_argv(
             控制（harness 层处理，这里不拼进命令行）。
         dsh_home_managed: harness 是否自己管 DSH_HOME。True 时 cordis.patch.yml 已配好
             model，不需要重复。
+        extra_add_dirs: 按会话追加的可写目录（如 task outputs/），追加在
+            ``config.add_dirs`` 之后。
     """
     argv: list[str] = [config.cli_path, "--profile", "headless", "--json"]
 
@@ -168,12 +171,14 @@ def build_argv(
 
     for directory in config.add_dirs:
         argv += ["--add-dir", directory]
+    for directory in extra_add_dirs:
+        argv += ["--add-dir", directory]
 
     argv += list(config.extra_args)
     return argv
 
 
-def build_cordis_patch(config: DshConfig) -> str:
+def build_cordis_patch(config: DshConfig, *, system_prompt: str = "") -> str:
     """生成 ``profiles/headless/cordis.patch.yml`` 内容。
 
     已验证（DSH 0.2.2-rc.5）：DSH 默认 provider 是 ``deepseek-official``，默认 model
@@ -190,10 +195,15 @@ def build_cordis_patch(config: DshConfig) -> str:
     接第三方模型时常超端点上限——如 GLM-5.2 的 131072。非空时写进 ``llm-deepseek``
     的 ``config.maxTokens`` 覆盖默认值。
 
+    ``system_prompt`` 处理：DSH headless 没有 system prompt 命令行参数（prompt 走
+    stdin）。已验证（dump-config-schema）：``system-prompt`` plugin 有 ``personaPrefix``
+    字段，非空时写进 ``system-prompt.config.personaPrefix`` 作为人设前缀注入。
+
     已验证的字段路径（dump-config + 实测）:
 
     - ``agent-default-model.config.provider/model``：模型选择
     - ``llm-deepseek.config.maxTokens``：per-request 输出 token 上限
+    - ``system-prompt.config.personaPrefix``：人设前缀（注入系统提示）
     """
     lines: list[str] = ["- id: agent-default-model", "  config:", "    provider: deepseek-official"]
     if config.model:
@@ -203,6 +213,18 @@ def build_cordis_patch(config: DshConfig) -> str:
         lines.append("- id: llm-deepseek")
         lines.append("  config:")
         lines.append(f"    maxTokens: {config.max_tokens}")
+    # system-prompt 的 personaPrefix 注入（DSH 无 system prompt 命令行参数）
+    if system_prompt:
+        # YAML 双引号字符串：转义反斜杠、双引号、换行
+        prefix = (
+            system_prompt
+            .replace("\\", "\\\\")
+            .replace('"', '\\"')
+            .replace("\n", "\\n")
+        )
+        lines.append("- id: system-prompt")
+        lines.append("  config:")
+        lines.append(f'    personaPrefix: "{prefix}"')
     return "\n".join(lines) + "\n"
 
 
