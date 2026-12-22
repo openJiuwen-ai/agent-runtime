@@ -456,7 +456,7 @@ def _canonical_secctx(value: Any, where: str) -> dict[str, Any]:
     out = dict(SECCTX_DEFAULT)
     for key in ("run_as_user", "run_as_group"):
         if value.get(key) is not None:
-            out[key] = _int(value[key], f"{where}.security_context", key,
+            out[key] = _int(value.get(key), f"{where}.security_context", key,
                             minimum=0)
     out["privileged"] = _bool(
         value.get("privileged", False), f"{where}.security_context",
@@ -469,7 +469,7 @@ def _canonical_secctx(value: Any, where: str) -> dict[str, Any]:
             value.get(key, False), f"{where}.security_context", key)
     for key in ("run_as_non_root", "allow_privilege_escalation"):
         if value.get(key) is not None:
-            out[key] = _bool(value[key], f"{where}.security_context", key)
+            out[key] = _bool(value.get(key), f"{where}.security_context", key)
     selinux_type = value.get("selinux_type")
     if selinux_type is not None:
         out["selinux_type"] = validate_lite_selinux_type(
