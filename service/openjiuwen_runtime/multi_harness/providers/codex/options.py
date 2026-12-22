@@ -416,16 +416,22 @@ def build_thread_start_request(
     cwd: str | None = None,
     base_instructions: str | None = None,
     approval_policy: str | None = None,
+    extra_writable_roots: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """构造 JSON-RPC thread/start 请求。
 
     已验证（Codex 0.175.0）：thread/start 创建新会话，返回 result.thread.id。
     ``permissionProfile`` 已废弃，用 ``approvalPolicy`` + ``sandbox`` 代替。
 
+    已验证（Codex 0.175.0）：``config`` 参数（additionalProperties: true）能按会话
+    覆盖 ``sandbox_workspace_write.writable_roots``，返回的 ``runtimeWorkspaceRoots``
+    会包含这些目录。子进程 cwd 设为 work/ 后，同级的 outputs/ 必须显式加入才能写。
+
     Args:
-        cwd: 工作目录。
+        cwd: 工作目录（task work dir）。
         base_instructions: 系统提示（对应 config.toml 的 baseInstructions）。
         approval_policy: 覆盖 approval 策略。None 时用 config.approval_policy。
+        extra_writable_roots: 按会话追加的可写根目录（如 outputs/）。
     """
     params: dict[str, Any] = {}
     if cwd:
@@ -441,6 +447,12 @@ def build_thread_start_request(
     instructions = base_instructions or config.developer_instructions
     if instructions:
         params["baseInstructions"] = instructions
+    if extra_writable_roots:
+        params["config"] = {
+            "sandbox_workspace_write": {
+                "writable_roots": list(extra_writable_roots),
+            }
+        }
     return {
         "jsonrpc": _JSONRPC,
         "id": _next_id(),
@@ -455,10 +467,12 @@ def build_thread_resume_request(
     *,
     cwd: str | None = None,
     approval_policy: str | None = None,
+    extra_writable_roots: tuple[str, ...] = (),
 ) -> dict[str, Any]:
     """构造 JSON-RPC thread/resume 请求。
 
     已验证（Codex 0.175.0）：thread/resume 续跑已有会话，需要 threadId。
+    ``extra_writable_roots`` 同 :func:`build_thread_start_request`。
     """
     params: dict[str, Any] = {"threadId": thread_id}
     if cwd:
@@ -470,6 +484,12 @@ def build_thread_resume_request(
         params["sandbox"] = config.sandbox_mode
     if config.model:
         params["model"] = config.model
+    if extra_writable_roots:
+        params["config"] = {
+            "sandbox_workspace_write": {
+                "writable_roots": list(extra_writable_roots),
+            }
+        }
     return {
         "jsonrpc": _JSONRPC,
         "id": _next_id(),

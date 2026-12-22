@@ -19,8 +19,10 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -55,6 +57,10 @@ from .options import (
 
 __all__ = ["ClaudeCodeHarness", "CARD", "ABORT_GRACE_SECONDS"]
 
+#: 租户目录名前缀。对齐 agentserver 的 ``profile_<tenant_key>`` 命名。
+#: server.py 的 factory 用 ``f"{prefix}{tenant.key}"`` 拼租户目录名。
+TENANT_DIR_PREFIX = "claude_"
+
 CARD = HarnessCard(
     name="claudecode",
     implementation_version="0.2.0",
@@ -80,6 +86,7 @@ CARD = HarnessCard(
     # 100 个并发会话就是 100 个 node 进程，按"会话数"计量的闸门看不见这件事。
     resource_profile=ResourceProfile(subprocesses=1, rss_mb=350),
     accepted_manifest_sections=frozenset({"prompt", "skills", "mcps", "model"}),
+    tenant_dir_prefix=TENANT_DIR_PREFIX,
 )
 
 #: 发出中断后给 CLI 多长时间自己收尾。超时就不等了：这一轮按中断结算，CLI 随后
@@ -139,6 +146,10 @@ class ClaudeCodeHarness(SerialTurnHarness):
         self._mcp_file: str | None = None
         # harness 管理的 CLAUDE_CONFIG_DIR（工作目录下的，或没有工作目录时的临时目录）。
         self._config_dir: str | None = None
+        # 任务目录（projects/<date>/<host_session_id>/{work,outputs}）。
+        # 子进程 cwd = work/，outputs/ 是最终交付物目录（--add-dir 加为可写根）。
+        self._work_dir: str | None = None
+        self._outputs_dir: str | None = None
         self._session_allow: set[str] = set()
         self._host_approval = False
         self._resumed_from: str | None = None
@@ -163,6 +174,7 @@ class ClaudeCodeHarness(SerialTurnHarness):
         self._host_approval = HostCapability.TOOL_APPROVAL in context.host_capabilities
         resume_id = self._resume_target(context)
         self._config_dir = self._create_config_dir(context)
+        self._prepare_task_dirs(context)
         await self._launch(context, resume_id)
         self._resumed_from = resume_id
 
@@ -204,6 +216,42 @@ class ClaudeCodeHarness(SerialTurnHarness):
         os.makedirs(home, exist_ok=True)
         return home
 
+    def _prepare_task_dirs(self, context: HarnessContext) -> None:
+        """建任务目录 ``projects/<date>/<host_session_id>/{work,outputs}``。
+
+        对齐 agentserver 的 ``ProjectlessTaskWorkspace`` 布局。
+        ``work/`` 是子进程 cwd；``outputs/`` 是最终交付物目录，经 ``--add-dir``
+        加为可写根。没有租户工作目录时不建。
+        """
+        if not context.cwd:
+            return
+        date_str = datetime.date.today().isoformat()
+        safe_session = re.sub(
+            r"[^A-Za-z0-9_.-]+", "_", context.host_session_id
+        ).strip("._-")
+        if not safe_session:
+            safe_session = "session"
+        base = os.path.join(context.cwd, "projects", date_str, safe_session)
+        work_dir = os.path.join(base, "work")
+        outputs_dir = os.path.join(base, "outputs")
+        os.makedirs(work_dir, exist_ok=True)
+        os.makedirs(outputs_dir, exist_ok=True)
+        self._work_dir = work_dir
+        self._outputs_dir = outputs_dir
+
+    def _task_instructions(self, context: HarnessContext) -> str:
+        """把系统提示和产物引导拼起来。
+
+        参照 agentserver ``runtime_prompt_rail.py``：有 task work/outputs 目录时
+        追加"中间文件放 work、成品放 outputs"的引导。
+        """
+        parts: list[str] = [context.system_prompt] if context.system_prompt else []
+        if self._work_dir and self._outputs_dir:
+            parts.append(
+                "\n中间文件放在 work，未指定位置的成品放在 outputs。"
+            )
+        return "".join(parts)
+
     async def _launch(self, context: HarnessContext, resume_id: str | None) -> None:
         """拉起子进程。开会话与"续不上、新开重试"共用这一段。"""
         fresh_id = (
@@ -216,17 +264,20 @@ class ClaudeCodeHarness(SerialTurnHarness):
         if context.mcp_servers and self._mcp_file is None:
             self._mcp_file = self._write_mcp_config(context)
 
+        task_cwd = self._work_dir or context.cwd
+        extra_dirs = (self._outputs_dir,) if self._outputs_dir else ()
         argv = build_argv(
             self._config,
             session_id=fresh_id,
             resume_session_id=resume_id,
-            system_prompt=context.system_prompt,
+            system_prompt=self._task_instructions(context),
             mcp_config_file=self._mcp_file,
             host_approval=self._host_approval,
+            extra_add_dirs=extra_dirs,
         )
         self._proc = NdjsonProcess(
             argv,
-            cwd=context.cwd,
+            cwd=task_cwd,
             env=build_env(self._config, context.env, config_dir=self._config_dir),
             max_line_bytes=self._config.max_line_bytes or DEFAULT_MAX_LINE_BYTES,
         )
@@ -651,6 +702,7 @@ class ClaudeCodeHarness(SerialTurnHarness):
         self._resumed_from = None
         # 重新建配置目录（旧的可能已经不在了）
         self._config_dir = self._create_config_dir(context)
+        self._prepare_task_dirs(context)
         await self._launch(context, None)
         self.set_provider_session_id(
             derive_session_id(host_session_id=context.host_session_id, agent_id=context.agent_id)

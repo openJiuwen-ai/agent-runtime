@@ -337,7 +337,7 @@ Claude Code 的对话状态在它自己的本地会话记录里，检查点只�
 ### 租户
 
 运行时按 gateway 发来的请求头认租户：`X-User-Id`、`X-Bot-Id`，组织非空时还有 `X-Group-Id`。
-工作目录是 `MULTI_HARNESS_WORKSPACE/<租户键>/`，一个租户的所有会话共用；历史、检查点和
+工作目录是 `MULTI_HARNESS_WORKSPACE/<前缀><租户键>/`（codex=`codex_`、claudecode=`claude_`、dsh=`dsh_`），一个租户的所有会话共用；历史、检查点和
 会话表也按租户分开。租户键是 `md5("{group_id}::{bot_id}::{user_id}")`，和原生 agent server
 一样。
 

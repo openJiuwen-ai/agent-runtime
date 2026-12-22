@@ -178,6 +178,7 @@ def build_argv(
     system_prompt: str = "",
     mcp_config_file: str | None = None,
     host_approval: bool = False,
+    extra_add_dirs: tuple[str, ...] = (),
 ) -> list[str]:
     """拼出完整命令行。
 
@@ -187,6 +188,8 @@ def build_argv(
     Args:
         host_approval: 宿主能回答工具审批。为真时把审批交给宿主；为假时 CLI 对需要
             审批的调用一律自动拒绝（权限模式自己就能放行的调用不受影响）。
+        extra_add_dirs: 按会话追加的可写目录（如 task outputs/），追加在
+            ``config.add_dirs`` 之后。
     """
     if session_id and resume_session_id:
         raise ProtocolError("claudecode: session_id and resume_session_id are mutually exclusive")
@@ -234,6 +237,8 @@ def build_argv(
     if config.disallowed_tools:
         argv += ["--disallowed-tools", *config.disallowed_tools]
     for directory in config.add_dirs:
+        argv += ["--add-dir", directory]
+    for directory in extra_add_dirs:
         argv += ["--add-dir", directory]
     if mcp_config_file:
         argv += ["--mcp-config", mcp_config_file]

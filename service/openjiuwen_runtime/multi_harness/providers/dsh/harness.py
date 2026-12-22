@@ -27,6 +27,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import os
 import re
@@ -46,6 +47,10 @@ from . import mapping as wire
 from .options import DshConfig, build_argv, build_cordis_patch, build_env
 
 __all__ = ["DshHarness", "CARD"]
+
+#: 租户目录名前缀。对齐 agentserver 的 ``profile_<tenant_key>`` 命名。
+#: server.py 的 factory 用 ``f"{prefix}{tenant.key}"`` 拼租户目录名。
+TENANT_DIR_PREFIX = "dsh_"
 
 CARD = HarnessCard(
     name="dsh",
@@ -74,6 +79,7 @@ CARD = HarnessCard(
     # 每轮一个 dsh headless 子进程。资源门槛按"并发轮次"计。
     resource_profile=ResourceProfile(subprocesses=1, rss_mb=300),
     accepted_manifest_sections=frozenset({"prompt", "skills", "model"}),
+    tenant_dir_prefix=TENANT_DIR_PREFIX,
 )
 
 #: 中断后 terminate 前等进程退出的宽限时间。dsh headless 不读 stdin，关 stdin 没用，
@@ -167,6 +173,10 @@ class DshHarness(SerialTurnHarness):
         self._stderr_buf: deque[str] = deque(maxlen=200)
         # harness 管理的临时 DSH_HOME（_open_session 建，_close_session 删）。
         self._dsh_home: str | None = None
+        # 任务目录（projects/<date>/<host_session_id>/{work,outputs}）。
+        # 子进程 cwd = work/，outputs/ 是最终交付物目录（--add-dir 加为可写根）。
+        self._work_dir: str | None = None
+        self._outputs_dir: str | None = None
         # 续跑目标 + 已取到的 session_id。
         self._session_id: str | None = None
         self._resumed_from: str | None = None
@@ -197,6 +207,9 @@ class DshHarness(SerialTurnHarness):
         resume_id = self._resume_target(context)
         self._resumed_from = resume_id
 
+        # 建任务目录 projects/<date>/<host_session_id>/{work,outputs}。
+        self._prepare_task_dirs(context)
+
         # 第三方端点：建 DSH_HOME 写 cordis.patch.yml。
         # 即使没有 api_base，有 api_key 也建一个——保证环境干净、不继承宿主的 ~/.dsh。
         if self._config.api_key or self._config.api_base:
@@ -218,10 +231,48 @@ class DshHarness(SerialTurnHarness):
         # DSH 的 headless profile 配置在 profiles/headless/cordis.patch.yml
         profiles_dir = os.path.join(home, "profiles", "headless")
         os.makedirs(profiles_dir, exist_ok=True)
-        patch = build_cordis_patch(self._config)
+        patch = build_cordis_patch(self._config, system_prompt=self._task_instructions(context))
         with open(os.path.join(profiles_dir, "cordis.patch.yml"), "w", encoding="utf-8") as f:
             f.write(patch)
         return home
+
+    def _prepare_task_dirs(self, context: HarnessContext) -> None:
+        """建任务目录 ``projects/<date>/<host_session_id>/{work,outputs}``。
+
+        对齐 agentserver 的 ``ProjectlessTaskWorkspace`` 布局。
+        ``work/`` 是子进程 cwd；``outputs/`` 是最终交付物目录，经 ``--add-dir``
+        加为可写根。没有租户工作目录时不建。
+        """
+        if not context.cwd:
+            return
+        date_str = datetime.date.today().isoformat()
+        safe_session = re.sub(
+            r"[^A-Za-z0-9_.-]+", "_", context.host_session_id
+        ).strip("._-")
+        if not safe_session:
+            safe_session = "session"
+        base = os.path.join(context.cwd, "projects", date_str, safe_session)
+        work_dir = os.path.join(base, "work")
+        outputs_dir = os.path.join(base, "outputs")
+        os.makedirs(work_dir, exist_ok=True)
+        os.makedirs(outputs_dir, exist_ok=True)
+        self._work_dir = work_dir
+        self._outputs_dir = outputs_dir
+
+    def _task_instructions(self, context: HarnessContext) -> str:
+        """把系统提示和产物引导拼起来。
+
+        参照 agentserver ``runtime_prompt_rail.py``：有 task work/outputs 目录时
+        追加"中间文件放 work、成品放 outputs"的引导。dsh 没有 system prompt
+        命令行参数，这段经 ``cordis.patch.yml`` 的 ``system-prompt.personaPrefix``
+        注入。
+        """
+        parts: list[str] = [context.system_prompt] if context.system_prompt else []
+        if self._work_dir and self._outputs_dir:
+            parts.append(
+                "\n中间文件放在 work，未指定位置的成品放在 outputs。"
+            )
+        return "".join(parts)
 
     def _resume_target(self, context: HarnessContext) -> str | None:
         if context.resume_policy is ResumePolicy.NEW:
@@ -366,10 +417,12 @@ class DshHarness(SerialTurnHarness):
         """
         prompt = turn.content.text or ""
         dsh_home = self._dsh_home
+        extra_dirs = (self._outputs_dir,) if self._outputs_dir else ()
         argv = build_argv(
             self._config,
             resume_session_id=self._resumed_from,
             dsh_home_managed=dsh_home is not None,
+            extra_add_dirs=extra_dirs,
         )
         env = build_env(self._config, context.env, dsh_home=dsh_home)
 
@@ -382,7 +435,7 @@ class DshHarness(SerialTurnHarness):
         )
         self._proc = await asyncio.create_subprocess_exec(
             *argv,
-            cwd=context.cwd,
+            cwd=self._work_dir or context.cwd,
             env=env,
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
@@ -647,8 +700,10 @@ class DshHarness(SerialTurnHarness):
         await self._cleanup_dsh_home()
         # 重新建 DSH_HOME（旧的可能已经不在了）
         context = self.context
-        if context is not None and (self._config.api_key or self._config.api_base):
-            self._dsh_home = self._create_dsh_home(context)
+        if context is not None:
+            self._prepare_task_dirs(context)
+            if self._config.api_key or self._config.api_base:
+                self._dsh_home = self._create_dsh_home(context)
 
     # ---------- 检查点 ----------
 

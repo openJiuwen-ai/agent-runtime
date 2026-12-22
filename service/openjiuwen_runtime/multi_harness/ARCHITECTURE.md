@@ -701,8 +701,32 @@ gateway 还发了 `X-Workspace-Key`，这里不用它。它默认是三元组不
 ### 9.2 工作目录
 
 ```text
-<MULTI_HARNESS_WORKSPACE>/<租户键>/
+<MULTI_HARNESS_WORKSPACE>/<前缀><租户键>/
+    .codex-home/        codex 的 CODEX_HOME（同租户共享）
+    .claude-home/       claudecode 的 CLAUDE_CONFIG_DIR（同租户共享）
+    .dsh-home/          dsh 的 DSH_HOME（同租户共享）
+    projects/<日期>/<chat-id>/
+        work/           子进程 cwd（临时工作目录）
+        outputs/        最终交付物目录
 ```
+
+三家 harness 各自的租户目录名前缀（``tenant_dir_prefix``）：
+
+| harness | 前缀 |
+|---|---|
+| codex | ``codex_`` |
+| claudecode | ``claude_`` |
+| dsh | ``dsh_`` |
+
+对齐 agentserver 的 ``profile_<tenant_key>`` 命名约定。同一 ``MULTI_HARNESS_WORKSPACE``
+下不同 harness 的租户目录互不干扰。
+
+任务目录 ``projects/<YYYY-MM-DD>/<chat-id>/{work,outputs}`` 对齐 agentserver 的
+``ProjectlessTaskWorkspace`` 布局。``chat-id`` 是 ``context.host_session_id``。
+子进程 cwd 设为 ``work/``（临时工作目录），``outputs/`` 放最终交付物。系统提示
+追加"中间文件放 work、成品放 outputs"的引导（参照 agentserver ``runtime_prompt_rail.py``）。
+codex 的 ``outputs/`` 经 thread/start 的 ``config.sandbox_workspace_write.writable_roots``
+按会话加为可写根（已验证 Codex 0.175.0）；claudecode/dsh 经 ``--add-dir`` 加为可写根。
 
 一个租户一个目录，这个租户的所有会话共用，租户第一次被用到时建出来。适配器从上下文里拿 `cwd`，启动子进程时直接用，和现在的代码一样，适配器不用改。
 

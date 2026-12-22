@@ -35,6 +35,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import os
 import re
@@ -79,6 +80,10 @@ from .options import (
 
 __all__ = ["CodexHarness", "CARD", "ABORT_GRACE_SECONDS"]
 
+#: 租户目录名前缀。对齐 agentserver 的 ``profile_<tenant_key>`` 命名。
+#: server.py 的 factory 用 ``f"{prefix}{tenant.key}"`` 拼租户目录名。
+TENANT_DIR_PREFIX = "codex_"
+
 CARD = HarnessCard(
     name="codex",
     implementation_version="0.2.0",
@@ -110,6 +115,7 @@ CARD = HarnessCard(
     # 资源闸门看不见并发轮次这件事。
     resource_profile=ResourceProfile(subprocesses=1, rss_mb=350),
     accepted_manifest_sections=frozenset({"prompt", "skills", "mcps", "model"}),
+    tenant_dir_prefix=TENANT_DIR_PREFIX,
 )
 
 #: 发出中断后给 codex 多长时间自己收尾。超时就不等了：这一轮按中断结算，
@@ -222,6 +228,10 @@ class CodexHarness(SerialTurnHarness):
         self._frames: Any = None
         # harness 管理的 CODEX_HOME（工作目录下的，或没有工作目录时的临时目录）。
         self._codex_home: str | None = None
+        # 任务目录（projects/<date>/<host_session_id>/{work,outputs}）。
+        # 子进程 cwd = work/，outputs/ 是最终交付物目录（按会话加为可写根）。
+        self._work_dir: str | None = None
+        self._outputs_dir: str | None = None
         # MCP 配置覆盖串。
         self._mcp_overrides: tuple[str, ...] = ()
         # 续跑目标 + 已取到的 thread_id / turn_id。
@@ -267,6 +277,9 @@ class CodexHarness(SerialTurnHarness):
         if self._config.api_key or self._config.api_base:
             self._codex_home = self._create_codex_home(context)
 
+        # 建任务目录 projects/<date>/<host_session_id>/{work,outputs}。
+        self._prepare_task_dirs(context)
+
         await self._launch(context, resume_id)
         self._resumed_from = resume_id
 
@@ -310,13 +323,56 @@ class CodexHarness(SerialTurnHarness):
             f.write(toml)
         return home
 
+    def _prepare_task_dirs(self, context: HarnessContext) -> None:
+        """建任务目录 ``projects/<date>/<host_session_id>/{work,outputs}``。
+
+        对齐 agentserver 的 ``ProjectlessTaskWorkspace`` 布局：
+        ``<tenant-root>/projects/<YYYY-MM-DD>/<chat-id>/{work,outputs}``。
+
+        - ``work/``：子进程 cwd（临时工作目录），sandbox 默认可写。
+        - ``outputs/``：最终交付物目录，按会话追加为可写根（codex thread/start
+          的 ``config`` 参数，已验证 0.175.0）。
+
+        没有租户工作目录时（context.cwd 为 None）退化为不建任务目录，
+        子进程 cwd 仍用 context.cwd（None 时 NdjsonProcess 用 /tmp）。
+        """
+        if not context.cwd:
+            return
+        date_str = datetime.date.today().isoformat()
+        safe_session = re.sub(
+            r"[^A-Za-z0-9_.-]+", "_", context.host_session_id
+        ).strip("._-")
+        if not safe_session:
+            safe_session = "session"
+        base = os.path.join(context.cwd, "projects", date_str, safe_session)
+        work_dir = os.path.join(base, "work")
+        outputs_dir = os.path.join(base, "outputs")
+        os.makedirs(work_dir, exist_ok=True)
+        os.makedirs(outputs_dir, exist_ok=True)
+        self._work_dir = work_dir
+        self._outputs_dir = outputs_dir
+
+    def _task_instructions(self, context: HarnessContext) -> str:
+        """把系统提示和产物引导拼起来。
+
+        参照 agentserver ``runtime_prompt_rail.py``：有 task work/outputs 目录时
+        追加"中间文件放 work、成品放 outputs"的引导。
+        """
+        parts: list[str] = [context.system_prompt] if context.system_prompt else []
+        if self._work_dir and self._outputs_dir:
+            parts.append(
+                "\n中间文件放在 work，未指定位置的成品放在 outputs。"
+            )
+        return "".join(parts)
+
     async def _launch(self, context: HarnessContext, resume_id: str | None) -> None:
         """拉起 app-server 子进程。开会话、续不上重试共用这一段。"""
-        argv = build_argv(self._config, cwd=context.cwd)
+        task_cwd = self._work_dir or context.cwd
+        argv = build_argv(self._config, cwd=task_cwd)
         env = build_env(self._config, context.env, codex_home=self._codex_home)
         self._proc = NdjsonProcess(
             argv,
-            cwd=context.cwd,
+            cwd=task_cwd,
             env=env,
             max_line_bytes=self._config.max_line_bytes or DEFAULT_MAX_LINE_BYTES,
         )
@@ -349,15 +405,18 @@ class CodexHarness(SerialTurnHarness):
             )
 
         # 2. thread/start 或 thread/resume
+        task_cwd = self._work_dir or context.cwd
+        writable = (self._outputs_dir,) if self._outputs_dir else ()
         if resume_id:
             thread_req = build_thread_resume_request(
-                resume_id, self._config, cwd=context.cwd
+                resume_id, self._config, cwd=task_cwd, extra_writable_roots=writable
             )
         else:
             thread_req = build_thread_start_request(
                 self._config,
-                cwd=context.cwd,
-                base_instructions=context.system_prompt,
+                cwd=task_cwd,
+                base_instructions=self._task_instructions(context),
+                extra_writable_roots=writable,
             )
         await proc.send(thread_req)
         thread_resp = await self._read_response(thread_req["id"], timeout=10.0)
@@ -844,6 +903,7 @@ class CodexHarness(SerialTurnHarness):
         # 重新建 CODEX_HOME（旧的可能已经不在了）
         if self._config.api_key or self._config.api_base:
             self._codex_home = self._create_codex_home(context)
+        self._prepare_task_dirs(context)
         await self._launch(context, None)
         await self._handshake(context, None)
 
