@@ -151,6 +151,15 @@ render_component_files() { # $1=组件 → stdout: 渲染的清单文件名（�
   printf '%s\n' "${files[*]}"
 }
 
+# agentserver-env 的 runtime 端点注入。不受 Agent Memory 开关门控：worker
+# keepalive（B_20261219_1800）依赖该端点向 agent-runtime 续租，缺配即静默失效。
+apply_agentserver_env_extras() {
+  in_array agentserver-env.configmap.yaml "$@" || return 0
+  yq -i '
+    .data.GATEWAY_RUNTIME_MANAGER_URL = "http://jiuwenswarm-agent-runtime:8091"
+  ' "$CONF_DIR/agentserver-env.configmap.yaml" || error "AgentServer runtime 端点注入失败"
+}
+
 # A ReadWriteOnce claim is shared only on a single node. Never mount it in the sandbox.
 apply_agent_memory_extras() {
   [ -n "${DEPLOY_VARS[AGENT_MEMORY_IMAGE]}" ] || return 0
@@ -235,6 +244,7 @@ render_templates() {
   apply_run_as_extras "${wanted[@]}"
   apply_dev_code_mounts "${wanted[@]}"
   apply_skill_publish_credentials "${wanted[@]}"
+  apply_agentserver_env_extras "${wanted[@]}"
   apply_agent_memory_extras "${wanted[@]}"
   render_link_mtls "${wanted[@]}"
   apply_manager_deploy_credentials "${wanted[@]}"
