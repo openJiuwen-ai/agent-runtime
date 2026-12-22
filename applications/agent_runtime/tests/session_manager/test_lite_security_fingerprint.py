@@ -12,7 +12,9 @@ from agent_runtime.containers import (
     canonical_container,
     normalize_container,
 )
+from agent_runtime.config import LiteSecurityApproval
 from agent_runtime.errors import InvalidParams
+from agent_runtime.resource_manager.lite_security import verify_lite_security
 from agent_runtime.session_manager.container_spec import (
     build_canonical,
     canonical_volumes,
@@ -124,9 +126,6 @@ def test_old_row_missing_new_keys_defaults_none_and_new_values_roundtrip():
 
 def test_full_roundtrip_json_db_restore_normalize_runtime_check():
     """JSON 解析→DB 行→读取恢复→规范化→Runtime 安全校验：新增字段全程不丢。"""
-    from agent_runtime.config import LiteSecurityApproval
-    from agent_runtime.resource_manager.lite_security import verify_lite_security
-
     image = "box:1"
     wire = {
         "container_id": "c-jiuwenbox", "name": "jiuwenbox", "image": image,
