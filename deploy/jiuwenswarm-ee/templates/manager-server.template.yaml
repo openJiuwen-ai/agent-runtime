@@ -22,7 +22,8 @@ spec:
       targetPort: 8766
   type: ClusterIP
 ---
-# 连接状态页只读库存：本 ns Pod list + kubelet Summary（nodes/proxy；不依赖 metrics-server）
+# 连接状态页只读库存：任意产品 ns 的 Pod list + kubelet Summary（nodes/proxy；不依赖 metrics-server）
+# ClusterRole 名带管理面 ns 后缀，避免多套管理面互相覆盖。
 # imagePullSecrets：部署后请从同 ns default SA 同步，避免私有仓库拉取失败
 apiVersion: v1
 kind: ServiceAccount
@@ -31,28 +32,26 @@ metadata:
   namespace: <<NAMESPACE>>
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: Role
+kind: ClusterRole
 metadata:
-  name: jiuwenswarm-manager-server-inventory
-  namespace: <<NAMESPACE>>
+  name: jiuwenswarm-manager-server-inventory-<<NAMESPACE>>
 rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["list"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
-kind: RoleBinding
+kind: ClusterRoleBinding
 metadata:
-  name: jiuwenswarm-manager-server-inventory
-  namespace: <<NAMESPACE>>
+  name: jiuwenswarm-manager-server-inventory-<<NAMESPACE>>
 subjects:
   - kind: ServiceAccount
     name: jiuwenswarm-manager-server-sa
     namespace: <<NAMESPACE>>
 roleRef:
   apiGroup: rbac.authorization.k8s.io
-  kind: Role
-  name: jiuwenswarm-manager-server-inventory
+  kind: ClusterRole
+  name: jiuwenswarm-manager-server-inventory-<<NAMESPACE>>
 ---
 # Summary 用量：nodes/proxy（RBAC 无法限到 /stats/summary；仅授予 get）
 apiVersion: rbac.authorization.k8s.io/v1

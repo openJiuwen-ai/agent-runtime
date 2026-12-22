@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import tempfile
 from datetime import timedelta
 from pathlib import Path
 
@@ -23,8 +24,8 @@ from openjiuwen_runtime.foundation.db.sqlite_handler import SQLiteHandler
 pytestmark = pytest.mark.asyncio
 
 
-@pytest_asyncio.fixture
-async def handler(tmp_path: Path) -> SQLiteHandler:
+@pytest_asyncio.fixture(name="handler")
+async def sqlite_handler_fixture(tmp_path: Path) -> SQLiteHandler:
     h = SQLiteHandler(str(tmp_path / "runner.db"))
     await h.init_database()
     await h.connect()
@@ -88,6 +89,20 @@ def _write_script(tool_dir: Path, body: str) -> None:
 async def _run(handler: SQLiteHandler, task: dict, env_content: str = 'NAMESPACE="ns-run"\n') -> dict:
     runner = DeployRunner(handler, task, env_content)
     return await runner.run()
+
+
+def _capture_work_dirs(monkeypatch: pytest.MonkeyPatch) -> list[Path]:
+    """记录 DeployRunner 创建的临时工作目录，避免测试读取受保护成员。"""
+    created: list[Path] = []
+    real_mkdtemp = tempfile.mkdtemp
+
+    def _mkdtemp(*args, **kwargs):
+        path = real_mkdtemp(*args, **kwargs)
+        created.append(Path(path))
+        return path
+
+    monkeypatch.setattr(runner_mod.tempfile, "mkdtemp", _mkdtemp)
+    return created
 
 
 async def test_success_flow(handler, fake_tool, fast_ticks):
@@ -482,3 +497,157 @@ async def test_openshift_token_missing_fails_fast(handler, fake_tool, fast_ticks
     result = await _run(handler, task)
     assert result["status"] == "failed"
     assert "token 文件缺失" in (result["error_summary"] or "")
+
+
+async def _log_contents(db_handler: SQLiteHandler, deployment_id: str) -> list[str]:
+    logs = list(
+        await db_handler.list_records(
+            DEPLOYMENT_LOG_TABLE_DEF.table_name,
+            {"deployment_id": deployment_id},
+            limit=100,
+            offset=0,
+        )
+    )
+    return [r.content for r in logs]
+
+
+async def test_task_cluster_api_server_not_overridden_by_manager_url(
+    handler, fake_tool, fast_ticks, monkeypatch
+):
+    """任务 CLUSTER_API_SERVER 与管理面地址不同且无需改写时，不得注入 KCTL_SERVER。"""
+    monkeypatch.setenv("MANAGER_DEPLOY_API_SERVER", "https://api.manager.example:6443")
+    monkeypatch.delenv("KCTL_SERVER", raising=False)
+
+    async def _keep(url: str) -> str:
+        return str(url or "").rstrip("/")
+
+    monkeypatch.setattr(runner_mod, "rewrite_apiserver_url", _keep)
+    _write_script(
+        fake_tool,
+        'echo "KCTL_SERVER=${KCTL_SERVER-<unset>}"\n'
+        'grep -q \'^CLUSTER_API_SERVER="https://api.task.example:6443"$\' "$DEPLOY_ENV_FILE" && echo TASK_API_OK\n'
+        "exit 0\n",
+    )
+    task = await _make_task(handler, "dp-api-keep")
+    result = await _run(
+        handler,
+        task,
+        'NAMESPACE="ns-run"\nCLUSTER_API_SERVER="https://api.task.example:6443"\n',
+    )
+    assert result["status"] == "success"
+    contents = await _log_contents(handler, "dp-api-keep")
+    assert "KCTL_SERVER=<unset>" in contents
+    assert "TASK_API_OK" in contents
+
+
+async def test_rewritten_task_cluster_api_server_injected_as_kctl_server(
+    handler, fake_tool, fast_ticks, monkeypatch
+):
+    """任务 API 地址不可达时，按任务原值改写后再注入 KCTL_SERVER。"""
+    monkeypatch.setenv("MANAGER_DEPLOY_API_SERVER", "https://api.manager.example:6443")
+    monkeypatch.delenv("KCTL_SERVER", raising=False)
+    seen: list[str] = []
+
+    async def _rewrite(url: str) -> str:
+        seen.append(url)
+        if "task.example" in url:
+            return "https://kubernetes.default.svc:443"
+        return str(url or "").rstrip("/")
+
+    monkeypatch.setattr(runner_mod, "rewrite_apiserver_url", _rewrite)
+    _write_script(
+        fake_tool,
+        'echo "KCTL_SERVER=${KCTL_SERVER-<unset>}"\nexit 0\n',
+    )
+    task = await _make_task(handler, "dp-api-rewrite")
+    result = await _run(
+        handler,
+        task,
+        'NAMESPACE="ns-run"\nCLUSTER_API_SERVER="https://api.task.example:6443"\n',
+    )
+    assert result["status"] == "success"
+    assert seen == ["https://api.task.example:6443"]
+    contents = await _log_contents(handler, "dp-api-rewrite")
+    assert "KCTL_SERVER=https://kubernetes.default.svc:443" in contents
+
+
+async def test_missing_task_api_server_falls_back_to_manager_url(
+    handler, fake_tool, fast_ticks, monkeypatch
+):
+    """任务未声明 CLUSTER_API_SERVER 时，才回退改写管理面 MANAGER_DEPLOY_API_SERVER。"""
+    monkeypatch.setenv("MANAGER_DEPLOY_API_SERVER", "https://jiuwenswarm-enterprise-001-0001:6443")
+    monkeypatch.delenv("KCTL_SERVER", raising=False)
+
+    async def _rewrite(url: str) -> str:
+        if "jiuwenswarm-enterprise-001-0001" in url:
+            return "https://kubernetes.default.svc:443"
+        return str(url or "").rstrip("/")
+
+    monkeypatch.setattr(runner_mod, "rewrite_apiserver_url", _rewrite)
+    _write_script(
+        fake_tool,
+        'echo "KCTL_SERVER=${KCTL_SERVER-<unset>}"\nexit 0\n',
+    )
+    task = await _make_task(handler, "dp-api-fallback")
+    result = await _run(handler, task)
+    assert result["status"] == "success"
+    contents = await _log_contents(handler, "dp-api-fallback")
+    assert "KCTL_SERVER=https://kubernetes.default.svc:443" in contents
+
+
+async def test_kubeconfig_rewrite_error_fails_task_and_cleans_workdir(
+    handler, fake_tool, fast_ticks, monkeypatch, tmp_path
+):
+    """kubeconfig 改写抛错须落终态并清掉含凭证副本的工作目录。"""
+    from manager_server.infrastructure.config import settings
+
+    kubeconfig = tmp_path / "kubeconfig"
+    kubeconfig.write_text("apiVersion: v1\nkind: Config\n", encoding="utf-8")
+    monkeypatch.setattr(settings, "deploy_kubeconfig", str(kubeconfig))
+
+    async def _boom(src: str, dest_dir) -> str:
+        dest = Path(dest_dir) / "runtime-kubeconfig"
+        dest.write_text("token: leaked\n", encoding="utf-8")
+        raise OSError("chmod failed")
+
+    monkeypatch.setattr(runner_mod, "materialize_runtime_kubeconfig", _boom)
+    _write_script(fake_tool, "exit 0\n")
+    work_dirs = _capture_work_dirs(monkeypatch)
+    task = await _make_task(handler, "dp-kc-boom")
+    runner = DeployRunner(handler, task, 'NAMESPACE="ns-run"\n')
+    result = await runner.run()
+
+    assert result["status"] == "failed"
+    assert "chmod failed" in (result["error_summary"] or "")
+    assert work_dirs
+    assert not work_dirs[0].exists()
+    row = await handler.get(
+        DEPLOYMENT_TASK_TABLE_DEF.table_name, {"deployment_id": "dp-kc-boom"}
+    )
+    assert row.status == "failed"
+
+
+async def test_apiserver_rewrite_error_fails_task_and_cleans_workdir(
+    handler, fake_tool, fast_ticks, monkeypatch
+):
+    """API 地址改写抛错同样不得让任务停在 running。"""
+    monkeypatch.setenv("MANAGER_DEPLOY_API_SERVER", "https://[::1")
+
+    async def _boom(url: str) -> str:
+        raise ValueError("Invalid IPv6 URL")
+
+    monkeypatch.setattr(runner_mod, "rewrite_apiserver_url", _boom)
+    _write_script(fake_tool, "exit 0\n")
+    work_dirs = _capture_work_dirs(monkeypatch)
+    task = await _make_task(handler, "dp-api-boom")
+    runner = DeployRunner(handler, task, 'NAMESPACE="ns-run"\n')
+    result = await runner.run()
+
+    assert result["status"] == "failed"
+    assert "Invalid IPv6 URL" in (result["error_summary"] or "")
+    assert work_dirs
+    assert not work_dirs[0].exists()
+    row = await handler.get(
+        DEPLOYMENT_TASK_TABLE_DEF.table_name, {"deployment_id": "dp-api-boom"}
+    )
+    assert row.status == "failed"
