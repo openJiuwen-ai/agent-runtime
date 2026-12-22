@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from manager_server.core.instance.component_status import build_component_status
-from manager_server.infrastructure.k8s_inventory import (
+from manager_server.infrastructure.k8s.inventory import (
     ComponentInventory,
     NamespaceInventory,
     PodInventoryItem,

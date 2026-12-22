@@ -23,6 +23,10 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 
 from manager_server.core.deployment.toolkit import resolve_tool_dir
 from manager_server.infrastructure.config import settings
+from manager_server.infrastructure.k8s.apiserver import (
+    materialize_runtime_kubeconfig,
+    rewrite_apiserver_url,
+)
 from manager_server.infrastructure.logger import get_logger
 from manager_server.infrastructure.utils import utc_now
 from manager_server.models.deployment_models import (
@@ -58,6 +62,17 @@ _PUMP_TICK = 1.0
 _PROGRESS_PERSIST_INTERVAL = 2.0
 # 任务预算下限（秒，防误配过小直接超时）
 _MIN_TASK_BUDGET_SECONDS = 60
+
+
+def _env_custom_value(env_content: str, key: str) -> str:
+    """从 ``build_env_custom`` 产出的 ``KEY="value"`` 行取值。"""
+    needle = f'{key}="'
+    start = len(needle)
+    for raw in (env_content or "").splitlines():
+        line = raw.strip()
+        if line.startswith(needle) and line.endswith('"') and len(line) > start:
+            return line[start:-1]
+    return ""
 
 
 class DeployRunner:
@@ -135,17 +150,27 @@ class DeployRunner:
                 "DEPLOY_JSON_PROGRESS": "1",
             }
         )
-        kubeconfig = (settings.deploy_kubeconfig or "").strip()
-        if kubeconfig:
-            sub_env["KUBECONFIG"] = kubeconfig
-        if self._wait_timeout_secs:
-            sub_env["WAIT_TIMEOUT_SECS"] = str(int(self._wait_timeout_secs))
-
         deadline = time.monotonic() + max(
             _MIN_TASK_BUDGET_SECONDS, int(settings.deploy_task_timeout_seconds)
         )
         exit_code: int | None = None
         try:
+            kubeconfig = (settings.deploy_kubeconfig or "").strip()
+            if kubeconfig:
+                sub_env["KUBECONFIG"] = await materialize_runtime_kubeconfig(
+                    kubeconfig, self._work_dir
+                )
+            # 部署目标以任务 .env.custom 的 CLUSTER_API_SERVER 为准；kubectl.sh 里
+            # KCTL_SERVER 优先级更高，因此只在该地址对当前进程不可达、确需改写时注入。
+            api_server = _env_custom_value(self._env_content, "CLUSTER_API_SERVER").strip()
+            if not api_server:
+                api_server = (os.getenv("MANAGER_DEPLOY_API_SERVER") or "").strip()
+            if api_server:
+                rewritten_api = await rewrite_apiserver_url(api_server)
+                if rewritten_api and rewritten_api.rstrip("/") != api_server.rstrip("/"):
+                    sub_env["KCTL_SERVER"] = rewritten_api
+            if self._wait_timeout_secs:
+                sub_env["WAIT_TIMEOUT_SECS"] = str(int(self._wait_timeout_secs))
             if (settings.deploy_cluster_type or "k8s").strip().lower() == "openshift":
                 # token 只进子进程环境（kubectl.sh 的 TOKEN 覆盖链），不写 .env.custom——
                 # 避免凭证落入任务 env 快照/日志/DB

@@ -9,7 +9,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 
 from manager_server.core.instance.config_host_probe import runtime_probe_enabled
 from manager_server.core.instance.instance_service import get_instance_row
-from manager_server.infrastructure.k8s_inventory import (
+from manager_server.infrastructure.k8s.inventory import (
     ComponentType,
     list_component_inventory,
 )
