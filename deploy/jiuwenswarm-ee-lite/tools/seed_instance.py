@@ -181,20 +181,8 @@ def main() -> None:
     assert r.status_code == 200, r.text
     svc_rid = r.json()["data"]["items"][0]["resource_id"]
 
-    # 8.5) Agent 定义:(Agent 配置模板, 服务配置模板)→ 用户面展示名。
-    #     用户面 agent-contexts 以此映射暴露具名 Agent——缺了它用户面永远
-    #     "无可用 agent"(empty_reason=no_agent_template),聊天准入不受影响
-    #     但前端列表为空。runtime_template_id 取服务配置模板 id(与实例服务
-    #     资源的 ref_template_id 一致,catalog._resolve_runtime 按它解析)。
-    r = c.post(f"{base}/api/v1/agent-definitions/", headers=h, json={
-        "agent_config_template_id": agent_tid,
-        "runtime_template_id": service_tid,
-        "agent_name": f"agent-{suffix}",
-    })
-    assert r.status_code == 200, r.text
-    print(f"[seed] Agent 定义 agent-{suffix} OK({agent_tid} × {service_tid})")
-
-    # 9) 授权 user1 使用本实例(enterprise_backend 准入查询 user_access_instance_grant)
+    # 9) 授权 user1 使用本实例(上游已下线 agent_definition 实体——
+#    agent_name 直接取实例 Agent 资源的 resource_name,无需单独创建)
     r = c.post(f"{base}/api/v1/instances/{jid}/users", headers=h, json={
         "ids": [args.user],
     })
