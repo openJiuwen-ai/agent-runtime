@@ -42,6 +42,11 @@ async def lifespan(application: FastAPI):
     await db_handler.init_database()
     await db_handler.connect()
     await init_all_tables(db_handler)
+    from manager_server.core.template.builtin_skill_source import (
+        backfill_agent_templates_with_builtin_skill_source,
+    )
+
+    await backfill_agent_templates_with_builtin_skill_source(db_handler)
     await initialize_user_access(db_handler)
     # 身份/账号种子已移至独立认证服务(jiuwenclaw_identity);管理库不再播种用户/组织。
     # 加载/生成 Manager 签名密钥对（Ed25519），供握手下发公钥与下发加签使用。

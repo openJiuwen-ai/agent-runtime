@@ -9,7 +9,7 @@ import { TemplateRefEditor } from '../../components/TemplateRefEditor';
 import { LimitedTextInput } from '../../components/LimitedTextInput';
 import { JsonField } from '../../components/JsonField';
 import { useFormDirty } from '../../hooks/useFormDirty';
-import { AgentTemplate, AgentTemplateApi, ApiError } from '../../services/api';
+import { AgentTemplate, AgentTemplateApi, ApiError, SourceConfigTemplateApi } from '../../services/api';
 import { toast } from '../../stores/uiStore';
 import { bumpGuideRevision } from '../../stores/guideStore';
 import { jsonContentForValidation } from '../../utils/jsonExample';
@@ -68,6 +68,26 @@ const empty: FormState = {
   slash_commands: {},
 };
 
+const BUILTIN_SKILL_SOURCE_ID = 'swarmskillhub';
+
+async function loadBuiltinSkillSourceTemplateId(): Promise<string | null> {
+  try {
+    const page = await SourceConfigTemplateApi.list({
+      page: 1,
+      page_size: 200,
+      enabled: true,
+      kind: 'skill',
+    });
+    const match = (page.items ?? []).find((row) => {
+      const sourceId = row.source_entry?.source_id;
+      return typeof sourceId === 'string' && sourceId.trim() === BUILTIN_SKILL_SOURCE_ID;
+    });
+    return match?.template_id ?? null;
+  } catch {
+    return null;
+  }
+}
+
 function customConfigText(data: AgentTemplate['data']): string {
   const value = data?.custom_config;
   return value === undefined ? '' : JSON.stringify(value, null, 2);
@@ -104,22 +124,56 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
 
   useEffect(() => {
     if (!open) return;
-    const next: FormState = sourceTemplate
-      ? {
-          template_name: sourceTemplate.template_name.slice(0, FIELD_MAX_LENGTH.template_name),
-          description: (sourceTemplate.description ?? '').slice(0, FIELD_MAX_LENGTH.description),
-          template_ref: normalizeTemplateRefFromApi(sourceTemplate.template_ref),
-          custom_config_json: customConfigText(sourceTemplate.data),
-          upload_local_skill: sourceTemplate.data?.upload_local_skill === true,
-          allow_skill_publish: sourceTemplate.data?.allow_skill_publish === true,
-          allow_custom_connector: sourceTemplate.data?.allow_custom_connector === true,
-          slash_commands: readAgentSlashCommands(sourceTemplate.data),
+    let cancelled = false;
+    const apply = (next: FormState) => {
+      if (cancelled) return;
+      setForm(next);
+      markClean(next);
+    };
+    if (sourceTemplate) {
+      const next: FormState = {
+        template_name: sourceTemplate.template_name.slice(0, FIELD_MAX_LENGTH.template_name),
+        description: (sourceTemplate.description ?? '').slice(0, FIELD_MAX_LENGTH.description),
+        template_ref: normalizeTemplateRefFromApi(sourceTemplate.template_ref),
+        custom_config_json: customConfigText(sourceTemplate.data),
+        upload_local_skill: sourceTemplate.data?.upload_local_skill === true,
+        allow_skill_publish: sourceTemplate.data?.allow_skill_publish === true,
+        allow_custom_connector: sourceTemplate.data?.allow_custom_connector === true,
+        slash_commands: readAgentSlashCommands(sourceTemplate.data),
+      };
+      if (!template && copyFrom) next.template_name = `${next.template_name.slice(0, 117)} - copy`;
+      apply(next);
+      return () => {
+        cancelled = true;
+      };
+    }
+    apply(empty);
+    void loadBuiltinSkillSourceTemplateId().then((sourceTemplateId) => {
+      if (!sourceTemplateId || cancelled) return;
+      setForm((current) => {
+        if ((current.template_ref.source_config ?? []).length > 0) {
+          return current;
         }
-      : empty;
-    if (!template && copyFrom) next.template_name = `${next.template_name.slice(0, 117)} - copy`;
-    setForm(next);
-    markClean(next);
-  }, [open, template, copyFrom, markClean]);
+        const untouched = (
+          !current.template_name
+          && !current.description
+          && Object.keys(current.template_ref).length === 0
+        );
+        const next = {
+          ...current,
+          template_ref: {
+            ...current.template_ref,
+            source_config: [sourceTemplateId],
+          },
+        };
+        if (untouched) markClean(next);
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, template, copyFrom, sourceTemplate, markClean]);
 
   const update = <K extends keyof FormState>(k: K, v: FormState[K]) =>
     setForm((s) => ({ ...s, [k]: v }));
