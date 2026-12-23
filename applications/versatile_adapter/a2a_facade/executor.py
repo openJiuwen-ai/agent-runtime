@@ -154,7 +154,8 @@ class A2aVersatileExecutor(AgentExecutor):
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
         conv_id = context.context_id
         task_id = context.task_id
-        self._build_first_input(context.message)
+        # 注意：tasks/cancel 的 RequestContext 不带 message（SDK 传 request=None），
+        # 这里不能解析首条输入，否则 context.message 为 None 会抛 AttributeError。
 
         updater = TaskUpdater(event_queue, task_id, conv_id)
         await updater.cancel()
