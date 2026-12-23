@@ -11,7 +11,7 @@ import asyncio
 import json
 import os
 import shutil
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
 import pytest
 import yaml
@@ -388,7 +388,7 @@ def _run_render_only_sync(env_custom: str, args: list[str], work: Path) -> tuple
 
 
 async def _offline_deploy(
-    work: Path, *args: str, memory: bool = False, pvc_status: int = 200,
+    work: Path, *args: str, memory: bool = False, policy_status: int = 200,
 ) -> tuple[int, str]:
     """Run the CLI with real templates and capture deployment targets or deletes offline."""
     env_file = work / ".env.custom"
@@ -405,7 +405,7 @@ async def _offline_deploy(
         resolve_storage_class_vars() { :; }
         kctl_http() {
             case "$2" in
-                /api/v1/namespaces/ns-a/persistentvolumeclaims/"$AGENT_MEMORY_KEY_CLAIM") echo "$PVC_STATUS";;
+                /apis/networking.k8s.io/v1/namespaces/ns-a/networkpolicies/jiuwenswarm-agent-memory) echo "$POLICY_STATUS";;
                 *) echo 200;;
             esac
         }
@@ -424,7 +424,7 @@ async def _offline_deploy(
     """
     env = dict(
         os.environ, DEPLOY_ENV_FILE=str(env_file), DEPLOY_TMP_DIR=str(work), KUBECONFIG=os.devnull,
-        PVC_STATUS=str(pvc_status),
+        POLICY_STATUS=str(policy_status),
     )
     env.pop("DEPLOY_CONF_DIR", None)
     proc = await asyncio.create_subprocess_exec(
@@ -435,15 +435,17 @@ async def _offline_deploy(
     return proc.returncode or 0, out.decode("utf-8", errors="replace")
 
 
-@pytest.mark.parametrize(("pvc_status", "expected"), [(404, ["agent-memory", "runtime"]), (200, ["runtime"])])
-async def test_runtime_reuses_memory_with_key_claim(tmp_path: Path, pvc_status: int, expected: list[str]):
-    """A missing key claim requires Agent Memory before Runtime, even if its Service still exists."""
-    code, output = await _offline_deploy(tmp_path, "up", "runtime", "-n", "ns-a", memory=True, pvc_status=pvc_status)
+@pytest.mark.parametrize(("policy_status", "expected"), [(404, ["agent-memory", "runtime"]), (200, ["runtime"])])
+async def test_runtime_reuses_memory_with_ingress_policy(tmp_path: Path, policy_status: int, expected: list[str]):
+    """A missing ingress policy requires Agent Memory before Runtime, even if its Service still exists."""
+    code, output = await _offline_deploy(
+        tmp_path, "up", "runtime", "-n", "ns-a", memory=True, policy_status=policy_status,
+    )
     assert code == 0, output
     assert [line for line in output.splitlines() if line.startswith("APPLY ")] == [f"APPLY {name}" for name in expected]
     conf = tmp_path / "conf"
-    assert (conf / "agent-memory.yaml").exists() == (pvc_status == 404)
-    assert "agent-memory-keys-jiuwenswarm-agent-memory-0" in (conf / "runtime.yaml").read_text(encoding="utf-8")
+    assert (conf / "agent-memory.yaml").exists() == (policy_status == 404)
+    assert "agent-memory-keys" not in (conf / "runtime.yaml").read_text(encoding="utf-8")
 
 
 async def test_agentserver_renders_memory_offline(tmp_path: Path):
@@ -453,7 +455,8 @@ async def test_agentserver_renders_memory_offline(tmp_path: Path):
     assert code == 0, output
     assert (tmp_path / "conf" / "agent-memory.yaml").is_file()
     manifest = (tmp_path / "conf" / "agentserver.yaml").read_text(encoding="utf-8")
-    assert "agent-memory-keys-jiuwenswarm-agent-memory-0" in manifest
+    assert "agent-memory-keys" not in manifest
+    assert "jiuwenswarm-memory-gateway" in manifest
 
 
 async def test_default_down_skips_foreign_memory(tmp_path: Path):
@@ -478,6 +481,7 @@ async def test_default_down_removes_local_memory_after_image_cleared(tmp_path: P
     assert code == 0, output
     code, output = await _offline_deploy(tmp_path, "down", "-n", "ns-a")
     assert code == 0, output
+    assert "DELETE ns-a/NetworkPolicy/jiuwenswarm-agent-memory" in output
     assert "DELETE ns-a/Service/jiuwenswarm-agent-memory" in output
     assert "DELETE ns-a/StatefulSet/jiuwenswarm-agent-memory" in output
 
@@ -501,8 +505,67 @@ async def test_down_checks_all_manifests_before_delete(tmp_path: Path, namespace
     assert "DELETE " not in output
 
 
+@pytest.mark.parametrize(
+    ("precreated", "explicit", "expected_writes"),
+    [
+        (False, False, ["POST", "DELETE"]),
+        (False, True, ["POST"]),
+        (True, False, []),
+    ],
+)
+async def test_memory_gateway_secret_lifecycle(
+    tmp_path: Path, precreated: bool, explicit: bool, expected_writes: list[str],
+):
+    """Run the real component hooks twice on install and once on uninstall, stubbing only cluster I/O."""
+    import subprocess
+
+    secret = tmp_path / "secret.json"
+    if precreated:
+        secret.write_text(json.dumps({"data": {"JIUWEN_MEMORY_API_KEY": "dGVzdA=="}}), encoding="utf-8")
+    script = """
+        source ./deploy.sh
+        set -e
+        DEPLOY_VARS[CLUSTER_TYPE]=openshift
+        KCTL_NS=ut-memory
+        TARGETS_EXPLICIT="$1"
+        state="$DEPLOY_TMP_DIR/secret.json"
+        kctl_http() {
+            local collection=/api/v1/namespaces/ut-memory/secrets
+            local gateway="$collection/jiuwenswarm-memory-gateway"
+            case "$1 $2" in
+                "GET $gateway")
+                    if [ -f "$state" ]; then cp "$state" "$3"; echo 200; else echo 404; fi
+                    return;;
+                "POST $collection") cp "$4" "$state";;
+                "DELETE $gateway") :;;
+                *) echo unexpected >> "$DEPLOY_TMP_DIR/writes"; echo 400; return;;
+            esac
+            echo "$1" >> "$DEPLOY_TMP_DIR/writes"
+            echo 200
+        }
+        : > "$DEPLOY_TMP_DIR/writes"
+        component_prepare agent-memory
+        test -s "$state"
+        component_prepare agent-memory
+        component_teardown agent-memory
+    """
+    await asyncio.to_thread(
+        subprocess.run, ["bash", "-c", script, "deploy.sh", str(int(explicit))],
+        cwd=resolve_tool_dir(), env={**os.environ, "DEPLOY_TMP_DIR": str(tmp_path), "KUBECONFIG": os.devnull},
+        check=True, capture_output=True, timeout=15,
+    )
+    assert (tmp_path / "writes").read_text(encoding="utf-8").splitlines() == expected_writes
+    if not precreated:
+        created = json.loads(secret.read_text(encoding="utf-8"))
+        assert created["metadata"]["name"] == "jiuwenswarm-memory-gateway"
+        assert created["metadata"]["namespace"] == "ut-memory"
+        assert created["metadata"]["annotations"]["jiuwenswarm.io/auto-created"] == "deploy"
+        assert set(created["data"]) == {"JIUWEN_MEMORY_API_KEY"}
+        assert created["data"]["JIUWEN_MEMORY_API_KEY"]
+
+
 async def test_agent_memory_deployment_from_manager(tmp_path: Path):
-    """Runtime sees the issuer socket, AgentServer sees the read-only keys."""
+    """Only AgentServer Pods can reach the internal service. No credential volumes are needed."""
     from manager_server.core.deployment import env_builder
 
     defaults = env_builder.parse_env_custom_text(_MIN_ENV_CUSTOM)
@@ -514,7 +577,13 @@ async def test_agent_memory_deployment_from_manager(tmp_path: Path):
     code, output = await asyncio.to_thread(_run_render_only_sync, env, ["up", "--render-only"], tmp_path)
     assert code == 0, output
     server = (tmp_path / "conf" / "agent-memory.yaml").read_text(encoding="utf-8")
-    service, stateful_set = yaml.safe_load_all(server)
+    policy, service, stateful_set = yaml.safe_load_all(server)
+    assert policy["kind"] == "NetworkPolicy"
+    assert policy["spec"]["podSelector"]["matchLabels"] == service["spec"]["selector"]
+    assert policy["spec"]["ingress"] == [{
+        "from": [{"podSelector": {"matchLabels": {"jiuwenswarm-component": "agentserver"}}}],
+        "ports": [{"protocol": "TCP", "port": 8137}],
+    }]
     assert service["kind"] == "Service" and service["spec"]["ports"][0]["port"] == 8137
     assert stateful_set["kind"] == "StatefulSet" and stateful_set["spec"]["replicas"] == 1
     claim = stateful_set["spec"]["volumeClaimTemplates"][0]
@@ -522,7 +591,7 @@ async def test_agent_memory_deployment_from_manager(tmp_path: Path):
     pod = stateful_set["spec"]["template"]["spec"]
     container = pod["containers"][0]
     assert container["image"] == memory["AGENT_MEMORY_IMAGE"]
-    assert {"name": "JIUWEN_MEMORY_ISSUE_TENANT_KEYS", "value": "true"} in container["env"]
+    assert {"name": "JIUWEN_MEMORY_EE_INTERNAL", "value": "true"} in container["env"]
     assert pod["securityContext"]["fsGroup"] == 1000
     assert container["securityContext"]["runAsUser"] == container["securityContext"]["runAsGroup"] == 1000
     config_path = "/tmp/agent-memory-config.yml"
@@ -531,35 +600,25 @@ async def test_agent_memory_deployment_from_manager(tmp_path: Path):
     ]
     assert container["volumeMounts"] == [
         {"name": claim["metadata"]["name"], "mountPath": "/app/agent-memory/data"},
-        {"name": "agent-memory-keys", "mountPath": "/run/memory-keys"},
         {"name": "agent-memory-config", "mountPath": config_path, "readOnly": True},
     ]
     assert not pod.get("initContainers")
-    keys = stateful_set["spec"]["volumeClaimTemplates"][1]
-    assert keys["spec"]["accessModes"] == ["ReadWriteOnce"]
+    assert stateful_set["spec"]["volumeClaimTemplates"] == [claim]
     conf = tmp_path / "conf"
     env = yaml.safe_load((conf / "agentserver-env.configmap.yaml").read_text(encoding="utf-8"))["data"]
     assert env["JIUWEN_MEMORY_EXTERNAL_ENABLED"] == "true"
     assert env["JIUWEN_MEMORY_BASE_URL"] == "http://jiuwenswarm-agent-memory:8137"
-    assert env["JIUWEN_MEMORY_EE_KEY_DIR"] == "/run/memory-keys/tenants"
-    raw = json.loads((conf / "agentserver.json").read_text(encoding="utf-8"))["rawdata"]
-    claim_name = f"{keys['metadata']['name']}-{stateful_set['metadata']['name']}-0"
-    volume = next(v for v in raw["templates"][0]["volumes"] if v["name"] == "agent-memory-keys")
-    assert volume["persistentVolumeClaim"] == {"claimName": claim_name, "readOnly": True}
-    workloads = yaml.safe_load_all((conf / "runtime.yaml").read_text(encoding="utf-8"))
-    runtime = next(w for w in workloads if w["kind"] == "Deployment")["spec"]["template"]["spec"]
-    assert volume in runtime["volumes"]
-    client = next(c for c in runtime["containers"] if c["name"] == "agent-runtime")
-    issuer = next(m for m in client["volumeMounts"] if m["name"] == volume["name"])
-    assert issuer["readOnly"] and issuer["subPath"] == "issuer"
-    socket_path = PurePosixPath(issuer["mountPath"]) / "issue.sock"
-    assert {"name": "JIUWEN_MEMORY_ISSUER_SOCKET", "value": str(socket_path)} in client["env"]
-    for container in raw["containers"]:
-        mounts = [m for m in container.get("volumeMounts", []) if m["name"] == volume["name"]]
-        if container["container_id"] == "c-agentserver":
-            assert mounts == [{"name": volume["name"], "mountPath": "/run/memory-keys", "readOnly": True}]
-        else:
-            assert not mounts
+    assert "JIUWEN_MEMORY_EE_KEY_DIR" not in env
+    assert "JIUWEN_MEMORY_API_KEY" not in env
+    reference = {"secretRef": {"name": "jiuwenswarm-memory-gateway"}}
+    assert container["envFrom"] == [reference]
+    dynamic = yaml.safe_load((conf / "agentserver.json").read_text(encoding="utf-8"))
+    assert reference in dynamic["rawdata"]["containers"][0]["envFrom"]
+    assert "jiuwenswarm-memory-gateway" not in (conf / "runtime.yaml").read_text(encoding="utf-8")
+    for name in ("agentserver.json", "runtime.yaml"):
+        manifest = (conf / name).read_text(encoding="utf-8")
+        assert "agent-memory-keys" not in manifest
+        assert "JIUWEN_MEMORY_ISSUER_SOCKET" not in manifest
 
 
 def test_check_dependency_openshift_token_skips_oc(monkeypatch, tmp_path):

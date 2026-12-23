@@ -160,44 +160,28 @@ apply_agentserver_env_extras() {
   ' "$CONF_DIR/agentserver-env.configmap.yaml" || error "AgentServer runtime 端点注入失败"
 }
 
-# A ReadWriteOnce claim is shared only on a single node. Never mount it in the sandbox.
+# The gateway Secret is only referenced by the main AgentServer container.
 apply_agent_memory_extras() {
   [ -n "${DEPLOY_VARS[AGENT_MEMORY_IMAGE]}" ] || return 0
-  local f
-  local mount='{"name":"agent-memory-keys","mountPath":"/run/memory-keys","readOnly":true}'
-  local volume='{"name":"agent-memory-keys","persistentVolumeClaim":{"claimName":"'"$AGENT_MEMORY_KEY_CLAIM"'","readOnly":true}}'
-  for f in "$@"; do
-    case "$f" in
-      runtime.yaml)
-        KEY_VOLUME="$volume" yq -i '
-          (select(.kind == "Deployment") | .spec.template.spec) |= (
-            .volumes += [strenv(KEY_VOLUME) | from_json] |
-            (.containers[] | select(.name == "agent-runtime")) |= (
-              .volumeMounts += [{"name":"agent-memory-keys","mountPath":"/run/memory-issuer","subPath":"issuer","readOnly":true}] |
-              .env += [{"name":"JIUWEN_MEMORY_ISSUER_SOCKET","value":"/run/memory-issuer/issue.sock"}]
-            )
-          )
-        ' "$CONF_DIR/$f" || error "Agent Memory 签发通道注入失败: $f";;
-      agentserver-env.configmap.yaml)
-        yq -i '
-          .data.JIUWEN_MEMORY_EXTERNAL_ENABLED = "true" |
-          .data.JIUWEN_MEMORY_BASE_URL = "http://jiuwenswarm-agent-memory:8137" |
-          .data.JIUWEN_MEMORY_EE_KEY_DIR = "/run/memory-keys/tenants"
-        ' "$CONF_DIR/$f" || error "Agent Memory 环境变量注入失败: $f";;
-      agentserver.yaml)
-        KEY_MOUNT="$mount" KEY_VOLUME="$volume" yq -i '
-          (select(.kind == "StatefulSet") | .spec.template.spec) |= (
-            .volumes += [strenv(KEY_VOLUME) | from_json] |
-            (.containers[] | select(.name == "jiuwenswarm-agentserver") | .volumeMounts) += [strenv(KEY_MOUNT) | from_json]
-          )
-        ' "$CONF_DIR/$f" || error "Agent Memory 密钥卷注入失败: $f";;
-      agentserver.json)
-        KEY_MOUNT="$mount" KEY_VOLUME="$volume" yq -i -o=json '
-          .rawdata.templates[].volumes += [strenv(KEY_VOLUME) | from_json] |
-          (.rawdata.containers[] | select(.container_id == "c-agentserver") | .volumeMounts) += [strenv(KEY_MOUNT) | from_json]
-        ' "$CONF_DIR/$f" || error "Agent Memory 密钥卷注入失败: $f";;
-    esac
-  done
+  if in_array agentserver-env.configmap.yaml "$@"; then
+    yq -i '
+      .data.JIUWEN_MEMORY_EXTERNAL_ENABLED = "true" |
+      .data.JIUWEN_MEMORY_BASE_URL = "http://jiuwenswarm-agent-memory:8137"
+    ' "$CONF_DIR/agentserver-env.configmap.yaml" || error "Agent Memory 环境变量注入失败"
+  fi
+  if in_array agentserver.json "$@"; then
+    yq -i -o=json '
+      (.rawdata.containers[] | select(.container_id == "c-agentserver") | .envFrom) +=
+        [{"secretRef":{"name":"jiuwenswarm-memory-gateway"}}]
+    ' "$CONF_DIR/agentserver.json" || error "AgentServer 动态模板凭证注入失败"
+  fi
+  if in_array agentserver.yaml "$@"; then
+    yq -i '
+      (select(.kind == "StatefulSet") | .spec.template.spec.containers[] |
+       select(.name == "jiuwenswarm-agentserver") | .envFrom) +=
+        [{"secretRef":{"name":"jiuwenswarm-memory-gateway"}}]
+    ' "$CONF_DIR/agentserver.yaml" || error "AgentServer 凭证注入失败"
+  fi
 }
 
 # Manager 容器模板通过 envFrom 导入凭据。两类工作负载均引用同一个单键 Secret。
