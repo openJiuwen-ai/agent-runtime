@@ -30,22 +30,22 @@ export const AGENT_SLASH_COMMAND_CATALOG: readonly AgentSlashCommandDefinition[]
   {
     name: 'mcp',
     description_i18n: {
-      zh: '查看当前会话可用的 MCP 服务和工具',
-      en: 'View MCP services and tools available in the current session',
+      zh: '查看当前会话的 MCP 列表、启用状态与工具详情',
+      en: 'View MCP servers in the current session, their enabled state, and tool details',
     },
     args: [
       {
         name: 'list',
         description_i18n: {
-          zh: '查看当前会话可用的 MCP 列表',
-          en: 'List MCP services',
+          zh: '查看当前会话全部可见的 MCP 列表（包含未启用项）',
+          en: 'List all MCP servers visible in the current session, including disabled ones',
         },
       },
       {
         name: 'show',
         description_i18n: {
-          zh: '查看单个 MCP 的详情和工具名单',
-          en: 'View MCP details',
+          zh: '查看已启用的 MCP；指定名称时查看详情与工具',
+          en: 'View enabled MCP servers; specify a name for details and tools',
         },
       },
     ],
