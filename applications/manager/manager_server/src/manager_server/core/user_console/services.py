@@ -235,6 +235,11 @@ class UserConsoleService:
                                     template_flags.get(agent_template_id) or {}
                                 ).get("allow_custom_connector")
                             ),
+                            "allow_local_expert_upload": bool(
+                                (
+                                    template_flags.get(agent_template_id) or {}
+                                ).get("allow_local_expert_upload")
+                            ),
                             "group_name": group_name,
                             "cluster_name": cluster_name,
                         }
@@ -274,6 +279,7 @@ class UserConsoleService:
                 "allow_local_skill_upload": payload.get("upload_local_skill") is True,
                 "allow_skill_publish": payload.get("allow_skill_publish") is True,
                 "allow_custom_connector": payload.get("allow_custom_connector") is True,
+                "allow_local_expert_upload": payload.get("upload_local_expert") is True,
             }
         return flags
 
