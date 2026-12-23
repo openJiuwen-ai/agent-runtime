@@ -19,6 +19,7 @@ usage() {
   cat <<'EOF'
 用法: ./deploy.sh <命令>
   ./deploy.sh init           一键初始化:清场→克隆→同步→构建→全栈→bind→聊天验证
+  ./deploy.sh smoke          冒烟自检:清场→克隆→同步→全栈(不含前端)→bind→全部 e2e 用例(无需 nodejs)
   ./deploy.sh up             运行面拉起(gateway/runtime;首次自动克隆+同步)
   ./deploy.sh down           运行面停止
   ./deploy.sh manager up     管理面+用户面拉起(identity/manager/manager_web/user_backend/user_web)
@@ -60,6 +61,26 @@ ensure_built() {
 }
 
 case "$plane" in
+  smoke)
+    # 冒烟:不含前端构建(无需 nodejs)——user_web/manager_web 空 dist 时静态页
+    # 404 但进程存活,e2e 链路不受影响;需要 UI 时再跑 01-build-web/init。
+    step "smoke 1/5:清场"
+    bash "$ROOT/90-stop.sh" || true
+    step "smoke 2/5:克隆/更新三仓 + 同步依赖"
+    ensure_built || exit 1
+    step "smoke 3/5:拉起全栈(不含前端;两个前端放占位首页)"
+    mkdir -p "$USER_WEB_DIST" "$MANAGER_WEB_DIST"
+    echo "<!doctype html><meta charset=utf-8><title>lite smoke</title><p>lite 冒烟模式:前端未构建。需要 UI 时执行 01-build-web.sh(需 nodejs)。</p>" \
+      > "$USER_WEB_DIST/index.html"
+    cp "$USER_WEB_DIST/index.html" "$MANAGER_WEB_DIST/index.html" 2>/dev/null || true
+    bash "$ROOT/30-start.sh" || exit 1
+    step "smoke 4/5:配置绑定"
+    bash "$ROOT/60-seed.sh" || exit 1
+    step "smoke 5/5:执行全部 e2e 用例"
+    bash "$ROOT/62-e2e.sh" || exit 1
+    echo "smoke 完成:系统从零拉起并通过全部 e2e 用例。"
+    ;;
+
   verify)
     # 端到端校验(需要全栈在线 + 已 bind):见 62-e2e.sh / tools/e2e_check.py
     [[ -f "$PID_DIR/venvs.env" ]] || { fail "缺 $PID_DIR/venvs.env——先 init 或 up+manager up+bind"; exit 1; }

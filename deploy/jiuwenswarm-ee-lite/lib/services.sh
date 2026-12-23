@@ -134,12 +134,12 @@ start_user_backend() {
 
 start_user_web() {
   spawn user_web "$PID_DIR/user_web.pid" "$LOG_DIR/user_web.log" bash -c "
-    cd '$DATA_DIR/user_web_workspace' && exec env   JIUWENSWARM_EDITION=enterprise WEB_TRANSPORT=http LOGIN_AUTH_SIMULATE=false   USER_WEB_BACKEND_TARGET='http://127.0.0.1:$PORT_USER_BACKEND'   USER_WEB_MANAGER_TARGET='$MANAGER_URL' USER_WEB_IDP_TARGET='$IDENTITY_URL'   JIUWENSWARM_DATA_DIR='$DATA_DIR/user_web_workspace'   '$VENV_JIUWENCLAW_PY' -m jiuwenswarm.channels.web.app_web --host '$BIND_HOST' --port '$PORT_USER_WEB' --dist '$USER_WEB_DIST' --proxy-target '$GATEWAY_URL'"
+    mkdir -p '$USER_WEB_DIST' && cd '$DATA_DIR/user_web_workspace' && exec env   JIUWENSWARM_EDITION=enterprise WEB_TRANSPORT=http LOGIN_AUTH_SIMULATE=false   USER_WEB_BACKEND_TARGET='http://127.0.0.1:$PORT_USER_BACKEND'   USER_WEB_MANAGER_TARGET='$MANAGER_URL' USER_WEB_IDP_TARGET='$IDENTITY_URL'   JIUWENSWARM_DATA_DIR='$DATA_DIR/user_web_workspace'   '$VENV_JIUWENCLAW_PY' -m jiuwenswarm.channels.web.app_web --host '$BIND_HOST' --port '$PORT_USER_WEB' --dist '$USER_WEB_DIST' --proxy-target '$GATEWAY_URL'"
 }
 
 start_manager_web() {
   spawn manager_web "$PID_DIR/manager_web.pid" "$LOG_DIR/manager_web.log" bash -c "
-    exec env   '$VENV_MANAGER_PY' -m manager_server.manager_web --host '$BIND_HOST' --port '$PORT_MANAGER_WEB'   --dist '$MANAGER_WEB_DIST'   --proxy-target '$MANAGER_URL' --idp-target '$IDENTITY_URL'   --user-web-target '$USER_WEB_URL'   --gateway-http-target '$GATEWAY_URL' --gateway-ws-target 'ws://127.0.0.1:$PORT_GATEWAY_WEB'"
+    mkdir -p '$MANAGER_WEB_DIST' && exec env   '$VENV_MANAGER_PY' -m manager_server.manager_web --host '$BIND_HOST' --port '$PORT_MANAGER_WEB'   --dist '$MANAGER_WEB_DIST'   --proxy-target '$MANAGER_URL' --idp-target '$IDENTITY_URL'   --user-web-target '$USER_WEB_URL'   --gateway-http-target '$GATEWAY_URL' --gateway-ws-target 'ws://127.0.0.1:$PORT_GATEWAY_WEB'"
 }
 
 # ---------- 就绪等待 ----------
