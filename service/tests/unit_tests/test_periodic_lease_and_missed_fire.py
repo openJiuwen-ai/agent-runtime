@@ -11,10 +11,12 @@
   集合窗口（80ms）时 1Hz 任务每拍必被判 missed fire 整拍丢弃。
 """
 import asyncio
+import logging
 
 import fakeredis.aioredis
 import pytest
 
+from openjiuwen_runtime.service.context.periodic.coordinator import single_leader
 from openjiuwen_runtime.service.context.periodic.coordinator.single_leader import (
     SingleLeaderCoordinator,
 )
@@ -44,6 +46,39 @@ class _Ctx:
 
     def require_redis(self):
         return self._redis
+
+
+@pytest.mark.unit
+async def test_lock_busy_warnings_are_limited_per_coordinator(monkeypatch, caplog):
+    redis = fakeredis.aioredis.FakeRedis()
+    key = "lock:busy"
+    first, second = [
+        SingleLeaderCoordinator(redis, lock_key=key, instance_id=iid, gather_window_sec=0)
+        for iid in ("first", "second")
+    ]
+    elapsed = 0.0
+    monkeypatch.setattr(single_leader, "monotonic", lambda: elapsed)
+    caplog.set_level(logging.DEBUG, logger=single_leader.logger.name)
+    await redis.set(key, "other-holder")
+
+    assert await first.try_claim(now=1, instance_id="first") is None
+    elapsed = 59.9
+    assert await first.try_claim(now=2, instance_id="first") is None
+    assert await second.try_claim(now=3, instance_id="second") is None
+
+    await redis.delete(key)
+    token = await first.try_claim(now=4, instance_id="first")
+    assert token is not None
+    await first.release(token)
+    await redis.set(key, "other-holder")
+    assert await first.try_claim(now=5, instance_id="first") is None
+    elapsed = 60.0
+    assert await first.try_claim(now=6, instance_id="first") is None
+
+    busy = [record for record in caplog.records if "elected but lock busy" in record.getMessage()]
+    assert [record.levelno for record in busy] == [
+        logging.WARNING, logging.DEBUG, logging.WARNING, logging.DEBUG, logging.WARNING,
+    ]
 
 
 def _runner(interval: int = 1) -> JobRunner:

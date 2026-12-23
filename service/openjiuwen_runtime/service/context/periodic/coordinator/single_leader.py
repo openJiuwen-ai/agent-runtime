@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import math
 import re
+from time import monotonic
 from typing import Any, Optional
 
 from openjiuwen_runtime.foundation.log import get_logger
@@ -35,6 +36,7 @@ logger = get_logger(__name__)
 
 # 非空闭合 hash tag：{ 与 } 之间至少一个非花括号字符（{} 视为空 tag 无效）
 _META_TAG_RE = re.compile(r"\{[^{}]+\}")
+_LOCK_BUSY_WARNING_INTERVAL_SEC = 60.0
 
 _ELECT_LUA = """
 local existing = redis.call('GET', KEYS[1])
@@ -103,6 +105,7 @@ class SingleLeaderCoordinator:
         self._redis = redis
         self._instance_id = instance_id
         self._lock_key = lock_key
+        self._next_lock_busy_warning = -math.inf
         self._clock = clock
         self._gather_window_sec = max(float(gather_window_sec), 0.0)
         # 元数据 TTL 至少盖住集合窗口，避免睡醒后 candidates 已过期
@@ -208,7 +211,12 @@ class SingleLeaderCoordinator:
 
         token = await self._lock.try_acquire()
         if token is None:
-            logger.warning(
+            observed_at = monotonic()
+            log = logger.debug
+            if observed_at >= self._next_lock_busy_warning:
+                self._next_lock_busy_warning = observed_at + _LOCK_BUSY_WARNING_INTERVAL_SEC
+                log = logger.warning
+            log(
                 "elected but lock busy: epoch=%s instance=%s key=%s",
                 epoch,
                 iid,
