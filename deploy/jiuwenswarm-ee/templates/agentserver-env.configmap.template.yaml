@@ -37,6 +37,10 @@ data:
   SANDBOX_TYPE: "<<SANDBOX_TYPE>>"
   JIUWENSWARM_GC_RECLAIM_INTERVAL: "60"
   JIUWENSWARM_SESSION_ADAPTER_IDLE_TTL_SEC: "180"
+  # Periodic idle session-adapter sweep in the Worker Runtime. <=0 disables.
+  JIUWENSWARM_SESSION_ADAPTER_SWEEP_INTERVAL_SEC: "60"
+  # Max idle session adapters evicted in one periodic sweep round.
+  JIUWENSWARM_SESSION_ADAPTER_SWEEP_BATCH_SIZE: "32"
   # Agent-step in-memory track LRU cap (per AS worker process). <=0 disables.
   OPENJIUWEN_AGENT_STEP_TRACK_MAX: "128"
   LLM_SSL_VERIFY: "False"
