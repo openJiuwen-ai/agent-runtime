@@ -273,6 +273,39 @@ async def test_job_runner_tick_timeout_aborts_stuck_tick():
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("timeout", [None, 60.0])
+async def test_cancelled_tick_is_aborted_and_releases_claim(timeout):
+    started = asyncio.Event()
+    coordinator = _StubCoordinator()
+
+    async def tick() -> None:
+        started.set()
+        await asyncio.Event().wait()
+
+    runner = JobRunner(
+        name="cancel-job",
+        schedule=IntervalSchedule(1),
+        coordinator=coordinator,
+        on_tick=tick,
+        instance_id="test-instance",
+        redis=None,
+        tick_timeout_sec=timeout,
+    )
+    task = asyncio.create_task(runner._safe_tick(planned_fire=0.0, now=0.0))
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+    finally:
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    stats = runner.snapshot()
+    assert coordinator.released
+    assert stats["ticks"] == stats["aborted_ticks"] == 1
+    assert stats["ok_ticks"] == stats["error_ticks"] == stats["timedout_ticks"] == 0
+
+
+@pytest.mark.unit
 async def test_job_runner_tick_timeout_none_keeps_waiting():
     """默认 None 不限制：维持既有行为（长 tick 不被打断）。"""
     async def slow_but_ok_tick() -> None:
