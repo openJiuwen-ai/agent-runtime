@@ -901,6 +901,31 @@ delete_component() { # $1=组件 $2=序号 $3=总数
       *.yaml) [ -f "$CONF_DIR/$f" ] && paths+=("$CONF_DIR/$f");;   # 缺清单跳过（卸载容错）；非 K8s 清单跳过
     esac
   done
+  # 卸载保留持久化数据（见 args 帮助）：所有 PVC 一律不随 down 删除（agent-memory 数据卷 /
+  # agentserver-gateway 工作区卷 / 数据库等），彻底清数据加 --purge-data；
+  # nfs 直连模式数据在 NFS 目录（无 PVC 文档，过滤为空操作）。
+  # 判定与过滤必须 fail-closed：yq 异常时拒绝盲删（宁可中断卸载，不可连带删数据卷）
+  local -a kept=() tmp_files=()
+  local f tmp_f n=0
+  if [ "${DEPLOY_VARS["PURGE_DATA"]:-}" != "true" ]; then
+    for f in "${paths[@]}"; do
+      if grep -q 'kind: PersistentVolumeClaim' "$f"; then
+        n=$((n + 1))
+        tmp_f="$CONF_DIR/del-$comp-$n-$$.yaml"
+        if ! yq 'del(select(.kind == "PersistentVolumeClaim"))' "$f" > "$tmp_f"; then
+          rm -f "$tmp_f"; error "$comp PVC 文档剔除失败（yq 异常），拒绝盲目删除数据卷"
+        fi
+        if [ ! -s "$tmp_f" ] || ! grep -q 'kind:' "$tmp_f"; then
+          rm -f "$tmp_f"; continue                    # 纯 PVC 文档：整文件跳过
+        fi
+        grep -qE 'kind: (StatefulSet|Deployment)' "$tmp_f" \
+          || { rm -f "$tmp_f"; error "$comp PVC 剔除产物异常（缺工作负载文档），拒绝盲目删除"; }
+        tmp_files+=("$tmp_f"); kept+=("$tmp_f"); continue
+      fi
+      kept+=("$f")
+    done
+    paths=("${kept[@]}")
+  fi
   info "[$idx/$n] ${comp}（yaml: ${file_list}）"
   _CURRENT_COMPONENT="$comp"
   progress_json component component="$comp" index="$idx" total="$n" state=start
@@ -915,6 +940,7 @@ delete_component() { # $1=组件 $2=序号 $3=总数
     return 0
   fi
   kctl_run delete "${paths[@]}"
+  [ ${#tmp_files[@]} -gt 0 ] && rm -f "${tmp_files[@]}"
   DOWN_DELETED_ANY=1
   component_teardown "$comp"
   wait_deleted "$comp"

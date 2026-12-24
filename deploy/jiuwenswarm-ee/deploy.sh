@@ -128,7 +128,11 @@ main() {
     fi
     local reversed=() i
     for ((i=${#TARGETS[@]}-1; i>=0; i--)); do reversed+=("${TARGETS[$i]}"); done
-    warning "卸载将删除资源与数据（PVC 数据一并删除且不可恢复）"
+    if [ "${DEPLOY_VARS["PURGE_DATA"]:-}" = "true" ]; then
+      warning "卸载将删除资源与数据（--purge-data：数据卷 PVC 一并删除且不可恢复）"
+    else
+      warning "卸载将删除资源与数据；所有数据卷 PVC 保留（彻底清数据加 --purge-data），nfs 直连模式数据目录不随组件删除"
+    fi
     info "卸载目标（倒序）: ${reversed[*]}"
     _CURRENT_PHASE=delete; progress_json phase phase=delete state=start
     KCTL_IGNORE_NOT_FOUND=1 run_phase delete "卸载" "${reversed[@]}"
