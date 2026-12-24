@@ -407,7 +407,7 @@ export function TemplateRefEditor({
     mcp: tr('选择 Agent 可调用的预置连接器，可选择多个。', 'Select one or more preset connectors for this Agent.'),
     permissions: tr('设置 Agent 调用工具时遵循的工具安全策略。', 'Set the tool safety policy for Agent tool calls.'),
     execution_guard: tr('设置模型输出打转、瞬时失败重试和工具循环断路。', 'Set repeat detection, transient retries, and the tool-loop circuit breaker.'),
-    advanced_config: tr('启用渐进式工具、A4P、KV 亲和等运行时高级能力。', 'Enable progressive tools, A4P, KV affinity, and other advanced runtime options.'),
+    advanced_config: tr('启用渐进式工具、A4P 等运行时高级能力。', 'Enable progressive tools, A4P, and other advanced runtime options.'),
     a2ui: tr('选择一份 A2UI 配方，决定这个 Agent 是否向用户展示可交互界面。', 'Choose an A2UI recipe that decides whether this Agent shows an interactive UI.'),
     recommendation: tr('选择一份推荐配方，控制话题推荐与提示词等行为。', 'Choose a recommendation recipe for topic suggestions, prompts, and related behavior.'),
     react: tr('选择 Agent 使用的 React 运行策略模板（主 Agent、子 Agent、上下文引擎等）。', 'Choose the React runtime policy template (main agent, sub-agents, context engine, etc.) for this Agent.'),
