@@ -8,6 +8,8 @@ import logging
 import time as _time
 from types import SimpleNamespace
 
+import pytest
+
 from agent_runtime import metrics
 from agent_runtime.metrics import MetricsRegistry, request_metrics_middleware
 
@@ -138,3 +140,46 @@ def test_middleware_binds_user_id_to_log_tail(monkeypatch):
     asyncio.run(drive(None))
     assert seen["tail"] == (
         "request_id=r1 session_id=s1 endpoint=route instance_id=i1")
+
+
+def test_middleware_records_cancellation_and_propagates(caplog):
+    from agent_runtime.logsetup import current_log_tail
+
+    registry = MetricsRegistry()
+    middleware = request_metrics_middleware(registry)
+    env = SimpleNamespace(type="route", metadata=SimpleNamespace(
+        request_id="r1", session_id="s1"))
+
+    async def drive():
+        started = asyncio.Event()
+
+        async def nxt(ctx, envelope):
+            started.set()
+            await asyncio.Event().wait()
+
+        async def request():
+            before = current_log_tail()
+            try:
+                await middleware(None, env, nxt)
+            finally:
+                assert current_log_tail() == before
+
+        task = asyncio.create_task(request())
+        await asyncio.wait_for(started.wait(), timeout=5)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert task.cancelled()
+
+    with caplog.at_level(logging.INFO, logger="agent_runtime.metrics"):
+        asyncio.run(drive())
+
+    snapshot = registry.snapshot()
+    assert snapshot["requests"] == {"total": 1, "ok": 0, "error": 1}
+    assert snapshot["endpoints"]["route"]["by_error_code"] == {"CANCELLED": 1}
+    (error,) = registry.recent_errors()
+    assert error["error_code"] == "CANCELLED"
+    assert (error["request_id"], error["session_id"]) == ("r1", "s1")
+    summaries = [r.getMessage() for r in caplog.records if r.getMessage().startswith("request:")]
+    assert len(summaries) == 1
+    assert "outcome=error error_code=CANCELLED" in summaries[0]
