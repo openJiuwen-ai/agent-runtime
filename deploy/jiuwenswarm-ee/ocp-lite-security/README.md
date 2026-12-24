@@ -2,6 +2,11 @@
 
 本目录提供 JiuwenSwarm Lite 沙箱在 OpenShift Container Platform（OCP）上启用专用 SELinux 类型和 Localhost seccomp 配置所需的全部平台侧材料。所有内容都在代码仓中，安装、验证和回退均由本目录脚本完成，无需在集群上手工创建资源或策略。
 
+## 目录位置
+
+源码中的工具位于 `deploy/jiuwenswarm-ee/ocp-lite-security/`，与 `deploy.sh` 同级。
+以下命令从包含 `deploy.sh` 的目录开始执行，进入工具目录后继续完成授权、验证和回退。
+
 ## 安装与项目恢复
 
 部署机需有 oc、jq、yq v4、GNU timeout 和 OpenSSH。集群管理员预先核实每台 ARM64
