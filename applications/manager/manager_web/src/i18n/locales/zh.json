@@ -1967,7 +1967,7 @@
     "uploadLocalSkill": "允许上传本地Skill",
     "uploadLocalSkillHint": "开启后，使用该 Agent模板的 Agent 可以上传本地 Skill 包。",
     "uploadLocalExpert": "允许上传本地专家包",
-    "uploadLocalExpertHint": "开启后用户可上传专家包；包内含技能时还需开启本地技能上传。",
+    "uploadLocalExpertHint": "开启后用户可上传专家包。",
     "allowSkillPublish": "允许发布Skill",
     "allowSkillPublishHint": "开启后，使用该 Agent模板的 Agent 可以在「我的技能」中发布 Skill。",
     "searchPlaceholder": "搜索模板 ID、模板名称、模板描述",

@@ -1966,7 +1966,7 @@
     "uploadLocalSkill": "Allow local Skill upload",
     "uploadLocalSkillHint": "When enabled, Agents using this Agent template can upload local Skill packages.",
     "uploadLocalExpert": "Allow local Expert package upload",
-    "uploadLocalExpertHint": "When enabled, users can upload Expert packages. Packages that include Skills also require local Skill upload to be enabled.",
+    "uploadLocalExpertHint": "When enabled, users can upload Expert packages.",
     "allowSkillPublish": "Allow Skill publishing",
     "allowSkillPublishHint": "When enabled, Agents using this Agent template can publish Skills from My Skills.",
     "searchPlaceholder": "Search template ID, name, description",
