@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ConfigRefreshCostHint } from '../../components/ConfigRefreshCostHint';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import { LimitedTextInput } from '../../components/LimitedTextInput';
+import { ModelTemplateSelect } from '../../components/ModelTemplateSelect';
 import { Switch } from '../../components/Switch';
 import { useFormDirty } from '../../hooks/useFormDirty';
 import { RecommendationTemplateApi, ApiError } from '../../services/api';
@@ -31,7 +32,6 @@ interface Props {
 const FIELD_MAX_LENGTH = {
   template_name: 128,
   description: 512,
-  model: 128,
 } as const;
 
 function clipField(value: string, max: number): string {
@@ -65,7 +65,7 @@ export function RecommendationConfigModal({ open, template, copyFrom, onClose, o
       ? `${sourceName.slice(0, FIELD_MAX_LENGTH.template_name - copySuffix.length)}${copySuffix}`
       : sourceName;
     const nextDesc = clipField(source?.description ?? '', FIELD_MAX_LENGTH.description);
-    const nextModel = clipField(source?.model ?? '', FIELD_MAX_LENGTH.model);
+    const nextModel = (source?.model ?? '').trim();
     const nextSwitches = recommendationSwitchesFromTemplate(source);
     setTemplateName(nextName);
     setDescription(nextDesc);
@@ -83,6 +83,10 @@ export function RecommendationConfigModal({ open, template, copyFrom, onClose, o
   const submit = async () => {
     if (!templateName.trim()) {
       toast('warn', t('recommendationTemplates.fieldRequired', { field: t('recommendationTemplates.templateName') }));
+      return;
+    }
+    if (!model.trim()) {
+      toast('warn', t('recommendationTemplates.modelRequired'));
       return;
     }
     const unsafeField = findUnsafeTextField([
@@ -155,12 +159,13 @@ export function RecommendationConfigModal({ open, template, copyFrom, onClose, o
             />
           </div>
           <div className="md:col-span-2">
-            <FieldLabel>{t('recommendationTemplates.model')}</FieldLabel>
-            <LimitedTextInput
+            <FieldLabel required>{t('recommendationTemplates.model')}</FieldLabel>
+            <ModelTemplateSelect
+              hideLabel
+              allowEmpty={false}
               value={model}
-              maxLength={FIELD_MAX_LENGTH.model}
               onChange={setModel}
-              placeholder={t('recommendationTemplates.modelPlaceholder')}
+              emptyLabel={t('recommendationTemplates.modelPlaceholder')}
             />
             <p className="text-[11px] text-muted mt-1">{t('recommendationTemplates.modelHint')}</p>
           </div>

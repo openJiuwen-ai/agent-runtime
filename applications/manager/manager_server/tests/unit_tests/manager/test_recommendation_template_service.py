@@ -126,6 +126,15 @@ def _recommendation_row(**overrides: object) -> SimpleNamespace:
     return SimpleNamespace(**base)
 
 
+def _model_row(template_id: str = "topic-model") -> SimpleNamespace:
+    return SimpleNamespace(
+        id=99,
+        template_id=template_id,
+        template_name="话题模型",
+        enabled=True,
+    )
+
+
 @pytest.fixture
 def gateway_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
@@ -166,18 +175,36 @@ def test_row_to_out_is_loadable_via_push_module_map() -> None:
 async def test_create_uses_switch_defaults_and_skips_gateway(
     gateway_calls: list[str],
 ) -> None:
-    handler = _MemoryHandler()
+    handler = _MemoryHandler(rows=[_model_row()])
     service = RecommendationTemplateService(handler)
-    out = await service.create(RecommendationTemplateCreateBody(template_name="默认推荐"))
+    out = await service.create(
+        RecommendationTemplateCreateBody(template_name="默认推荐", model="topic-model")
+    )
     assert gateway_calls == []
     assert len(handler.created) == 1
     payload = handler.created[0][1]
     assert payload["enabled"] is True
-    assert payload["model"] == ""
+    assert payload["model"] == "topic-model"
     for key, expected in DEFAULT_RECOMMENDATION_SWITCHES.items():
         assert payload[key] is expected
         assert getattr(out, key) is expected
     assert payload["data"] is None
+
+
+@pytest.mark.asyncio
+async def test_create_requires_existing_model(gateway_calls: list[str]) -> None:
+    handler = _MemoryHandler()
+    service = RecommendationTemplateService(handler)
+    with pytest.raises(ValueError, match="model is required"):
+        await service.create(RecommendationTemplateCreateBody(template_name="默认推荐"))
+    handler = _MemoryHandler(rows=[_model_row()])
+    service = RecommendationTemplateService(handler)
+    with pytest.raises(ValueError, match="not found"):
+        await service.create(
+            RecommendationTemplateCreateBody(template_name="默认推荐", model="missing-model")
+        )
+    assert gateway_calls == []
+    assert handler.created == []
 
 
 @pytest.mark.asyncio
@@ -222,6 +249,8 @@ async def test_invalid_model_is_rejected_before_gateway(
     service = RecommendationTemplateService(handler)
     with pytest.raises(ValueError, match="not credentials"):
         await service.update("rec-1", RecommendationTemplateUpdateBody(model="secret api_key=1"))
+    with pytest.raises(ValueError, match="model is required"):
+        await service.update("rec-1", RecommendationTemplateUpdateBody(model=""))
     assert gateway_calls == []
     assert handler.updated == []
 
