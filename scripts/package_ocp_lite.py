@@ -1,7 +1,9 @@
 """Complete a staged OCP deploy ZIP before publishing it to OBS."""
 
 import argparse
+from os import link
 from pathlib import Path
+from tempfile import TemporaryDirectory
 import re
 from zipfile import ZipFile
 
@@ -27,12 +29,23 @@ def add_options(data: bytes) -> bytes:
 
 
 def package(source: Path, output: Path) -> None:
+    # Publish only a closed archive. A hard link cannot overwrite a concurrent release.
+    with TemporaryDirectory(dir=output.parent) as directory:
+        staged = Path(directory) / "staged.zip"
+        _write_archive(source, staged)
+        link(staged, output)
+
+
+def _write_archive(source: Path, output: Path) -> None:
     files = {p.name: p for p in SECURITY.iterdir()
              if p.is_file() and p.suffix in {".md", ".sh", ".cil", ".json", ".yaml", ".py"}}
     if REQUIRED - files.keys():
         raise ValueError(f"missing security files: {REQUIRED - files.keys()}")
     with ZipFile(source) as src:
-        env, = [name for name in src.namelist() if name.endswith("/.env.custom")]
+        candidates = [name for name in src.namelist() if name.endswith("/.env.custom")]
+        if len(candidates) != 1:
+            raise ValueError(f"Expected exactly one deployment .env.custom, found {len(candidates)}")
+        env = candidates[0]
         root = env.removesuffix(".env.custom")
         src.getinfo(root + "deploy.sh")
         prefix = root + "ocp-lite-security/"

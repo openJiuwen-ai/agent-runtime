@@ -83,7 +83,7 @@ class LiteSecurityRenderTest(unittest.TestCase):
         code = 0
         for _ in range(runs):
             proc = subprocess.run(
-                ["bash", "deploy.sh", *targets, "up", "--render-only"],
+                [str(TOOL_DIR / "deploy.sh"), *targets, "up", "--render-only"],
                 cwd=TOOL_DIR, env=sub_env, capture_output=True, text=True,
                 timeout=120,
             )
@@ -116,6 +116,12 @@ class LiteSecurityRenderTest(unittest.TestCase):
                    if c.get("name") == "jiuwenbox"]
         self.assertEqual(len(matches), 1)
         return doc, matches[0]
+
+    def test_example_disables_sandbox_by_default(self):
+        lines = (TOOL_DIR / ".env.example").read_text().splitlines()
+        self.assertEqual([line for line in lines if line.startswith("SANDBOX_TYPE=")],
+                         ["SANDBOX_TYPE=off"])
+        self.assertIn("# SANDBOX_TYPE=jiuwenbox-lite", lines)
 
     def test_manager_without_runtime(self):
         code, output, files = self._render(mode="full", stage="local", targets=("manager",))
