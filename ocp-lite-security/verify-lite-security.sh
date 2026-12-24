@@ -3,7 +3,7 @@ set -euo pipefail
 source "$(dirname "$0")/lite-common.sh"
 parse_args "$@"
 oc get scc jiuwenbox-lite-scc -o json | jq -e '.seccompProfiles | index("localhost/jiuwenbox-lite.json") != null' >/dev/null
-for ns in "${projects[@]}"; do
+for ns in ${projects[@]+"${projects[@]}"}; do
   oc -n "$ns" get sa jiuwenbox-lite-sa >/dev/null
   for sa in jiuwenswarm-agent-runtime-sa jiuwenbox-lite-sa; do
     oc -n "$ns" auth can-i use scc/jiuwenbox-lite-scc --as="system:serviceaccount:$ns:$sa"

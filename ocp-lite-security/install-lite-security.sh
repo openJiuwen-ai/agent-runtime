@@ -6,7 +6,7 @@ if [[ $mode != auth-only ]]; then
   workers install
   resources "" | oc apply -f -
 fi
-for ns in "${projects[@]}"; do
+for ns in ${projects[@]+"${projects[@]}"}; do
   oc get scc jiuwenbox-lite-scc >/dev/null
   if [[ -n $config ]]; then
     oc -n "$ns" create secret generic "$secret" --type=kubernetes.io/dockerconfigjson \

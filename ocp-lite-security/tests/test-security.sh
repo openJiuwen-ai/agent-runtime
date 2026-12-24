@@ -10,6 +10,7 @@ cat > "$tmp/oc" <<'EOF'
 echo "$*" >> "$LOG"
 case "$*" in
   *"apply -f -"*) cat >> "$LOG";;
+  *"get scc jiuwenbox-lite-scc -o json"*) echo '{"seccompProfiles":["localhost/jiuwenbox-lite.json"]}';;
   *"get rolebindings"*) echo '{"items":[{"roleRef":{"name":"jiuwenbox-lite-scc-use"}}]}';;
   *"delete --ignore-not-found -f -"*) cat >> "$LOG";;
   *"get secret"*) echo kubernetes.io/dockerconfigjson;;
@@ -38,6 +39,8 @@ grep -q 'get rolebindings -A' "$LOG"
 if grep -Eq 'delete scc|ssh |get nodes|kind: SecurityContextConstraints' "$LOG"; then exit 1; fi
 if ./install-lite-security.sh --auth-only --install-only; then exit 1; fi
 if ./install-lite-security.sh --install-only; then exit 1; fi
+if ./verify-lite-security.sh --install-only; then exit 1; fi
+[[ $(grep -c 'get nodes' "$LOG") == 2 ]]
 grep -q 'core@192.0.2.1' "$LOG"
 # Exercise both installs against a private profile and a fake module store.
 export STORE="$tmp/module"

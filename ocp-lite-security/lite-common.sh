@@ -37,8 +37,9 @@ parse_args() {
   elif ((${#projects[@]} == 0)); then
     projects=("${NAMESPACE:-jiuwenswarm}")
   fi
+  # Bash before 4.4 treats empty arrays as unbound under nounset.
   local ns
-  for ns in "${projects[@]}"; do
+  for ns in ${projects[@]+"${projects[@]}"}; do
     [[ $ns =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ && ${#ns} -le 63 ]] || die "invalid namespace"
   done
 }

@@ -6,7 +6,7 @@ parse_args "$@"
 if [[ $mode != install-only ]]; then
   echo "Project rollback only. Shared SCC and Worker policies are retained. Use --install-only for cluster removal." >&2
 fi
-for ns in "${projects[@]}"; do
+for ns in ${projects[@]+"${projects[@]}"}; do
   resources "$ns" | oc -n "$ns" delete --ignore-not-found -f -
 done
 if [[ $mode == install-only ]]; then
