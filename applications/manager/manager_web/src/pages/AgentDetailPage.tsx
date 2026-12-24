@@ -8,6 +8,7 @@ import { useAsync } from '../hooks/useAsync';
 import { useRouter } from '../router';
 import { AgentTemplateModal } from './templates/AgentTemplateModal';
 import { bindingExpiry } from '../utils/agentDraft';
+import { agentOptionalCapabilityTags } from '../utils/agentCapabilityTags';
 import { formatTime } from '../utils/format';
 import { WorkspaceNote } from '../components/WorkspaceNote';
 
@@ -26,6 +27,12 @@ export function AgentDetailPage({ id }: { id: string }) {
   if (agent.loading) return <div role="status">{tr('正在读取 Agent…', 'Loading Agent…')}</div>;
   if (agent.error || !agent.data) return <div className="card" role="alert"><p>{agent.error}</p><button className="btn" onClick={() => navigate(returnTo)}>{tr('返回模板管理', 'Return to templates')}</button><button className="btn" onClick={refresh}>{tr('重试', 'Retry')}</button></div>;
   const definition = agent.data;
+  const optionalCapabilities = agentOptionalCapabilityTags(definition, {
+    uploadLocalSkill: t('agentTemplate.uploadLocalSkill'),
+    allowSkillPublish: t('agentTemplate.allowSkillPublish'),
+    allowCustomConnector: t('agentTemplate.allowCustomConnector'),
+    slashCommands: t('agentTemplate.slashCommands'),
+  });
   const bound = bindings.data?.filter(row => row.resources.length || row.error) || [];
   const bindingPath = (instanceId: string) => {
     const query = savedAgentBindingContext(params, instanceId);
@@ -43,8 +50,10 @@ export function AgentDetailPage({ id }: { id: string }) {
     <section className="card"><div className="card-header"><h2>{tr('能力与安全策略', 'Capabilities & policies')}</h2><span className="text-muted text-sm">{tr('定义引用，不代表运行时已加载', 'Definition references, not runtime confirmation')}</span></div>
       {references.loading && <p role="status">{tr('正在解析资源…', 'Resolving resources…')}</p>}
       {references.error && <p role="alert" className="text-danger">{references.error}</p>}
-      {references.data?.length === 0 && <p className="overview-empty">{tr('没有配置资源引用', 'No resource references configured')}</p>}
-      <div className="agent-reference-list">{references.data?.map((row, index) => <div className="agent-reference" key={`${row.slot}-${row.id}-${index}`}><div><span className="text-muted text-xs">{t(`policies.templateRef.slots.${row.slot}`, { defaultValue: row.slot })}</span><h3>{row.name}</h3>{row.error && <p className="text-danger text-sm" role="alert">{tr('资源读取失败：', 'Resource could not be loaded: ')}{row.error}</p>}</div><span className="tag">{row.dynamic ? tr('运行时解析', 'Resolved at runtime') : row.error ? tr('待检查', 'Inspect') : row.enabled ? tr('已启用', 'Enabled') : tr('已停用', 'Disabled')}</span>{row.path && <a className="btn sm" href={`/manager${row.path}`} target="_blank" rel="noopener noreferrer">{tr('打开资源目录', 'Open catalog')} ↗</a>}</div>)}</div>
+      {references.data?.length === 0 && optionalCapabilities.length === 0 && <p className="overview-empty">{tr('没有配置资源引用', 'No resource references configured')}</p>}
+      <div className="agent-reference-list">{references.data?.map((row, index) => <div className="agent-reference" key={`${row.slot}-${row.id}-${index}`}><div><span className="text-muted text-xs">{t(`policies.templateRef.slots.${row.slot}`, { defaultValue: row.slot })}</span><h3>{row.name}</h3>{row.error && <p className="text-danger text-sm" role="alert">{tr('资源读取失败：', 'Resource could not be loaded: ')}{row.error}</p>}</div><span className="tag">{row.dynamic ? tr('运行时解析', 'Resolved at runtime') : row.error ? tr('待检查', 'Inspect') : row.enabled ? tr('已启用', 'Enabled') : tr('已停用', 'Disabled')}</span>{row.path && <a className="btn sm" href={`/manager${row.path}`} target="_blank" rel="noopener noreferrer">{tr('打开资源目录', 'Open catalog')} ↗</a>}</div>)}
+        {optionalCapabilities.map(tag => <div className="agent-reference" key={`capability-${tag.key}`} data-testid="agent-detail-optional-capability-row"><div><span className="text-muted text-xs">{t('agentTemplate.optionalResources')}</span><h3>{tag.text}</h3></div><span className="tag">{tr('已启用', 'Enabled')}</span></div>)}
+      </div>
     </section>
     <section className="card"><div className="card-header"><h2>{tr('集群绑定与使用范围', 'Instance bindings & access')}</h2></div><p className="text-muted text-sm">{tr('以下为已保存的绑定。实例准入和运行规格需要分别检查。', 'Saved bindings are shown below. Check admission and runtime profiles separately.')}</p>
       {bindings.loading && <p role="status">{tr('正在检查实例绑定…', 'Checking instance bindings…')}</p>}
