@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import fakeredis.aioredis
 import pytest
-from redis.exceptions import ConnectionError, ResponseError
+from redis.exceptions import ConnectionError as RedisConnectionError, ResponseError
 
 from openjiuwen_runtime.service.context.locks.backends.redis import RedisLockBackend
 from openjiuwen_runtime.service.context.periodic.coordinator.single_leader import (
@@ -47,7 +47,7 @@ def test_eval_disabled_error_classification():
     assert eval_disabled_error("user default has no permissions to run the eval command")
     # 非禁用错误不得命中（避免把网络/语法问题误判成禁用）
     assert not eval_disabled_error(ResponseError("ERR wrong number of arguments"))
-    assert not eval_disabled_error(ConnectionError("Connection reset by peer"))
+    assert not eval_disabled_error(RedisConnectionError("Connection reset by peer"))
     assert not eval_disabled_error(ResponseError("unknown command 'FLUSHALL'"))
     # 大小写不敏感
     assert eval_disabled_error("Unknown command 'eval'")
@@ -148,9 +148,9 @@ async def test_eval_or_watch_lazy_fallback_and_memo():
 
     # 非禁用错误：原样上抛，不降级不 memo
     async def conn_error():
-        raise ConnectionError("boom")
+        raise RedisConnectionError("boom")
 
-    with pytest.raises(ConnectionError):
+    with pytest.raises(RedisConnectionError):
         await eval_or_watch(redis, conn_error, watch_call, op="t")
     assert not is_eval_disabled(redis)
 
