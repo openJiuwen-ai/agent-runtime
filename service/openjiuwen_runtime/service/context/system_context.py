@@ -399,9 +399,13 @@ class SystemContext:
     @staticmethod
     async def _startup_check(awaitable: Any, resource: str) -> Any:
         """启动期 readiness 探活加上限（超时抛 TimeoutError，fail-fast 不 fail-hang）。"""
+        timeout = asyncio.timeout(_STARTUP_CHECK_TIMEOUT_SEC)
         try:
-            return await asyncio.wait_for(awaitable, timeout=_STARTUP_CHECK_TIMEOUT_SEC)
-        except asyncio.TimeoutError as exc:
+            async with timeout:
+                return await asyncio.ensure_future(awaitable)
+        except TimeoutError as exc:
+            if not timeout.expired():
+                raise
             raise TimeoutError(
                 f"{resource} readiness check timed out "
                 f"after {_STARTUP_CHECK_TIMEOUT_SEC}s"
