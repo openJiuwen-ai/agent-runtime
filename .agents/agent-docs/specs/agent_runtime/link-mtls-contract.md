@@ -29,6 +29,10 @@ JIUWENSWARM_LINK_MTLS_MODE=enforce
 | `observe` | 保持既有 HTTP 接口行为，并执行本地材料预检 |
 | `enforce` | HTTPS + 客户端证书 + 角色指纹 + 绑定 Header |
 
+企业版 AgentServer 的 HTTP 入口在未强制 mTLS 时要求服务凭据。Gateway 通过 X-Agent-RPC-Token 发送凭据，GET /api/v1/health 保持免认证。部署工具在同一命名空间管理两个 Secret。Gateway 从 `jiuwenswarm-agent-rpc` 读取 `JIUWENSWARM_AGENT_RPC_TOKEN`，AgentServer 从 `jiuwenswarm-agent-rpc-verifier` 读取 `JIUWENSWARM_AGENT_RPC_TOKEN_SHA256`。Runtime 的 `AGENT_RUNTIME_AGENT_RPC_SECRET` 指向 `jiuwenswarm-agent-rpc-verifier`。官方动态模板仅向主容器注入摘要 Secret 引用，替换存量明文引用，并将其计入部署版本。
+
+Lite 运行面按启动批次生成临时凭据。仅 Gateway 接收明文，Runtime 仅接收摘要并将其传递给标准 AgentServer 子进程。enforce 模式不接受 Token 替代证书。
+
 ## 2. TLS 契约
 
 `enforce` 模式下：

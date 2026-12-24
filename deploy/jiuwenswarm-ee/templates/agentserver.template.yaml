@@ -71,6 +71,11 @@ spec:
             timeoutSeconds: 3
             failureThreshold: 6
           env:
+            - name: JIUWENSWARM_AGENT_RPC_TOKEN_SHA256
+              valueFrom:
+                secretKeyRef:
+                  name: jiuwenswarm-agent-rpc-verifier
+                  key: JIUWENSWARM_AGENT_RPC_TOKEN_SHA256
             - name: POD_NAME
               valueFrom:
                 fieldRef:

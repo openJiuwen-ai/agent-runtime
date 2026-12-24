@@ -62,6 +62,7 @@ from e2e_lib import (  # noqa: F401 (check/skip/envelope 供各 stage 直接用)
     skip,
     wait_until,
 )
+from agent_rpc_secret import NAME as RPC_SECRET, ensure_rpc_secret, needs_rpc_secret
 from e2e_lib import RM_PREFIX, SM_PREFIX
 from e2e_lib import pod_exists as _lib_pod_exists
 
@@ -137,6 +138,8 @@ async def preflight(r: aioredis.Redis, force_flush: bool) -> bool:
               created.strip()[:60])
 
     # 防误刷守卫（共享 e2e_lib.redis_guard，语义改动须同步 e2e_multi_replica）
+    if ok and needs_rpc_secret(AGENT_ENV):
+        await asyncio.to_thread(ensure_rpc_secret, NS)
     if not await redis_guard(r, force_flush):
         return False
     return ok
@@ -161,6 +164,8 @@ def main_container(container_id: str, **overrides) -> dict:
     if AGENT_ENV:
         base["env"] = [{"name": k, "value": v} for k, v in AGENT_ENV.items()]
     base.update(overrides)
+    if needs_rpc_secret(AGENT_ENV):
+        base["envFrom"] = [*base.get("envFrom", []), {"secretRef": {"name": RPC_SECRET}}]
     return base
 
 
@@ -900,8 +905,11 @@ async def stage2c_mounts(c: Client, r) -> None:
         (ef.get("secretRef") or ef.get("configMapRef") or {}).get("name", "")
         for ef in agent_env_from)
     agent_prefixes = {ef.get("prefix") for ef in agent_env_from}
+    expected_refs = sorted(
+        [MNT_AGENT_SECRET, MNT_AGENT_ENV_CM] + ([RPC_SECRET] if needs_rpc_secret(AGENT_ENV) else [])
+    )
     check("MNT-主容器 envFrom 引用（secretRef + configMapRef）",
-          agent_refs == sorted([MNT_AGENT_SECRET, MNT_AGENT_ENV_CM]),
+          agent_refs == expected_refs,
           str(agent_env_from))
     # 载荷故意一条带 prefix(secretRef)一条不带(configMapRef)——验证 prefix
     # 可选透传:渲染结果须与载荷逐条一致,而非「全部都有前缀」(2026-09-01 实测
@@ -1563,9 +1571,13 @@ def _parse_args() -> argparse.Namespace:
 RT_SCOPE, RT_STS, RT_SVC = "e2e-rt", "e2e-as", "e2e-as-svc"
 
 
-def _rt_sts_manifest() -> str:
-    """headless Service + StatefulSet(镜像/探测契约与模板同源:IMAGE+8086+HEALTH_PATH)。
-    不打 jiuwenswarm-component 标签——即便误跑 full 模式,cleanup 默认 selector 也不命中。"""
+# 不打 jiuwenswarm-component 标签——即便误跑 full 模式,cleanup 默认 selector 也不命中。
+def rt_sts_manifest() -> str:
+    """headless Service + StatefulSet(镜像/探测契约与模板同源:IMAGE+8086+HEALTH_PATH)。"""
+    container = main_container("routing")
+    env_lines = "".join(
+        f"        {k}: {json.dumps(container[k])}\n" for k in ("env", "envFrom") if k in container
+    )
     return f"""
 apiVersion: v1
 kind: Service
@@ -1593,7 +1605,7 @@ spec:
       - name: agent
         image: {IMAGE}
         imagePullPolicy: IfNotPresent
-        ports: [{{containerPort: 8086, name: sse}}]
+{env_lines}        ports: [{{containerPort: 8086, name: sse}}]
         readinessProbe:
           httpGet: {{path: {HEALTH_PATH}, port: 8086}}
           initialDelaySeconds: 5
@@ -1630,7 +1642,7 @@ async def routing_provision_flow(c: Client, r, args) -> None:
 
         # R2 预拉 StatefulSet(模拟客户;runtime 全程零 K8s 调用)
         await teardown()
-        out = await kubectl("apply", "-f", "-", stdin=_rt_sts_manifest())
+        out = await kubectl("apply", "-f", "-", stdin=rt_sts_manifest())
         rolled = await kubectl("rollout", "status", f"statefulset/{RT_STS}",
                                "-n", NS, "--timeout=180s")
         # 首跑 apply 输出 "created"、重跑输出 "configured";错误信封的

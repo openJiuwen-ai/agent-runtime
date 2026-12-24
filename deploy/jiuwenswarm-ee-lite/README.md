@@ -2,6 +2,8 @@
 
 为提供不依赖大规模集群资源即可一键拉起的 JiuwenSwarm 企业版环境，我们提供了jiuwenswarm 企业版的**轻量单机部署(lite)**，下称 JiuwenSwarm 企业轻量版或轻量版。 一台机器(Windows Git Bash 或Linux)可拉起企业版全套服务——管理面(identity/manager/manager_web)、运行面(runtime/gateway)、用户面(user_backend/user_web)与 mock 模型,无 Docker / K8s / Redis 依赖。 服务代码从 git 仓自动克隆到 `run/repos/`,每服务独立 venv、 独立日志、 独立 pid;`./deploy.sh init` 一键从空机器到可聊天。
 
+运行面启动时自动生成一份临时服务凭据。仅 Gateway 接收明文 Token，Runtime 和标准 AgentServer 子进程仅接收其 SHA-256 摘要（`JIUWENSWARM_AGENT_RPC_TOKEN_SHA256`）。已有播种模板无需修改。升级时使用配套版本的三个仓库，通过运行面脚本一起停止、启动 Gateway 和 Runtime。不要单独启动其中一个进程或把凭据写到模板、命令行或日志中。
+
 设计与实现记录见 `.agents/agent-docs/features/F_20261209_1825_jiuwenswarm-ee-lite-deploy.md`。
 
 ## 前置

@@ -26,7 +26,7 @@ from ..containers import (
 )
 from ..errors import DeployFailed, InvalidParams, MaxPodsReached, PodsStartingUp
 from ..link_mtls import LinkMTLSConfig
-from ..spec_fields import deploy_fingerprint
+from ..spec_fields import deploy_fingerprint, with_agent_rpc_secret
 from ..util import key_unsafe, now_ts
 from .k8s import DEFAULT_READY_TIMEOUT, K8sPodClient
 from .models import PodDeployInfo
@@ -54,6 +54,15 @@ def _deploy_ver(pod_spec: dict[str, Any]) -> str:
     Redis pod_spec_json 缓存——未来加容器字段后旧缓存缺新键,补默认(==旧行为)
     后与新算指纹相等 → 零伪 A 类日落;行为性新键应当日落,日落正确。"""
     return deploy_fingerprint(pod_spec)
+
+
+def _stored_spec_json(pod_spec: dict[str, Any]) -> str:
+    # During a rolling upgrade an older autoscaler can consume the new version.
+    # Cache the effective Secret reference so it can render that version too.
+    spec = project_pod_spec_for_storage(pod_spec)
+    if isinstance(spec.get("main_container"), dict):
+        spec["main_container"] = with_agent_rpc_secret(spec["main_container"])
+    return json.dumps(spec)
 
 
 class ResourceOrchestrator:
@@ -109,8 +118,7 @@ class ResourceOrchestrator:
                     "session_ttl": int(pool_config.get("session_ttl", 600)),
                     "pod_concurrency": int(pool_config.get("pod_concurrency", 1)),
                     "deploy_ver": deploy_ver,
-                    "pod_spec_json": json.dumps(
-                        project_pod_spec_for_storage(pod_spec)),
+                    "pod_spec_json": _stored_spec_json(pod_spec),
                 },
             )
 
@@ -435,8 +443,7 @@ class ResourceOrchestrator:
         }
         if pod_spec is not None:
             mapping["deploy_ver"] = _deploy_ver(pod_spec)
-            mapping["pod_spec_json"] = json.dumps(
-                project_pod_spec_for_storage(pod_spec))
+            mapping["pod_spec_json"] = _stored_spec_json(pod_spec)
         await self.state.save_scope_config(scope_id, mapping)
         # ---- 日落排空纪元戳记（2026-09-17 优雅排空）：
         # 本次推送后仍有版本(A 类 sync)或代次(refresh / 路由性排除已先 bump)

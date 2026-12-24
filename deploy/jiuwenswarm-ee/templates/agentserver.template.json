@@ -25,6 +25,11 @@
         "envFrom": [
           {
             "secretRef": {
+              "name": "jiuwenswarm-agent-rpc-verifier"
+            }
+          },
+          {
+            "secretRef": {
               "name": "jiuwenswarm-secret-configmap"
             }
           },

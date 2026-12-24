@@ -18,6 +18,7 @@ deploy_ver = DEPLOY_VER_FIELDS 的 hash 指纹（不含 kubeconfig——虽在 d
 
 from __future__ import annotations
 
+import os
 from typing import Any
 
 from .containers import normalize_pod_spec
@@ -56,6 +57,30 @@ POLICY_FIELDS: tuple[str, ...] = (
 )
 
 
+def agent_rpc_secret_name() -> str:
+    secret = os.getenv("AGENT_RUNTIME_AGENT_RPC_SECRET", "").strip()
+    return "jiuwenswarm-agent-rpc-verifier" if secret == "jiuwenswarm-agent-rpc" else secret
+
+
+def is_stock_agentserver(main: dict[str, Any]) -> bool:
+    return main.get("name") == "jiuwenswarm-agentserver" and any(
+        (item.get("config_map_ref") or {}).get("name") == "jiuwenswarm-agentserver-env"
+        for item in main.get("env_from") or []
+    )
+
+
+def with_agent_rpc_secret(main: dict[str, Any]) -> dict[str, Any]:
+    """Project the same stock-template upgrade into rendering, storage and Pod versioning."""
+    secret = agent_rpc_secret_name()
+    if not secret or not is_stock_agentserver(main):
+        return main
+    sources = main["env_from"]
+    # Manager may still hold an old envFrom. Never append a verifier alongside the bearer.
+    retained = [item for item in sources
+                if (item.get("secret_ref") or {}).get("name") not in {"jiuwenswarm-agent-rpc", secret}]
+    return dict(main, env_from=[*retained, {"secret_ref": {"name": secret}}])
+
+
 def deploy_fingerprint(spec: dict[str, Any]) -> str:
     """SM/RM 共用部署指纹；无 Secret 时兼容新增该字段之前的版本。
 
@@ -72,6 +97,9 @@ def deploy_fingerprint(spec: dict[str, Any]) -> str:
     原始配置和渲染规范形保留字段，调用方的字典不会被修改。
     """
     normalized = normalize_pod_spec(spec)
+    # On startup or config sync, retire old Pods through the normal session drain.
+    if isinstance(normalized.get("main_container"), dict):
+        normalized["main_container"] = with_agent_rpc_secret(normalized["main_container"])
     containers = [normalized.get("main_container"),
                   *(normalized.get("sidecars") or []),
                   *(normalized.get("init_sidecars") or [])]

@@ -8,6 +8,8 @@
 #
 # 前置：服务已以 server 模式运行；kubectl 已配置；Redis DB 建议独立编号
 # （脚本会 FLUSHDB，检测到外来 key 会中止，除非 --force-flush）。
+# HTTP-enabled AgentServer runs provision the jiuwenswarm-agent-rpc-verifier Secret
+# via e2e_hld_acceptance.py. Never pass a token in --agent-env.
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"

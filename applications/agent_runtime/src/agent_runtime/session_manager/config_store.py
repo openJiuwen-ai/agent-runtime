@@ -56,6 +56,7 @@ from openjiuwen_runtime.foundation.db.table_def import (
 )
 
 from ..errors import ConfigNotFound, ConfigSyncBusy, InvalidParams
+from ..spec_fields import agent_rpc_secret_name, is_stock_agentserver
 from ..util import key_unsafe, now_ts, parse_datetime, s, utc_now
 from .container_spec import (
     MAIN_ROLE,
@@ -409,9 +410,11 @@ class ConfigStore:
         sunset_pending_pods: SunsetPendingPods | None = None,
         declared_pods: DeclaredPods | None = None,
         drop_declared: DropDeclared | None = None,
+        deploy_mode: str = "full",
     ) -> None:
         self._db = db
         self.state = sm_state
+        self._deploy_mode = deploy_mode
         self._push = push_pool_config
         self._known_rm_scopes = known_rm_scopes
         self._bump_generation = bump_generation
@@ -545,9 +548,30 @@ class ConfigStore:
             )
         return snapshot
 
+    @property
+    def rpc_rollout_enabled(self) -> bool:
+        return self._deploy_mode == "full" and bool(agent_rpc_secret_name())
+
     async def ensure_snapshot(self) -> RoutingSnapshot:
-        """启动期无条件重建（消除 lifespan 后首次 route 的冷启动窗口）。"""
-        return await self.rebuild_snapshot()
+        """启动时按已提交模板对齐 RPC 暖池和候选集，不等待管理面再次同步。"""
+        if not self.rpc_rollout_enabled or self._push is None:
+            return await self.rebuild_snapshot()
+
+        async with self._serialized("rpc_startup", wait_seconds=5):
+            snapshot = await self.rebuild_snapshot()
+            for scope in snapshot.scopes:
+                template = snapshot.templates.get(scope.template_id)
+                if template is None or not is_stock_agentserver(template.main_container):
+                    continue
+                sid = scope.scope_id
+                pool = template.pool_config()
+                if not scope.is_active():
+                    await self._push(sid, {**pool, "min_idle_pods": 0}, None)
+                    continue
+                # 与 config_sync 同序。推送失败须由启动重试，不能带旧暖池就绪。
+                await self._push(sid, pool, template.deploy_subset())
+                await self._soft_remove_stale_pods(sid, template.deploy_ver())
+            return snapshot
 
     async def routing_snapshot_view(self) -> RoutingSnapshot:
         """诊断只读（/visualization 用）：当前生效快照（缺失会触发重建）。"""
@@ -595,7 +619,7 @@ class ConfigStore:
             return await self._config_refresh_locked(template_id=tid)
 
     @asynccontextmanager
-    async def _serialized(self, label: str) -> AsyncIterator[None]:
+    async def _serialized(self, label: str, *, wait_seconds: float = 0) -> AsyncIterator[None]:
         """config_sync / config_refresh 共用的串行化锁 + 看门狗续期。
 
         基线 TTL 60s 只够常态；锁内含日落判定（逐 affected scope 逐 Pod
@@ -609,8 +633,12 @@ class ConfigStore:
         """
         key = self.state.k.lock_config_sync()
         token = f"{label}-{uuid4().hex}"
-        if not await self.state.try_lock(key, CONFIG_SYNC_LOCK_TTL, token):
-            raise ConfigSyncBusy(f"a previous {label} is still in progress")
+        deadline = time.monotonic() + wait_seconds
+        while not await self.state.try_lock(key, CONFIG_SYNC_LOCK_TTL, token):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ConfigSyncBusy(f"a previous {label} is still in progress")
+            await asyncio.sleep(min(0.1, remaining))
         watchdog = asyncio.create_task(
             self._lock_watchdog(key, token), name=f"{label}-lock-watchdog")
         try:
@@ -632,7 +660,12 @@ class ConfigStore:
         """周期性续期串行化锁（仅持有者；任何失败只记日志，绝不抛进主流程）。"""
         period = max(1, CONFIG_SYNC_LOCK_TTL // 3)
         deadline = time.monotonic() + CONFIG_SYNC_MAX_HOLD_SEC
+        task = asyncio.current_task()
         while time.monotonic() < deadline:
+            # 取消与 Redis 续期完成同拍时，客户端可能已经消费了 CancelledError。
+            # 不再进入下一轮续期，否则退出临界区会一直等待看门狗。
+            if task is not None and task.cancelling():
+                return
             await asyncio.sleep(period)
             try:
                 if not await self.state.refresh_lock(

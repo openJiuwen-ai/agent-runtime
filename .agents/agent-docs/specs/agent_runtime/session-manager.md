@@ -243,6 +243,8 @@ lock:config_sync 串行化(忙→409 CONFIG_SYNC_BUSY;基线 TTL 60 + **看门�
 → 响应 {ok, templates_synced/deleted, **containers_synced/deleted**, scopes_synced/deleted, affected_scopes, **routing_sunset(路由性排除日落集,2026-09)**, wildcard_present}
 ```
 
+full 模式设置 `AGENT_RUNTIME_AGENT_RPC_SECRET` 后，启动时在 `lock:config_sync` 下重建快照。针对持久化的官方 AgentServer 模板，生效 scope 先将池参数和部署规格推给 RM，再按当前指纹摘除旧候选；过期 scope 仅把热备下限降为 0，不标记退役。启动迁移不改 DB、不递增 generation。重复启动沿用已有排空截止时间。普通配置同步仍按 affected scope 检查排空状态，排空期间变更可能返回 409，回收完成后可重试。
+
 幂等重放收敛(changed 空 → affected=[]);启动期 `main.start()` 调 `ensure_snapshot()` 无条件重建(消冷启动窗口);`Template.deploy_ver()` / RM `_deploy_ver()` 同一算法(`util.fingerprint` + `DEPLOY_VER_FIELDS`)——A 类过滤两端一致的前提。
 
 **config_refresh(rawdata)**(场景 M-R,无载荷):rawdata 非空 → `InvalidParams(400)`;**与 config_sync 共用 `lock:config_sync`**(双向互斥,忙 → 409 CONFIG_SYNC_BUSY)

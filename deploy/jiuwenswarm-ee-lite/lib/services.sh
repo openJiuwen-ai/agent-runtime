@@ -50,6 +50,26 @@ start_manager() {
     cd '$MANAGER_SERVER_DIR' && exec env   MANAGER_REST_HOST='$BIND_HOST' MANAGER_REST_PORT='$PORT_MANAGER'   MANAGER_DB_TYPE=sqlite MANAGER_SQLITE_PATH='$DATA_DIR/manager.db'   IDENTITY_PUBLIC_KEY_URL='$IDENTITY_URL/v1/auth/public_key'   REDIS_URL=   WEB_SERVER_DB_USER='$WEB_SERVER_DB_USER' WEB_SERVER_DB_PASSWORD='$WEB_SERVER_DB_PASSWORD'   MANAGER_WEB_USER_WEB_TARGET='$USER_WEB_URL'   MANAGER_WEB_GATEWAY_HTTP_TARGET='$USER_BACKEND_URL'   MANAGER_WEB_GATEWAY_WS_TARGET='ws://127.0.0.1:$PORT_USER_BACKEND'   '$VENV_MANAGER_PY' -m manager_server.main"
 }
 
+# Both entry points start the pair together. Keep the credential local to
+# their child processes, out of command lines, templates and other services.
+start_runtime_and_gateway() {
+  local JIUWENSWARM_AGENT_RPC_TOKEN
+  JIUWENSWARM_AGENT_RPC_TOKEN=$("$VENV_RUNTIME_PY" -c 'import secrets; print(secrets.token_hex(32))') ||
+    { fail "Cannot generate AgentServer RPC credential"; return 1; }
+  [[ "$JIUWENSWARM_AGENT_RPC_TOKEN" =~ ^[a-f0-9]{64}$ ]] ||
+    { fail "Invalid AgentServer RPC credential"; return 1; }
+  local JIUWENSWARM_AGENT_RPC_TOKEN_SHA256
+  export -n JIUWENSWARM_AGENT_RPC_TOKEN
+  JIUWENSWARM_AGENT_RPC_TOKEN_SHA256=$(printf '%s' "$JIUWENSWARM_AGENT_RPC_TOKEN" |
+    "$VENV_RUNTIME_PY" -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())') ||
+    { fail "Cannot derive AgentServer RPC verifier"; return 1; }
+  export JIUWENSWARM_AGENT_RPC_TOKEN_SHA256
+  start_runtime || return 1
+  export -n JIUWENSWARM_AGENT_RPC_TOKEN_SHA256
+  export JIUWENSWARM_AGENT_RPC_TOKEN
+  start_gateway
+}
+
 start_runtime() {
   spawn runtime "$PID_DIR/runtime.pid" "$LOG_DIR/runtime.log" bash -c "
     cd '$REPO_RUNTIME/applications/agent_runtime' && exec env   AGENT_RUNTIME_MODE=local   AGENT_RUNTIME_SQLITE_PATH='$DATA_DIR/agent_runtime.db'   AGENT_RUNTIME_DEPLOY_MODE=subprocess   AGENT_RUNTIME_SUBPROCESS_DATA_ROOT='$DATA_DIR/agentserver_pods'   AGENT_RUNTIME_SUBPROCESS_PYTHON='$VENV_JIUWENCLAW_PY'   AGENT_RUNTIME_SUBPROCESS_MODULE=jiuwenswarm.server.app_agentserver   AGENT_RUNTIME_SUBPROCESS_READY_TIMEOUT=600   GATEWAY_SQLITE_PATH='$GATEWAY_DB_FILE'   LITE_POD_COMPAT_PATH='$POD_SHIM_DIR'   OPENJIUWEN_SERVICE_HOST='$BIND_HOST' OPENJIUWEN_SERVICE_PORT='$PORT_RUNTIME'   '$VENV_RUNTIME_PY' -m agent_runtime.cli --mode local --port '$PORT_RUNTIME'"

@@ -64,7 +64,7 @@ spec:
               containerPort: 19001
           readinessProbe:
             httpGet:
-              path: /api/v1/health
+              path: /api/v1/health/agent-rpc
               port: web-ws
             initialDelaySeconds: 10
             periodSeconds: 5
@@ -84,6 +84,11 @@ spec:
             - configMapRef:
                 name: jiuwenswarm-gateway-envfile
           env:
+            - name: JIUWENSWARM_AGENT_RPC_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: jiuwenswarm-agent-rpc
+                  key: JIUWENSWARM_AGENT_RPC_TOKEN
             - name: POD_IP
               valueFrom:
                 fieldRef:

@@ -1287,3 +1287,37 @@ def test_server_selects_lite_service_account(stage, managed):
     pod_spec = _lite_client(stage).build("pod-1", spec).kwargs["spec"].kwargs
     assert pod_spec.get("service_account_name") == ("jiuwenbox-lite-sa" if managed else None)
     assert pod_spec.get("automount_service_account_token") is (False if managed else None)
+
+
+@pytest.mark.parametrize("existing", ["", "jiuwenswarm-agent-rpc", "jiuwenswarm-agent-rpc-verifier"])
+@pytest.mark.parametrize("configured", ["jiuwenswarm-agent-rpc", "jiuwenswarm-agent-rpc-verifier"])
+def test_rpc_secret_upgrades_stock_main_once(client, monkeypatch, existing, configured):
+    monkeypatch.setenv("AGENT_RUNTIME_AGENT_RPC_SECRET", configured)
+    sources = [{"config_map_ref": {"name": "jiuwenswarm-agentserver-env"}}]
+    if existing:
+        sources.append({"secret_ref": {"name": existing}})
+    spec = _base_spec(
+        main_container=_main(name="jiuwenswarm-agentserver", env_from=sources),
+        sidecars=[JIUWENBOX],
+    )
+    pod = client.build("pod-1", spec)
+    main, sidecar = pod.kwargs["spec"].kwargs["containers"]
+    assert not sidecar.kwargs["env_from"]
+    rendered = main.kwargs["env_from"]
+    assert len(rendered) == 2
+    assert rendered[1].kwargs["secret_ref"].kwargs["name"] == "jiuwenswarm-agent-rpc-verifier"
+    assert len(sources) == 1 + int(bool(existing))
+
+
+def test_rpc_upgrade_changes_only_stock_pod_version(monkeypatch):
+    from agent_runtime.spec_fields import deploy_fingerprint
+
+    sources = [{"config_map_ref": {"name": "jiuwenswarm-agentserver-env"}}]
+    stock = _base_spec(main_container=_main(name="jiuwenswarm-agentserver", env_from=sources))
+    custom = _base_spec(main_container=_main(env_from=sources))
+    monkeypatch.delenv("AGENT_RUNTIME_AGENT_RPC_SECRET", raising=False)
+    old, other = deploy_fingerprint(stock), deploy_fingerprint(custom)
+    monkeypatch.setenv("AGENT_RUNTIME_AGENT_RPC_SECRET", "jiuwenswarm-agent-rpc-verifier")
+    assert deploy_fingerprint(stock) != old
+    assert deploy_fingerprint(custom) == other
+    assert len(sources) == 1

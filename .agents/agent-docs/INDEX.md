@@ -112,6 +112,7 @@ generated: true
 |---|---|---|---|---|
 | [F_20261215_1715_retire-agent-client-registration](features/F_20261215_1715_retire-agent-client-registration.md) | F | 移除 Manager 的 Keycloak Agent 注册与凭据下发 | u010240195 | 无独立 D：按已确认的分步回退要求执行，保留 MCP 用户令牌，未单独立项设计。 |
 | [B_20261208_2145_gateway-user-plane-env](bugfix/deploy/B_20261208_2145_gateway-user-plane-env.md) | B | 部署模板缺少 Gateway 企业版用户面认证所需的环境变量 | yechenzhen | 无独立 D：部署侧补齐配置，没有独立设计；行为来自 agent-gateway 仓库的设计 D-20261205-1646-enterprise-user-plane-auth（企业版用户面认证与准入收进 Gateway）。 |
+| [B_20261224_1117_agent-rpc-auth](bugfix/deploy/B_20261224_1117_agent-rpc-auth.md) | B | 企业版 AgentServer HTTP 服务凭据自动配置 | zhangfuzhi | 无独立 D：用户已确认以独立 Secret 修复默认 HTTP 部署，沿用部署工具的凭据生命周期。 |
 
 <a id="module-evaluation"></a>
 

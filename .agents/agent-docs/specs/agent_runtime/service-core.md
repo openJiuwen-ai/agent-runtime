@@ -42,6 +42,7 @@ SM 侧 ctx,级联管理全部生命周期(框架 App 的 lifespan 只认一个 c
 - 构造时同时建 **rm_sysctx**(同 redis/db,仅 `key_prefix` 不同:SM=`{session_manager}`,RM=`{resource_manager}`;前缀带 Redis Cluster hash tag,模块键域同槽,详见 `features/2026-08-redis-cluster.md`)。**rm_sysctx 必须显式 `_owns_db=False, _owns_redis=False`**(2026-09 加固):框架缺省语义是「传了 db 即拥有」——不传则 `start()` 对共享 DB handler 二次 `init_database()+connect()`(重建 engine、旧池泄漏一条连接),`stop()` 会 dispose SM ctx 还在用的共享 engine;非拥有态仍保留 db readiness/redis ping 双前缀健康检查。
 - `_bind_modules()`:先构造后绑定,破解 SM↔RM 循环引用——
   `SessionState`/`ResourceState` → `SessionManagerFacade`/`ResourceManagerFacade(ResourceOrchestrator)` → `ConfigStore(push_pool_config=rm_facade.update_pool_config)` → `SessionOrchestrator` → `SessionSweeper`/`ResourceSweeper`。
+- full 模式启用 RPC Secret 时，启动在后台任务运行前完成官方模板的暖池版本对齐。配置锁竞争时最多等待 5 秒，超时或迁移失败时释放资源并终止本次启动，由部署平台重试。未启用此迁移的模式保留首次路由重建快照的降级逻辑。
 - `_build_jobs()`:7 个后台任务,全部 `create_single_leader_job`(tick 级 Redis 选主锁,多副本全局单副本执行;`tick_timeout_sec` 取 `TICK_TIMEOUTS` 常量表——单次 tick 上限,防 redis/k8s IO 抖动挂死 `_run_forever` 循环,超时取消本拍记日志、下一拍重试)。**四个 rm_\* 的上限不在本表写死,而是取 `resource_manager/sweeper` 的 `*_TICK_TIMEOUT` 常量**——sweeper 的业务执行锁 TTL 由同一组常量派生(+10s),两处各写一份必漂移(2026-11:reclaim 锁 TTL=2s 而单拍上限 60s):
 
 | 任务 | tick | tick 超时 | 锁键(`agent_runtime:job:*`) | 动作 |
