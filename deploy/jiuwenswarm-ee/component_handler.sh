@@ -45,7 +45,7 @@ component_files() {
                       if nfs_direct_mode; then
                         echo "agentserver-env.configmap.yaml runtime.yaml agentserver.json"
                       else
-                        echo "agentserver-env.configmap.yaml swarm-pvc.yaml runtime.yaml agentserver.json"
+                        echo "agentserver-env.configmap.yaml agentserver-data.yaml runtime.yaml agentserver.json"
                       fi
                     else
                       # routing：预启动 AgentServer（StatefulSet）+ config_sync 载荷
@@ -55,13 +55,9 @@ component_files() {
     agentserver)    if nfs_direct_mode; then
                       echo "agentserver-env.configmap.yaml agentserver.yaml"
                     else
-                      echo "agentserver-env.configmap.yaml swarm-pvc.yaml agentserver.yaml"
+                      echo "agentserver-env.configmap.yaml agentserver-data.yaml agentserver.yaml"
                     fi;;
-    gateway)        if nfs_direct_mode; then
-                      echo "gateway-env.configmap.yaml gateway.yaml"
-                    else
-                      echo "gateway-env.configmap.yaml gateway-pvc.yaml gateway.yaml"
-                    fi;;
+    gateway)        echo "gateway-env.configmap.yaml gateway.yaml";;
     web-server)   echo "web-server.yaml";;
     web)            echo "web.yaml";;
     identity)       echo "identity.yaml";;
@@ -110,8 +106,8 @@ nfs_direct_mode() {
   is_k8s_cluster && [ "${DEPLOY_VARS["MOUNT_TYPE"]:-sc}" = nfs ]
 }
 
-# nfs 组件依赖声明（仅 nfs 直连模式）：mariadb/mysql/postgresql/minio/agentserver 数据卷
-# 直连挂载 NFS（redis 纯缓存不挂卷）；sc 模式与 openshift 形态走 PVC，不依赖 nfs 组件
+# nfs 组件依赖声明（仅 nfs 直连模式）：mariadb/mysql/postgresql/minio/agentserver/gateway/
+# agent-memory 数据卷直连挂载 NFS（redis 纯缓存不挂卷）；sc 模式与 openshift 形态走 PVC，不依赖 nfs 组件
 component_nfs_dep() {
   nfs_direct_mode && [ "${DEPLOY_VARS["ENABLE_EXTERNAL_NFS"]}" != "true" ] && echo "nfs"
 }
@@ -125,6 +121,7 @@ component_deps() {
     postgresql)     echo "secret $(component_nfs_dep)";;
     minio)          echo "secret $(component_nfs_dep)";;
     agentserver)    echo "secret ${DEPLOY_VARS["DB_TYPE"]} minio $(component_nfs_dep)";;
+    agent-memory)   echo "$(component_nfs_dep)";;
     gateway)        if [ "${DEPLOY_VARS["AGENT_RUNTIME_DEPLOY_MODE"]}" = full ]; then
                       echo "secret ${DEPLOY_VARS["DB_TYPE"]} redis minio $(component_nfs_dep)"
                     else

@@ -86,16 +86,25 @@ spec:
               mountPath: /tmp/agent-memory-config.yml
               readOnly: true
       volumes:
+        - name: agent-memory-data
+          persistentVolumeClaim:
+            claimName: agent-memory
         - name: agent-memory-config
           hostPath:
             path: /tmp/agent-memory-config.yml
             type: FileOrCreate
-  volumeClaimTemplates:
-    - metadata:
-        name: agent-memory-data
-      spec:
-        storageClassName: <<DATA_STORAGE_CLASS>>
-        accessModes: ["ReadWriteOnce"]
-        resources:
-          requests:
-            storage: "<<AGENT_MEMORY_STORAGE_SIZE>>"
+---
+# Data volume PVC (same convention as mariadb/postgresql: standalone PVC doc +
+# `<component>-data` volume in the StatefulSet). The deploy tool rewrites it to
+# an NFS direct-mount volume and drops this doc under MOUNT_TYPE=nfs (k8s form).
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: agent-memory
+  namespace: "<<NAMESPACE>>"
+spec:
+  storageClassName: <<DATA_STORAGE_CLASS>>
+  accessModes: ["ReadWriteOnce"]
+  resources:
+    requests:
+      storage: "<<AGENT_MEMORY_STORAGE_SIZE>>"
