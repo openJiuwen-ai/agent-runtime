@@ -53,7 +53,7 @@ cd <deploy-toolkit-directory>
 
 ### Start Services
 
-> Note: The default administrator account is `admin`, and the password is `admin`. On first deployment, you can set the initial `admin` password by changing the `IDENTITY_ADMIN_PASSWORD` environment variable in `.env.custom`.
+> Note: The default administrator account is `admin`, and the password is `admin`. Change the password immediately after the first sign-in: **Identity Center → Users** → find `admin` → **Edit** → fill in **Reset password** → **Save**.
 
 **Install base services before deploying product components** (NFS storage, database, and object storage). Otherwise product components will fail to start because of missing dependencies:
 
