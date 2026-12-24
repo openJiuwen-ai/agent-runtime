@@ -668,7 +668,7 @@ curl -X POST http://runtime:8091/api/session/register_pods \
 
 ### 3.1 `/visualization/overview` —— 实例总览
 
-**功能**:本实例版本/配置摘要(脱敏)+ 依赖 readiness + 7 个后台任务的间隔/超时/计数器/当前 leader。排查"哪个副本在跑后台任务/依赖是否健康"入口。
+**功能**:本实例版本/配置摘要(脱敏)+ 依赖 readiness + 8 个后台任务的间隔/超时/计数器/当前 leader。排查"哪个副本在跑后台任务/依赖是否健康"入口。
 
 **入参**:无。
 
@@ -681,7 +681,7 @@ curl -X POST http://runtime:8091/api/session/register_pods \
 | `pid` / `python` / `platform` | int/str/str | 进程号 / Python 版本 / 平台 |
 | `config` | object | 脱敏配置摘要:命名空间、5 个后台任务间隔、`health_probe_timeout`、`scope_full_timeout`、`default_session_ttl`、自评估四项(sample_interval/interval/llm_enabled/pod_budget)、`kubeconfig`(脱敏 `"***"`)、服务 host/port、`redis_url`(剥凭据)、DB 类型/主机/库名 |
 | `readiness` | object | 依赖就绪:`{db, redis, kubernetes, lock, cache, ready}` |
-| `jobs` | list[object] | 7 个后台任务(`sm_sweep`/`rm_autoscale`/`rm_reclaim`/`rm_watch`/`rm_reconcile`/`sys_sample`/`sys_eval`)逐个:`name`、`instance_id`、`running`、`ticks`/`ok_ticks`/`error_ticks`/`aborted_ticks`/`timedout_ticks`/`lock_misses`(计数器)、`last_tick_at`(epoch 秒)、`last_duration_ms`、`last_error`、`interval_sec`、`tick_timeout_sec`、`leader`(`{instance_id, is_local, ttl_sec}` 或 `null`——tick 间隙锁瞬时缺失 → `null` 属正常) |
+| `jobs` | list[object] | 8 个后台任务(`sm_sweep`/`rm_autoscale`/`rm_reclaim`/`rm_watch`/`rm_reconcile`/`sys_sample`/`sys_eval`/`periodic_refresh`)逐个:`name`、`instance_id`、`running`、`ticks`/`ok_ticks`/`error_ticks`/`aborted_ticks`/`timedout_ticks`/`lock_misses`(计数器)、`last_tick_at`(epoch 秒)、`last_duration_ms`、`last_error`、`interval_sec`、`tick_timeout_sec`、`leader`(`{instance_id, is_local, ttl_sec}` 或 `null`——tick 间隙锁瞬时缺失 → `null` 属正常) |
 
 **curl 与返回示例**:
 
@@ -752,7 +752,7 @@ curl -s "http://127.0.0.1:8091/visualization/overview"
 }
 ```
 
-> `jobs` 实际返回 7 项,此处示例截断为 1 项。
+> `jobs` 实际返回 8 项,此处示例截断为 1 项。
 
 ### 3.2 `/visualization/scopes` —— 全部 scope 清单
 
