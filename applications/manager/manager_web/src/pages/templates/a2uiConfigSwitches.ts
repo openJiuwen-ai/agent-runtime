@@ -2,8 +2,6 @@ import type { A2uiTemplate } from '../../types';
 
 export const A2UI_SWITCH_FIELDS = [
   'a2ui_enabled',
-  'stream_validation_enabled',
-  'dev_smoke_tools_enabled',
 ] as const;
 
 export type A2uiSwitchField = (typeof A2UI_SWITCH_FIELDS)[number];
@@ -13,8 +11,6 @@ export type A2uiSwitchState = Pick<A2uiTemplate, A2uiSwitchField>;
 export function defaultA2uiSwitches(): A2uiSwitchState {
   return {
     a2ui_enabled: false,
-    stream_validation_enabled: true,
-    dev_smoke_tools_enabled: false,
   };
 }
 
@@ -25,8 +21,6 @@ export function a2uiSwitchesFromTemplate(
   if (!template) return defaults;
   return {
     a2ui_enabled: template.a2ui_enabled,
-    stream_validation_enabled: template.stream_validation_enabled,
-    dev_smoke_tools_enabled: template.dev_smoke_tools_enabled,
   };
 }
 

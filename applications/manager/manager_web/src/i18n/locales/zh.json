@@ -282,14 +282,10 @@
       "switchesHint": "「配方启用」在列表上单独切换。这里的「启用 A2UI」决定引用本配方的 Agent 是否展示可交互界面。协议版本当前固定为 0.8。"
     },
     "switchShort": {
-      "a2ui_enabled": "A2UI",
-      "stream_validation_enabled": "流式校验",
-      "dev_smoke_tools_enabled": "调试工具"
+      "a2ui_enabled": "A2UI"
     },
     "fields": {
-      "a2ui_enabled": "启用 A2UI",
-      "stream_validation_enabled": "启用流式校验",
-      "dev_smoke_tools_enabled": "启用调试工具"
+      "a2ui_enabled": "启用 A2UI"
     }
   },
   "executionGuardrails": {
