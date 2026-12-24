@@ -7,6 +7,13 @@ export const ADVANCED_CONFIG_SWITCH_FIELDS = [
   'enable_kv_cache_affinity',
 ] as const;
 
+// KV 缓存亲和开关暂时不在管理面展示；保存时强制关闭。
+export const ADVANCED_CONFIG_VISIBLE_SWITCH_FIELDS = [
+  'progressive_tool_enabled',
+  'progressive_tool_optimize',
+  'a4p_enabled',
+] as const;
+
 export type AdvancedConfigSwitchField = (typeof ADVANCED_CONFIG_SWITCH_FIELDS)[number];
 
 export type AdvancedConfigSwitchState = Pick<
@@ -37,5 +44,5 @@ export function switchesFromTemplate(
 }
 
 export function enabledSwitchFields(state: AdvancedConfigSwitchState): AdvancedConfigSwitchField[] {
-  return ADVANCED_CONFIG_SWITCH_FIELDS.filter((key) => state[key]);
+  return ADVANCED_CONFIG_VISIBLE_SWITCH_FIELDS.filter((key) => state[key]);
 }

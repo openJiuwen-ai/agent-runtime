@@ -13,7 +13,7 @@ import type {
   AdvancedConfigTemplateCreateBody,
 } from '../../types';
 import {
-  ADVANCED_CONFIG_SWITCH_FIELDS,
+  ADVANCED_CONFIG_VISIBLE_SWITCH_FIELDS,
   defaultAdvancedConfigSwitches,
   switchesFromTemplate,
   type AdvancedConfigSwitchField,
@@ -94,6 +94,7 @@ export function AdvancedConfigModal({ open, template, copyFrom, onClose, onSaved
       template_name: templateName.trim(),
       description: description.trim() || null,
       ...switches,
+      enable_kv_cache_affinity: false,
     };
 
     setSaving(true);
@@ -155,7 +156,7 @@ export function AdvancedConfigModal({ open, template, copyFrom, onClose, onSaved
             <div className="text-sm font-medium text-text-strong">{t('advancedConfigTemplates.sections.switches')}</div>
             <p className="text-[11px] text-muted mt-1">{t('advancedConfigTemplates.sections.switchesHint')}</p>
           </div>
-          {ADVANCED_CONFIG_SWITCH_FIELDS.map((key) => (
+          {ADVANCED_CONFIG_VISIBLE_SWITCH_FIELDS.map((key) => (
             <label key={key} className="flex items-center gap-2 text-xs">
               <Switch
                 checked={switches[key]}
