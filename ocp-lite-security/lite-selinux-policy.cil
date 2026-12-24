@@ -1,9 +1,6 @@
 ; Dedicated SELinux domain for the JiuwenSwarm jiuwenbox-lite sidecar on OCP.
 ; Derived from the SELinux module that passed the Enclio suite (306/306) on
-; ocp-worker-1 (RHCOS, SELinux Enforcing). Only the block name differs from
-; the tested module. The complete rule set is preserved and reorganized below
-; by function with the reason for each group; no permission was added, removed
-; or widened.
+; ocp-worker-1 (RHCOS, SELinux Enforcing). Also support NFS workspace remounts.
 ; Runtime config JIUWENBOX_LITE_SELINUX_TYPE must be: jiuwenbox_lite.process
 ;
 ; Groups: 1) base domain  2) file access  3) filesystem mount
@@ -42,6 +39,8 @@
   (typetransition process tmpfs_t dir container_file_t)
   (typetransition process tmpfs_t file container_file_t)
   (allow process tmpfs_t (filesystem (remount)))
+  ; Read-only bind remounts of project workspaces on NFS PVCs.
+  (allow process nfs_t (filesystem (remount)))
   (allow process container_file_t (filesystem (unmount)))
 
   ; --- 4. devpts 设备权限 ------------------------------------------

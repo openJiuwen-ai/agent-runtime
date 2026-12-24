@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+# Offline smoke test. Never contact a cluster or change host policy.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export LOG="$tmp/log"
+cat > "$tmp/oc" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$LOG"
+case "$*" in
+  *"apply -f -"*) cat >> "$LOG";;
+  *"get secret"*) echo kubernetes.io/dockerconfigjson;;
+  *"get nodes"*) echo '{"items":[{"status":{"addresses":[{"type":"InternalIP","address":"192.0.2.1"}]}}]}';;
+esac
+EOF
+cat > "$tmp/ssh" <<'EOF'
+#!/bin/bash
+echo "ssh $*" >> "$LOG"
+exit 42
+EOF
+cp "$tmp/ssh" "$tmp/scp"
+chmod +x "$tmp/"{oc,ssh,scp}
+export PATH="$tmp:$PATH"
+./install-lite-security.sh --auth-only one two --pull-secret test-pull
+LITE_AUTH_ONLY=1 ./install-lite-security.sh one
+grep -q 'namespace: "one"' "$LOG"
+grep -q 'namespace: "two"' "$LOG"
+grep -q 'secrets link jiuwenbox-lite-sa test-pull --for=pull' "$LOG"
+if grep -Eq 'ssh |get nodes|kind: SecurityContextConstraints|<<NAMESPACE>>' "$LOG"; then exit 1; fi
+if ./install-lite-security.sh --auth-only --install-only; then exit 1; fi
+if ./install-lite-security.sh --install-only; then exit 1; fi
+grep -q 'core@192.0.2.1' "$LOG"
+# Exercise both installs against a private profile and a fake module store.
+export STORE="$tmp/module"
+sed "s|^dest=.*|dest=$tmp/profile|" lite-worker.sh > "$tmp/worker"
+echo 'echo Enforcing' > "$tmp/getenforce"
+cat > "$tmp/semodule" <<'EOF'
+#!/bin/bash
+case "$1" in
+  -lfull) if [[ -f $STORE ]]; then echo '400 jiuwenbox_lite cil'; fi ;;
+  -c) cp "$STORE" jiuwenbox_lite.cil ;;
+  -i) echo installed >> "$LOG"; cp "$2" "$STORE" ;;
+  *) exit 1 ;;
+esac
+EOF
+chmod +x "$tmp/"{getenforce,semodule}
+cil=$(sha256sum lite-selinux-policy.cil | cut -d' ' -f1)
+profile=$(sha256sum lite-seccomp-profile.json | cut -d' ' -f1)
+for op in install install verify; do
+  bash "$tmp/worker" "$op" "$cil" "$profile" "$PWD"
+done
+[[ $(grep -cx installed "$LOG") == 1 ]]
+echo invalid > "$tmp/profile"
+if bash "$tmp/worker" verify "$cil" "$profile"; then exit 1; fi
+echo PASS
