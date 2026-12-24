@@ -241,8 +241,9 @@
     "templateName": "Template name",
     "templateDescription": "Description",
     "model": "Recommendation model",
-    "modelPlaceholder": "Optional: model_template template_id",
-    "modelHint": "Stores only a model template ID, never API keys or other secrets.",
+    "modelPlaceholder": "Select the model used for topic recommendations",
+    "modelHint": "Required. The model used for topic recommendations. Stores only a model template ID, never API keys or other secrets.",
+    "modelRequired": "Please select a recommendation model",
     "updatedAt": "Updated at",
     "noSwitchesOn": "None enabled",
     "deleteConfirm": "Delete this recommendation config?",
@@ -1978,7 +1979,9 @@
     "agentConfigInstances": "This template is still used by {{count}} instance Agent(s). Remove those references before continuing.",
     "runtimeServices": "This template is still used by {{count}} instance runtime resource(s). Remove those references before continuing.",
     "agentTemplatesDisable": "This resource is still referenced by {{count}} Agent template(s). Remove those references before disabling it.",
-    "agentTemplatesDelete": "This resource is still referenced by {{count}} Agent template(s). Remove those references before deleting it."
+    "agentTemplatesDelete": "This resource is still referenced by {{count}} Agent template(s). Remove those references before deleting it.",
+    "modelReferencedDisable": "This model is still referenced in {{count}} place(s), including Agent templates, React templates, or recommendation configs. Remove those references before disabling it.",
+    "modelReferencedDelete": "This model is still referenced in {{count}} place(s), including Agent templates, React templates, or recommendation configs. Remove those references before deleting it."
   },
   "templateValidation": {
     "duplicateEnvName": "Environment variable \"{{name}}\" is duplicated. Keep only one entry, then save again.",

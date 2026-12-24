@@ -122,7 +122,12 @@ export function ModelTemplatesPage() {
 
   const toggleEnabled = async (row: ModelTemplate, enabled: boolean) => {
     if (togglingId) return;
-    const blocked = disableBlockedByReferences(enabled, row.reference_count, t);
+    const blocked = disableBlockedByReferences(
+      enabled,
+      row.reference_count,
+      t,
+      'templateInUse.modelReferencedDisable',
+    );
     if (blocked) {
       toast('warn', blocked);
       return;
@@ -150,7 +155,11 @@ export function ModelTemplatesPage() {
   };
 
   const requestDelete = (row: ModelTemplate) => {
-    const blocked = deleteBlockedByReferences(row.reference_count, t);
+    const blocked = deleteBlockedByReferences(
+      row.reference_count,
+      t,
+      'templateInUse.modelReferencedDelete',
+    );
     if (blocked) {
       toast('warn', blocked);
       return;

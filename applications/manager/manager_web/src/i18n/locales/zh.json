@@ -241,8 +241,9 @@
     "templateName": "模板名称",
     "templateDescription": "模板描述",
     "model": "推荐模型",
-    "modelPlaceholder": "可选：填写 model_template 的 template_id",
-    "modelHint": "仅保存模型模板 ID，不会存储 API Key 等密钥。",
+    "modelPlaceholder": "请选择话题推荐使用的模型",
+    "modelHint": "话题推荐要用的模型，必选。仅保存模型模板 ID，不会存储 API Key 等密钥。",
+    "modelRequired": "请选择推荐模型",
     "updatedAt": "更新时间",
     "noSwitchesOn": "均未开启",
     "deleteConfirm": "确认删除该推荐配置？",
@@ -1979,7 +1980,9 @@
     "agentConfigInstances": "该模板仍被 {{count}} 个集群 Agent 引用，请先解除引用后再操作",
     "runtimeServices": "该模板仍被 {{count}} 个集群运行时资源引用，请先解除引用后再操作",
     "agentTemplatesDisable": "该资源仍被 {{count}} 个 Agent模板引用，请先解除引用后再禁用",
-    "agentTemplatesDelete": "该资源仍被 {{count}} 个 Agent模板引用，请先解除引用后再删除"
+    "agentTemplatesDelete": "该资源仍被 {{count}} 个 Agent模板引用，请先解除引用后再删除",
+    "modelReferencedDisable": "该模型仍被 {{count}} 处引用（含 Agent模板、React模板或推荐配置），请先解除引用后再禁用",
+    "modelReferencedDelete": "该模型仍被 {{count}} 处引用（含 Agent模板、React模板或推荐配置），请先解除引用后再删除"
   },
   "templateValidation": {
     "duplicateEnvName": "环境变量「{{name}}」重复了，请只保留一项后再保存。",

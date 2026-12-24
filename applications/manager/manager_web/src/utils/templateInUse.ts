@@ -16,23 +16,25 @@ function agentTemplatesKey(action: InUseAction): string {
     : 'templateInUse.agentTemplatesDelete';
 }
 
-/** 禁用前检查：仍被 Agent 配置模板引用则返回本地化提示。 */
+/** 禁用前检查：仍被引用则返回本地化提示。 */
 export function disableBlockedByReferences(
   enabled: boolean,
   referenceCount: number | undefined,
   t: Translate,
+  messageKey?: string,
 ): string | undefined {
   if (enabled || (referenceCount ?? 0) <= 0) return undefined;
-  return t(agentTemplatesKey('disable'), { count: referenceCount ?? 0 });
+  return t(messageKey ?? agentTemplatesKey('disable'), { count: referenceCount ?? 0 });
 }
 
 /** 删除前检查：仍被引用则直接提示，不再弹出确认框。 */
 export function deleteBlockedByReferences(
   referenceCount: number | undefined,
   t: Translate,
+  messageKey?: string,
 ): string | undefined {
   if ((referenceCount ?? 0) <= 0) return undefined;
-  return t(agentTemplatesKey('delete'), { count: referenceCount ?? 0 });
+  return t(messageKey ?? agentTemplatesKey('delete'), { count: referenceCount ?? 0 });
 }
 
 /** 模板被引用时的本地化提示；不是该类错误时返回 `undefined`。 */
@@ -49,6 +51,14 @@ export function templateInUseMessage(
   const count = detail?.count ?? 1;
   if (code === 'agent_templates_referenced') {
     return t(agentTemplatesKey(action), { count });
+  }
+  if (code === 'model_referenced') {
+    return t(
+      action === 'disable'
+        ? 'templateInUse.modelReferencedDisable'
+        : 'templateInUse.modelReferencedDelete',
+      { count },
+    );
   }
   const key = CODE_TO_KEY[code];
   if (!key) return undefined;

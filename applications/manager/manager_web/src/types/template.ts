@@ -15,7 +15,7 @@ export interface ModelTemplate {
   retry_count: number;
   verify_ssl: boolean;
   enabled: boolean;
-  /** 只读：在 Agent 配置模板各模型槽位引用本模板的 Agent 配置模板数 */
+  /** 只读：Agent 模板模型槽位、React 压缩器与推荐配置引用本模板的次数 */
   reference_count: number;
   data?: Record<string, unknown> | null;
   created_at?: string | null;
@@ -365,7 +365,7 @@ export interface RecommendationTemplate {
   enabled: boolean;
   topic_enabled: boolean;
   prompt_enabled: boolean;
-  /** 对话模型模板 ID（model_template.template_id），不含密钥 */
+  /** 话题推荐使用的模型模板 ID（model_template.template_id），必选，不含密钥 */
   model: string;
   /** 只读：在 Agent 配置模板 recommendation 槽位引用本模板的 Agent 配置模板数 */
   reference_count: number;
