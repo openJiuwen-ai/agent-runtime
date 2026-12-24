@@ -2556,23 +2556,66 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 | `id` | string | 是 | `package_id` |
 - **成员模板校验**：找不到 → `AGENT_GROUP_MEMBER_NOT_FOUND`；package_type 错 → `AGENT_GROUP_TEMPLATE_INVALID`；Team 加载失败 → `AGENT_GROUP_MEMBER_INCOMPATIBLE`；成员含 AGENT.md → `AGENT_GROUP_MEMBER_AGENT_MD`。
 
-### 12.12 从本地导入专家团
+### 12.12 上传导入专家包 / 专家团
 
-- **接口名称**：从本地导入专家团（`agent_groups.import_local`）
+企业版上传本地专家或专家团 zip 分三步：先经 `/file-api/upload-obs` 上传到本租户 OBS（见 §9.2），再调用 `assets.stage_url` 暂存，最后调用 `assets.import` 导入。两个接口都要求当前 Agent 模板开启 `upload_local_expert`（上下文字段 `allow_local_expert_upload`），由网关在转发前校验，查询失败按拒绝处理。
+
+**暂存资产包**
+
+- **接口名称**：暂存资产包（`assets.stage_url`）
 - **请求方法**：`POST`
-- **请求路径**：`/api/v1/agent-groups/actions/import-local`
+- **请求路径**：`/api/v1/assets/actions/stage-url`
 
 - **请求参数**（Body）：
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `path` | string | 是 | 绝对路径、存在、非 symlink、不含 `://`；支持目录/`.zip`/`.tar`/`.tar.gz`；导入限额见公共契约。本地包位置 |
+| `url` | string | 是 | 本租户 OBS 预签名 URL。只允许读取本租户对象前缀下的对象，越界报 `ASSET_UNSAFE_PATH` |
+| `name` | string | 是 | 文件名，非法文件名拒绝 |
 
-- **返回参数**：成功后立即自动安装，与专家包的本地导入不同。组校验：manifest `package_type` 为 `agent_group`、展示名查重、manifest `name` 与目录名一致（不符时自动改名）、`load_agent_group_package` 通过。
+- **返回参数**：
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `id` | string | 是 | `package_id` |
+| `path` | string | 是 | 受控暂存路径，传给 `assets.import` |
+
+**导入资产包**
+
+- **接口名称**：导入资产包（`assets.import`）
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/assets/import`
+
+- **请求参数**（Body）：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `path` | string | 是 | `assets.stage_url` 返回的暂存路径 |
+| `kind` | string | 是 | `agent_template`（专家）或 `agent_group`（专家团），须与包内容一致 |
+
+- **返回参数**：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `kind` | string | 是 | 实际导入的类型 |
+| `id` | string | 是 | 包 ID |
+| `pending_connectors` | list[string] | 否 | 尚未连接的 connector |
+
+- **说明**：导入结束（成功或失败）后服务端删除暂存包；未发起导入的暂存包 1 小时后回收。重导入内置专家团返回 `ASSET_BUILTIN_READ_ONLY`。
+
+**错误码**：
+
+| code | HTTP | 触发条件 |
+| --- | --- | --- |
+| `ASSET_KIND_REQUIRED` | 400 | 未带 `kind` |
+| `ASSET_KIND_NOT_ALLOWED` | 403 | `kind` 不是专家 / 专家团，或与包内容不一致 |
+| `ASSET_UPLOAD_DISABLED` | 403 | 当前 Agent 模板未开启 `upload_local_expert` |
+| `ASSET_UPLOAD_UNAUTHORIZED` | 401 | 管理面拒绝用户凭据 |
+| `ASSET_UPLOAD_FORBIDDEN` | 403 | 用户无权访问该 Agent 上下文 |
+| `ASSET_UPLOAD_POLICY_UNAVAILABLE` | 503 | 凭据或上下文缺失，或管理面不可达 |
+| `ASSET_INVALID_PACKAGE` / `ASSET_UNSAFE_PATH` / `ASSET_CREDENTIAL_DETECTED` | 400 | 包结构非法 / 路径或 URL 越界 / 包内含凭据 |
+| `ASSET_ALREADY_EXISTS` | 409 | 同 ID 资产已存在 |
+| `ASSET_BUILTIN_READ_ONLY` | 403 | 与内置资产 ID 相同 |
+| `ASSET_LIMIT_EXCEEDED` | 413 | 超过体积或文件数限制 |
 
 ### 12.13 安装专家团
 
@@ -2602,6 +2645,43 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 | `id` | string | 是 | strip 非空。包 ID |
 
 - **说明**：先删定义，再停运行中的 organization / expert Team。文件删除失败则不停任何运行时。只查 local / built_in。
+- **返回参数**：成功时为 `{}`。
+
+### 12.15 创建专家包
+
+- **接口名称**：创建专家包（`agent_templates.create`）
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/agent-templates/actions/create`
+- **说明**：管理面配置同步占用 `POST /api/v1/agent-templates`，用户面创建使用 `/actions/create` 子路径。
+
+- **请求参数**（Body）：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `id` | string | 是 | 包名校验。包 ID |
+| `name` / `description` / `persona` | string | 是 | 非空 |
+| `skills` | list[string] | 是（可为空列表） | 每项须为已存在 skill |
+| `mcps` | list[string] | 否 | connector 名单，去重 |
+| `quickInputs` / `tags` | list | 否 | 缺省为空 |
+
+- **返回参数**：成功时为 `{}`。创建后 `source` 为 `local`。
+
+### 12.16 更新专家包
+
+- **接口名称**：更新专家包（`agent_templates.update`）
+- **请求方法**：`PUT`
+- **请求路径**：`/api/v1/agent-templates/{id}`
+
+- **请求参数**（Body）：同 §12.15 的可选字段，全量覆写。
+- **说明**：仅 `local` 包可改；先卸载运行会话中的模板实例，使更新立即生效。
+- **返回参数**：成功时为 `{}`。
+
+### 12.17 删除专家包
+
+- **接口名称**：删除专家包（`agent_templates.delete`）
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/agent-templates/{id}/actions/delete`
+- **说明**：管理面配置同步占用 `DELETE /api/v1/agent-templates/{template_id}`，用户面删除使用 `/actions/delete` 子路径。仅 `local` 包可删；先卸载运行实例，再永久删除。
 - **返回参数**：成功时为 `{}`。
 
 ---
