@@ -121,7 +121,13 @@ class LiteSecurityRenderTest(unittest.TestCase):
         lines = (TOOL_DIR / ".env.example").read_text().splitlines()
         self.assertEqual([line for line in lines if line.startswith("SANDBOX_TYPE=")],
                          ["SANDBOX_TYPE=off"])
-        self.assertIn("# SANDBOX_TYPE=jiuwenbox-lite", lines)
+        example = [
+            '# SANDBOX_TYPE="jiuwenbox-lite"',
+            '# JIUWENBOX_LITE_SELINUX_TYPE="jiuwenbox_lite.process"',
+            '# JIUWENBOX_LITE_SECCOMP_LOCALHOST="jiuwenbox-lite.json"',
+        ]
+        start = lines.index(example[0])
+        self.assertEqual(lines[start:start + len(example)], example)
 
     def test_manager_without_runtime(self):
         code, output, files = self._render(mode="full", stage="local", targets=("manager",))
