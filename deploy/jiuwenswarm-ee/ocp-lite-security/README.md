@@ -2,38 +2,39 @@
 
 本目录提供 JiuwenSwarm Lite 沙箱在 OpenShift Container Platform（OCP）上启用专用 SELinux 类型和 Localhost seccomp 配置所需的全部平台侧材料。所有内容都在代码仓中，安装、验证和回退均由本目录脚本完成，无需在集群上手工创建资源或策略。
 
-## 文件清单
+## 目录位置
 
-- `scc-and-rbac.yaml`：ServiceAccount、Role、RoleBinding 和专用 SCC。
-- `lite-selinux-policy.cil`：专用 SELinux 域 `jiuwenbox_lite.process` 的策略模块。内容来自在 RHCOS + SELinux Enforcing 的 OCP worker 上通过 Enclio 测试套件（306 通过 / 0 失败）的实测模块，仅将 block 名改为产品命名，策略规则逐条保持一致。
-- `lite-seccomp-profile.json`：节点本地 seccomp profile 源文件。内容为该 worker 上实测通过的完整 profile（基于 ARM64 RuntimeDefault 导出，默认 `SCMP_ACT_ERRNO`，30 条规则组），不是简化版。安装脚本会把它放到 Worker 的 `/var/lib/kubelet/seccomp/jiuwenbox-lite.json`（节点侧文件名由运行参数 `JIUWENBOX_LITE_SECCOMP_LOCALHOST` 引用，保持不变）。
-- `install-lite-security.sh`：把上述资源应用到集群，并在所有 worker 节点安装 SELinux 模块和 seccomp profile。
-- `verify-lite-security.sh`：检查集群资源和节点文件是否已生效。
-- `rollback-lite-security.sh`：删除集群资源并卸载节点上的策略和 profile。
+源码中的工具位于 `deploy/jiuwenswarm-ee/ocp-lite-security/`，与 `deploy.sh` 同级。
+以下命令从包含 `deploy.sh` 的目录开始执行，进入工具目录后继续完成授权、验证和回退。
 
-## 前置条件
+## 安装与项目恢复
 
-- 已安装 `oc`，并以具有 cluster-admin 权限的账号登录目标 OCP 集群。
-- 目标 Worker 节点使用 RHCOS 或兼容系统，SELinux 处于 `Enforcing`，并且允许安装 SELinux 模块。
-- 应用部署包来自本代码仓的对应分支，且 Runtime 镜像包含以下变量支持：`JIUWENBOX_LITE_SELINUX_TYPE`、`JIUWENBOX_LITE_SECCOMP_LOCALHOST`、`AGENT_RUNTIME_LITE_APPROVED_IMAGE`。
-- 本指南只准备平台侧条件；应用侧配置见下文。
-
-## 安装
-
-在代码仓根目录执行：
+部署机需有 oc、jq、yq v4、GNU timeout 和 OpenSSH。集群管理员预先核实每台 ARM64
+Worker 的 InternalIP 和主机密钥并加入 known_hosts。节点用户默认 core，需有非交互
+sudo 权限，节点运行 SELinux Enforcing。SSH 连接超时 10 秒，传输 60 秒，单次远程
+命令 120 秒。失败时停止，已更新的节点不会自动回退，排障后重新执行并验证全部节点。
 
 ```bash
-export NAMESPACE=jiuwenswarm
-./ocp-lite-security/install-lite-security.sh "$NAMESPACE"
+cd ocp-lite-security
+# 集群级操作，首次安装或升级时执行
+./install-lite-security.sh --install-only --ssh-user core --ssh-key ~/.ssh/id_ed25519
+./verify-lite-security.sh --install-only --ssh-key ~/.ssh/id_ed25519
+
+# 项目须已存在。只操作 SA 和 RBAC，不连接 Worker
+./install-lite-security.sh --auth-only project-a project-b
+./verify-lite-security.sh --auth-only project-a project-b
+
+# 私有仓库二选一。使用项目内已有凭据，或从受保护的本机 Docker 配置恢复
+./install-lite-security.sh --auth-only project-a --pull-secret registry-pull
+./install-lite-security.sh --auth-only project-b --pull-secret registry-pull --docker-config /secure/config.json
 ```
 
-`install-lite-security.sh` 会完成三件事：
-
-1. 把 `scc-and-rbac.yaml` 中的 `<<NAMESPACE>>` 替换为 `NAMESPACE` 后执行 `oc apply`。
-2. 通过 `oc debug node/<worker>` 在每个 Worker 节点安装 `jiuwenbox_lite` SELinux 模块。
-3. 把 `lite-seccomp-profile.json` 放到每个 Worker 的 `/var/lib/kubelet/seccomp/jiuwenbox-lite.json`。
-
-脚本会根据 `node-role.kubernetes.io/worker` 标签自动遍历节点。若生产环境只让部分节点承载会话 Pod，请在调度侧限制范围，并保证这些节点全部完成安装。
+只把拉取凭据关联到 jiuwenbox-lite-sa，使用专供目标项目和仓库的只读凭据，不提交配置文件。
+使用已支持专用 SA 的 Runtime，并在授权后重新创建动态 Pod。项目删除后重新授权，
+私有镜像还需重新提供凭据。兼容 LITE_AUTH_ONLY=1 和原有的完整安装命令
+`./install-lite-security.sh project-a`。节点端分别比较已加载 CIL 与 seccomp 的 SHA-256，
+相同则跳过写入。全量安装会更新共享 SCC，请先协调维护窗口。原有同名以外的历史模块
+需先确认迁移方式，不自动移除。
 
 ## 应用侧配置
 
@@ -55,24 +56,26 @@ JIUWENBOX_LITE_SECCOMP_LOCALHOST=jiuwenbox-lite.json
 ## 验证
 
 ```bash
-./ocp-lite-security/verify-lite-security.sh "$NAMESPACE"
+# 在前面进入的 ocp-lite-security 目录执行
+./verify-lite-security.sh project-a
 ```
 
-验证内容包括：专用 SCC 是否存在、SCC 是否放行 `localhost/jiuwenbox-lite.json`、RoleBinding 是否把 SCC 使用权限授予 Runtime 服务账号和 Lite 服务账号、每个 Worker 是否加载了 `jiuwenbox_lite` 模块、节点 seccomp profile 的 SHA-256 是否与仓库文件一致。
+验证内容包括：专用 SCC 是否存在、SCC 是否放行 `localhost/jiuwenbox-lite.json`、RoleBinding 是否把 SCC 使用权限授予 Runtime 服务账号和 Lite 服务账号、每个 Worker 导出的 `jiuwenbox_lite` CIL 和节点 seccomp profile 的 SHA-256 是否分别与仓库文件一致。
 
 集群侧验证通过后，再用真实业务链路新建会话并执行工具命令，确认会话 Pod 使用专用 SCC、sidecar 使用 `jiuwenbox_lite.process` 和 `Localhost` seccomp。
 
 ## 回退
 
-```bash
-./ocp-lite-security/rollback-lite-security.sh "$NAMESPACE"
-```
+先停止相关工作负载。默认只撤销指定项目授权，不删除仓库凭据。完全卸载前须确认没有其他项目依赖。
 
-回退会删除本目录创建的集群资源，卸载 `jiuwenbox_lite` SELinux 模块，并删除节点上的 seccomp profile。回退后请把应用侧两个新变量清空，否则新 Pod 会因缺少平台策略而无法创建或启动。
+```bash
+./rollback-lite-security.sh project-a project-b
+./rollback-lite-security.sh --install-only
+```
 
 ## 策略内容说明
 
-- SELinux 模块定义一个专用抽象基础域（含 `domain`、`container_domain`、`svirt_sandbox_domain`、`mcs_constrained_type` 属性及 socket/proc/cpu_online/key 基础权限），再补充 bwrap / Enclio 实测需要的 tmpfs remount、devpts mount/open、oldroot unmount、loopback netlink 配置，以及本地代理和外向连接的端口权限。该模块以实测通过的 `suite-fixed.cil` 为准，仅将 block 名从测试命名改为 `jiuwenbox_lite`。
+- SELinux 模块定义一个专用抽象基础域（含 `domain`、`container_domain`、`svirt_sandbox_domain`、`mcs_constrained_type` 属性及 socket/proc/cpu_online/key 基础权限），再补充 bwrap / Enclio 实测需要的 tmpfs remount、devpts mount/open、oldroot unmount、loopback netlink 配置，以及本地代理和外向连接的端口权限。该模块以实测通过的 `suite-fixed.cil` 为准，额外允许专用域对 NFS 工作区执行 filesystem remount，block 名为 `jiuwenbox_lite`。
 - seccomp profile 以该 worker 的 `RuntimeDefault` 为基线，默认动作为 `SCMP_ACT_ERRNO`（errno 38），包含 30 条规则组：显式拒绝一组危险系统调用、放行常规系统调用白名单，并精确放行 bwrap 创建 user namespace 所需的 `clone` 参数、`unshare(CLONE_NEWUSER)`、`personality`、`prctl(PR_SET_NO_NEW_PRIVS)` 和 socket 规则。该 profile 指定 `SCMP_ARCH_AARCH64` / `SCMP_ARCH_ARM`，仅适用于 ARM64 节点。
 - 该 profile 与实测 worker 节点文件 SHA-256 一致；如有替换，请保持文件名 `jiuwenbox-lite.json` 不变，或同时修改应用侧 `JIUWENBOX_LITE_SECCOMP_LOCALHOST` 与本目录脚本中的路径。若目标节点不是 ARM64，需按该架构重新导出 `RuntimeDefault` 并复核参数级规则。
 
@@ -83,7 +86,7 @@ JIUWENBOX_LITE_SECCOMP_LOCALHOST=jiuwenbox-lite.json
 **SELinux CIL（`lite-selinux-policy.cil`）**
 
 - **基线/域定义部分**：`jiuwenbox_lite_base` 抽象块（第 6–19 行）来自实测模块的专用域基础定义，声明 `process`、`socket` 类型，`system_r` 角色，以及 `domain`、`container_domain`、`svirt_sandbox_domain`、`mcs_constrained_type`、`file_type` 属性，并给出 socket、proc、cpu_online、container_runtime key 的基础权限。它没有继承 `container` 域，权限面比通用容器域更小。
-- **我们新增的 13 条**：`jiuwenbox_lite` 块内（第 23–35 行）的 `typetransition` / `allow process …` 规则，是 bwrap 在 OCP 上实测需要的增量：tmpfs 下新建目录/文件选用 `container_file_t`、tmpfs remount、旧根 unmount、devpts mount/open、loopback netlink 配置、本地代理端口与出站连接权限。这 13 条是本次策略的核心改动。
+- **新增规则**：`jiuwenbox_lite` 块内（第 23–35 行）的 `typetransition` / `allow process …` 规则，是 bwrap 在 OCP 上实测需要的增量：tmpfs 下新建目录/文件选用 `container_file_t`、tmpfs remount、旧根 unmount、devpts mount/open、loopback netlink 配置、本地代理端口与出站连接权限。另有 NFS PVC 的只读绑定重挂载，未加入 device_t 放权。
 
 **seccomp（`lite-seccomp-profile.json`）**
 
