@@ -167,14 +167,14 @@ def _verify_target(target: dict[str, Any], approval: LiteSecurityApproval) -> No
 
 def verify_lite_security(
         spec: dict[str, Any], approval: LiteSecurityApproval | None,
-        default_namespace: str) -> None:
+        default_namespace: str) -> str | None:
     """归一化后的最终 Pod spec 核验（授权、角色、镜像、namespace、批准值）。"""
     main, sidecars, init = _containers(spec)
     all_containers = [main, *sidecars, *init]
     any_lite_fields = any(_has_lite_fields(c) for c in all_containers if isinstance(c, dict))
     if approval is None and not any_lite_fields:
         # 未启用新配置且无新字段：完全保持既有行为（含同名 init sidecar 等旧用例）
-        return
+        return None
     target_sidecars = [
         sc for sc in sidecars
         if isinstance(sc, dict) and sc.get("name") == LITE_SIDECAR_NAME
@@ -206,15 +206,15 @@ def verify_lite_security(
 
     if target is None:
         if approval is None:
-            return
+            return None
         # 没有 jiuwenbox sidecar 的普通模板保持原有行为（即使批准配置已开启）
-        return
+        return None
     if approval is None:
         if _has_lite_fields(target):
             raise DeployFailed(
                 "jiuwenbox sidecar requests Lite security fields but runtime "
                 "has no approved Lite security configuration")
-        return
+        return None
     resolved_ns = spec.get("namespace") or default_namespace
     if resolved_ns != default_namespace:
         raise DeployFailed(
@@ -224,3 +224,4 @@ def verify_lite_security(
         raise DeployFailed(
             "managed jiuwenbox sidecar is missing approved Lite security fields")
     _verify_target(target, approval)
+    return "jiuwenbox-lite-sa"

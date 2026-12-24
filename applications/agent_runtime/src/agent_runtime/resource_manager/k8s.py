@@ -702,7 +702,8 @@ class RealK8sPodClient(K8sPodClient):
         # 最后按批准值核验最终对象；无批准配置时原有行为完全不变。
         precheck_lite_security(spec, self.lite_security)
         spec = normalize_pod_spec(spec)
-        verify_lite_security(spec, self.lite_security, self.default_namespace)
+        lite_account = verify_lite_security(
+            spec, self.lite_security, self.default_namespace)
         main = spec.get("main_container")
         if not isinstance(main, dict):
             raise DeployFailed(
@@ -795,6 +796,8 @@ class RealK8sPodClient(K8sPodClient):
                                     or self.default_namespace, labels=labels,
                                     annotations=annotations or None),
             spec=c.V1PodSpec(containers=containers,
+                             service_account_name=lite_account,
+                             automount_service_account_token=False if lite_account else None,
                              **({"init_containers": init_containers}
                                 if init_containers else {}),
                              hostname=(pod_id if self.link_mtls.enforced else None),
