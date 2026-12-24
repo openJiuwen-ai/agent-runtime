@@ -2393,7 +2393,7 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 | --- | --- | --- | --- |
 | `id` | string | 是 | strip 非空。包 ID |
 
-- **说明**：**connector 就绪门**：manifest 声明的 connector 有未连接项时失败，不写入已安装；通过后 `installed` 为 `true`。整体 120 秒超时，超时报「安装超时，请稍后重试」。企业隐藏/白名单门在安装前。external harness 包另校验：manifest 不得含 tools/rails/subagents。
+- **说明**：**connector 就绪门**：manifest 声明的 connector 有未连接项时失败，不写入已安装；通过后 `installed` 为 `true`。整体 120 秒超时，超时报「安装超时，请稍后重试」。企业白名单门在安装前。external harness 包另校验：manifest 不得含 tools/rails/subagents。
 
 - **返回参数**：connector 就绪且安装成功时，`data` 通常为已安装卡片（与列表/详情字段一致）。connector 未就绪时失败：
 
