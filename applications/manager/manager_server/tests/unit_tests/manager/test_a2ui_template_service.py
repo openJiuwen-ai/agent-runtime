@@ -157,6 +157,27 @@ async def test_create_uses_switch_defaults_and_skips_gateway(
 
 
 @pytest.mark.asyncio
+async def test_create_pins_internal_switches_even_if_overridden(
+    gateway_calls: list[str],
+) -> None:
+    handler = _MemoryHandler()
+    service = A2uiTemplateService(handler)
+    out = await service.create(
+        A2uiTemplateCreateBody(
+            template_name="覆盖内部开关",
+            stream_validation_enabled=False,
+            dev_smoke_tools_enabled=True,
+        )
+    )
+    assert gateway_calls == []
+    payload = handler.created[0][1]
+    assert payload["stream_validation_enabled"] is True
+    assert payload["dev_smoke_tools_enabled"] is False
+    assert out.stream_validation_enabled is True
+    assert out.dev_smoke_tools_enabled is False
+
+
+@pytest.mark.asyncio
 async def test_patch_normalizes_switch_and_pushes_before_db(
     gateway_calls: list[str],
 ) -> None:
@@ -170,9 +191,35 @@ async def test_patch_normalizes_switch_and_pushes_before_db(
     assert len(handler.updated) == 1
     stored = handler.updated[0][2]
     assert stored["a2ui_enabled"] is True
-    assert "stream_validation_enabled" not in stored
+    assert stored["stream_validation_enabled"] is True
+    assert stored["dev_smoke_tools_enabled"] is False
     assert out is not None
     assert out.a2ui_enabled is True
+
+
+@pytest.mark.asyncio
+async def test_patch_pins_internal_switches_even_if_overridden(
+    gateway_calls: list[str],
+) -> None:
+    handler = _MemoryHandler(
+        _a2ui_row(stream_validation_enabled=False, dev_smoke_tools_enabled=True)
+    )
+    service = A2uiTemplateService(handler)
+    out = await service.update(
+        "a2ui-1",
+        A2uiTemplateUpdateBody(
+            a2ui_enabled=True,
+            stream_validation_enabled=False,
+            dev_smoke_tools_enabled=True,
+        ),
+    )
+    assert gateway_calls == ["update"]
+    stored = handler.updated[0][2]
+    assert stored["stream_validation_enabled"] is True
+    assert stored["dev_smoke_tools_enabled"] is False
+    assert out is not None
+    assert out.stream_validation_enabled is True
+    assert out.dev_smoke_tools_enabled is False
 
 
 @pytest.mark.asyncio

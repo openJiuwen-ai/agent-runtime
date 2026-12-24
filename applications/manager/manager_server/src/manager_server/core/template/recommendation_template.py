@@ -18,7 +18,10 @@ from manager_server.core.template.push_template_to_gateway import (
 )
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, utc_now
-from manager_server.models.template_models import RECOMMENDATION_TEMPLATE_TABLE_DEF
+from manager_server.models.template_models import (
+    MODEL_TEMPLATE_TABLE_DEF,
+    RECOMMENDATION_TEMPLATE_TABLE_DEF,
+)
 from manager_server.schemas.recommendation_fields import (
     RECOMMENDATION_BOOL_FIELDS,
     normalize_recommendation_model,
@@ -34,7 +37,10 @@ from manager_server.schemas.template_schemas import (
 from manager_server.schemas.template_slot_schemas import RECOMMENDATION_SLOT
 
 _TABLE = RECOMMENDATION_TEMPLATE_TABLE_DEF.table_name
+_MODEL_TABLE = MODEL_TEMPLATE_TABLE_DEF.table_name
 _KIND = "recommendation_templates"
+# 引用扫描分页大小：recommendation_template 行数可能超过单页上限。
+_REC_SCAN_PAGE_SIZE = 500
 _ALLOWED_SORT_FIELDS = frozenset({
     "template_name",
     "description",
@@ -63,6 +69,71 @@ def _row_get(row: Any, key: str) -> Any:
     if isinstance(row, Mapping):
         return row.get(key)
     return getattr(row, key, None)
+
+
+def _recommendation_model_id(row: Any) -> str:
+    return str(_row_get(row, "model") or "").strip()
+
+
+async def require_existing_recommendation_model(handler: DBHandler, raw: Any) -> str:
+    """create/update：推荐模型必填，且必须对应已有 model_template。"""
+    model_id = normalize_recommendation_model(raw)
+    if not model_id:
+        raise ValueError("recommendation_template.model is required")
+    row = await handler.get(_MODEL_TABLE, {"template_id": model_id})
+    if row is None:
+        raise ValueError(
+            f"model template {model_id!r} referenced by recommendation not found"
+        )
+    return model_id
+
+
+async def count_recommendation_model_references(
+    handler: DBHandler, model_template_id: str
+) -> int:
+    """引用指定 ``model_template_id`` 的推荐配置数（用于删除/禁用保护）。"""
+    tid = str(model_template_id or "").strip()
+    if not tid:
+        return 0
+    count = 0
+    offset = 0
+    while True:
+        rows = await handler.list_records(
+            _TABLE,
+            {},
+            limit=_REC_SCAN_PAGE_SIZE,
+            offset=offset,
+            order_by=[("id", False)],
+        )
+        for row in rows:
+            if _recommendation_model_id(row) == tid:
+                count += 1
+        if len(rows) < _REC_SCAN_PAGE_SIZE:
+            return count
+        offset += len(rows)
+
+
+async def count_recommendation_model_reference_counts(
+    handler: DBHandler,
+) -> dict[str, int]:
+    """统计每个 ``model_template_id`` 被多少个推荐配置引用（与删除保护同源）。"""
+    counts: dict[str, int] = {}
+    offset = 0
+    while True:
+        rows = await handler.list_records(
+            _TABLE,
+            {},
+            limit=_REC_SCAN_PAGE_SIZE,
+            offset=offset,
+            order_by=[("id", False)],
+        )
+        for row in rows:
+            model_id = _recommendation_model_id(row)
+            if model_id:
+                counts[model_id] = counts.get(model_id, 0) + 1
+        if len(rows) < _REC_SCAN_PAGE_SIZE:
+            return counts
+        offset += len(rows)
 
 
 def row_to_out(row: Any, *, reference_count: int = 0) -> RecommendationTemplateOut:
@@ -110,6 +181,9 @@ class RecommendationTemplateService:
     async def create(self, body: RecommendationTemplateCreateBody) -> RecommendationTemplateOut:
         template_uuid = new_uuid4()
         row = self._build_row_for_create(body, template_id=template_uuid)
+        row["model"] = await require_existing_recommendation_model(
+            self._handler, row["model"]
+        )
         now = utc_now()
         payload = dict(row)
         payload.setdefault("created_at", now)
@@ -250,7 +324,9 @@ class RecommendationTemplateService:
         if bool_patch:
             updates.update(normalize_recommendation_switches(bool_patch))
         if "model" in updates:
-            updates["model"] = normalize_recommendation_model(updates["model"])
+            updates["model"] = await require_existing_recommendation_model(
+                self._handler, updates["model"]
+            )
         if "data" in updates:
             updates["data"] = validate_recommendation_data(updates["data"])
 
