@@ -9,6 +9,92 @@ const server = await createServer({ configFile: false, server: { middlewareMode:
 try {
   const api = await server.ssrLoadModule('/src/services/api.ts');
   const { loadAgentReferences, loadAgentBindings, loadAgentExpertPackages } = await server.ssrLoadModule('/src/services/agentWorkspace.ts');
+  const { agentCapabilityTags, agentOptionalCapabilityTags } = await server.ssrLoadModule('/src/utils/agentCapabilityTags.ts');
+  await test('capability summary includes optional capabilities only when configured', () => {
+    const slotLabel = (slot, count) => `${slot}${count > 1 ? ` · ${count}` : ''}`;
+    const labels = {
+      uploadLocalSkill: 'Allow local Skill upload',
+      allowSkillPublish: 'Allow Skill publish',
+      allowCustomConnector: 'Allow custom connectors',
+      slashCommands: 'Slash commands',
+    };
+    const tags = agent => agentCapabilityTags(agent, slotLabel, labels);
+    assert.deepEqual(
+      tags({
+        template_ref: { default_model: ['model-1'], a2ui: ['a2ui-1', 'a2ui-2'] },
+        data: {
+          upload_local_skill: true,
+          allow_skill_publish: true,
+          allow_custom_connector: true,
+          slash_commands: { compact: [], mcp: ['show'] },
+        },
+      }),
+      [
+        { key: 'default_model', text: 'default_model' },
+        { key: 'a2ui', text: 'a2ui · 2' },
+        { key: 'upload_local_skill', text: 'Allow local Skill upload' },
+        { key: 'allow_skill_publish', text: 'Allow Skill publish' },
+        { key: 'allow_custom_connector', text: 'Allow custom connectors' },
+        { key: 'slash_commands', text: 'Slash commands' },
+      ],
+    );
+    assert.deepEqual(
+      tags({
+        template_ref: { default_model: ['model-1'] },
+        data: { upload_local_skill: false, allow_skill_publish: 'true', allow_custom_connector: 1 },
+      }).map(tag => tag.key),
+      ['default_model'],
+    );
+    assert.deepEqual(
+      tags({ template_ref: {}, data: { upload_local_skill: true } }),
+      [{ key: 'upload_local_skill', text: 'Allow local Skill upload' }],
+    );
+    assert.deepEqual(
+      tags({ template_ref: {}, data: { allow_skill_publish: true } }),
+      [{ key: 'allow_skill_publish', text: 'Allow Skill publish' }],
+    );
+    assert.deepEqual(
+      tags({ template_ref: {}, data: { allow_custom_connector: true } }),
+      [{ key: 'allow_custom_connector', text: 'Allow custom connectors' }],
+    );
+    assert.deepEqual(
+      tags({ template_ref: {}, data: { slash_commands: { compact: [] } } }),
+      [{ key: 'slash_commands', text: 'Slash commands' }],
+    );
+    assert.deepEqual(tags({ template_ref: {}, data: { slash_commands: { mcp: [] } } }), []);
+    assert.deepEqual(tags({ template_ref: {}, data: { slash_commands: { unknown: [] } } }), []);
+    assert.deepEqual(tags({ template_ref: {}, data: { slash_commands: [] } }), []);
+    assert.deepEqual(tags({ template_ref: {}, data: null }), []);
+  });
+  await test('detail optional capabilities exclude template reference slots', () => {
+    const labels = {
+      uploadLocalSkill: 'Allow local Skill upload',
+      allowSkillPublish: 'Allow Skill publish',
+      allowCustomConnector: 'Allow custom connectors',
+      slashCommands: 'Slash commands',
+    };
+    assert.deepEqual(
+      agentOptionalCapabilityTags({
+        data: {
+          upload_local_skill: true,
+          allow_skill_publish: true,
+          allow_custom_connector: true,
+          slash_commands: { compact: [] },
+        },
+      }, labels),
+      [
+        { key: 'upload_local_skill', text: 'Allow local Skill upload' },
+        { key: 'allow_skill_publish', text: 'Allow Skill publish' },
+        { key: 'allow_custom_connector', text: 'Allow custom connectors' },
+        { key: 'slash_commands', text: 'Slash commands' },
+      ],
+    );
+    assert.deepEqual(agentOptionalCapabilityTags({ data: null }, labels), []);
+    assert.deepEqual(
+      agentOptionalCapabilityTags({ data: { upload_local_skill: false, slash_commands: { mcp: [] } } }, labels),
+      [],
+    );
+  });
   await test('reference details preserve successful resources when one lookup fails', async () => {
     api.ModelTemplateApi.get = async () => ({ template_name: 'Office model', enabled: true });
     api.McpTemplateApi.get = async () => { throw new Error('Access denied'); };

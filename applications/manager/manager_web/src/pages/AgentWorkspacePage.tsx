@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { AgentTemplateApi, ApiError, InstanceApi, type AgentTemplate } from '../services/api';
 import { loadAgentTemplateCatalog } from '../services/agentTemplateCatalog';
 import { agentReferenceSlots, agentResourceCatalogPath } from '../utils/agentTemplateNavigation';
+import { agentCapabilityTags } from '../utils/agentCapabilityTags';
 import { useAsync } from '../hooks/useAsync';
 import { useGuideAutoOpen } from '../hooks/useGuideAutoOpen';
 import { useRouter } from '../router';
@@ -273,7 +274,16 @@ export function AgentWorkspacePage() {
                       </td>
                     </tr>
                   ) : items.map((agent) => {
-                    const capabilities = Object.entries(agent.template_ref || {}).filter(([, refs]) => refs.length);
+                    const capabilities = agentCapabilityTags(
+                      agent,
+                      (slot, count) => `${slot === 'source_config' ? tr('源配置', 'Source configs') : t(`policies.templateRef.slots.${slot}`, { defaultValue: slot })}${count > 1 ? ` · ${count}` : ''}`,
+                      {
+                        uploadLocalSkill: t('agentTemplate.uploadLocalSkill'),
+                        allowSkillPublish: t('agentTemplate.allowSkillPublish'),
+                        allowCustomConnector: t('agentTemplate.allowCustomConnector'),
+                        slashCommands: t('agentTemplate.slashCommands'),
+                      },
+                    );
                     return (
                       <tr key={agent.template_id}>
                         <td className="align-top">
@@ -289,8 +299,8 @@ export function AgentWorkspacePage() {
                         </td>
                         <td>
                           <div className="agent-list-capabilities">
-                            {capabilities.slice(0, 3).map(([slot, refs]) => (
-                              <span className="tag" key={slot}>{slot === 'source_config' ? tr('源配置', 'Source configs') : t(`policies.templateRef.slots.${slot}`, { defaultValue: slot })}{refs.length > 1 ? ` · ${refs.length}` : ''}</span>
+                            {capabilities.slice(0, 3).map((capability) => (
+                              <span className="tag" key={capability.key}>{capability.text}</span>
                             ))}
                             {capabilities.length > 3 && <button className="btn ghost sm" onClick={() => navigate(detailPath(agent.template_id))}>+{capabilities.length - 3}</button>}
                             {!capabilities.length && <span className="text-muted">{tr('待配置资源', 'No resources configured')}</span>}
