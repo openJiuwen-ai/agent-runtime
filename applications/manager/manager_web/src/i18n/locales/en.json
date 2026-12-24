@@ -282,14 +282,10 @@
       "switchesHint": "Recipe enablement is toggled on the list. Enable A2UI here to show an interactive UI for Agents that reference this recipe. Protocol version is fixed at 0.8."
     },
     "switchShort": {
-      "a2ui_enabled": "A2UI",
-      "stream_validation_enabled": "Stream check",
-      "dev_smoke_tools_enabled": "Dev tools"
+      "a2ui_enabled": "A2UI"
     },
     "fields": {
-      "a2ui_enabled": "Enable A2UI",
-      "stream_validation_enabled": "Enable stream validation",
-      "dev_smoke_tools_enabled": "Enable dev tools"
+      "a2ui_enabled": "Enable A2UI"
     }
   },
   "executionGuardrails": {

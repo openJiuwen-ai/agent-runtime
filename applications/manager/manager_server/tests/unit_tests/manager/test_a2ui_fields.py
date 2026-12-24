@@ -11,6 +11,7 @@ from manager_server.schemas.a2ui_fields import (
     DEFAULT_A2UI_SWITCHES,
     normalize_a2ui_protocol_version,
     normalize_a2ui_switches,
+    pin_fixed_a2ui_switches,
     validate_a2ui_data,
 )
 from manager_server.schemas.template_schemas import A2uiTemplateCreateBody
@@ -50,6 +51,18 @@ def test_normalize_patch_only_present_keys() -> None:
 def test_normalize_rejects_non_bool() -> None:
     with pytest.raises(ValueError, match="must be a boolean"):
         normalize_a2ui_switches({"a2ui_enabled": 1})
+
+
+def test_pin_fixed_internal_switches_ignores_caller_values() -> None:
+    payload = {
+        "a2ui_enabled": True,
+        "stream_validation_enabled": False,
+        "dev_smoke_tools_enabled": True,
+    }
+    pin_fixed_a2ui_switches(payload)
+    assert payload["a2ui_enabled"] is True
+    assert payload["stream_validation_enabled"] is True
+    assert payload["dev_smoke_tools_enabled"] is False
 
 
 def test_protocol_version_allows_only_0_8() -> None:

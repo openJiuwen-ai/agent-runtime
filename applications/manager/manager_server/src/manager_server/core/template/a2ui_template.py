@@ -23,6 +23,7 @@ from manager_server.schemas.a2ui_fields import (
     A2UI_BOOL_FIELDS,
     normalize_a2ui_protocol_version,
     normalize_a2ui_switches,
+    pin_fixed_a2ui_switches,
     validate_a2ui_data,
 )
 from manager_server.schemas.template_schemas import (
@@ -97,7 +98,7 @@ class A2uiTemplateService:
     def _build_row_for_create(
         body: A2uiTemplateCreateBody, *, template_id: str
     ) -> dict[str, Any]:
-        return {
+        row = {
             "template_id": template_id,
             "template_name": body.template_name,
             "description": body.description,
@@ -108,6 +109,8 @@ class A2uiTemplateService:
             "dev_smoke_tools_enabled": body.dev_smoke_tools_enabled,
             "data": validate_a2ui_data(body.data),
         }
+        pin_fixed_a2ui_switches(row)
+        return row
 
     async def create(self, body: A2uiTemplateCreateBody) -> A2uiTemplateOut:
         template_uuid = new_uuid4()
@@ -261,6 +264,8 @@ class A2uiTemplateService:
             )
         if "data" in updates:
             updates["data"] = validate_a2ui_data(updates["data"])
+        if updates:
+            pin_fixed_a2ui_switches(updates)
 
         if not updates:
             row = await self._handler.get(_TABLE, {"template_id": template_id})
