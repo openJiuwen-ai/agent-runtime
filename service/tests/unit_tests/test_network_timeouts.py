@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -276,11 +277,18 @@ async def test_job_runner_tick_timeout_aborts_stuck_tick():
 @pytest.mark.parametrize("timeout", [None, 60.0])
 async def test_cancelled_tick_is_aborted_and_releases_claim(timeout):
     started = asyncio.Event()
+    cancelled = asyncio.Event()
     coordinator = _StubCoordinator()
+    redis = AsyncMock()
+    redis.time.return_value = (1_700_000_000, 0)
 
     async def tick() -> None:
         started.set()
-        await asyncio.Event().wait()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
 
     runner = JobRunner(
         name="cancel-job",
@@ -288,18 +296,19 @@ async def test_cancelled_tick_is_aborted_and_releases_claim(timeout):
         coordinator=coordinator,
         on_tick=tick,
         instance_id="test-instance",
-        redis=None,
+        redis=redis,
+        run_on_start=True,
         tick_timeout_sec=timeout,
     )
-    task = asyncio.create_task(runner._safe_tick(planned_fire=0.0, now=0.0))
+    await runner.start()
     try:
         await asyncio.wait_for(started.wait(), timeout=2)
     finally:
-        task.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await task
+        await runner.stop()
 
     stats = runner.snapshot()
+    assert cancelled.is_set()
+    assert not stats["running"]
     assert coordinator.released
     assert stats["ticks"] == stats["aborted_ticks"] == 1
     assert stats["ok_ticks"] == stats["error_ticks"] == stats["timedout_ticks"] == 0
