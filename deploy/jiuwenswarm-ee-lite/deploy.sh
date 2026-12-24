@@ -69,19 +69,11 @@ case "$plane" in
     step "smoke 2/5:克隆/更新三仓 + 同步依赖"
     ensure_built || exit 1
     step "smoke 3/5:拉起全栈(不含前端;两个前端放占位首页)"
-    # 只对"没有真 dist"的目录写占位页(带 .lite-smoke-placeholder 标记,
-    # 01-build-web 见标记必重建);已构建的真 dist 不能被占位页覆盖
-    _smoke_placeholder() {
-      local d="$1"
-      [[ -f "$d/index.html" && ! -f "$d/.lite-smoke-placeholder" ]] && return 0
-      mkdir -p "$d"
-      echo '<!doctype html><meta charset=utf-8><title>lite smoke</title><p>lite 冒烟模式:前端未构建。需要 UI 时执行 01-build-web.sh(需 nodejs)。</p>' \
-        > "$d/index.html"
-      touch "$d/.lite-smoke-placeholder"
-    }
-    _smoke_placeholder "$USER_WEB_DIST"
-    _smoke_placeholder "$MANAGER_WEB_DIST"
-    unset -f _smoke_placeholder
+    # dist 目录不存在才新建并放占位首页;存在则不动
+    _ph='<!doctype html><meta charset=utf-8><title>lite smoke</title><p>lite 冒烟模式:前端未构建。需要 UI 时执行 01-build-web.sh(需 nodejs)。</p>'
+    [[ -d "$USER_WEB_DIST" ]] || { mkdir -p "$USER_WEB_DIST"; echo "$_ph" > "$USER_WEB_DIST/index.html"; }
+    [[ -d "$MANAGER_WEB_DIST" ]] || { mkdir -p "$MANAGER_WEB_DIST"; echo "$_ph" > "$MANAGER_WEB_DIST/index.html"; }
+    unset _ph
     bash "$ROOT/30-start.sh" || exit 1
     step "smoke 4/5:配置绑定"
     bash "$ROOT/60-seed.sh" || exit 1
