@@ -3,6 +3,9 @@ set -euo pipefail
 source "$(dirname "$0")/lite-common.sh"
 parse_args "$@"
 # Namespace rollback never removes the shared profile or registry credentials.
+if [[ $mode != install-only ]]; then
+  echo "Project rollback only. Shared SCC and Worker policies are retained. Use --install-only for cluster removal." >&2
+fi
 for ns in "${projects[@]}"; do
   resources "$ns" | oc -n "$ns" delete --ignore-not-found -f -
 done

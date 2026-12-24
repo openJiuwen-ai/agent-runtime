@@ -18,12 +18,19 @@ if [[ $op == rollback ]]; then
 fi
 [[ $(getenforce) == Enforcing ]] || exit 1
 matches() { [[ -f $1 && $(sha256sum "$1" | cut -d' ' -f1) == "$2" ]]; }
-if $installed; then semodule -c -E jiuwenbox_lite; fi
+extract_module() {
+  # RHCOS writes the CIL to the current directory and reports status on stdout.
+  rm -f jiuwenbox_lite.cil
+  semodule -c -E jiuwenbox_lite >/dev/null
+  [[ -s jiuwenbox_lite.cil ]] || { echo "No CIL exported by semodule" >&2; exit 1; }
+}
+if $installed; then extract_module; fi
 if [[ $op == install ]]; then
   if ! matches jiuwenbox_lite.cil "$cil"; then
     install -m 600 "$4/lite-selinux-policy.cil" jiuwenbox_lite.cil
     matches jiuwenbox_lite.cil "$cil"
     semodule -i jiuwenbox_lite.cil
+    extract_module
   fi
   if ! matches "$dest" "$profile"; then
     install -m 600 "$4/lite-seccomp-profile.json" profile.json

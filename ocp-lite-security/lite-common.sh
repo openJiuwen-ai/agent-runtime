@@ -1,3 +1,4 @@
+#!/usr/bin/env bash
 # Shared CLI and transport for the OCP Lite administration scripts.
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 mode=all

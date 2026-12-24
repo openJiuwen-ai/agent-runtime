@@ -51,10 +51,11 @@ JIUWENBOX_LITE_SECCOMP_LOCALHOST=jiuwenbox-lite.json
 ## 验证
 
 ```bash
-./ocp-lite-security/verify-lite-security.sh project-a
+# 在前面进入的 ocp-lite-security 目录执行
+./verify-lite-security.sh project-a
 ```
 
-验证内容包括：专用 SCC 是否存在、SCC 是否放行 `localhost/jiuwenbox-lite.json`、RoleBinding 是否把 SCC 使用权限授予 Runtime 服务账号和 Lite 服务账号、每个 Worker 是否加载了 `jiuwenbox_lite` 模块、节点 seccomp profile 的 SHA-256 是否与仓库文件一致。
+验证内容包括：专用 SCC 是否存在、SCC 是否放行 `localhost/jiuwenbox-lite.json`、RoleBinding 是否把 SCC 使用权限授予 Runtime 服务账号和 Lite 服务账号、每个 Worker 导出的 `jiuwenbox_lite` CIL 和节点 seccomp profile 的 SHA-256 是否分别与仓库文件一致。
 
 集群侧验证通过后，再用真实业务链路新建会话并执行工具命令，确认会话 Pod 使用专用 SCC、sidecar 使用 `jiuwenbox_lite.process` 和 `Localhost` seccomp。
 
