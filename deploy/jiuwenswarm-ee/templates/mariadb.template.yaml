@@ -20,7 +20,7 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: mariadb-pvc
+  name: mariadb
   namespace: "<<NAMESPACE>>"
 spec:
   accessModes:
@@ -84,4 +84,4 @@ spec:
       volumes:
         - name: mariadb-data
           persistentVolumeClaim:
-            claimName: mariadb-pvc
+            claimName: mariadb-data

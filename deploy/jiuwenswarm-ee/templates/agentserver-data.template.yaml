@@ -3,7 +3,7 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: jiuwenswarm-pvc
+  name: agentserver
   namespace: "<<NAMESPACE>>"
 spec:
   storageClassName: <<WORKSPACE_STORAGE_CLASS>>
