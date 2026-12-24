@@ -6,8 +6,6 @@ import { toast } from '../../../stores/uiStore';
 import { formatTime } from '../../../utils/format';
 import { INT32_MAX, isNonNegInt32 } from '../../../utils/intBounds';
 
-const DEFAULT_LIMIT = '5';
-
 interface Props {
   instanceId: string;
 }
@@ -20,7 +18,7 @@ function isNonNegativeInteger(value: string): boolean {
 
 export function CronPolicyTab({ instanceId }: Props) {
   const { t } = useTranslation();
-  const [limit, setLimit] = useState(DEFAULT_LIMIT);
+  const [limit, setLimit] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [hasRemoteConfig, setHasRemoteConfig] = useState(false);
@@ -38,7 +36,7 @@ export function CronPolicyTab({ instanceId }: Props) {
       setUpdatedAt(data.updated_at);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) {
-        setLimit(DEFAULT_LIMIT);
+        setLimit('');
         setHasRemoteConfig(false);
         setUpdatedAt(undefined);
       } else {
@@ -80,7 +78,7 @@ export function CronPolicyTab({ instanceId }: Props) {
   const removeConfig = async () => {
     try {
       await CronPolicyApi.remove(instanceId);
-      setLimit(DEFAULT_LIMIT);
+      setLimit('');
       setHasRemoteConfig(false);
       setUpdatedAt(undefined);
       toast('success', t('instanceConfig.cronPolicy.deleted'));
@@ -135,6 +133,9 @@ export function CronPolicyTab({ instanceId }: Props) {
       </div>
 
       <p className="text-[12px] text-muted leading-relaxed">{t('instanceConfig.cronPolicy.intro')}</p>
+      {!hasRemoteConfig && (
+        <p className="text-sm text-text-strong">{t('instanceConfig.cronPolicy.unlimitedCurrent')}</p>
+      )}
 
       <div className="card">
         <label className="label">{t('instanceConfig.cronPolicy.maxJobs')}</label>
@@ -146,6 +147,7 @@ export function CronPolicyTab({ instanceId }: Props) {
           step={1}
           className="input w-full max-w-xs"
           value={limit}
+          placeholder={hasRemoteConfig ? undefined : t('instanceConfig.cronPolicy.unlimitedPlaceholder')}
           onChange={(e) => setLimit(e.target.value)}
         />
         {limit.trim() !== '' && !isNonNegativeInteger(limit) && (

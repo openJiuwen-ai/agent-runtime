@@ -990,13 +990,15 @@
       "maxRules": "Up to {{max}} rules"
     },
     "cronPolicy": {
-      "intro": "Limits how many scheduled tasks a user can have running at once in the Web panel. Default is 5. It only blocks enabling a new task, starting a paused task, or turning a paused task on from the panel. Tasks created in chat or the TUI, and tasks that are already running, stay as they are and are not deleted or stopped. 0 means the panel cannot enable any new running task. Without a managed value Gateway uses the code default of 5.",
+      "intro": "Limits how many scheduled tasks a user can have running at once in the Web panel. Unconfigured clusters are unlimited. It only blocks enabling a new task, starting a paused task, or turning a paused task on from the panel. Tasks created in chat or the TUI, and tasks that are already running, stay as they are and are not deleted or stopped. 0 means the panel cannot enable any new running task.",
       "managed": "Manager managed",
       "resetToYaml": "Remove managed config",
-      "deleteConfirm": "Remove the Manager-managed scheduled-task limit? Gateway will fall back to the default of 5.",
-      "deleted": "Managed config removed; Gateway will fall back to the default of 5",
+      "deleteConfirm": "Remove the Manager-managed scheduled-task limit? After removal there will be no limit.",
+      "deleted": "Managed config removed; scheduled tasks are no longer limited",
       "maxJobs": "Running scheduled tasks allowed per user",
-      "maxJobsHint": "Only enabled tasks that have not expired are counted. 0 means the panel cannot enable any new task.",
+      "maxJobsHint": "Only enabled tasks that have not expired are counted. 0 means the panel cannot enable any new task. Leave this unset for no limit; save a number to start limiting.",
+      "unlimitedCurrent": "Not configured. Each user can enable scheduled tasks without a limit.",
+      "unlimitedPlaceholder": "Unlimited",
       "invalid": "Enter an integer from 0 to 2147483647"
     },
     "logging": {
