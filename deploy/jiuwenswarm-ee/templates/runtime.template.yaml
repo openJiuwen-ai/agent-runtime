@@ -95,7 +95,7 @@ spec:
             - name: OPENJIUWEN_SERVICE_PG_SCHEMA
               value: "<<RUNTIME_PG_SCHEMA>>"
             # DB 口令经 envFrom secretRef 注入（OPENJIUWEN_SERVICE_DB_PASSWORD）
-            # 禁 EVAL 环境兼容（on|off；on 与存量逐字节一致）
+            # 禁 EVAL 环境兼容（on|off；k8s 默认 on，openshift 默认 off；on 与存量逐字节一致）
             - name: AGENT_RUNTIME_REDIS_LUA
               value: "<<AGENT_RUNTIME_REDIS_LUA>>"
             # 命名空间解析链显式覆盖（config.py own_namespace：env > SA 文件 > "default"）
