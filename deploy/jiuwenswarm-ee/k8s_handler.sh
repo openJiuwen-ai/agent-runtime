@@ -846,6 +846,7 @@ _verify_lite_json_security() { # $1=file $2=type $3=profile $4=rootless_expected
 
 # full 模式：仅启用新配置时把管理员批准值注入 agent-runtime Deployment
 _apply_runtime_lite_security_env() { # $@=files
+  in_array runtime.yaml "$@" || return 0
   local typ="${DEPLOY_VARS["JIUWENBOX_LITE_SELINUX_TYPE"]:-}"
   [ "${DEPLOY_VARS["CLUSTER_TYPE"]}" = openshift ] || return 0
   [ "${DEPLOY_VARS["SANDBOX_TYPE"]}" = jiuwenbox-lite ] || return 0

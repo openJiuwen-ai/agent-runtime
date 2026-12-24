@@ -52,7 +52,7 @@ class LiteSecurityRenderTest(unittest.TestCase):
     def _render(self, *, mode: str, stage: str, extra: str = "",
                 cluster_type: str = "openshift",
                 sandbox_type: str = "jiuwenbox-lite",
-                render_twice: bool = False) -> tuple[int, str, dict]:
+                render_twice: bool = False, targets=()) -> tuple[int, str, dict]:
         work = Path(tempfile.mkdtemp(prefix="lite-render-test-"))
         self.addCleanup(shutil.rmtree, work, ignore_errors=True)
         conf = work / "conf"
@@ -83,7 +83,7 @@ class LiteSecurityRenderTest(unittest.TestCase):
         code = 0
         for _ in range(runs):
             proc = subprocess.run(
-                ["bash", "deploy.sh", "up", "--render-only"],
+                ["bash", "deploy.sh", *targets, "up", "--render-only"],
                 cwd=TOOL_DIR, env=sub_env, capture_output=True, text=True,
                 timeout=120,
             )
@@ -116,6 +116,12 @@ class LiteSecurityRenderTest(unittest.TestCase):
                    if c.get("name") == "jiuwenbox"]
         self.assertEqual(len(matches), 1)
         return doc, matches[0]
+
+    def test_manager_without_runtime(self):
+        code, output, files = self._render(mode="full", stage="local", targets=("manager",))
+        self.assertEqual(code, 0, output)
+        self.assertTrue((files["conf"] / "manager-server.yaml").exists())
+        self.assertFalse((files["conf"] / "runtime.yaml").exists())
 
     def test_three_modes_and_stages(self):
         for mode in ("full", "routing", "off"):

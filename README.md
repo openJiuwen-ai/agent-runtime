@@ -169,3 +169,13 @@ Windows（PowerShell）:
 - 完善 Docker / Kubernetes 部署能力
 - 补齐 CLI 接入能力
 - 补齐 WebUI 接入能力
+
+### OCP 部署包发布
+
+在生成 ARM64 部署 ZIP 后、上传前运行以下步骤。输出路径须不存在，发布输出包。
+脚本保留原有镜像配置和显式设置，将注释状态的 Lite 选项补入 .env.custom，
+并在 deploy.sh 同级加入同一源码版本的 ocp-lite-security 目录。需要 Python 3.9+。
+
+```bash
+python3 scripts/package_ocp_lite.py staging/JiuwenSwarm_DeployTool_OCP_0.0.1_arm64.zip release/JiuwenSwarm_DeployTool_OCP_0.0.1_arm64.zip
+```
