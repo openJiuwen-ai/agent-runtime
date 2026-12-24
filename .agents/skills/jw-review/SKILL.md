@@ -61,7 +61,7 @@ description: 检视 agent-runtime 代码的技术定位、模块约束与 spec �
 | 存量库与升级 | schema 变更是否写明**先发版还是先 ALTER/DROP**、是否给了具体 SQL？框架建表只 `create_all` 不补列不 DROP，新列是否有前置检查？`deploy_ver` 指纹是否因默认值/归一化变化而伪日落暖 Pod？ |
 | 多形态一致性 | full（K8s）/ routing（外部预建）/ subprocess（本机进程）三种 deploy_mode 下，同一接口语义是否一致？某形态的能力缺口是否启动即 fail-fast，而非运行期静默？mTLS enforce 与各形态的组合是否被明确支持或明确拒绝？ |
 | 安全与数据边界 | mTLS 模式/profile/指纹校验是否覆盖所有内部链路入口？证书材料、Redis/DB 口令是否不落日志与响应？`/visualization/*` 是否仍只读且脱敏？subprocess 模式的 env 白名单是否收紧？ |
-| 范围、质量与复用 | 是否夹带无关修改？是否复用现有 Facade、`state.py` 的 `eval()` 出口、规范形（`containers.py` / `mounts.py`）、错误模型？抽象是否有真实职责与调用者？ |
+| 范围、质量与复用 | 是否夹带无关修改？新增/修改的注释（含 docstring）与日志打印是否均使用英文？是否复用现有 Facade、`state.py` 的 `eval()` 出口、规范形（`containers.py` / `mounts.py`）、错误模型？抽象是否有真实职责与调用者？ |
 | 文档与交付 | spec、HLD、`config-plane-api`、部署模板与 env 示例、feature/bugfix 是否按影响同步？「存量 env 文件须补变量否则渲染 fail-fast」类升级注意是否写明？ |
 | 性能与资源 | 是否引入全库 `SCAN`、无界重试、无超时的网络 IO、无界缓存或每拍循环里的昂贵往返？键是否带 TTL？区分实证风险与推测。 |
 

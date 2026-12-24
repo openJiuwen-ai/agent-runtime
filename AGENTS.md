@@ -28,6 +28,10 @@ tests over assumptions.
 - Before changing behavior, inspect the touched module, its specs/contracts, and nearby tests.
 - Prefer small, targeted diffs. Do not refactor unrelated areas opportunistically.
 
+## 注释与日志
+
+- 代码注释（含 docstring）与日志打印一律使用英文，禁止中文或其他非英文内容；用户可见的多语言文案通过 i18n 资源维护。
+
 ## Commands
 
 核心模块 `applications/agent_runtime/`（Python 3.11–3.13）：
