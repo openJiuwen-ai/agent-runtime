@@ -1278,3 +1278,12 @@ def test_lite_conflicting_seccomp_settings_rejected():
     spec = _base_spec(namespace="", sidecars=[side])
     with pytest.raises(DeployFailed, match="does not match the approved Localhost profile"):
         _lite_client("local").build("pod-1", spec)
+
+
+@pytest.mark.parametrize("stage,managed", [(None, False), ("type", False), ("type", True)])
+def test_server_selects_lite_service_account(stage, managed):
+    spec = _base_spec(namespace="", sidecars=[_lite_sidecar()] if managed else [])
+    spec["service_account_name"] = "untrusted"
+    pod_spec = _lite_client(stage).build("pod-1", spec).kwargs["spec"].kwargs
+    assert pod_spec.get("service_account_name") == ("jiuwenbox-lite-sa" if managed else None)
+    assert pod_spec.get("automount_service_account_token") is (False if managed else None)

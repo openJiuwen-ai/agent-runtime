@@ -18,6 +18,10 @@ author_note: "作者取自本文件在仓库中的首次提交（2026-08-24 18:0
 > **无 App/端口/prefix**,纯进程内 Facade + 后台任务。**不读 SM 的容量键**(per-Pod 容量闸门在 SM 侧)。
 > Lua 全文:`lua_scripts.py` 与 `../../designs/archive/resource-manager-design.md` 双份,改时同步。
 
+## OCP Lite 动态 Pod 身份
+
+在管理员已批准 Lite 且目标 sidecar 通过镜像、命名空间和安全字段校验后，Runtime 固定使用 `jiuwenbox-lite-sa`，禁止自动挂载 API 令牌。由准入流程继承该 SA 的镜像拉取凭据，模板不能自行选择账号。无受管 sidecar 时保持原有身份行为。
+
 ## 文件一览
 
 | 文件 | 职责 |
