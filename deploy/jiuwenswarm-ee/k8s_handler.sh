@@ -13,9 +13,9 @@ _ENSURED_NODE_PORTS=""
 #      NFS_SERVER_ADDR 空=内置 NFS server（地址解析 + 数据目录自动创建），非空=外部 NFS
 
 # ---------- NFS 直连挂载改写 ----------
-# 改写范围（yq 动态修改渲染产物 conf/*.yaml）：mariadb/mysql/postgresql/agentserver/minio → 删 PVC 文档，卷改为 nfs
+# 改写范围（yq 动态修改渲染产物 conf/*.yaml）：mariadb/mysql/postgresql/agentserver/minio/gateway/agent-memory → 删 PVC 文档，卷改为 nfs
 # redis 纯缓存不挂卷（模板已关闭 AOF），不参与改写
-# swarm-pvc.yaml 由 component_files 按形态剔除，k8s 形态不渲染不部署。
+# agentserver-data.yaml（纯 PVC 文档）由 component_files 按形态剔除，k8s 形态 nfs 直连不渲染不部署。
 # ENABLE_EXTERNAL_NFS=true（外部 NFS）时目录由使用方自行管理
 
 # 在内置 NFS server Pod 内创建组件数据目录（mkdir -p + chmod 777，随机 uid 可写）；
@@ -128,10 +128,10 @@ apply_nfs_direct_mounts() { # $@=本次渲染的清单文件名
   # 且拆除时内置 NFS Pod 可能已先被删——此时解析 NFS 地址不应阻塞卸载
   [ "${CMD:-}" = "up" ] || return 0
 
-  # 仅处理带数据卷的组件（mariadb/mysql/postgresql/minio/agentserver/gateway），
+  # 仅处理带数据卷的组件（mariadb/mysql/postgresql/minio/agentserver/gateway/agent-memory），
   # 其清单按 <组件>-data 卷名改写为 NFS 直连挂载；其余清单（含 nfs 自身）不涉及
   local -a need=() cmp
-  for cmp in mariadb mysql postgresql minio agentserver gateway; do
+  for cmp in mariadb mysql postgresql minio agentserver gateway agent-memory; do
     in_array "$cmp.yaml" "$@" && need+=("$cmp")
   done
   in_array "agentserver.json" "$@" && need+=("agentserver.json")
@@ -163,7 +163,7 @@ apply_nfs_direct_mounts() { # $@=本次渲染的清单文件名
   # 改写范围遵循约定：模板 <组件>.yaml，卷名 <组件>-data，数据目录 <base>/<ns>/<组件>；
   # 卷名与模板不符时 _nfs_rewrite_volume 的结果校验会报错拦截
   local cmp
-  for cmp in mariadb mysql postgresql minio agentserver gateway; do
+  for cmp in mariadb mysql postgresql minio agentserver gateway agent-memory; do
     in_array "$cmp.yaml" "$@" || continue
     _nfs_rewrite_file "$CONF_DIR/$cmp.yaml" "${cmp}-data" "$base/$ns/$cmp" "$server"
     info "NFS 直连改写完成: $server:$base/$ns/$cmp"
@@ -186,7 +186,7 @@ apply_nfs_direct_mounts() { # $@=本次渲染的清单文件名
 _nfs_rewrite_json() { # $1=json文件 $2=nfs路径 $3=server
   yq -i -o=json '
     (.rawdata.templates[].volumes[]
-      | select(.persistentVolumeClaim.claimName == "jiuwenswarm-pvc")) |=
+      | select(.persistentVolumeClaim.claimName == "agentserver")) |=
     ({"name": .name,
       "nfs": {"server": "'"${3}"'", "path": "'"${2}"'"}})' "$1"
 }

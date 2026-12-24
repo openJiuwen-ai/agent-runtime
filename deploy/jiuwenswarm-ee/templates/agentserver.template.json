@@ -76,7 +76,7 @@
           {
             "name": "data",
             "persistentVolumeClaim": {
-              "claimName": "jiuwenswarm-pvc"
+              "claimName": "agentserver"
             }
           }
         ]

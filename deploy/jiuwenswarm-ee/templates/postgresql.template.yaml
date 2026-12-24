@@ -21,7 +21,7 @@ spec:
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: postgresql-pvc
+  name: postgresql
   namespace: "<<NAMESPACE>>"
 spec:
   accessModes:
@@ -87,6 +87,6 @@ spec:
       volumes:
         - name: postgresql-data
           persistentVolumeClaim:
-            claimName: postgresql-pvc
+            claimName: postgresql
         - name: postgresql-run
           emptyDir: {}
