@@ -223,7 +223,8 @@ declare -A DEPLOY_VARS=(
     # jiuwenbox 沙箱监听端口（与 ee 部署约定一致）
     ["JIUWENBOX_PORT"]="8321"
     # 禁 EVAL 兼容模式（on 与历史行为一致；客户 Redis 禁用 EVAL 时设 off）
-    ["AGENT_RUNTIME_REDIS_LUA"]="off"
+    # 留空按 CLUSTER_TYPE 派生（k8s→on、openshift→off）；显式设置走 on|off 校验
+    ["AGENT_RUNTIME_REDIS_LUA"]=""
     ["SANDBOX_TYPE"]=""                    # 留空按 CLUSTER_TYPE 派生（k8s→jiuwenbox、openshift→off）
     # 预置 Skill URL / 远程导入下载白名单（逗号分隔）；留空不注入，走 AgentServer 代码默认
     ["IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS"]=""

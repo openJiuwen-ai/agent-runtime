@@ -631,6 +631,28 @@ resolve_redis_vars() {
 }
 
 
+# AGENT_RUNTIME_REDIS_LUA 派生与校验（仿 SANDBOX_TYPE）：
+#   - 未设置时按 CLUSTER_TYPE 派生：k8s → on、openshift → off
+#   - 显式设置优先于派生，仅接受 on|off，非法值启动 raise
+#   - on：与历史行为逐字节一致（Redis EVAL 路径）
+#   - off：禁 EVAL 环境兼容（SM/RM 状态层走 WATCH/MULTI/EXEC 无 Lua 实现）
+resolve_redis_lua_vars() {
+  local val="${DEPLOY_VARS["AGENT_RUNTIME_REDIS_LUA"]:-}"
+  if [ -z "$val" ]; then
+    case "${DEPLOY_VARS["CLUSTER_TYPE"]:-}" in
+      k8s)       val="on" ;;
+      openshift) val="off" ;;
+    esac
+    DEPLOY_VARS["AGENT_RUNTIME_REDIS_LUA"]="$val"
+    info "AGENT_RUNTIME_REDIS_LUA 未设置，按 CLUSTER_TYPE 派生: $val"
+  fi
+  case "$val" in
+    on|off) ;;
+    *) error "AGENT_RUNTIME_REDIS_LUA 非法（on | off）: $val";;
+  esac
+}
+
+
 # ---------- 渲染前派生（写入 DEPLOY_VARS，供渲染占位符替换） ----------
 
 # 对象存储解析：OBS_URL 空=内置 MinIO（地址/凭证自动派生自 MinIO root）；
@@ -829,6 +851,7 @@ check_vars() {
   resolve_db_vars
   resolve_web_server_db_vars
   resolve_redis_vars
+  resolve_redis_lua_vars        # AGENT_RUNTIME_REDIS_LUA：未设置按 CLUSTER_TYPE 派生（k8s→on、openshift→off）；显式 on|off 枚举校验
   resolve_obs_vars                 # OBS_URL 空=内置 MinIO 自动派生；外部校验必填项
   resolve_observability_vars       # 审计日志：OTEL 开关/endpoint、LOKI_URL、Collector→Loki 导出地址
   resolve_manager_web_resolver     # MANAGER_WEB_RESOLVER 为空时按形态/环境自动解析
