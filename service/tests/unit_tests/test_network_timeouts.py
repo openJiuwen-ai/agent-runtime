@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -337,6 +338,40 @@ class _LeaderCoordinator(_StubCoordinator):
 
     def abandon_claim(self) -> None:
         self.abandoned += 1
+
+
+@pytest.mark.unit
+async def test_stop_joins_tick_that_raises_timeout_during_cleanup():
+    started = asyncio.Event()
+    coordinator = _LeaderCoordinator()
+    redis = AsyncMock()
+    redis.time.return_value = (1_700_000_000, 0)
+
+    async def tick() -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError as exc:
+            raise TimeoutError("cleanup timed out") from exc
+
+    runner = JobRunner(
+        name="cleanup-timeout",
+        schedule=IntervalSchedule(60),
+        coordinator=coordinator,
+        on_tick=tick,
+        instance_id="test-instance",
+        redis=redis,
+        run_on_start=True,
+    )
+    await runner.start()
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+    finally:
+        await runner.stop()
+
+    assert coordinator.released
+    assert coordinator.abandoned == 0
+    assert not runner.snapshot()["running"]
 
 
 @pytest.mark.unit
