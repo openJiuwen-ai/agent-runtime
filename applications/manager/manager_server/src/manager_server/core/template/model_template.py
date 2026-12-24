@@ -7,20 +7,25 @@ from typing import Any
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 from sqlalchemy.exc import IntegrityError
 
-from manager_server.core.template.push_template_to_gateway import (
-    assert_template_deletable,
-    assert_template_not_referenced,
-    count_agent_template_reference_counts,
-    update_template_on_referencing_gateways,
-    delete_template_on_referencing_gateways,
-    resync_react_templates_referencing_model,
-)
 from manager_server.core.template.compressor_model_resolver import (
     count_react_model_reference_counts,
     count_react_model_references,
 )
+from manager_server.core.template.errors import TemplateInUseError
 from manager_server.core.template.model_template_connectivity import (
     probe_model_template_connection,
+)
+from manager_server.core.template.push_template_to_gateway import (
+    assert_template_deletable,
+    assert_template_not_referenced,
+    count_agent_template_reference_counts,
+    delete_template_on_referencing_gateways,
+    resync_react_templates_referencing_model,
+    update_template_on_referencing_gateways,
+)
+from manager_server.core.template.recommendation_template import (
+    count_recommendation_model_reference_counts,
+    count_recommendation_model_references,
 )
 from manager_server.schemas.template_schemas import (
     ModelTemplateConnectionTestBody,
@@ -111,13 +116,30 @@ class ModelTemplateService:
         self._handler = handler
 
     async def _reference_counts(self) -> dict[str, int]:
-        """被引用数：Agent 模板各模型槽位引用数 + react 模板压缩器引用数（与删除保护同源）。"""
+        """被引用数：Agent 模板模型槽位 + react 压缩器 + 推荐配置（与删除保护同源）。"""
         counts = await count_agent_template_reference_counts(
             self._handler, slot_keys=MODEL_TEMPLATE_SLOTS
         )
         for model_id, num in (await count_react_model_reference_counts(self._handler)).items():
             counts[model_id] = counts.get(model_id, 0) + num
+        for model_id, num in (
+            await count_recommendation_model_reference_counts(self._handler)
+        ).items():
+            counts[model_id] = counts.get(model_id, 0) + num
         return counts
+
+    async def _assert_extra_model_refs(self, template_id: str, *, action: str) -> None:
+        """react 压缩器与推荐配置引用不走 Agent 模板槽位，需单独拦截。"""
+        react_refs = await count_react_model_references(self._handler, template_id)
+        rec_refs = await count_recommendation_model_references(self._handler, template_id)
+        extra = react_refs + rec_refs
+        if extra > 0:
+            raise TemplateInUseError(
+                "model_referenced",
+                extra,
+                f"cannot {action} model template: referenced by {extra} "
+                "react template(s) or recommendation config(s)",
+            )
 
     @staticmethod
     def _build_row_for_create(
@@ -253,6 +275,7 @@ class ModelTemplateService:
             return None
 
         if updates.get("enabled") is False and bool(getattr(existing, "enabled", True)):
+            await self._assert_extra_model_refs(template_id, action="disable")
             await assert_template_not_referenced(
                 self._handler, template_id, "model_templates", action="disable"
             )
@@ -289,11 +312,7 @@ class ModelTemplateService:
         )
         if row is None:
             return False
-        react_refs = await count_react_model_references(self._handler, template_id)
-        if react_refs > 0:
-            raise ValueError(
-                f"cannot delete model template: referenced by {react_refs} react template(s)"
-            )
+        await self._assert_extra_model_refs(template_id, action="delete")
         await assert_template_deletable(
             self._handler, template_id, "model_templates"
         )

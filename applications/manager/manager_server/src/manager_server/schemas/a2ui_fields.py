@@ -18,6 +18,12 @@ DEFAULT_A2UI_SWITCHES: dict[str, bool] = {
     "dev_smoke_tools_enabled": False,
 }
 
+# 管理面不再暴露这两项；落库时一律写成产品默认值。
+A2UI_FIXED_INTERNAL_SWITCHES: dict[str, bool] = {
+    "stream_validation_enabled": True,
+    "dev_smoke_tools_enabled": False,
+}
+
 DEFAULT_A2UI_PROTOCOL_VERSION = "0.8"
 
 
@@ -60,12 +66,20 @@ def normalize_a2ui_switches(
     return out
 
 
+def pin_fixed_a2ui_switches(payload: dict[str, Any]) -> dict[str, Any]:
+    """流式校验固定开、调试工具固定关；忽略调用方传入值。"""
+    payload.update(A2UI_FIXED_INTERNAL_SWITCHES)
+    return payload
+
+
 __all__ = (
     "A2UI_BOOL_FIELDS",
+    "A2UI_FIXED_INTERNAL_SWITCHES",
     "DEFAULT_A2UI_PROTOCOL_VERSION",
     "DEFAULT_A2UI_SWITCHES",
     "SUPPORTED_A2UI_PROTOCOL_VERSIONS",
     "normalize_a2ui_protocol_version",
     "normalize_a2ui_switches",
+    "pin_fixed_a2ui_switches",
     "validate_a2ui_data",
 )
