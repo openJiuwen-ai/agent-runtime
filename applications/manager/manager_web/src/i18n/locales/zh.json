@@ -228,6 +228,11 @@
       "progressive_tool_optimize": "启用渐进式工具优化",
       "a4p_enabled": "启用 A4P",
       "enable_kv_cache_affinity": "启用 KV 缓存亲和"
+    },
+    "hints": {
+      "progressive_tool_enabled": "不常用工具改为延迟暴露，模型需先检索再调用。",
+      "progressive_tool_optimize": "开启后改用分类目录检索；关闭时仍用默认 query 检索。",
+      "progressive_tool_optimizeLocked": "需先开启「启用渐进式工具」。当前保留上次选择，重新开启后仍生效。"
     }
   },
   "recommendationTemplates": {
