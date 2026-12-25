@@ -52,3 +52,12 @@ export function safeStringify(value: unknown, indent = 2): string {
     return String(value);
   }
 }
+
+/**
+ * 管理面配额数值展示：千分位（D-20261225-1743-team-quota-int32max）。
+ * INT32_MAX（不限制哨兵）也按实际数值展示 2,147,483,647，不做文案替换。
+ */
+export function formatQuotaNumber(value: number | null | undefined): string {
+  if (value === null || value === undefined || !Number.isFinite(value)) return '-';
+  return value.toLocaleString('en-US');
+}

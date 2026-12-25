@@ -1316,9 +1316,9 @@ Manager REST 写
 | `policy_desc` | string | 否 | — |
 | `match_expr` | string \| string[] \| null | 否 | 身份匹配表达式；空数组表示无条件匹配，非法语法返回 400 |
 | `priority` | int | 否 | 默认 `0` |
-| `max_teams_per_user` | int | 否 | 1–1000，默认 `5` |
-| `max_teammates_per_team` | int | 否 | 1–1000，默认 `5` |
-| `max_teams_per_org` | int | 否 | 0–1000，默认 `0`（0=不限制组织团队总数） |
+| `max_teams_per_user` | int | 否 | 1–2147483647，默认 `2147483647`（2147483647=不限制） |
+| `max_teammates_per_team` | int | 否 | 1–2147483647，默认 `2147483647`（2147483647=不限制） |
+| `max_teams_per_org` | int | 否 | 0–2147483647，默认 `2147483647`（2147483647=不限制；`0` 为旧「不限制」写法，落库前归一为 `2147483647`） |
 | `source` | string | 否 | 默认 `manual` |
 | `enabled` | bool | 否 | 默认 `true` |
 
@@ -1367,7 +1367,7 @@ Manager REST 写
 | `items[].used` / `limit` / `default` | int | 已用团队数、上限、默认值 |
 | `items[].teams` | array | 团队明细：`team_id`、`used`（成员占用，含 Leader）、`limit` |
 | `count` | int | 用户占用行数 |
-| `orgs` | array | 组织汇总，每项为 `group_id`、`used`、`limit`；组织上限 0 表示不限制 |
+| `orgs` | array | 组织汇总，每项为 `group_id`、`used`、`limit`；组织上限 2147483647 表示不限制 |
 
 - **请求示例**：`GET /api/v1/team-quota/usage`
 - **返回示例**：`{"code":200,"message":"success","data":{"items":[],"count":0,"orgs":[]}}`
