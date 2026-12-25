@@ -63,6 +63,9 @@ component_files() {
     identity)       echo "identity.yaml";;
     manager-server) echo "manager-server.yaml";;
     manager-web)    echo "manager-web.yaml";;
+    codex)          if nfs_direct_mode; then return 1; else echo "codex-pvc.yaml"; fi;;
+    ClaudeCode)      if nfs_direct_mode; then return 1; else echo "ClaudeCode-pvc.yaml"; fi;;
+    dsh)            if nfs_direct_mode; then return 1; else echo "dsh-pvc.yaml"; fi;;
     *)              return 1;;
   esac
 }
@@ -92,6 +95,7 @@ component_label() {
 component_wait_mode() {
   case "$1" in
     secret) echo "none";;
+    codex|ClaudeCode|dsh) echo "none";;
     web-server) echo "submitted";;
     *) echo "all";;
   esac
