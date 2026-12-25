@@ -89,7 +89,9 @@ views = (
      "COALESCE(json_extract(t.data, '$.allow_custom_connector') = 'true', 0) "
      "AS allow_custom_connector, "
      "COALESCE(json_type(t.data, '$.allow_skill_publish') = 'true', 0) "
-     "AS allow_skill_publish "
+     "AS allow_skill_publish, "
+     "COALESCE(json_type(t.data, '$.upload_local_expert') = 'true', 0) "
+     "AS upload_local_expert "
      "FROM instance_agent_resource r LEFT JOIN agent_template t "
      "ON t.template_id = r.ref_template_id"),
 )
@@ -101,7 +103,8 @@ conn.commit()
 # 当场校验两类漂移(否则静默后置到用户面 /ready 503 才暴露):
 # ① 管理面 schema 漂移:视图 SELECT 触发底层列检查(no such column 立刻炸)
 # ② 契约漂移:视图列集合 vs Catalog Table 定义(jiuwenswarm tip 演化补列,
-#    如 upload_local_skill→allow_custom_connector→allow_skill_publish)
+#    如 upload_local_skill→allow_custom_connector→allow_skill_publish→
+#    upload_local_expert)
 # 不一致即 exit 3,30-start/deploy 在供应阶段就给出缺列明细并终止。
 import importlib.util as _iu
 cat = None
