@@ -37,6 +37,11 @@ function itemKey(item: { kind: string; id: string }) {
   return `${item.kind}:${item.id}`;
 }
 
+function selectionLabel(item: Selection, catalog: PackageCatalogItem[]) {
+  const found = catalog.find((row) => row.kind === item.kind && row.id === item.id);
+  return found?.display_name || item.displayName || item.id;
+}
+
 export function ExpertPackageTemplateModal({ open, template, copyFrom, onClose, onSaved, onConflict }: Props) {
   const { t } = useTranslation();
   const { markClean, isDirty } = useFormDirty(open);
@@ -44,6 +49,10 @@ export function ExpertPackageTemplateModal({ open, template, copyFrom, onClose, 
   const [catalog, setCatalog] = useState<PackageCatalogItem[]>([]);
   const [catalogError, setCatalogError] = useState('');
   const [catalogLoading, setCatalogLoading] = useState(false);
+  const [searchByKind, setSearchByKind] = useState<Record<ExpertPackageKind, string>>({
+    agent_template: '',
+    agent_group: '',
+  });
   const [selected, setSelected] = useState<Selection[]>([]);
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
@@ -58,17 +67,19 @@ export function ExpertPackageTemplateModal({ open, template, copyFrom, onClose, 
     const nextSelected = (sourceTemplate?.packages ?? []).map((item) => ({
       kind: item.kind,
       id: item.asset_id,
-      displayName: item.asset_id,
+      displayName: '',
       version: item.version || '',
     }));
     setName(nextName);
     setDescription(sourceTemplate?.description || '');
     setSelected(nextSelected);
+    setSearchByKind({ agent_template: '', agent_group: '' });
     markClean({
       name: nextName,
       description: sourceTemplate?.description || '',
       selected: nextSelected.map(item => `${item.kind}:${item.id}:${item.version}`).sort(),
     });
+    setCatalog([]);
     setCatalogLoading(true);
     setCatalogError('');
     PackageCatalogApi.catalog()
@@ -78,7 +89,7 @@ export function ExpertPackageTemplateModal({ open, template, copyFrom, onClose, 
         setCatalogError(page.error || '');
         setSelected((current) => current.map((item) => {
           const found = items.find((row) => row.kind === item.kind && row.id === item.id);
-          if (!found) return item;
+          if (!found) return { ...item, displayName: item.displayName || item.id };
           return {
             ...item,
             displayName: found.display_name || item.id,
@@ -166,16 +177,44 @@ export function ExpertPackageTemplateModal({ open, template, copyFrom, onClose, 
       (item) => item.kind === kind && !catalogItems.some((row) => row.id === item.id),
     );
     const empty = !catalogLoading && catalogItems.length === 0 && savedOnly.length === 0;
+    const query = searchByKind[kind];
+    const keyword = query.trim().toLowerCase();
+    const filteredCatalogItems = keyword
+      ? catalogItems.filter((item) => (
+        (item.display_name || '').toLowerCase().includes(keyword)
+        || item.id.toLowerCase().includes(keyword)
+      ))
+      : catalogItems;
+    const filteredSavedOnly = keyword
+      ? savedOnly.filter((item) => (
+        item.displayName.toLowerCase().includes(keyword)
+        || item.id.toLowerCase().includes(keyword)
+      ))
+      : savedOnly;
+    const noMatch = !catalogLoading && !empty && filteredCatalogItems.length === 0 && filteredSavedOnly.length === 0;
+    const searchPlaceholder = t('expertPackageTemplate.searchCatalogPlaceholder', { kind: title });
     return (
       <div className="min-w-0 flex-1">
-        <div className="mb-2 text-sm font-medium">{title}</div>
+        <div className="mb-2 flex items-center justify-between gap-2">
+          <div className="shrink-0 text-sm font-medium">{title}</div>
+          <input
+            type="search"
+            className="input min-w-0 flex-1 max-w-[15rem] !py-1 text-sm"
+            aria-label={searchPlaceholder}
+            placeholder={searchPlaceholder}
+            value={query}
+            onChange={(e) => setSearchByKind((prev) => ({ ...prev, [kind]: e.target.value }))}
+          />
+        </div>
         {catalogLoading ? (
           <div className="text-sm text-muted">{t('common.loading')}</div>
         ) : empty ? (
           <div className="text-sm text-muted">{t('expertPackageTemplate.catalogEmpty')}</div>
+        ) : noMatch ? (
+          <div className="text-sm text-muted">{t('expertPackageTemplate.catalogNoMatch', { kind: title })}</div>
         ) : (
           <div className="flex max-h-64 flex-col gap-1 overflow-auto">
-            {catalogItems.map((item) => {
+            {filteredCatalogItems.map((item) => {
               const active = selected.some((row) => itemKey(row) === itemKey(item));
               return (
                 <button
@@ -190,7 +229,7 @@ export function ExpertPackageTemplateModal({ open, template, copyFrom, onClose, 
                 </button>
               );
             })}
-            {savedOnly.map((item) => (
+            {filteredSavedOnly.map((item) => (
               <button
                 key={itemKey(item)}
                 type="button"
@@ -198,7 +237,7 @@ export function ExpertPackageTemplateModal({ open, template, copyFrom, onClose, 
                 className="rounded border border-[var(--primary)] bg-[var(--accent-subtle)] px-2 py-1.5 text-left text-sm"
                 onClick={() => setSelected((current) => current.filter((row) => itemKey(row) !== itemKey(item)))}
               >
-                <div className="font-medium">✓ {item.displayName}</div>
+                <div className="font-medium">✓ {selectionLabel(item, catalog)}</div>
                 <div className="mono text-[11px] text-muted break-all">{item.id}</div>
               </button>
             ))}
@@ -239,6 +278,29 @@ export function ExpertPackageTemplateModal({ open, template, copyFrom, onClose, 
         <div className="mb-2 text-sm text-muted">
           {t('expertPackageTemplate.selectedCount', { count: selected.length })}
         </div>
+        {selected.length > 0 && !catalogLoading ? (
+          <div className="mb-3 flex max-h-24 flex-wrap gap-1.5 overflow-auto">
+            {selected.map((item) => {
+              const label = selectionLabel(item, catalog);
+              return (
+                <span
+                  key={itemKey(item)}
+                  className="inline-flex max-w-full items-center gap-1 rounded border border-[var(--primary)] bg-[var(--accent-subtle)] px-2 py-0.5 text-xs"
+                >
+                  <span className="truncate">{label}</span>
+                  <button
+                    type="button"
+                    className="shrink-0 leading-none text-muted hover:text-inherit"
+                    aria-label={`${t('common.delete')} ${label}`}
+                    onClick={() => setSelected((current) => current.filter((row) => itemKey(row) !== itemKey(item)))}
+                  >
+                    ×
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+        ) : null}
         <div className="flex gap-4">
           {column(t('expertPackageTemplate.kind.agent_template'), 'agent_template')}
           {column(t('expertPackageTemplate.kind.agent_group'), 'agent_group')}

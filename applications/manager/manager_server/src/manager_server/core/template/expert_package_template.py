@@ -7,7 +7,6 @@ from typing import Any
 
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 
-from manager_server.core.application_config.hub_package_catalog import HIDDEN_HUB_ASSET_IDS
 from manager_server.core.template.push_template_to_gateway import (
     assert_template_deletable,
     assert_template_not_referenced,
@@ -48,19 +47,17 @@ def _row_revision(row: Any) -> int:
 
 
 def assert_selectable_hub_asset(asset_id: str) -> str:
-    """Hub 标识必须能出现在新建页清单里。隐藏的四个包不能写入组合。"""
+    """Hub 标识必须能出现在新建页清单里。"""
     asset = str(asset_id or "").strip()
     if not asset or len(asset) > 128 or asset in {".", ".."}:
         raise ValueError("invalid hub asset id")
     if "/" in asset or "\\" in asset:
         raise ValueError("invalid hub asset id")
-    if asset in HIDDEN_HUB_ASSET_IDS:
-        raise ValueError("hidden hub asset cannot be included in an expert package")
     return asset
 
 
 def normalize_package_items(items: list[Any]) -> list[dict[str, str]]:
-    """按 (kind, asset_id) 去重，并拒绝隐藏或非法的 Hub 标识。"""
+    """按 (kind, asset_id) 去重，并拒绝非法的 Hub 标识。"""
     seen: set[tuple[str, str]] = set()
     normalized: list[dict[str, str]] = []
     for item in items:

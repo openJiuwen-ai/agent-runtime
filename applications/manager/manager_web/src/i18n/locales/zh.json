@@ -1265,6 +1265,8 @@
       "agent_group": "专家团"
     },
     "catalogEmpty": "Hub 暂时没有可选项",
+    "catalogNoMatch": "未找到匹配的{{kind}}",
+    "searchCatalogPlaceholder": "搜索{{kind}}名称或 ID",
     "pickRequired": "请至少选择一个专家或专家团",
     "selectedCount": "已选 {{count}} 个",
     "packageSummaryLabel": "包含",
@@ -1964,6 +1966,8 @@
     "customConfigInvalid": "请输入 JSON 对象数组，每个元素必须为对象。",
     "uploadLocalSkill": "允许上传本地Skill",
     "uploadLocalSkillHint": "开启后，使用该 Agent模板的 Agent 可以上传本地 Skill 包。",
+    "uploadLocalExpert": "允许上传本地专家包",
+    "uploadLocalExpertHint": "开启后用户可上传专家包。",
     "allowSkillPublish": "允许发布Skill",
     "allowSkillPublishHint": "开启后，使用该 Agent模板的 Agent 可以在「我的技能」中发布 Skill。",
     "searchPlaceholder": "搜索模板 ID、模板名称、模板描述",

@@ -669,6 +669,7 @@ async def test_agent_template_upload_local_skill_flag_defaults_to_false() -> Non
     }
     assert all(item["allow_custom_connector"] is False for item in result)
     assert all(item["allow_skill_publish"] is False for item in result)
+    assert all(item["allow_local_expert_upload"] is False for item in result)
 
 
 @pytest.mark.asyncio
