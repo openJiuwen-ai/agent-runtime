@@ -1265,6 +1265,8 @@
       "agent_group": "Expert team"
     },
     "catalogEmpty": "Hub has no packages to choose",
+    "catalogNoMatch": "No matching {{kind}}",
+    "searchCatalogPlaceholder": "Search {{kind}} name or ID",
     "pickRequired": "Select at least one expert or expert group",
     "selectedCount": "{{count}} selected",
     "packageSummaryLabel": "Contents",
@@ -1963,6 +1965,8 @@
     "customConfigInvalid": "Enter a JSON array whose elements are objects.",
     "uploadLocalSkill": "Allow local Skill upload",
     "uploadLocalSkillHint": "When enabled, Agents using this Agent template can upload local Skill packages.",
+    "uploadLocalExpert": "Allow local Expert package upload",
+    "uploadLocalExpertHint": "When enabled, users can upload Expert packages.",
     "allowSkillPublish": "Allow Skill publishing",
     "allowSkillPublishHint": "When enabled, Agents using this Agent template can publish Skills from My Skills.",
     "searchPlaceholder": "Search template ID, name, description",
