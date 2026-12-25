@@ -32,7 +32,9 @@ async def test_agent_resource_view_appends_new_column_at_end(dialect: str) -> No
     assert "AS upload_local_skill" in sql
     assert "AS allow_custom_connector" in sql
     assert "AS allow_skill_publish" in sql
+    assert "AS upload_local_expert" in sql
     assert sql.index("AS upload_local_skill") < sql.index("AS allow_custom_connector")
     assert sql.index("AS allow_custom_connector") < sql.index("AS allow_skill_publish")
+    assert sql.index("AS allow_skill_publish") < sql.index("AS upload_local_expert")
     select_list = sql.split(" FROM ", 1)[0]
-    assert select_list.rstrip().endswith("AS allow_skill_publish")
+    assert select_list.rstrip().endswith("AS upload_local_expert")

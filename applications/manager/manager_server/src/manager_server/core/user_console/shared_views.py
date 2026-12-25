@@ -186,7 +186,10 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
             "THEN 1 ELSE 0 END AS allow_custom_connector, "
             "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.allow_skill_publish')) = 'BOOLEAN' "
             "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.allow_skill_publish')) = 'true' "
-            "THEN 1 ELSE 0 END AS allow_skill_publish"
+            "THEN 1 ELSE 0 END AS allow_skill_publish, "
+            "CASE WHEN JSON_TYPE(JSON_EXTRACT(t.data, '$.upload_local_expert')) = 'BOOLEAN' "
+            "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.upload_local_expert')) = 'true' "
+            "THEN 1 ELSE 0 END AS upload_local_expert"
         )
         security = "SQL SECURITY DEFINER "
     else:
@@ -196,7 +199,9 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
             "COALESCE((CAST(t.data AS jsonb) -> 'allow_custom_connector') = 'true'::jsonb, false) "
             "AS allow_custom_connector, "
             "COALESCE((CAST(t.data AS jsonb) -> 'allow_skill_publish') = 'true'::jsonb, false) "
-            "AS allow_skill_publish"
+            "AS allow_skill_publish, "
+            "COALESCE((CAST(t.data AS jsonb) -> 'upload_local_expert') = 'true'::jsonb, false) "
+            "AS upload_local_expert"
         )
         security = ""
     await connection.execute(text(

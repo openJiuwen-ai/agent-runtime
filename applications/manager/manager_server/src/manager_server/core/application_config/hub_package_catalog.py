@@ -23,13 +23,6 @@ _HUB_KIND_BY_PLUGIN_TYPE = {
     "agent-group": "agent_group",
     "agent_group": "agent_group",
 }
-# 与用户面 HIDDEN_HUB_ASSET_IDS 同一份，企业版目录不展示。
-HIDDEN_HUB_ASSET_IDS = frozenset({
-    "794db1bfe8884d6897d62d3584894a59",  # 鸿蒙 App 开发专家
-    "f633b145c3ab4e42b89e36fa369b2c00",  # 健康生活顾问
-    "32c223d69b834c35b40bc3935c6f9f67",  # 旅游规划专家团
-    "359f38ea0e77416b8d96d23ae2c12be5",  # 身材管理专家团
-})
 _HUB_PAGE_SIZE = 100
 _HUB_MAX_PAGES = 100
 _DEFAULT_HUB_BASE_URL = "https://swarmskills.openjiuwen.com"
@@ -56,7 +49,7 @@ def _catalog_row(kind: str, item: dict[str, Any]) -> dict[str, Any] | None:
     if plugin_type and _HUB_KIND_BY_PLUGIN_TYPE.get(plugin_type) != kind:
         return None
     package_id = str(item.get("asset_id") or "").strip()
-    if _package_id_is_invalid(package_id) or package_id in HIDDEN_HUB_ASSET_IDS:
+    if _package_id_is_invalid(package_id):
         return None
     display_name = str(item.get("display_name") or item.get("name") or package_id).strip()
     version = str(item.get("public_latest_version") or item.get("latest_version") or "").strip()

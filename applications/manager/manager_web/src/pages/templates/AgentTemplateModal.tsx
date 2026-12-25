@@ -52,6 +52,7 @@ interface FormState {
   template_ref: TemplateRefMap;
   custom_config_json: string;
   upload_local_skill: boolean;
+  upload_local_expert: boolean;
   allow_skill_publish: boolean;
   allow_custom_connector: boolean;
   slash_commands: AgentSlashCommandSelection;
@@ -63,6 +64,7 @@ const empty: FormState = {
   template_ref: {},
   custom_config_json: '',
   upload_local_skill: false,
+  upload_local_expert: false,
   allow_skill_publish: false,
   allow_custom_connector: false,
   slash_commands: {},
@@ -111,6 +113,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
           template_ref: normalizeTemplateRefFromApi(sourceTemplate.template_ref),
           custom_config_json: customConfigText(sourceTemplate.data),
           upload_local_skill: sourceTemplate.data?.upload_local_skill === true,
+          upload_local_expert: sourceTemplate.data?.upload_local_expert === true,
           allow_skill_publish: sourceTemplate.data?.allow_skill_publish === true,
           allow_custom_connector: sourceTemplate.data?.allow_custom_connector === true,
           slash_commands: readAgentSlashCommands(sourceTemplate.data),
@@ -158,6 +161,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
       nextData.custom_config = customConfig.value;
     }
     nextData.upload_local_skill = form.upload_local_skill;
+    nextData.upload_local_expert = form.upload_local_expert;
     nextData.allow_skill_publish = form.allow_skill_publish;
     nextData.allow_custom_connector = form.allow_custom_connector;
 
@@ -235,6 +239,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
             onChange={(v) => update('template_ref', v)}
             optionalSelectedCount={
               (form.upload_local_skill ? 1 : 0)
+              + (form.upload_local_expert ? 1 : 0)
               + (form.allow_skill_publish ? 1 : 0)
               + (form.allow_custom_connector ? 1 : 0)
               + Object.keys(form.slash_commands).length
@@ -252,6 +257,20 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
                       onChange={(value) => update('upload_local_skill', value)}
                       disabled={busy}
                       aria-label={t('agentTemplate.uploadLocalSkill')}
+                    />
+                  </div>
+                </section>
+                <section className="agent-capability-card" data-testid="agent-template-upload-local-expert">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="agent-capability-card__heading">
+                      <strong>{t('agentTemplate.uploadLocalExpert')}</strong>
+                      <p>{t('agentTemplate.uploadLocalExpertHint')}</p>
+                    </div>
+                    <Switch
+                      checked={form.upload_local_expert}
+                      onChange={(value) => update('upload_local_expert', value)}
+                      disabled={busy}
+                      aria-label={t('agentTemplate.uploadLocalExpert')}
                     />
                   </div>
                 </section>
