@@ -471,13 +471,15 @@ component_expected_images() { # $1=组件 → 空格分隔的全部期望镜像�
 # 仅拉取 PodList 小响应。镜像比对取 spec.containers[].image（创建时原样保留，与渲染清单同形）；
 # status.containerStatuses[].image 会被 k8s 规范化（如 redis:7-alpine →
 # docker.io/library/redis:7-alpine），不可直接比对
+# Keep zero counts for readiness polling, but signal unknown state to deletion callers.
 read_pods() { # $1=label selector $2=期望镜像（空格分隔多值；空=不校验镜像）
   local sel="$1" want_img="${2:-}" resp code total ready imgok
-  [ -n "${KCTL_TOKEN:-}" ] || { echo "0 0 0"; return 0; }
+  [ -n "${KCTL_TOKEN:-}" ] || { echo "0 0 0"; return 1; }
   resp="$(kctl_tmpdir)/pods.json"
   code=$(kctl_http GET "/api/v1/namespaces/$KCTL_NS/pods?labelSelector=$sel" "$resp")
-  [ "$code" = 200 ] || { echo "0 0 0"; return 0; }
-  total=$(yq '.items | length' "$resp" 2>/dev/null)
+  [ "$code" = 200 ] || { echo "0 0 0"; return 1; }
+  total=$(yq ea -e '[.] | select(length == 1) | .[0].items | select(kind == "seq") | length' "$resp" 2>/dev/null) \
+    || { echo "0 0 0"; return 1; }
   # Pod 级就绪：有容器状态且全部容器 ready（主+sidecar 多容器 Pod 需全部就绪）
   ready=$(yq '[.items[] | select(.metadata.deletionTimestamp == null) | select((.status.containerStatuses // []) | length > 0) | select([.status.containerStatuses[].ready] | all)] | length' "$resp" 2>/dev/null)
   if [ -n "$want_img" ]; then
@@ -875,18 +877,22 @@ has_alive_dependents() { # $1=组件 → 0=有依赖方存活
 # 等待组件的 Pod 全部删除——DELETE 是异步的（Terminating/宽限期），删完请求返回不代表 Pod 消失。
 # 无 Pod 的组件（如 secret）label 为空直接返回；预算 WAIT_TIMEOUT_SECS 默认 300s，5s 轮询
 wait_deleted() { # $1=组件
-  local comp="$1" label i iters total
+  local comp="$1" label i iters total counts
   label=$(component_label "$comp")
   [ -n "$label" ] || return 0
   iters=$(( ${WAIT_TIMEOUT_SECS:-300} / 5 ))
   (( iters >= 1 )) || iters=1
   for ((i = 1; i <= iters; i++)); do
-    read -r total _ <<< "$(read_pods "$label" "")"
-    if [ "${total:-0}" -eq 0 ]; then
-      info "$comp Pod 已删除"
-      return 0
+    if counts=$(read_pods "$label" ""); then
+      read -r total _ <<< "$counts"
+      if [ "$total" = 0 ]; then
+        info "$comp Pod 已删除"
+        return 0
+      fi
+      [ $((i % 3)) -eq 1 ] && info "等 Pod 删除…（残留 $total）"
+    elif [ $((i % 3)) -eq 1 ]; then
+      info "Cannot confirm Pod deletion for $comp"
     fi
-    [ $((i % 3)) -eq 1 ] && info "等 Pod 删除…（残留 $total）"
     sleep 5
   done
   error "$comp Pod 删除等待超时，人工检查: kubectl get pod -n $KCTL_NS -l '$label'"
