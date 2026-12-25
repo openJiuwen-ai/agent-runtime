@@ -13,7 +13,6 @@ import type {
   AdvancedConfigTemplateCreateBody,
 } from '../../types';
 import {
-  ADVANCED_CONFIG_VISIBLE_SWITCH_FIELDS,
   defaultAdvancedConfigSwitches,
   switchesFromTemplate,
   type AdvancedConfigSwitchField,
@@ -46,6 +45,35 @@ function FieldLabel({ children, required }: { children: ReactNode; required?: bo
   );
 }
 
+function SwitchRow({
+  checked,
+  label,
+  description,
+  disabled,
+  onChange,
+}: {
+  checked: boolean;
+  label: string;
+  description?: string;
+  disabled?: boolean;
+  onChange: (checked: boolean) => void;
+}) {
+  return (
+    <label className={`flex items-start gap-2 text-xs ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}>
+      <Switch
+        checked={checked}
+        disabled={disabled}
+        aria-label={label}
+        onChange={onChange}
+      />
+      <span className="min-w-0">
+        <span className={`block ${disabled ? 'text-muted' : ''}`}>{label}</span>
+        {description && <span className="mt-0.5 block text-[11px] text-muted">{description}</span>}
+      </span>
+    </label>
+  );
+}
+
 export function AdvancedConfigModal({ open, template, copyFrom, onClose, onSaved }: Props) {
   const { t } = useTranslation();
   const { markClean, isDirty } = useFormDirty(open);
@@ -71,10 +99,15 @@ export function AdvancedConfigModal({ open, template, copyFrom, onClose, onSaved
   }, [open, template, copyFrom, markClean]);
 
   const updateSwitch = (key: AdvancedConfigSwitchField, value: boolean) => {
-    setSwitches((current) => ({ ...current, [key]: value }));
+    setSwitches((current) => {
+      if (key === 'progressive_tool_optimize' && !current.progressive_tool_enabled) return current;
+      return { ...current, [key]: value };
+    });
   };
 
   const field = (key: AdvancedConfigSwitchField) => t(`advancedConfigTemplates.fields.${key}`);
+  const hint = (key: string) => t(`advancedConfigTemplates.hints.${key}`);
+  const progressiveEnabled = switches.progressive_tool_enabled;
 
   const submit = async () => {
     if (!templateName.trim()) {
@@ -156,16 +189,32 @@ export function AdvancedConfigModal({ open, template, copyFrom, onClose, onSaved
             <div className="text-sm font-medium text-text-strong">{t('advancedConfigTemplates.sections.switches')}</div>
             <p className="text-[11px] text-muted mt-1">{t('advancedConfigTemplates.sections.switchesHint')}</p>
           </div>
-          {ADVANCED_CONFIG_VISIBLE_SWITCH_FIELDS.map((key) => (
-            <label key={key} className="flex items-center gap-2 text-xs">
-              <Switch
-                checked={switches[key]}
-                aria-label={field(key)}
-                onChange={(checked) => updateSwitch(key, checked)}
+          <div className="flex flex-col gap-3 rounded-lg border border-border bg-bg-accent/30 p-3">
+            <SwitchRow
+              checked={progressiveEnabled}
+              label={field('progressive_tool_enabled')}
+              description={hint('progressive_tool_enabled')}
+              onChange={(checked) => updateSwitch('progressive_tool_enabled', checked)}
+            />
+            <div className="ml-5 border-l-2 border-border pl-3">
+              <SwitchRow
+                checked={switches.progressive_tool_optimize}
+                label={field('progressive_tool_optimize')}
+                description={
+                  progressiveEnabled
+                    ? hint('progressive_tool_optimize')
+                    : hint('progressive_tool_optimizeLocked')
+                }
+                disabled={!progressiveEnabled}
+                onChange={(checked) => updateSwitch('progressive_tool_optimize', checked)}
               />
-              <span>{field(key)}</span>
-            </label>
-          ))}
+            </div>
+          </div>
+          <SwitchRow
+            checked={switches.a4p_enabled}
+            label={field('a4p_enabled')}
+            onChange={(checked) => updateSwitch('a4p_enabled', checked)}
+          />
         </section>
       </div>
       {template && <ConfigRefreshCostHint scope="template" />}

@@ -228,6 +228,11 @@
       "progressive_tool_optimize": "Enable progressive tool optimization",
       "a4p_enabled": "Enable A4P",
       "enable_kv_cache_affinity": "Enable KV cache affinity"
+    },
+    "hints": {
+      "progressive_tool_enabled": "Less common tools stay deferred until the model searches for them.",
+      "progressive_tool_optimize": "When on, tool search uses the category catalog. When off, it keeps the default query search.",
+      "progressive_tool_optimizeLocked": "Turn on Enable progressive tools first. The last choice is kept and applies again after you re-enable it."
     }
   },
   "recommendationTemplates": {
