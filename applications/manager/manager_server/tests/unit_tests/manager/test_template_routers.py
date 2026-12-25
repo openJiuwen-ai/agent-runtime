@@ -223,11 +223,11 @@ async def test_service_config_template_out_bound_containers(manager_api: Manager
 
 
 @pytest.mark.asyncio
-async def test_expert_package_template_rejects_hidden_hub_asset(manager_api: ManagerApiHarness):
-    resp = await manager_api.http.post(
-        manager_api.templates_url("/expert-package-templates"),
-        json={
-            "template_name": "隐藏专家",
+async def test_expert_package_template_accepts_connector_dependent_hub_asset(manager_api: ManagerApiHarness):
+    created = await manager_api.post_json(
+        "/expert-package-templates",
+        {
+            "template_name": "鸿蒙专家",
             "packages": [
                 {
                     "kind": "agent_template",
@@ -236,8 +236,9 @@ async def test_expert_package_template_rejects_hidden_hub_asset(manager_api: Man
             ],
         },
     )
-    assert resp.status_code == 422
-    assert "hidden hub asset" in resp.text
+    assert [item["asset_id"] for item in created["packages"]] == [
+        "794db1bfe8884d6897d62d3584894a59",
+    ]
 
 
 @pytest.mark.asyncio
