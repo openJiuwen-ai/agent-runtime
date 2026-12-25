@@ -18,7 +18,8 @@ pytestmark = pytest.mark.unit
 ])
 def test_read_limit_boundaries(raw, expected):
     with patch.object(policy.logger, "warning") as warning:
-        assert policy._normalize_limit(raw) == expected
+        _, body = policy.gateway_upsert_request({"max_teams_per_user": raw})
+    assert body["max_teams_per_user"] == expected
     assert warning.called == (expected == 1)
 
 
@@ -63,9 +64,9 @@ async def test_upsert_normalizes_org_zero_before_gateway_and_create_or_update(ex
     saved = (handler.update if existing else handler.create).await_args.args[-1]
     body = push.await_args.args[3]
     for item in (body, saved, result):
-        assert [item[key] for key in (
-            "max_teams_per_user", "max_teammates_per_team", "max_teams_per_org",
-        )] == [3, 7, INT32_MAX]
+        assert item["max_teams_per_user"] == 3
+        assert item["max_teammates_per_team"] == 7
+        assert item["max_teams_per_org"] == INT32_MAX
 
 
 @pytest.mark.asyncio
