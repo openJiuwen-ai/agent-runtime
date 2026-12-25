@@ -63,6 +63,9 @@ component_files() {
     identity)       echo "identity.yaml";;
     manager-server) echo "manager-server.yaml";;
     manager-web)    echo "manager-web.yaml";;
+    codex)          echo "codex-pvc.yaml";;
+    cc)             echo "cc-pvc.yaml";;
+    dsh)            echo "dsh-pvc.yaml";;
     *)              return 1;;
   esac
 }

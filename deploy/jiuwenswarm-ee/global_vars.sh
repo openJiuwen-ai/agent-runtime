@@ -16,7 +16,7 @@ CUSTOM_ENV_FILE="${DEPLOY_ENV_FILE:-$SCRIPT_DIR/.env.custom}"
 # 全部组件的规范依赖序（up 按此序排列；down 倒序）。
 # secret 必须在最前：基础服务与产品组件的密码统一经 jiuwenswarm-secret-configmap 注入；
 # nfs 紧随其后：k8s 形态下 mariadb/mysql/postgresql/minio/agentserver 的数据卷直连挂载 NFS
-ALL_COMPONENTS=(secret nfs nfs-sc mariadb mysql postgresql minio redis runtime agentserver gateway web-server web identity manager-server manager-web)
+ALL_COMPONENTS=(secret nfs nfs-sc mariadb mysql postgresql minio redis runtime agentserver gateway web-server web identity manager-server manager-web codex cc dsh)
 
 UP_TARGETS=(secret redis agentserver gateway)              # up 默认目标（规范依赖序）；用户面 web/web-server 由 manager 组部署
 MANAGER_TARGETS=(web-server web identity manager-server manager-web) # manager 组（用户面 + 管理套件）
