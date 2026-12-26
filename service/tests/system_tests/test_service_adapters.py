@@ -10,6 +10,7 @@ import fakeredis.aioredis
 import httpx
 import pytest
 from pydantic import BaseModel
+from starlette.requests import ClientDisconnect
 from starlette.testclient import TestClient
 
 from openjiuwen_runtime.service import (
@@ -107,6 +108,37 @@ async def test_rest_stream_returns_sse_chunks():
         assert [c["sequence"] for c in chunks] == [1, 2, 3]
         assert chunks[0]["rawdata"] == {"n": 0}
         assert chunks[-1]["is_final"] is True
+
+
+@pytest.mark.system
+@pytest.mark.parametrize("failure_at", ["http.response.start", "http.response.body"])
+async def test_rest_closes_stream_context_when_send_fails(failure_at):
+    closed = []
+    app = App(lambda: _TrackingSystemContext(closed))
+
+    @app.stream("count")
+    async def count(ctx, env):
+        for i in range(3):
+            yield {"n": i}
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0", "spec_version": "2.4"},
+        "method": "POST",
+        "path": "/api/count",
+        "query_string": b"",
+        "headers": [(b"content-type", b"application/json")],
+    }
+    incoming = asyncio.Queue()
+    incoming.put_nowait({"type": "http.request", "body": json.dumps(_env("count")).encode()})
+
+    async def send(message):
+        if message["type"] == failure_at:
+            raise OSError("client disconnected")
+
+    with pytest.raises(ClientDisconnect):
+        await app.asgi(scope, incoming.get, send)
+    assert closed == ["r1"]
 
 
 # ---------- REST 错误状态 ----------
