@@ -83,7 +83,8 @@ function FieldLabel({ children, required }: { children: ReactNode; required?: bo
 function hookConfigToForm(hookConfig: HookConfig | undefined) {
   const hc = hookConfig ?? { handler: '' };
   return {
-    hook_handler: hc.handler?.trim() ? hc.handler : HIDDEN_FIELD_DEFAULTS.hook_handler,
+    // 页面不再编辑 handler；存量值即使含危险片段也不能挡住保存。
+    hook_handler: HIDDEN_FIELD_DEFAULTS.hook_handler,
     hook_params:
       hc.params != null && typeof hc.params === 'object' ? safeStringify(hc.params, 2) : '',
     hook_schedule: hc.schedule ?? '',
@@ -153,7 +154,6 @@ export function ExtensionTemplateModal({ open, template, copyFrom, onClose, onSa
     const unsafeField = findUnsafeTextField([
       { label: t('extensionTemplate.templateName'), value: form.template_name },
       { label: t('extensionTemplate.templateDescription'), value: form.description },
-      { label: t('extensionTemplate.hookHandler'), value: form.hook_handler },
     ]);
     if (unsafeField) {
       toast('warn', t('extensionTemplate.unsafeText', { field: unsafeField }));
@@ -184,7 +184,7 @@ export function ExtensionTemplateModal({ open, template, copyFrom, onClose, onSa
         ...(!template && copyFrom ? Object.fromEntries(Object.entries(copyFrom.hook_config).filter(([key]) => !['handler', 'params', 'schedule', 'data'].includes(key))) : {}),
         ...buildHookConfig({
           ...form,
-          hook_handler: form.hook_handler.trim() || HIDDEN_FIELD_DEFAULTS.hook_handler,
+          hook_handler: HIDDEN_FIELD_DEFAULTS.hook_handler,
         }),
       },
       custom_config: form.custom_config.trim()
