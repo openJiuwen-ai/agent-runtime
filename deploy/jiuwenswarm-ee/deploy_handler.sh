@@ -445,33 +445,25 @@ list_workload_resources() { # $1=yaml 清单（单文件）
   done
 }
 
-# 组件 → 期望镜像（渲染后 conf 清单中工作负载第一个容器的镜像；取不到输出空串）
-component_expected_images() { # $1=组件 → 空格分隔的全部期望镜像（主+sidecar，去重）
-  local comp="$1" f yaml res img out=""
-  local -a reslist=()
-  local file_list; file_list=$(component_files "$comp") || return 0
+# Keep each workload's managed containers together. Non-workload files
+# (including runtime's config_sync payload) do not describe Pod images.
+component_expected_images() {
+  local file_list f
+  local -a manifests=()
+  file_list=$(component_files "$1") || return 0
   for f in $file_list; do
-    yaml="$CONF_DIR/$f"
-    [ -f "$yaml" ] || continue
-    mapfile -t reslist < <(list_workload_resources "$yaml")
-    for res in "${reslist[@]}"; do
-      for img in $(yq -r '.spec.template.spec.containers[].image' "$res" 2>/dev/null); do
-        [ "$img" = "null" ] || [ -z "$img" ] && continue
-        case " $out " in *" $img "*) continue;; esac   # 去重
-        out="$out $img"
-      done
-    done
+    [[ "$f" == *.yaml && -f "$CONF_DIR/$f" ]] && manifests+=("$CONF_DIR/$f")
   done
-  printf '%s' "${out# }"
+  [ ${#manifests[@]} -gt 0 ] || return 0
+  yq eval-all -o=json -I=0 '
+    [select(.kind == "Deployment" or .kind == "StatefulSet" or .kind == "DaemonSet")] |
+    map(.spec.template.spec.containers | map({"name": (.name // ""), "image": .image}))
+  ' "${manifests[@]}" || printf '[]'
 }
 
-# 读取指定标签下 Pod 的 "total ready imgok"（Pod 级口径，适配多容器 Pod）：
-# total=Pod 数；ready=全部容器就绪的 Pod 数；imgok=全部容器镜像都在期望集合内
-# 的 Pod 数（期望集合为空格分隔多值——主容器+沙箱 sidecar 镜像不同，各自匹配）。
-# 仅拉取 PodList 小响应。镜像比对取 spec.containers[].image（创建时原样保留，与渲染清单同形）；
-# status.containerStatuses[].image 会被 k8s 规范化（如 redis:7-alpine →
-# docker.io/library/redis:7-alpine），不可直接比对
-read_pods() { # $1=label selector $2=期望镜像（空格分隔多值；空=不校验镜像）
+# Return total, ready and image-matched Pod counts for the selector.
+# Compare spec images because containerStatuses may normalize image names.
+read_pods() {
   local sel="$1" want_img="${2:-}" resp code total ready imgok
   [ -n "${KCTL_TOKEN:-}" ] || { echo "0 0 0"; return 0; }
   resp="$(kctl_tmpdir)/pods.json"
@@ -481,15 +473,13 @@ read_pods() { # $1=label selector $2=期望镜像（空格分隔多值；空=不
   # Pod 级就绪：有容器状态且全部容器 ready（主+sidecar 多容器 Pod 需全部就绪）
   ready=$(yq '[.items[] | select(.metadata.deletionTimestamp == null) | select((.status.containerStatuses // []) | length > 0) | select([.status.containerStatuses[].ready] | all)] | length' "$resp" 2>/dev/null)
   if [ -n "$want_img" ]; then
-    # Pod 级镜像校验：Pod 的全部容器镜像都在期望集合内（期望集合空格分隔多值）
-    local -a exp=($want_img)
-    local json_arr="" img
-    for img in "${exp[@]}"; do
-      [ -n "$json_arr" ] && json_arr+=","
-      json_arr+="\"$img\""
-    done
-    # snap 版 yq 不支持 --arg，镜像值内嵌表达式（已过 check_vars 白名单校验）
-    imgok=$(yq "[.items[] | select(([.spec.containers[]?.image] | unique) - [$json_arr] | length == 0)] | length" "$resp" 2>/dev/null)
+    # A Pod must include all name/image pairs from one complete workload.
+    # Injected containers still participate in the readiness check above.
+    imgok=$(WANT_IMAGES="$want_img" yq '[
+      .items[] |
+      (.spec.containers | map({"name": (.name // ""), "image": .image})) as $actual |
+      select([env(WANT_IMAGES)[] | select((. - $actual | length) == 0)] | length > 0)
+    ] | length' "$resp" 2>/dev/null)
   else
     imgok=$total
   fi
@@ -498,7 +488,7 @@ read_pods() { # $1=label selector $2=期望镜像（空格分隔多值；空=不
 
 # 确保工作负载副本数与镜像和渲染清单一致
 ensure_workload() {
-  local yaml res resp code want cur img new cname p
+  local yaml res resp code want cur images p
   local tmp; tmp=$(kctl_tmpdir)
   local -a reslist=()
   for yaml in "$@"; do
@@ -511,18 +501,24 @@ ensure_workload() {
       # 期望值/现值一次读齐（resp 文件由 GET 与 PATCH 复用）
       want=$(yq '.spec.replicas' "$res")
       cur=$(yq '.spec.replicas' "$resp")
-      img=$(yq -r '.spec.template.spec.containers[0].image' "$resp")
-      new=$(yq -r '.spec.template.spec.containers[0].image' "$res")
-      cname=$(yq -r '.spec.template.spec.containers[0].name' "$resp")
+      # Match existing managed containers by name before the scale PATCH reuses resp.
+      images=$(yq eval-all -o=json -I=0 '
+        (select(fileIndex == 0) | .spec.template.spec.containers) as $desired |
+        select(fileIndex == 1) |
+        [.spec.template.spec.containers[] as $live | $desired[] |
+          select(.name == $live.name and .image != $live.image and
+            (.image // "") != "" and ($live.image // "") != "") |
+          {"name": .name, "image": .image}]
+      ' "$res" "$resp") || error "Cannot compare images for $KCTL_KIND/$KCTL_NAME"
       if [ "$want" != "null" ] && [ "$cur" != "$want" ]; then
         info "${KCTL_KIND,,}/$KCTL_NAME 副本 $cur → $want（PATCH 恢复）"
         code=$(kctl_patch "$p/$KCTL_NAME" "{\"spec\":{\"replicas\":$want}}" "$resp")
         [ "$code" = 200 ] || error "PATCH scale 失败 → HTTP $code"
       fi
-      if [ "$img" != "null" ] && [ -n "$img" ] && [ "$new" != "null" ] && [ -n "$new" ] && [ "$new" != "$img" ]; then
-        info "${KCTL_KIND,,}/$KCTL_NAME 镜像 → $new（PATCH 触发滚动更新）"
+      if [ "$images" != "[]" ]; then
+        info "$KCTL_KIND/$KCTL_NAME updating container images: $images"
         code=$(kctl_patch_strategic "$p/$KCTL_NAME" \
-          "{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"$cname\",\"image\":\"$new\"}]}}}}" \
+          "{\"spec\":{\"template\":{\"spec\":{\"containers\":$images}}}}" \
           "$resp")
         [ "$code" = 200 ] || error "PATCH image 失败 → HTTP $code"
       fi
