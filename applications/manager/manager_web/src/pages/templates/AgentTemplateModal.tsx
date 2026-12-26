@@ -23,6 +23,10 @@ import {
   readAgentSlashCommands,
   type AgentSlashCommandSelection,
 } from '../../utils/agentSlashCommands';
+import {
+  isReferencedTemplateMissing,
+  referencedTemplateMessage,
+} from '../../utils/referencedTemplate';
 
 interface Props {
   open: boolean;
@@ -119,6 +123,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
   const { markClean, isDirty } = useFormDirty(open);
   const [form, setForm] = useState<FormState>(empty);
   const [saving, setSaving] = useState(false);
+  const [refRefresh, setRefRefresh] = useState(0);
   const presentation = useEditorPresentation();
   const sourceTemplate = template ?? copyFrom;
   const currentTemplate = template;
@@ -241,7 +246,12 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
       markClean(form);
       onSaved(saved);
     } catch (e) {
-      toast('danger', t('errors.saveFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }));
+      if (isReferencedTemplateMissing(e)) setRefRefresh((value) => value + 1);
+      toast(
+        'danger',
+        referencedTemplateMessage(e, t)
+          ?? t('errors.saveFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }),
+      );
     } finally {
       setSaving(false);
     }
@@ -283,6 +293,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
         <div className="md:col-span-2 min-w-0">
           <TemplateRefEditor
             key={template?.template_id ?? 'new'}
+            refreshNonce={refRefresh}
             resourceLinksInNewTab
             collapseOptional
             expandOptional={presentation.readOnly || !!customConfig.error}

@@ -15,6 +15,7 @@ from typing import Any
 
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 
+from manager_server.core.template.errors import TemplateInUseError
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.utils import iso_datetime, utc_now
 from manager_server.models.template_models import (
@@ -489,6 +490,18 @@ class ServiceConfigContainerService:
         if existing is None:
             return None
 
+        if updates.get("enabled") is False and bool(_meta_of(existing).get("enabled", True)):
+            ref_count = await count_referencing_templates(
+                self._handler, str(_g(existing, "container_id") or "")
+            )
+            if ref_count > 0:
+                raise TemplateInUseError(
+                    "container_referenced_by_runtimes",
+                    ref_count,
+                    f"cannot disable container template: bound by {ref_count} "
+                    "runtime template(s), unbind them first",
+                )
+
         old_cid = str(_g(existing, "container_id") or "")
         new_cid = updates.get("container_id")
         new_cid_is_rename = False
@@ -623,9 +636,11 @@ class ServiceConfigContainerService:
         # 删除前校验：仍被运行时模板绑定则拒绝（主或 sidecar 均算）
         ref_count = await count_referencing_templates(self._handler, cid)
         if ref_count > 0:
-            raise ValueError(
+            raise TemplateInUseError(
+                "container_referenced_by_runtimes",
+                ref_count,
                 f"cannot delete container template: bound by {ref_count} runtime "
-                "template(s), unbind them first"
+                "template(s), unbind them first",
             )
         return await self._handler.delete(_TABLE, {"container_id": cid})
 

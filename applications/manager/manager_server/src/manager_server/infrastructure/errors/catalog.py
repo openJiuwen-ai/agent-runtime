@@ -21,6 +21,7 @@ class ErrorCodes:
 
     # —— 模板 ——
     SKILL_PREBUILT_TEMPLATE_NOT_FOUND = "skill_prebuilt_template_not_found"
+    REFERENCED_TEMPLATE_NOT_FOUND = "referenced_template_not_found"
 
 
 # locale → { code → template }
@@ -31,6 +32,9 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ErrorCodes.INSTANCE_AGENT_RESOURCE_NOT_FOUND: "Agent 资源不存在：{resource_id}",
         ErrorCodes.INSTANCE_SERVICE_RESOURCE_NOT_FOUND: "运行时资源不存在：{resource_id}",
         ErrorCodes.SKILL_PREBUILT_TEMPLATE_NOT_FOUND: "预置技能模板不存在或已被删除，请刷新列表后重试",
+        ErrorCodes.REFERENCED_TEMPLATE_NOT_FOUND: (
+            "引用的模板不存在或已被删除：{template_id}。请重新选择后再保存。"
+        ),
     },
     "en": {
         ErrorCodes.RESOURCE_ID_ALREADY_EXISTS: "Resource ID already exists: {resource_id}",
@@ -42,6 +46,10 @@ _MESSAGES: dict[str, dict[str, str]] = {
         ErrorCodes.INSTANCE_SERVICE_RESOURCE_NOT_FOUND: "Runtime resource not found: {resource_id}",
         ErrorCodes.SKILL_PREBUILT_TEMPLATE_NOT_FOUND: (
             "Preset skill template not found or deleted. Refresh the list and try again."
+        ),
+        ErrorCodes.REFERENCED_TEMPLATE_NOT_FOUND: (
+            "Referenced template was not found or has been deleted: {template_id}. "
+            "Select another template and try again."
         ),
     },
 }

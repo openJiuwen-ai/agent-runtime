@@ -1515,6 +1515,13 @@ async def assert_template_not_referenced(
         template_id,
         kind,
     )
+    normalized = _normalize_kind(kind)
+    if normalized != AGENT_TEMPLATES_KIND:
+        spec = TEMPLATE_KIND_SPECS[normalized]
+        agent_counts = await count_agent_template_reference_counts(
+            handler, slot_keys=spec.slot_keys
+        )
+        ref_count = max(ref_count, agent_counts.get(str(template_id or "").strip(), 0))
     if ref_count > 0:
         raise TemplateInUseError(
             "agent_templates_referenced",

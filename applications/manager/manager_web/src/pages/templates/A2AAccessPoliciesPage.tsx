@@ -51,8 +51,8 @@ export function A2AAccessPoliciesPage({ header, tabs }: { header?: ReactNode; ta
                     <th>{t('a2a.table.policy')}</th>
                     <th>{t('a2a.table.mode')}</th>
                     <th>{t('a2a.table.memberCount')}</th>
-                    <th>{t('a2a.table.referenceCount')}</th>
                     <th>{t('a2a.table.status')}</th>
+                    <th>{t('a2a.table.referenceCount')}</th>
                     <th>{t('a2a.table.versionUpdated')}</th>
                     <th className="whitespace-nowrap min-w-[9.5rem]">{t('common.actions')}</th>
                   </tr>
@@ -69,14 +69,14 @@ export function A2AAccessPoliciesPage({ header, tabs }: { header?: ReactNode; ta
                       <td className="whitespace-nowrap">{row.mode === 'allowlist' ? t('a2a.modeAllowlist') : t('a2a.modeDenylist')}</td>
                       <td className="whitespace-nowrap">{row.member_template_ids.length}</td>
                       <td className="whitespace-nowrap">
+                        <Switch checked={row.enabled} onChange={(value) => value || !row.reference_count ? void action(() => A2AAccessPolicyTemplateApi.update(row.policy_id, { enabled: value })) : setDisabling(row)} />
+                      </td>
+                      <td className="whitespace-nowrap">
                         {row.reference_count > 0 ? (
                           <button type="button" className="tag cursor-pointer" title={t('a2a.policyReferenceTitle')} onClick={() => navigate(agentResourceReferencesPath('a2a-policy', row.policy_id, row.policy_name))}>{row.reference_count}</button>
                         ) : (
                           <span className="text-[11px] text-muted">0</span>
                         )}
-                      </td>
-                      <td className="whitespace-nowrap">
-                        <Switch checked={row.enabled} onChange={(value) => value || !row.reference_count ? void action(() => A2AAccessPolicyTemplateApi.update(row.policy_id, { enabled: value })) : setDisabling(row)} />
                       </td>
                       <td className="align-top">
                         <span className="badge">r{row.revision}</span>

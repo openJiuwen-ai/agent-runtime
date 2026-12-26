@@ -237,7 +237,6 @@ export function AgentWorkspacePage() {
                       />
                     </th>
                     <th>{tr('能力配置', 'Capabilities')}</th>
-                    <th>{t('agentTemplate.referenceCount')}</th>
                     <th>
                       <TableColumnFilter
                         label={t('common.enabled')}
@@ -255,6 +254,7 @@ export function AgentWorkspacePage() {
                         }}
                       />
                     </th>
+                    <th>{t('agentTemplate.referenceCount')}</th>
                     <th>
                       <TableColumnSort
                         label={t('agentTemplate.updatedAt')}
@@ -307,19 +307,19 @@ export function AgentWorkspacePage() {
                           </div>
                         </td>
                         <td className="whitespace-nowrap">
-                          {(agent.reference_count ?? 0) > 0 ? (
-                            <span className="tag" title={t('agentTemplate.referenceHint')}>{agent.reference_count}</span>
-                          ) : (
-                            <span className="text-[11px] text-muted">0</span>
-                          )}
-                        </td>
-                        <td className="whitespace-nowrap">
                           <Switch
                             checked={agent.enabled}
                             disabled={togglingId === agent.template_id}
                             aria-label={agent.enabled ? t('common.enabled') : t('common.disabled')}
                             onChange={(enabled) => void toggleEnabled(agent, enabled)}
                           />
+                        </td>
+                        <td className="whitespace-nowrap">
+                          {(agent.reference_count ?? 0) > 0 ? (
+                            <span className="tag" title={t('agentTemplate.referenceHint')}>{agent.reference_count}</span>
+                          ) : (
+                            <span className="text-[11px] text-muted">0</span>
+                          )}
                         </td>
                         <td className="mono text-[11px] text-muted whitespace-nowrap">
                           {formatTime(agent.updated_at)}
