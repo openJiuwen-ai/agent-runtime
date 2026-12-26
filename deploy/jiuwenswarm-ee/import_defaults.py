@@ -480,6 +480,21 @@ def build_sql(plan: dict[str, Any], dialect: str, *, schema: str = "") -> str:
             ") - @import_defaults_before_t, 0) AS created_t, "
             "@import_defaults_before_t AS skipped_t;"
         )
+    # Container IDs include the deployment fingerprint. Inspect saved template
+    # references, not just the newly imported row or the wire ID.
+    for container in plan["containers"]:
+        if container["name"] != "jiuwenswarm-agentserver":
+            continue
+        namespaces = {t["namespace"] for t in plan["templates"] if t["main_container_id"] == container["container_id"]}
+        for namespace in sorted(namespaces):
+            expected = _sql_quote(container["image"], dialect)
+            lines.append(
+                "SELECT 'AGENTSERVER_IMAGE_MISMATCH' AS rpc_image_status "
+                "FROM service_config_container c JOIN service_config_template t "
+                "ON t.main_container_id = c.container_id "
+                f"WHERE t.namespace = {_sql_quote(namespace, dialect)} AND c.name = 'jiuwenswarm-agentserver' "
+                f"AND (c.image IS NULL OR c.image <> {expected}) LIMIT 1;"
+            )
     lines.append("COMMIT;")
     return "\n".join(lines) + "\n"
 
@@ -643,6 +658,9 @@ def main() -> None:
         _die(_MANAGER_DB_NOT_READY_MSG)
     sql = build_sql(plan, dialect, schema=args.schema)
     output = _run_sql(sql, command)
+    if "AGENTSERVER_IMAGE_MISMATCH" in output:
+        _log.warning("Saved templates include an image different from AGENTSERVER_IMAGE (possibly historical). "
+                     "Check active Manager template bindings and sync configuration before rollout.")
     stats = _parse_result(output)
     _log.info(
         "fingerprint=%s containers created=%s skipped=%s templates created=%s skipped=%s",

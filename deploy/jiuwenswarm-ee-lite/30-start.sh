@@ -15,8 +15,7 @@ step "段1:mock LLM + 并行拉起核心四服务"
 start_mock_llm && wait_mock_llm || exit 1
 start_identity
 start_manager
-start_runtime
-start_gateway
+start_runtime_and_gateway || exit 1
 wait_core_ready || exit 1
 info "核心四服务全部就绪"
 

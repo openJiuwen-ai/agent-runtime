@@ -6,7 +6,6 @@
 set -euo pipefail
 
 NAMESPACE="chenhui"
-AGENT_SERVER_IMAGE="swr.cn-north-4.myhuaweicloud.com/openjiuwen/jiuwenclaw-agentserver-arm64:0.0.8s"
 JIUWENBOX_IMAGE="swr.cn-north-4.myhuaweicloud.com/openjiuwen/jiuwenclaw-sandbox-arm64:0.0.8s"
 LABEL="app=jiuwenswarm-agent-runtime"
 PORT="8091"
@@ -25,6 +24,8 @@ else
     exit
 fi
 
+# Select the matching release explicitly. Old hard-coded images ignore RPC credentials.
+AGENT_SERVER_IMAGE="${AGENT_SERVER_IMAGE:-${AGENTSERVER_IMAGE:?Set AGENTSERVER_IMAGE to a token-aware AgentServer image}}"
 echo "=== 1. 获取 agent-runtime pod ==="
 AGENT_RUNTIME_POD=$(kubectl get pod -n "${NAMESPACE}" -l "${LABEL}" \
          -o jsonpath='{.items[0].metadata.name}' 2>/dev/null || true)
@@ -35,6 +36,7 @@ if [ -z "${AGENT_RUNTIME_POD}" ]; then
 fi
 echo "  pod: ${AGENT_RUNTIME_POD}"
 
+python3 "$(dirname "$0")/agent_rpc_secret.py" "$NAMESPACE"
 TIME_STAMP=$(date +%s)
 echo "  request_id: cfg-${TIME_STAMP}"
 echo "=== 2. 发送 config_sync(三段式:容器段 + 模板段(持引用与 volumes)+ scope)==="
@@ -59,6 +61,7 @@ kubectl exec -n "${NAMESPACE}" "${AGENT_RUNTIME_POD}" -i -- \
         "container_id": "c-agentserver-main",
         "name": "jiuwenswarm-agentserver",
         "image": "${AGENT_SERVER_IMAGE}",
+        "envFrom": [{"secretRef": {"name": "jiuwenswarm-agent-rpc-verifier"}}],
         "imagePullPolicy": "IfNotPresent",
         "ports": [
           {"name": "sse", "containerPort": 8766},

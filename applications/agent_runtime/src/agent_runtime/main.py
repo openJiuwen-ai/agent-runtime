@@ -234,6 +234,7 @@ class OrchestratorSystemContext(SystemContext):
         self.sm_config_store = ConfigStore(
             self.db,
             sm_state,
+            deploy_mode=self.arc.deploy_mode,
             push_pool_config=self.rm_facade.update_pool_config,
             known_rm_scopes=self.rm_facade.known_scope_ids,
             bump_generation=self.rm_facade.bump_generation,
@@ -371,10 +372,14 @@ class OrchestratorSystemContext(SystemContext):
         await super().start()
         await sync_local_link_binding_state(self.db, self.link_mtls)
         await self.rm_sysctx.start()
-        # 启动即重建路由快照（消除首次 route 的冷启动窗口；失败降级到首次 route 重建）
+        # 普通快照可延迟到首次 route 重建；RPC 暖池迁移须在就绪前完成。
         try:
             await self.sm_config_store.ensure_snapshot()
         except Exception:  # noqa: BLE001
+            if self.sm_config_store.rpc_rollout_enabled:
+                # Lifespan only calls stop() after a successful start().
+                await self.stop()
+                raise
             self.logger.exception(
                 "routing snapshot rebuild failed at startup (defer to first route)"
             )

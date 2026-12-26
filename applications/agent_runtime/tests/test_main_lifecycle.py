@@ -8,6 +8,9 @@
 
 from __future__ import annotations
 
+from unittest.mock import AsyncMock
+
+import pytest
 from fakeredis.aioredis import FakeRedis
 from openjiuwen_runtime.foundation.db import SQLiteHandler
 from openjiuwen_runtime.service.config import ServiceConfig
@@ -30,10 +33,25 @@ async def _make_ctx(tmp_path):
     return ctx, redis_client, db
 
 
+async def test_rpc_pool_startup_failure_closes_resources(tmp_path, monkeypatch):
+    ctx, _, db = await _make_ctx(tmp_path)
+    monkeypatch.setenv("AGENT_RUNTIME_AGENT_RPC_SECRET", "jiuwenswarm-agent-rpc-verifier")
+
+    close = AsyncMock(wraps=db.disconnect)
+    monkeypatch.setattr(db, "disconnect", close)
+    monkeypatch.setattr(ctx.sm_config_store, "ensure_snapshot", AsyncMock(side_effect=RuntimeError("pool failed")))
+    with pytest.raises(RuntimeError, match="pool failed"):
+        await ctx.start()
+    close.assert_awaited_once()
+    assert await ctx.jobs_snapshot() == []
+
+
 async def test_rm_sysctx_does_not_reown_shared_resources(tmp_path, monkeypatch):
     """全生命周期共享 DB handler 的 connect/disconnect 各恰一次(SM ctx 正主,
     rm_sysctx 不重复持有)。"""
-    ctx, _, db = await _make_ctx(tmp_path)
+    ctx, redis_client, db = await _make_ctx(tmp_path)
+    close_redis = AsyncMock(wraps=redis_client.aclose)
+    monkeypatch.setattr(redis_client, "aclose", close_redis)
     calls = {"connect": 0, "disconnect": 0}
     real_connect, real_disconnect = db.connect, db.disconnect
 
@@ -49,10 +67,9 @@ async def test_rm_sysctx_does_not_reown_shared_resources(tmp_path, monkeypatch):
     monkeypatch.setattr(db, "disconnect", _disconnect)
 
     await ctx.start()
-    assert ctx.rm_sysctx._owns_db is False
-    assert ctx.rm_sysctx._owns_redis is False
     await ctx.stop()
 
+    close_redis.assert_awaited_once()
     assert calls == {"connect": 1, "disconnect": 1}, (
         "共享 DB handler 被重复 connect/disconnect(rm_sysctx 所有权泄漏)")
 

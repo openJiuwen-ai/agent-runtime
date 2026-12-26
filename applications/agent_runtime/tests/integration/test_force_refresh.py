@@ -68,6 +68,135 @@ async def _natural_idle(runtime: Runtime, session: str = "sess_1",
     raise AssertionError("pod never transitioned to idle via real lifecycle")
 
 
+# -------------------------------------------------------------- RPC 启动迁移
+
+
+@pytest.mark.parametrize("use_lua", [False, pytest.param(True, marks=requires_lua)])
+async def test_rpc_startup_reconciles_warm_pool_without_manager_sync(
+    db_handler, redis_client, k8s, use_lua, monkeypatch,
+):
+    runtime = Runtime(db_handler, redis_client, k8s, use_lua=use_lua)
+    monkeypatch.delenv("AGENT_RUNTIME_AGENT_RPC_SECRET", raising=False)
+    payload = _sync_payload(_tpl(
+        container_name="jiuwenswarm-agentserver", min_idle_pods=1,
+        scope_concurrency=6, pod_concurrency=1,
+        agent_env_from=[{"config_map_ref": {"name": "jiuwenswarm-agentserver-env"}},
+                        {"secret_ref": {"name": "jiuwenswarm-agent-rpc"}}],
+    ))
+    store = runtime.config_store
+    rm, sm = runtime.rm_state, runtime.sm_state
+    await store.config_sync(payload)
+    old_cfg = await rm.load_scope_config(SCOPE)
+    active = (await runtime.route("active"))["pod_id"]
+    idle = (await runtime.route("idle"))["pod_id"]
+    await sm.evict("idle")
+    await sm.redis.zrem(sm.k.scope_pods(SCOPE), idle)
+    await runtime.rm_facade.idle_consider(idle, SCOPE)
+    assert idle in await rm.idle_pods(SCOPE)
+    assert active in await sm.scope_pod_ids(SCOPE)
+
+    verifier = "jiuwenswarm-agent-rpc-verifier"
+    monkeypatch.setenv("AGENT_RUNTIME_AGENT_RPC_SECRET", verifier)
+    snapshot = await store.ensure_snapshot()
+    cfg = await rm.load_scope_config(SCOPE)
+    assert cfg["deploy_ver"] == snapshot.templates["tpl-1"].deploy_ver() != old_cfg["deploy_ver"]
+    sources = json.loads(cfg["pod_spec_json"])["main_container"]["env_from"]
+    assert [s["secret_ref"]["name"] for s in sources if s.get("secret_ref")] == [verifier]
+    assert active not in await sm.scope_pod_ids(SCOPE)
+    assert (await runtime.route("active"))["pod_id"] == active
+    deadline = await rm.drain_until(SCOPE)
+    assert deadline is not None
+    await store.ensure_snapshot()
+    assert await rm.drain_until(SCOPE) == deadline
+    assert not runtime.gen_bumps
+
+    # 模拟尚未升级的副本使用 Redis 缓存补位，本地没有 Secret 投影配置。
+    with monkeypatch.context() as old_worker:
+        old_worker.delenv("AGENT_RUNTIME_AGENT_RPC_SECRET")
+        await runtime.rm_sweeper.autoscale_once()
+    warm, = set(await rm.idle_pods(SCOPE)) - {idle}
+    assert (await rm.pod_info(warm))["deploy_ver"] == cfg["deploy_ver"]
+    await runtime.rm_sweeper.reconcile_once()
+    await runtime.rm_sweeper.reclaim_once()
+    assert {active, idle, warm} <= set(await rm.all_pod_ids())
+    assert (await runtime.route("new"))["pod_id"] == warm
+
+    changed = _sync_payload(_tpl(agent_image="agentserver:2.0"))
+    with pytest.raises(ConfigSyncBusy):
+        await store.config_sync(changed)
+    await rm.set_drain_until(SCOPE, deadline=1, ttl=60)
+    await runtime.rm_sweeper.reclaim_once()
+    assert set(await rm.all_pod_ids()) == {warm}
+    assert (await store.config_sync(changed))["ok"]
+
+
+async def test_rpc_startup_waits_for_sync_and_ignores_unrelated_scopes(runtime_no_lua, monkeypatch):
+    runtime = runtime_no_lua
+    store = runtime.config_store
+    monkeypatch.setenv("AGENT_RUNTIME_AGENT_RPC_SECRET", "jiuwenswarm-agent-rpc-verifier")
+    await store.ensure_snapshot()
+    assert not runtime.pool_pushes
+    await runtime.seed_template()
+    runtime.pool_pushes.clear()
+    await store.ensure_snapshot()
+    assert not runtime.pool_pushes
+
+    payload = _sync_payload(_tpl(
+        container_name="jiuwenswarm-agentserver", min_idle_pods=1,
+        agent_env_from=[{"config_map_ref": {"name": "jiuwenswarm-agentserver-env"}}],
+    ))
+    payload["scopes"].append(dict(payload["scopes"][0], scope_id="expired", index=1,
+                                  expires_at="2020-01-01T00:00:00Z"))
+    await store.config_sync(payload)
+    runtime.pool_pushes.clear()
+    state = runtime.sm_state
+    lock_key = state.k.lock_config_sync()
+    assert await state.try_lock(lock_key, ttl=30, token="test-config-sync")
+    try:
+        startup = asyncio.create_task(store.ensure_snapshot())
+        await asyncio.sleep(0)
+        assert not startup.done() and not runtime.pool_pushes
+        with pytest.raises(ConfigSyncBusy):
+            await store.config_sync(_sync_payload(_tpl()))
+    finally:
+        await state.unlock(lock_key, "test-config-sync")
+    await startup
+    pushes = {sid: (pool["min_idle_pods"], spec is not None)
+              for sid, pool, spec in runtime.pool_pushes}
+    assert pushes == {SCOPE: (1, True), "expired": (0, False)}
+    assert await runtime.rm_state.drain_until(SCOPE) is None
+
+
+async def test_rpc_first_acquire_persists_verifier_without_mutating_template(runtime_no_lua, monkeypatch):
+    runtime = runtime_no_lua
+    await runtime.seed_template(
+        container_name="jiuwenswarm-agentserver",
+        agent_env_from=[{"config_map_ref": {"name": "jiuwenswarm-agentserver-env"}}],
+    )
+    _, template = await runtime.config_store.resolve("user", "group", "bot")
+    verifier = "jiuwenswarm-agent-rpc-verifier"
+    monkeypatch.setenv("AGENT_RUNTIME_AGENT_RPC_SECRET", verifier)
+    await runtime.redis.delete(runtime.rm_state.k.scope_config(SCOPE))
+    await runtime.rm_orchestrator.acquire(SCOPE, template.deploy_subset(), template.pool_config())
+    cfg = await runtime.rm_state.load_scope_config(SCOPE)
+    cached = json.loads(cfg["pod_spec_json"])["main_container"]["env_from"]
+    assert cached == [*template.main_container["env_from"], {"secret_ref": {"name": verifier}}]
+    assert cfg["deploy_ver"] == template.deploy_ver()
+
+
+@pytest.mark.parametrize("mode", ["routing", "subprocess"])
+async def test_rpc_startup_only_reconciles_full_mode(db_handler, redis_client, k8s, mode, monkeypatch):
+    runtime = Runtime(db_handler, redis_client, k8s, use_lua=False, deploy_mode=mode)
+    await runtime.seed_template(
+        container_name="jiuwenswarm-agentserver",
+        agent_env_from=[{"config_map_ref": {"name": "jiuwenswarm-agentserver-env"}}],
+    )
+    runtime.pool_pushes.clear()
+    monkeypatch.setenv("AGENT_RUNTIME_AGENT_RPC_SECRET", "jiuwenswarm-agent-rpc-verifier")
+    await runtime.config_store.ensure_snapshot()
+    assert not runtime.pool_pushes
+
+
 # -------------------------------------------------------------- R1:全量自然周期
 
 @requires_lua

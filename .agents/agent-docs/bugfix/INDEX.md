@@ -42,6 +42,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [B_20261208_2145_gateway-user-plane-env](deploy/B_20261208_2145_gateway-user-plane-env.md) | B | 部署模板缺少 Gateway 企业版用户面认证所需的环境变量 | yechenzhen | 无独立 D：部署侧补齐配置，没有独立设计；行为来自 agent-gateway 仓库的设计 D-20261205-1646-enterprise-user-plane-auth（企业版用户面认证与准入收进 Gateway）。 |
+| [B_20261224_1117_agent-rpc-auth](deploy/B_20261224_1117_agent-rpc-auth.md) | B | 企业版 AgentServer HTTP 服务凭据自动配置 | zhangfuzhi | 无独立 D：用户已确认以独立 Secret 修复默认 HTTP 部署，沿用部署工具的凭据生命周期。 |
 
 <a id="module-manager"></a>
 

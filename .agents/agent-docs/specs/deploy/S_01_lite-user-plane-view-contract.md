@@ -8,7 +8,7 @@ modules:
   - jiuwenswarm/channels/web/enterprise_web_server
 files:
   - run/repos/jiuwenswarm/jiuwenswarm/channels/web/enterprise_web_server/enterprise_catalog.py
-  - deploy/jiuwenswarm-ee-lite/lib/services.sh
+  - applications/manager/manager_server/src/manager_server/core/user_console/shared_views.py
   - deploy/jiuwenswarm-ee-lite/tools/e2e_check.py
 created: 2026-12-15
 ---
@@ -18,8 +18,8 @@ created: 2026-12-15
 ## 契约
 
 用户面后端(`jiuwenswarm/channels/web/enterprise_web_server/enterprise_catalog.py`
-的 `Catalog` 类)按 **SQLAlchemy Table 列名**直查 sqlite 视图;部署工具
-(`deploy/jiuwenswarm-ee-lite/lib/services.sh` 的 `provision_views`)按 **同名列**
+的 `Catalog` 类)按 **SQLAlchemy Table 列名**读取 SQLite 视图。管理面启动时由
+`manager_server/core/user_console/shared_views.py` 的 `create_views` 统一
 供应这批视图。两侧列集合必须完全一致:
 
 ```
@@ -29,16 +29,18 @@ Catalog.tables() 的每个 Table 的列名集合 == manager.db 中同名视图�
 **任何一侧变化而另一侧未同步,用户面后端 `/ready` 即 503**(视图案
 `no such column`),用户面整体不可用。
 
-## 视图清单与当前列(2026-12-15,commit 524b2637 时点)
+## 视图清单与当前列
 
 | 视图 | 列(来自 Catalog 定义) |
 |---|---|
 | user_access_instance | cluster_id, cluster_name, gateway_http, gateway_ws |
 | user_access_instance_grant | cluster_id, subject_type, subject_id, login_policy, enabled, expires_at |
-| user_access_agent_resource | cluster_id, resource_id, resource_name, match_expr, enabled, expires_at, ref_template_id, upload_local_skill, allow_custom_connector, allow_skill_publish |
+| user_access_agent_resource | cluster_id, resource_id, resource_name, match_expr, enabled, expires_at, ref_template_id, upload_local_skill, allow_custom_connector, allow_skill_publish, upload_local_expert |
 | user_access_agent_definition | agent_config_template_id, runtime_template_id, agent_name |
 
 | user_access_instance_service_resource | cluster_id, resource_id, ref_template_id, priority, match_expr, enabled, expires_at |
+
+管理面视图包含 `upload_local_expert` 列，Lite 部署需使用声明该列的配套 Catalog。仅当模板数据中的同名字段为 JSON 布尔值 true 时允许上传；缺失、未绑定模板、字符串 "true" 和数值 1 均不授权。
 
 (user_access_agent_definition 的 Table 定义仍在 Catalog 类中,但已不在
 `tables()` 契约校验范围——视图存在但 Catalog 不再直查,列变化不触发本契约)
@@ -54,12 +56,8 @@ Catalog.tables() 的每个 Table 的列名集合 == manager.db 中同名视图�
 
 ## 变更协议
 
-1. **改 Catalog(Table 定义增删列)的人**:同一提交内同步
-   `lib/services.sh` 的 `provision_views`(sqlite 方言:JSON 列用
-   `COALESCE(json_extract(t.data,'$.key')='true',0)` 形式),并跑
-   `./deploy.sh verify`——其第 ⓪ 项断言会做列集合比对,不一致即 FAIL
-   并打印缺失/多余列名。
-2. **改 provision_views 的人**:确认与当期 Catalog 一致(跑 verify 即可)。
+1. 变更 Catalog 列时同步管理面的 `shared_views.py`，保持 SQLite 和服务端数据库的列定义一致。
+2. 变更共享视图后执行 `./deploy.sh verify`，核对管理面视图与当前 Catalog 的列集合。
 3. **视图案 no such column / ready 503 的排查入口**:
    `tools/e2e_check.py` 的 ⓪ 项输出会列出缺失列名;历史判别手法见
    `.agents/agent-docs/features/F_20261209_1825_jiuwenswarm-ee-lite-deploy.md`。

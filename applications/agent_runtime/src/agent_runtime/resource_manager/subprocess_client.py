@@ -132,6 +132,9 @@ _ENV_REF_PATTERN = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 def _expand_env_refs(value: str) -> str:
     def _sub(match: re.Match[str]) -> str:
         name = match.group(1)
+        # Service credentials must never be copied via template substitutions.
+        if name in {"JIUWENSWARM_AGENT_RPC_TOKEN", "JIUWENSWARM_AGENT_RPC_TOKEN_SHA256"}:
+            return match.group(0)
         resolved = os.environ.get(name)
         if resolved is None:
             logger.warning(
@@ -401,6 +404,14 @@ class SubprocessPodClient:
 
         # 进程级覆盖（必须压过模板 env）：
         env["AGENT_SERVER_HOST"] = self.host
+        # Old Lite templates also receive the launcher's credential. Keep the
+        # bootstrap allowlist unchanged for custom modules and launcher scripts.
+        verifier = os.getenv("JIUWENSWARM_AGENT_RPC_TOKEN_SHA256", "")
+        module = (os.getenv("AGENT_RUNTIME_SUBPROCESS_MODULE") or DEFAULT_MODULE).strip()
+        launcher = os.getenv("AGENT_RUNTIME_SUBPROCESS_LAUNCHER_SCRIPT", "").strip()
+        if verifier and module == DEFAULT_MODULE and not launcher:
+            env.pop("JIUWENSWARM_AGENT_RPC_TOKEN", None)
+            env["JIUWENSWARM_AGENT_RPC_TOKEN_SHA256"] = verifier
         # 每 Pod 独立工作区（同机多实例隔离，防 GatewayLock/配置互踩）。
         env["JIUWENSWARM_DATA_DIR"] = str(workspace)
         env.setdefault("JIUWENSWARM_HOME", str(workspace))

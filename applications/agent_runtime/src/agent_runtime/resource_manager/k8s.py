@@ -35,6 +35,7 @@ from ..config import LiteSecurityApproval
 from ..errors import DeployFailed
 from ..link_mtls import LinkMTLSConfig
 from ..mounts import normalize_mounts
+from ..spec_fields import with_agent_rpc_secret
 from .lite_security import precheck_lite_security, verify_lite_security
 from .models import POD_LABEL_KEY, POD_LABEL_VALUE, PodDeployInfo, PodInfo
 
@@ -726,6 +727,7 @@ class RealK8sPodClient(K8sPodClient):
         nfs_seen: dict[tuple[str, str], str] = {}  # 同 server+path 的 NFS
         ed_seen: dict[str, str] = {}  # 同模板卷名的 emptyDir
         csi_seen: dict[tuple, str] = {}  # 同 (driver, attributes) 的 CSI
+        main = with_agent_rpc_secret(main)
         container, volumes, annotations = self._build_container(
             c, main, role=MAIN_ROLE, idx=0, pod_id=pod_id, hp_seen=hp_seen,
             cm_seen=cm_seen, pvc_seen=pvc_seen, nfs_seen=nfs_seen,

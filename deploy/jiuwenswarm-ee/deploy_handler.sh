@@ -393,7 +393,8 @@ preflight_singleton_nfs() {
 # up 预检：目标组件的硬依赖必须就位——secret/redis 已由 resolve_targets 补齐，
 # 此处拦截基础服务（mariadb/minio 等）缺失
 preflight() {
-  if in_array agent-memory "${TARGETS[@]}"; then
+  if in_array agent-memory "${TARGETS[@]}" || in_array runtime "${TARGETS[@]}" ||
+     in_array agentserver "${TARGETS[@]}" || in_array gateway "${TARGETS[@]}"; then
     require_cmds python3
   fi
   preflight_singleton_nfs
@@ -794,7 +795,210 @@ prepare_memory_gateway() {
     "$resp" >/dev/null || error "记忆服务凭证 $name 不可用"
 }
 
+# A fresh install needs its backend first. An existing HTTP deployment needs
+# token-aware callers first, even when the old and new image tags match.
+plan_agent_rpc_upgrade() {
+  RPC_UPGRADE_BACKEND=""
+  [ "${DEPLOY_VARS[JIUWENSWARM_LINK_MTLS_MODE]}" != enforce ] || return 0
+  local backend=agentserver comp code
+  local -a ordered=()
+  if [ "${DEPLOY_VARS[AGENT_RUNTIME_DEPLOY_MODE]}" = full ]; then backend=runtime; fi
+  in_array "$backend" "${TARGETS[@]}" || return 0
+  code=$(component_probe_code gateway)
+  case "$code" in
+    404) return 0;;
+    200) ;;
+    *) error "Cannot check Gateway for RPC upgrade (HTTP $code)";;
+  esac
+  if ! in_array gateway "${TARGETS[@]}"; then
+    gateway_rpc_ready || error "Upgrade Gateway with the RPC credential before upgrading $backend"
+    return 0
+  fi
+  # Do not move Gateway ahead of a missing dependency during install recovery.
+  code=$(component_probe_code "$backend")
+  case "$code" in
+    404) return 0;;
+    200) ;;
+    *) error "Cannot check $backend for RPC upgrade (HTTP $code)";;
+  esac
+  for comp in "${TARGETS[@]}"; do
+    [ "$comp" != gateway ] || continue
+    if [ "$comp" = "$backend" ]; then ordered+=(gateway); fi
+    ordered+=("$comp")
+  done
+  TARGETS=("${ordered[@]}")
+  RPC_UPGRADE_BACKEND=$backend
+}
+
+gateway_rpc_ready() {
+  local resp code
+  resp="$(kctl_tmpdir)/rpc-gateway-rollout"
+  code=$(kctl_http GET "/apis/apps/v1/namespaces/$KCTL_NS/deployments/jiuwenswarm-gateway" "$resp")
+  [ "$code" = 200 ] || return 1
+  python3 - "$resp" "${DEPLOY_VARS[GATEWAY_IMAGE]}" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    obj = json.load(stream)
+spec, status = obj["spec"], obj.get("status", {})
+desired = spec.get("replicas", 1)
+gateway = next((c for c in spec["template"]["spec"]["containers"] if c["name"] == "gateway"), {})
+env = [item for item in gateway.get("env", []) if item["name"] == "JIUWENSWARM_AGENT_RPC_TOKEN"]
+ref = env[0].get("valueFrom", {}).get("secretKeyRef", {}) if len(env) == 1 else {}
+ready = (
+    gateway.get("image") == sys.argv[2]
+    and gateway.get("readinessProbe", {}).get("httpGet", {}).get("path") == "/api/v1/health/agent-rpc"
+    and ref.get("name") == "jiuwenswarm-agent-rpc" and ref.get("key") == "JIUWENSWARM_AGENT_RPC_TOKEN"
+    and not ref.get("optional") and desired > 0
+    and status.get("observedGeneration", 0) >= obj["metadata"]["generation"]
+    and all(status.get(key, 0) == desired for key in ("replicas", "updatedReplicas", "availableReplicas"))
+)
+sys.exit(0 if ready else 1)
+PY
+}
+
+wait_gateway_rpc_upgrade() {
+  local deadline=$((SECONDS + ${WAIT_TIMEOUT_SECS:-300}))
+  until gateway_rpc_ready; do
+    [ "$SECONDS" -lt "$deadline" ] || error "Gateway RPC rollout incomplete. Stopping before $RPC_UPGRADE_BACKEND"
+    sleep 2
+  done
+}
+
+# Only live Pod drift blocks the upgrade. Manager may retain historical templates.
+audit_agent_rpc_pods() {
+  [ "${DEPLOY_VARS[AGENT_RUNTIME_DEPLOY_MODE]}" = full ] || return 0
+  in_array runtime "${TARGETS[@]}" || return 0
+  _CURRENT_PHASE=agent_rpc_audit
+  progress_json phase phase="$_CURRENT_PHASE" state=start
+  local budget="${AGENT_RPC_AUDIT_TIMEOUT_SECS:-${DEPLOY_VARS[AGENT_RPC_AUDIT_TIMEOUT_SECS]:-${WAIT_TIMEOUT_SECS:-300}}}"
+  [[ "$budget" =~ ^[0-9]+$ ]] || error "AGENT_RPC_AUDIT_TIMEOUT_SECS must be a non-negative integer"
+  local resp code status remaining deadline=$((SECONDS + budget))
+  resp="$(kctl_tmpdir)/agent-rpc-pods"
+  while true; do
+    code=$(kctl_http GET "/api/v1/namespaces/$KCTL_NS/pods?labelSelector=jiuwenswarm-component%3Dagentserver" "$resp") ||
+      error "Cannot query AgentServer Pods in $KCTL_NS"
+    [ "$code" = 200 ] || error "Cannot verify AgentServer Pods in $KCTL_NS (HTTP $code)"
+    if check_agent_rpc_pods "$resp" "${DEPLOY_VARS[AGENTSERVER_IMAGE]}"; then
+      progress_json phase phase="$_CURRENT_PHASE" state=ok
+      return 0
+    else
+      status=$?
+    fi
+    [ "$status" = 10 ] || error "Invalid AgentServer Pod inventory in $KCTL_NS"
+    remaining=$((deadline - SECONDS))
+    [ "$remaining" -gt 0 ] || error "AgentServer rollout timed out in $KCTL_NS. Check AGENTSERVER_IMAGE and RPC Secret, sync Manager templates and drain outdated Pods"
+    info "Waiting for AgentServer image and RPC Secret rollout ($remaining s remaining)"
+    sleep "$((remaining < 5 ? remaining : 5))"
+  done
+}
+
+check_agent_rpc_pods() {
+  python3 - "$1" "$2" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding="utf-8") as stream:
+    pods = json.load(stream)["items"]
+if not isinstance(pods, list):
+    raise SystemExit(2)
+active = 0
+bad = 0
+for pod in pods:
+    if (pod.get("metadata") or {}).get("deletionTimestamp") or (
+        pod.get("status") or {}
+    ).get("phase") in ("Succeeded", "Failed"):
+        continue
+    active += 1
+    containers = pod["spec"]["containers"]
+    main = next((c for c in containers if c["name"] == "jiuwenswarm-agentserver"), containers[0])
+    key = "JIUWENSWARM_AGENT_RPC_TOKEN_SHA256"
+    env = main.get("env", [])
+    sources = main.get("envFrom", [])
+    refs = [e.get("secretRef", {}) for e in sources if not e.get("prefix")]
+    explicit = [e.get("valueFrom", {}).get("secretKeyRef", {}) for e in env if e["name"] == key]
+    if explicit:
+        refs = [ref for ref in explicit if ref.get("key") == key]
+    leaked = any(e["name"] == "JIUWENSWARM_AGENT_RPC_TOKEN" or
+                 e.get("valueFrom", {}).get("secretKeyRef", {}).get("name") == "jiuwenswarm-agent-rpc"
+                 for e in env) or any(e.get("secretRef", {}).get("name") == "jiuwenswarm-agent-rpc" for e in sources)
+    credential = not leaked and any(ref.get("name") == "jiuwenswarm-agent-rpc-verifier"
+                                    and not ref.get("optional") for ref in refs)
+    if main.get("image") != sys.argv[2] or not credential:
+        bad += 1
+        print("AgentServer drift:", pod["metadata"]["name"], "image=", main.get("image"),
+              "expected=", sys.argv[2], "rpcSecret=", credential, file=sys.stderr)
+if not active:
+    print("No active AgentServer Pods. Verify the saved image before provisioning:", sys.argv[2], file=sys.stderr)
+sys.exit(10 if bad else 0)
+PY
+}
+
+# Store only a reference in rendered manifests. Never rotate on retries or upgrades.
+prepare_agent_rpc_secret() (
+  umask 077
+  local name=jiuwenswarm-agent-rpc value resp code
+  value=$(python3 -c 'import base64, secrets; print(base64.b64encode(secrets.token_hex(32).encode()).decode())') ||
+    error "Cannot generate AgentServer RPC credential"
+  _ensure_deploy_secret_via_kctl "$KCTL_NS" "$name" JIUWENSWARM_AGENT_RPC_TOKEN "$value" || :
+  # Always derive from the stored value, including after a concurrent create.
+  resp="$(kctl_tmpdir)/agent-rpc-secret"
+  code=$(kctl_http GET "/api/v1/namespaces/$KCTL_NS/secrets/$name" "$resp")
+  [ "$code" = 200 ] || error "Unavailable AgentServer RPC Secret: $name"
+  value=$(python3 - "$resp" <<'PY'
+import base64, hashlib, json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        data = json.load(stream)["data"]
+    token = base64.b64decode(data["JIUWENSWARM_AGENT_RPC_TOKEN"], validate=True)
+    if len(data) != 1 or len(token) < 32 or not all(33 <= byte <= 126 for byte in token):
+        raise ValueError
+    print(base64.b64encode(hashlib.sha256(token).hexdigest().encode()).decode())
+except (KeyError, TypeError, ValueError, OSError):
+    sys.exit(1)
+PY
+  ) || error "Invalid AgentServer RPC Secret: $name"
+  name=jiuwenswarm-agent-rpc-verifier
+  if _ensure_deploy_secret_via_kctl "$KCTL_NS" "$name" JIUWENSWARM_AGENT_RPC_TOKEN_SHA256 "$value"; then
+    return 0
+  fi
+  code=$(kctl_http GET "/api/v1/namespaces/$KCTL_NS/secrets/$name" "$resp")
+  [ "$code" = 200 ] && python3 - "$resp" "$value" <<'PY' || error "Missing or mismatched AgentServer RPC verifier. Check both Secrets before rollout"
+import json, sys
+try:
+    with open(sys.argv[1], encoding="utf-8") as stream:
+        data = json.load(stream)["data"]
+except (KeyError, TypeError, ValueError, OSError):
+    sys.exit(1)
+sys.exit(0 if data == {"JIUWENSWARM_AGENT_RPC_TOKEN_SHA256": sys.argv[2]} else 1)
+PY
+)
+
+# OpenShift skips existing objects. Merge the named env entry without replacing envFrom.
+reconcile_agent_rpc_env() {
+  local kind=deployments name container entry patch code extra=""
+  case "$1" in
+    gateway) name=jiuwenswarm-gateway; container=gateway;;
+    agentserver) kind=statefulsets; name=jiuwenswarm-agentserver; container=$name;;
+    runtime) name=jiuwenswarm-agent-runtime; container=agent-runtime;;
+    *) return 0;;
+  esac
+  entry='{"name":"JIUWENSWARM_AGENT_RPC_TOKEN","value":null,"valueFrom":{"secretKeyRef":{"name":"jiuwenswarm-agent-rpc","key":"JIUWENSWARM_AGENT_RPC_TOKEN"}}}'
+  if [ "$1" = runtime ]; then
+    entry='{"name":"AGENT_RUNTIME_AGENT_RPC_SECRET","value":"jiuwenswarm-agent-rpc-verifier"}'
+  elif [ "$1" = agentserver ]; then
+    entry='{"name":"JIUWENSWARM_AGENT_RPC_TOKEN_SHA256","value":null,"valueFrom":{"secretKeyRef":{"name":"jiuwenswarm-agent-rpc-verifier","key":"JIUWENSWARM_AGENT_RPC_TOKEN_SHA256"}}},{"name":"JIUWENSWARM_AGENT_RPC_TOKEN","$patch":"delete"}'
+  fi
+  if [ "$1" = gateway ] && [ "${DEPLOY_VARS[JIUWENSWARM_LINK_MTLS_MODE]:-off}" != enforce ]; then
+    extra=',"readinessProbe":{"httpGet":{"path":"/api/v1/health/agent-rpc","port":"web-ws"}}'
+  fi
+  patch=$(printf '{"spec":{"template":{"spec":{"containers":[{"name":"%s","env":[%s]%s}]}}}}' "$container" "$entry" "$extra")
+  code=$(kctl_patch_strategic "/apis/apps/v1/namespaces/$KCTL_NS/$kind/$name" "$patch" "$(kctl_tmpdir)/rpc-env-response")
+  [ "$code" = 200 ] || error "Cannot update AgentServer RPC settings for $name (HTTP $code)"
+}
+
 component_prepare() { # $1=组件
+  case "$1" in
+    # The subshell already reports the specific error and failed summary.
+    gateway|runtime|agentserver) prepare_agent_rpc_secret || exit 1;;
+  esac
   case "$1" in
     agent-memory) prepare_memory_gateway;;
     gateway) link_mtls_prepare; gateway_user_plane_env_snapshot;;
@@ -828,6 +1032,7 @@ deploy_component() { # $1=组件 $2=序号 $3=总数
   kctl_run apply "${paths[@]}"
   if ! is_k8s_cluster; then
     reconcile_link_mtls "$comp"
+    reconcile_agent_rpc_env "$comp"
     case "$comp" in
       web) reconcile_web_tls;;
     esac
@@ -838,6 +1043,9 @@ deploy_component() { # $1=组件 $2=序号 $3=总数
   esac
   ensure_workload "${paths[@]}"
   wait_ready "$comp"
+  if [ "$comp" = gateway ] && [ -n "${RPC_UPGRADE_BACKEND:-}" ]; then
+    wait_gateway_rpc_upgrade
+  fi
   KCTL_NS="$saved_ns"
   progress_json component component="$comp" index="$idx" total="$n" state=ok
   _CURRENT_COMPONENT=""

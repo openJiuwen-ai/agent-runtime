@@ -21,6 +21,7 @@
 # agentserver 先于 gateway；OBSERVABILITY_ENABLED=false（默认）时跳过观测栈。
 # 命令幂等，可重复执行，已存在资源跳过；副本/镜像与配置不一致时自动 PATCH 对齐。
 # 环境变量：WAIT_TIMEOUT_SECS —— Pod 就绪等待预算，默认 300s（首次拉取镜像建议调大）
+#           AGENT_RPC_AUDIT_TIMEOUT_SECS —— full 模式在役 AgentServer Pod 排空核验预算，默认取 WAIT_TIMEOUT_SECS
 #
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -91,6 +92,7 @@ main() {
     progress_json phase phase=render state=ok
     _CURRENT_PHASE=preflight; progress_json phase phase=preflight state=start
     preflight
+    plan_agent_rpc_upgrade
     progress_json phase phase=preflight state=ok
     _CURRENT_PHASE=apply; progress_json phase phase=apply state=start
     run_phase apply "部署" "${TARGETS[@]}"
@@ -100,6 +102,7 @@ main() {
     progress_json phase phase=import_defaults state=start
     maybe_import_runtime_defaults
     progress_json phase phase=import_defaults state=ok
+    audit_agent_rpc_pods
     progress_json summary status=success elapsed="$SECONDS"
   else
     # 卸载不渲染，直接消费 conf/ 现有清单（上次 up 渲染的部署时形态）：

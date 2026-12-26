@@ -165,8 +165,7 @@ EOF
     ensure_built || exit 1
     mkdir -p "$DATA_DIR/agentserver_pods" "$DATA_DIR/gateway_workspace"
     start_mock_llm && wait_mock_llm || exit 1
-    start_runtime
-    start_gateway
+    start_runtime_and_gateway || exit 1
     wait_runtime_ready || exit 1
     cat <<EOF
 

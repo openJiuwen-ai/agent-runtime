@@ -24,6 +24,13 @@ component_autoprovision() {
 
 # 组件 → conf/ 下 yaml 清单（依赖序：envfile/secret 在前，PVC 次之，工作负载最后）
 component_files() {
+  # The AgentServer workload is owned by Runtime in full mode only.
+  if [ "$1" = agentserver ] || { [ "$1" = runtime ] && [ "${DEPLOY_VARS[AGENT_RUNTIME_DEPLOY_MODE]}" = full ]; }; then
+    if [ "${DEPLOY_VARS[AGENTSERVER_NETWORK_POLICY_ENABLED]:-false}" = true ] ||
+       { [ "${CMD:-}" = down ] && [ -f "$CONF_DIR/agentserver-network-policy.yaml" ]; }; then
+      printf '%s ' agentserver-network-policy.yaml
+    fi
+  fi
   case "$1" in
     nfs)            echo "nfs.yaml";;
     nfs-sc)         echo "nfs-sc.yaml";;

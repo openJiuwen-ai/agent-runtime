@@ -69,6 +69,8 @@ spec:
             - secretRef:
                 name: jiuwenswarm-secret-configmap
           env:
+            - name: AGENT_RUNTIME_AGENT_RPC_SECRET
+              value: jiuwenswarm-agent-rpc-verifier
             - name: AGENT_RUNTIME_MODE
               value: "server"
             # 三模式部署形态（full | routing；off 时本组件不部署，由部署工具保证）
