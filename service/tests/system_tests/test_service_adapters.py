@@ -15,6 +15,7 @@ from starlette.testclient import TestClient
 from openjiuwen_runtime.service import (
     App,
     Envelope,
+    ResponseEnvelope,
     SystemContext,
     TypedAppContext,
     ValidationError,
@@ -121,6 +122,43 @@ async def test_rest_error_returns_non_200_with_error_envelope():
         assert body["ok"] is False
         assert body["error_code"] == "validation"
         assert "nope" in body["error_message"]
+
+
+@pytest.mark.system
+@pytest.mark.parametrize("transport", ["rest", "ws"])
+def test_response_model_preserves_error_envelope(transport):
+    class Success(BaseModel):
+        value: str
+
+    app = App(_ctx_factory)
+
+    @app.handle("lookup", response_model=Success)
+    async def lookup(ctx, env: Envelope):
+        return ResponseEnvelope(
+            type=env.type,
+            metadata=env.metadata,
+            rawdata={"reason": "busy"},
+            ok=False,
+            error_code="cache_unavailable",
+            error_message="try again",
+            retry_after=3,
+        )
+
+    with TestClient(app.asgi) as client:
+        if transport == "rest":
+            response = client.post("/api/lookup", json=_env("lookup"))
+            assert response.status_code == 503
+            body = response.json()
+        else:
+            with client.websocket_connect("/ws") as ws:
+                ws.send_json(_env("lookup"))
+                body = ws.receive_json()
+
+    assert body["ok"] is False
+    assert body["error_code"] == "cache_unavailable"
+    assert body["error_message"] == "try again"
+    assert body["retry_after"] == 3
+    assert body["rawdata"] == {"reason": "busy"}
 
 
 # ---------- REST 前置校验失败（422，未进 router）----------
