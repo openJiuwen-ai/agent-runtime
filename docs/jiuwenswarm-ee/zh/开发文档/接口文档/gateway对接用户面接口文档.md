@@ -1178,7 +1178,7 @@ SSE 的 `event` 是事件名，`data` 是事件内容，不再包 `{request_id, 
 | `base64Data` / `base64_data` | string | 与 path 二选一 | 解码后 ≤10MB；`data:...;base64,` 前缀自动剥离。上传正文 |
 | `_persisted` + `path` | bool+string | 否 | path 须存在否则丢弃。网关预上传大图直接透传 |
 
-- **处理**：图片落盘 `agent/sessions/<sid>/uploads/<安全文件名>`（同名原子去重）；**超过 4MB E2A 预算的**在网关解码后经 E2A 分块上传（2MB/块）替换为 `_persisted:true` 落盘记录；上传失败**保留原 base64** 由下游报可重试错误（网关不重复解码）。
+- **处理**：图片落盘 `agent/sessions/<sid>/uploads/<安全文件名>`（同名原子去重）；**超过 4MB E2A 预算的**在网关解码后经 E2A 分块上传（2MB/块）替换为 `_persisted:true` 落盘记录；上传失败**保留原 base64** 由下游报可重试错误（网关不重复解码）。企业版落盘前按当前配额策略缓存做门禁；策略刚变更时与 §6.18 相同，按重载后的额度判断。
 - **返回参数**：
 
 | 字段名 | 类型 | 必填 | 说明 |
@@ -1221,7 +1221,7 @@ SSE 的 `event` 是事件名，`data` 是事件内容，不再包 `{request_id, 
 | `documents` | array | 条件 | 与 `media_items` 至少提供一种文档项 |
 | `media_items` | array | 条件 | 只处理 `type` 为 `document` 的项 |
 
-单项解码后不超过 100MB，企业版最多 20 项。超限项进入 `document_errors`，不静默丢弃。
+单项解码后不超过 100MB，企业版最多 20 项。超限项进入 `document_errors`，不静默丢弃。企业版落盘前按当前配额策略缓存做门禁；策略刚变更时与 §6.18 相同，按重载后的额度判断。
 
 - **返回参数**：
 
@@ -1243,7 +1243,7 @@ SSE 的 `event` 是事件名，`data` 是事件内容，不再包 `{request_id, 
 | `files` | array | 是 | 项含 `url` 或 `uri`，可选 `name` / `filename` |
 | `overwrite` | bool | 否 | 缺省 false |
 
-- **返回参数**：失败项带 `error`，整体仍 `ok=true`。企业 OBS：1–20 项，图片不超过 10MiB，超配额 `WORKSPACE_QUOTA_EXCEEDED`。
+- **返回参数**：失败项带 `error`，整体仍 `ok=true`。企业 OBS：1–20 项，图片不超过 10MiB，超配额 `WORKSPACE_QUOTA_EXCEEDED`。Agent 落盘前门禁按进程内配额策略缓存判断；管理面改策略并投影到 Gateway 后，在线 AgentServer 会重载该缓存，同一会话再导入原先超额的附件时按新额度判断。通知未到达时，导入路径按 60 秒 TTL 再读 Gateway 库。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
@@ -3013,9 +3013,14 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 - **接口名称**：工作区用量（`workspace.usage`）
 - **请求方法**：`GET`
 - **请求路径**：`/api/v1/workspace/usage`
-- **请求参数**：无
+- **请求参数**（Query，均可选）：
 
-- **说明**：身份取自请求的 `group_id` / `bot_id` / `user_id`。
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `force_refresh` | bool | 否 | 为真时 Gateway 转发 Agent 同步 `du`。用户点击刷新时传；首次进入与横幅轮询不传 |
+| `session_id` | string | 否 | 真实聊天会话 id |
+
+- **说明**：身份取自请求的 `group_id` / `bot_id` / `user_id`。默认读 Gateway `workspace_quota_usage`。缓存未命中或 `force_refresh` 时再向 Agent 查询并由 Gateway 写库。缓存 `reported_at` 超过 TTL（默认 300 秒，环境变量 `GATEWAY_WORKSPACE_USAGE_CACHE_TTL_SECONDS`）时先返回旧值，再后台刷新。
 - **返回参数**：
 
 | 字段名 | 类型 | 必填 | 说明 |

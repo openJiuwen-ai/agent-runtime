@@ -110,7 +110,7 @@ Content-Type: application/json
 - **形态**：仅同步写——`POST` 创建、`PATCH /{id}` 更新、`DELETE /{id}` 删除；**无**列表/详情。
 - **ID**：创建 Body **必须**带 Manager 已生成的 `template_id`（A2A 访问策略为 `policy_id`）。
 - **路径参数**：`template_id` / `policy_id` / `rule_id` / `resource_id` 长度 1–100（规则 ID 上限 64）。
-- **副作用**：多数写成功后 `trigger_runtime_config_update()`，通知 Runtime `config_refresh`；**例外**：`cron-policy`、`user-preference-default`、配额策略/用量、`instance-data-lifecycle` 不走该通知（或按各自服务约定）。
+- **副作用**：多数写成功后 `trigger_runtime_config_update()`，通知 Runtime `config_refresh`；**例外**：`cron-policy`、`user-preference-default`、配额策略/用量、`instance-data-lifecycle` 不走该通知（或按各自服务约定）。工作区配额策略 `PUT` / `DELETE` 成功后，Gateway 向本集群已知 AgentServer 广播 `workspace.quota_policy.refresh`，见 §17.1、§17.2。
 
 
 | 操作 | 方法 | 路径模式 |
@@ -1164,7 +1164,7 @@ Manager REST 写
 
 ## 17. 工作区配额（`/api/v1/workspace-quota`）
 
-一套 Gateway 对应一个集群；策略表**不含** `cluster_id`。详细选路与阈值语义见 [用户空间配额管理设计](../设计文档/用户空间配额管理设计.md)。
+一套 Gateway 对应一个集群；策略表**不含** `cluster_id`。详细选路与阈值语义见 [用户空间配额管理设计](../设计文档/用户空间配额管理设计.md)。投影写入或删除成功后，Gateway 通知本集群已知 AgentServer 强制重载进程内策略缓存。通知失败只记日志，不回滚已写入的 Gateway 策略，投影接口仍返回成功。单次超时 5 秒，最多 3 次，只重试失败目标。没有在线 AgentServer 时同样记日志；Pod 启动后会再从库加载。导入等路径在通知未到达时按 60 秒 TTL 再读 Gateway 库。
 
 
 
@@ -1193,7 +1193,7 @@ Manager REST 写
 
 
 - **返回参数**：`data` 为 `null`
-- **副作用**：不触发 Runtime `config_refresh`
+- **副作用**：不触发 Runtime `config_refresh`。写入成功后向本集群已知 AgentServer 广播 `workspace.quota_policy.refresh`（AgentServer `POST /api/v1/workspace/quota-policies/refresh`）。通知失败不影响本接口成功响应。
 - **请求示例**：
 
 ```json
@@ -1219,6 +1219,7 @@ Manager REST 写
 - **请求路径**：`/api/v1/workspace-quota/policies/{policy_id}`
 - **请求参数**（Body）：`{}`
 - **返回参数**：`data` 为 `null`
+- **副作用**：不触发 Runtime `config_refresh`。删除成功后同样广播 `workspace.quota_policy.refresh`。目标行已不存在时仍返回成功。通知失败不影响本接口成功响应。
 
 
 
