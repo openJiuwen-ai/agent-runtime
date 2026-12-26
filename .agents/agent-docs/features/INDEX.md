@@ -133,6 +133,7 @@ generated: true
 | [F_20261216_1257_enterprise-web-compact-admin](F_20261216_1257_enterprise-web-compact-admin.md) | F | 企业版 Web /compact 命令管理面配置（批次一） | hanxinyang | 无独立 D：无独立 D：按需求实施。 |
 | [F_20261217_1154_ee-agent-memory-deploy](F_20261217_1154_ee-agent-memory-deploy.md) | F | JiuwenSwarm 企业版随产品部署 Agent Memory | xy3pe | 无独立 D：按已确认的单副本方案复用产品面组件编排和 Manager 部署参数传递机制，不引入新的调度协议、配置表或页面。 |
 | [F_20261221_1605_enterprise-web-mcp-admin](F_20261221_1605_enterprise-web-mcp-admin.md) | F | 企业版 Web /mcp 命令管理面配置（批次二） | hanxinyang | 无独立 D：无独立 D：按需求实施。 |
+| B_20261225_1743_team-quota-int32max（agent-gateway 仓 bugfix/enterprise） | B | 团队配额三参数上限放宽到 INT32_MAX（本仓为 manager 侧配套：服务、管理面前端与文档） | zmingh | 主文档见 agent-gateway 仓 B_20261225_1743_team-quota-int32max；本仓不另建 B。 |
 
 <a id="module-resource_manager"></a>
 
