@@ -620,6 +620,9 @@ class JobRunner:
                 )
             ok = finished
             aborted = not finished
+        except asyncio.CancelledError:
+            aborted = True
+            raise
         except asyncio.TimeoutError:
             timed_out = True
             logger.warning(
