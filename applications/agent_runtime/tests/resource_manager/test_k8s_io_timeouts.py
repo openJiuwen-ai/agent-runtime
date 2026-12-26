@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import sys
 import types
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -87,14 +88,15 @@ def _fake_pod() -> types.SimpleNamespace:
     )
 
 
-def _armed_client(core: _FakeCore) -> RealK8sPodClient:
-    """跳过真实 kubernetes_asyncio 初始化,直接注入 fake CoreV1Api。"""
-    client = RealK8sPodClient()
-    client._core = core
-    client._client = _AnyAttrClient()
-    client._api_client = _StubApiClient()
-    client._loaded = True
-    return client
+class _ArmedClient(RealK8sPodClient):
+    """Inject fake APIs without initializing a Kubernetes connection."""
+
+    def __init__(self, core: _FakeCore, **api):
+        super().__init__()
+        self._core = core
+        self._client = _AnyAttrClient(**api)
+        self._api_client = _StubApiClient()
+        self._loaded = True
 
 
 def _install_k8s_stub(monkeypatch) -> tuple[list[_StubApiClient], type]:
@@ -135,7 +137,7 @@ def _install_k8s_stub(monkeypatch) -> tuple[list[_StubApiClient], type]:
 async def test_all_k8s_calls_carry_request_timeout():
     """create/read/list/delete 四处调用必须带 _request_timeout 且值正确。"""
     core = _FakeCore()
-    client = _armed_client(core)
+    client = _ArmedClient(core)
 
     await client.deploy({"main_container": {"name": "agent",
                                             "image": "agentserver:1.0"},
@@ -158,15 +160,48 @@ async def test_read_timeout_is_not_treated_as_404():
     """read 超时(无 .status)不得被当成 NotFound 吞掉——必须显式上抛。"""
     core = _FakeCore()
     core.raise_on["read"] = asyncio.TimeoutError()
-    client = _armed_client(core)
+    client = _ArmedClient(core)
     with pytest.raises(asyncio.TimeoutError):
         await client.get_pod("p1", "default")
+
+
+@pytest.mark.parametrize("deployment", [False, True])
+async def test_memory_inventory_includes_cold_pods_and_preserves_delete_grace(deployment):
+    class Missing(Exception):
+        status = 404
+
+    core = _FakeCore()
+    workload = types.SimpleNamespace(spec=types.SimpleNamespace(replicas=2), status=None)
+    apps = AsyncMock()
+    apps.read_namespaced_stateful_set.return_value = workload
+    if deployment:
+        apps.read_namespaced_stateful_set.side_effect = Missing()
+        apps.read_namespaced_deployment.return_value = workload
+    client = _ArmedClient(core, exceptions=types.SimpleNamespace(ApiException=Missing), AppsV1Api=lambda _: apps)
+    cold, terminating, finished = _fake_pod(), _fake_pod(), _fake_pod()
+    cold.metadata.uid = "new"
+    cold.status.conditions = []
+    cold.status.start_time = None
+    terminating.metadata.deletion_timestamp = "now"
+    finished.status.phase = "Failed"
+    core.list_namespaced_pod = AsyncMock(return_value=types.SimpleNamespace(items=[cold, terminating, finished]))
+    pods, expected, rolling = await client.memory_pods()
+    assert expected == 2 and len(pods) == 1 and rolling is True
+    assert pods[0]["pod_uid"] == "new" and pods[0]["ready"] is False
+    assert pods[0]["ephemeral"] == deployment
+    core.list_namespaced_pod.assert_awaited_once_with(
+        namespace="default", label_selector="app=jiuwenswarm-agent-memory", _request_timeout=LIST_TIMEOUT)
+    await client.restart_memory_pod("p1", "new")
+    _, deletion = core.calls[-1]
+    assert deletion["body"].preconditions.uid == "new"
+    assert not hasattr(deletion["body"], "grace_period_seconds")
+    assert deletion["_request_timeout"] == DELETE_TIMEOUT
 
 
 async def test_delete_timeout_maps_to_deploy_failed():
     core = _FakeCore()
     core.raise_on["delete"] = asyncio.TimeoutError()
-    client = _armed_client(core)
+    client = _ArmedClient(core)
     with pytest.raises(DeployFailed):
         await client.delete("p1", "default")
 

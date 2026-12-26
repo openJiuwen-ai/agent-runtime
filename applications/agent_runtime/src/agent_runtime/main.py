@@ -27,8 +27,8 @@ from openjiuwen_runtime.service import App, SystemContext
 from openjiuwen_runtime.service.config import ServiceConfig
 from openjiuwen_runtime.service.context import redis_compat
 
+from . import config_plane, redis_lua_mode
 from . import errors as app_errors
-from . import redis_lua_mode
 from .config import (
     SERVICE_PREFIX,
     AgentRuntimeConfig,
@@ -647,6 +647,7 @@ def create_app(
     registry = MetricsRegistry()
     app.use(request_metrics_middleware(registry))
     app.asgi.state.metrics = registry
+    app.asgi.include_router(config_plane.router)
     _register_healthz(app)
     register_visualization_api(app, registry=registry)
     register_handlers(app)
