@@ -498,7 +498,7 @@ read_pods() { # $1=label selector $2=期望镜像（空格分隔多值；空=不
 
 # 确保工作负载副本数与镜像和渲染清单一致
 ensure_workload() {
-  local yaml res resp code want cur img new cname p
+  local yaml res resp code want cur images p
   local tmp; tmp=$(kctl_tmpdir)
   local -a reslist=()
   for yaml in "$@"; do
@@ -511,18 +511,24 @@ ensure_workload() {
       # 期望值/现值一次读齐（resp 文件由 GET 与 PATCH 复用）
       want=$(yq '.spec.replicas' "$res")
       cur=$(yq '.spec.replicas' "$resp")
-      img=$(yq -r '.spec.template.spec.containers[0].image' "$resp")
-      new=$(yq -r '.spec.template.spec.containers[0].image' "$res")
-      cname=$(yq -r '.spec.template.spec.containers[0].name' "$resp")
+      # Match existing managed containers by name before the scale PATCH reuses resp.
+      images=$(yq eval-all -o=json -I=0 '
+        (select(fileIndex == 0) | .spec.template.spec.containers) as $desired |
+        select(fileIndex == 1) |
+        [.spec.template.spec.containers[] as $live | $desired[] |
+          select(.name == $live.name and .image != $live.image and
+            (.image // "") != "" and ($live.image // "") != "") |
+          {"name": .name, "image": .image}]
+      ' "$res" "$resp") || error "Cannot compare images for $KCTL_KIND/$KCTL_NAME"
       if [ "$want" != "null" ] && [ "$cur" != "$want" ]; then
         info "${KCTL_KIND,,}/$KCTL_NAME 副本 $cur → $want（PATCH 恢复）"
         code=$(kctl_patch "$p/$KCTL_NAME" "{\"spec\":{\"replicas\":$want}}" "$resp")
         [ "$code" = 200 ] || error "PATCH scale 失败 → HTTP $code"
       fi
-      if [ "$img" != "null" ] && [ -n "$img" ] && [ "$new" != "null" ] && [ -n "$new" ] && [ "$new" != "$img" ]; then
-        info "${KCTL_KIND,,}/$KCTL_NAME 镜像 → $new（PATCH 触发滚动更新）"
+      if [ "$images" != "[]" ]; then
+        info "$KCTL_KIND/$KCTL_NAME updating container images: $images"
         code=$(kctl_patch_strategic "$p/$KCTL_NAME" \
-          "{\"spec\":{\"template\":{\"spec\":{\"containers\":[{\"name\":\"$cname\",\"image\":\"$new\"}]}}}}" \
+          "{\"spec\":{\"template\":{\"spec\":{\"containers\":$images}}}}" \
           "$resp")
         [ "$code" = 200 ] || error "PATCH image 失败 → HTTP $code"
       fi
