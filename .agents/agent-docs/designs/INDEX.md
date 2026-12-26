@@ -14,4 +14,58 @@ generated: true
 
 | 模块 |
 |---|
-| — |
+| [applications/agent_runtime](#module-applications-agent_runtime) |
+| [applications/manager](#module-applications-manager) |
+| [deploy](#module-deploy) |
+| [resource_manager](#module-resource_manager) |
+| [session_manager](#module-session_manager) |
+
+<a id="module-applications-agent_runtime"></a>
+
+## applications/agent_runtime
+
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261223-1018-pod-level-config-delivery](active/D-20261223-1018-pod-level-config-delivery/design.md) | JiuwenSwarm 企业版 Pod 级配置下发设计 | in-development | robin1217 | config | 2026-12-25 |
+
+<a id="module-applications-manager"></a>
+
+## applications/manager
+
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261223-1018-pod-level-config-delivery](active/D-20261223-1018-pod-level-config-delivery/design.md) | JiuwenSwarm 企业版 Pod 级配置下发设计 | in-development | robin1217 | config | 2026-12-25 |
+
+<a id="module-deploy"></a>
+
+## deploy
+
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261223-1018-pod-level-config-delivery](active/D-20261223-1018-pod-level-config-delivery/design.md) | JiuwenSwarm 企业版 Pod 级配置下发设计 | in-development | robin1217 | config | 2026-12-25 |
+
+<a id="module-resource_manager"></a>
+
+## resource_manager
+
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261223-1018-pod-level-config-delivery](active/D-20261223-1018-pod-level-config-delivery/design.md) | JiuwenSwarm 企业版 Pod 级配置下发设计 | in-development | robin1217 | config | 2026-12-25 |
+
+<a id="module-session_manager"></a>
+
+## session_manager
+
+### 开发中 (active)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261223-1018-pod-level-config-delivery](active/D-20261223-1018-pod-level-config-delivery/design.md) | JiuwenSwarm 企业版 Pod 级配置下发设计 | in-development | robin1217 | config | 2026-12-25 |

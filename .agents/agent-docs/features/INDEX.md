@@ -51,6 +51,7 @@ generated: true
 | [2026-11-subprocess-deploy-mode](2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](../designs/archive/Agent-Runtime-HLD.md) |
 | [2026-12-runtime-template-init-container](2026-12-runtime-template-init-container.md) | F | 运行时模板 initContainer 装配模式 + 容器模板 restartPolicy | taoliankuan123 | 无独立 D：依据外部 spiffe 方案 v2（非本仓 D 资产）；两级分工、指纹兼容与被否方案记录在本文，无独立设计 |
 | [F_20261208_1144_csi-volume-source](F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
+| [F_20261223_1907_pod-level-config-delivery](F_20261223_1907_pod-level-config-delivery.md) | F | 企业版 Memory Pod 级配置下发 | robin1217 | [D-20261223-1018-pod-level-config-delivery](../designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
 
 <a id="module-applications-manager"></a>
 
@@ -65,6 +66,7 @@ generated: true
 | [2026-09-http-sse-link-mtls](2026-09-http-sse-link-mtls.md) | F | HTTP/SSE 内部链路 mTLS | u010240195 | [http-sse-link-mtls-design](../designs/archive/http-sse-link-mtls-design.md) |
 | [2026-12-runtime-template-init-container](2026-12-runtime-template-init-container.md) | F | 运行时模板 initContainer 装配模式 + 容器模板 restartPolicy | taoliankuan123 | 无独立 D：依据外部 spiffe 方案 v2（非本仓 D 资产）；两级分工、指纹兼容与被否方案记录在本文，无独立设计 |
 | [F_20261208_1144_csi-volume-source](F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
+| [F_20261223_1907_pod-level-config-delivery](F_20261223_1907_pod-level-config-delivery.md) | F | 企业版 Memory Pod 级配置下发 | robin1217 | [D-20261223-1018-pod-level-config-delivery](../designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
 
 <a id="module-deploy"></a>
 
@@ -82,6 +84,7 @@ generated: true
 | [2026-11-subprocess-deploy-mode](2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](../designs/archive/Agent-Runtime-HLD.md) |
 | [2026-12-09-jiuwenswarm-ee-lite-deploy](F_20261209_1825_jiuwenswarm-ee-lite-deploy.md) | F | jiuwenswarm 企业版 lite 单机部署:纯 shell 编排 + 三仓克隆 + 一键 init | caoyuzhe | 无独立 D：单机部署编排,无上游设计资产;关键取舍与上游 skew 补偿记录在本文 |
 | [F_20261217_1154_ee-agent-memory-deploy](F_20261217_1154_ee-agent-memory-deploy.md) | F | JiuwenSwarm 企业版随产品部署 Agent Memory | xy3pe | 无独立 D：按已确认的单副本方案复用产品面组件编排和 Manager 部署参数传递机制，不引入新的调度协议、配置表或页面。 |
+| [F_20261223_1907_pod-level-config-delivery](F_20261223_1907_pod-level-config-delivery.md) | F | 企业版 Memory Pod 级配置下发 | robin1217 | [D-20261223-1018-pod-level-config-delivery](../designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
 
 <a id="module-deploy-jiuwenswarm-ee"></a>
 
@@ -119,6 +122,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261208_1144_csi-volume-source](F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
+| [F_20261223_1907_pod-level-config-delivery](F_20261223_1907_pod-level-config-delivery.md) | F | 企业版 Memory Pod 级配置下发 | robin1217 | [D-20261223-1018-pod-level-config-delivery](../designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
 
 <a id="module-manager"></a>
 
@@ -133,7 +137,6 @@ generated: true
 | [F_20261216_1257_enterprise-web-compact-admin](F_20261216_1257_enterprise-web-compact-admin.md) | F | 企业版 Web /compact 命令管理面配置（批次一） | hanxinyang | 无独立 D：无独立 D：按需求实施。 |
 | [F_20261217_1154_ee-agent-memory-deploy](F_20261217_1154_ee-agent-memory-deploy.md) | F | JiuwenSwarm 企业版随产品部署 Agent Memory | xy3pe | 无独立 D：按已确认的单副本方案复用产品面组件编排和 Manager 部署参数传递机制，不引入新的调度协议、配置表或页面。 |
 | [F_20261221_1605_enterprise-web-mcp-admin](F_20261221_1605_enterprise-web-mcp-admin.md) | F | 企业版 Web /mcp 命令管理面配置（批次二） | hanxinyang | 无独立 D：无独立 D：按需求实施。 |
-| B_20261225_1743_team-quota-int32max（agent-gateway 仓 bugfix/enterprise） | B | 团队配额三参数上限放宽到 INT32_MAX（本仓为 manager 侧配套：服务、管理面前端与文档） | zmingh | 主文档见 agent-gateway 仓 B_20261225_1743_team-quota-int32max；本仓不另建 B。 |
 
 <a id="module-resource_manager"></a>
 

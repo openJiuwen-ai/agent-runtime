@@ -15,6 +15,7 @@ generated: true
 | 模块 |
 |---|
 | [applications/agent_runtime](#module-applications-agent_runtime) |
+| [applications/manager](#module-applications-manager) |
 | [deploy](#module-deploy) |
 | [evaluation](#module-evaluation) |
 | [jiuwenswarm/channels/web/enterprise_web_server](#module-jiuwenswarm-channels-web-enterprise_web_server) |
@@ -34,6 +35,14 @@ generated: true
 | [link-mtls](agent_runtime/link-mtls.md) | S | HTTP/SSE 链路 mTLS 实现规格 | u010240195 | — |
 | [link-mtls-contract](agent_runtime/link-mtls-contract.md) | S | HTTP/SSE 链路 mTLS 接口契约 | u010240195 | — |
 | [service-core](agent_runtime/service-core.md) | S | service-core 规格(组装 / 配置 / 错误码 / 字段分类 / 部署) | wangmingqi | — |
+
+<a id="module-applications-manager"></a>
+
+## applications/manager
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [config-plane-api](agent_runtime/config-plane-api.md) | S | agent-runtime 配置面接口文档 | wangmingqi | — |
 
 <a id="module-deploy"></a>
 

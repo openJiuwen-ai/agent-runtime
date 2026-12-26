@@ -37,6 +37,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) | D | Agent-Runtime 服务化高层设计(HLD) | wangmingqi | — |
+| [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) | D | JiuwenSwarm 企业版 Pod 级配置下发设计 | robin1217 | — |
 | [http-sse-link-mtls-design](designs/archive/http-sse-link-mtls-design.md) | D | HTTP/SSE 内部链路 mTLS 设计 | u010240195 | — |
 | [routing-deploy-mode-design](designs/archive/routing-deploy-mode-design.md) | D | agent-runtime 外部预建 Pod 模式(routing 供给模式)设计 | wangmingqi | — |
 | [2026-08-production-observability](features/2026-08-production-observability.md) | F | 生产可观测性:日志体系完善 + /visualization 诊断端点 | wangmingqi | 无独立 D：可观测性补齐，无独立设计 |
@@ -56,6 +57,8 @@ generated: true
 | [2026-11-subprocess-deploy-mode](features/2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
 | [2026-12-runtime-template-init-container](features/2026-12-runtime-template-init-container.md) | F | 运行时模板 initContainer 装配模式 + 容器模板 restartPolicy | taoliankuan123 | 无独立 D：依据外部 spiffe 方案 v2（非本仓 D 资产）；两级分工、指纹兼容与被否方案记录在本文，无独立设计 |
 | [F_20261208_1144_csi-volume-source](features/F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
+| [F_20261223_1907_pod-level-config-delivery](features/F_20261223_1907_pod-level-config-delivery.md) | F | 企业版 Memory Pod 级配置下发 | robin1217 | [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
+| [B_20261224_1737_memory-config-release](bugfix/agent_runtime/B_20261224_1737_memory-config-release.md) | B | 企业版 Memory 配置的部署隔离、发布拒绝与工作负载切换 | robin1217 | [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
 | [README](specs/agent_runtime/README.md) | S | agent_runtime 模块规格（spec）索引与架构速览 | wangmingqi | — |
 | [config-plane-api](specs/agent_runtime/config-plane-api.md) | S | agent-runtime 配置面接口文档 | wangmingqi | — |
 | [link-mtls](specs/agent_runtime/link-mtls.md) | S | HTTP/SSE 链路 mTLS 实现规格 | u010240195 | — |
@@ -68,6 +71,7 @@ generated: true
 
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
+| [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) | D | JiuwenSwarm 企业版 Pod 级配置下发设计 | robin1217 | — |
 | [2026-08-container-table-split](features/2026-08-container-table-split.md) | F | 2026-08 容器表拆分 + config_sync 三段式契约(K8s 原生形态) | wangmingqi | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
 | [2026-09-data-triad-alignment](features/2026-09-data-triad-alignment.md) | F | data / created_at / updated_at 三元组对齐 | programmegirl | 无独立 D：数据列对齐，无独立设计 |
 | [2026-09-drop-enabled-fields](features/2026-09-drop-enabled-fields.md) | F | 删除两级 enabled 字段:禁用 = 删除,生命周期 = 存在性 + expires_at | wangmingqi | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
@@ -75,6 +79,9 @@ generated: true
 | [2026-09-http-sse-link-mtls](features/2026-09-http-sse-link-mtls.md) | F | HTTP/SSE 内部链路 mTLS | u010240195 | [http-sse-link-mtls-design](designs/archive/http-sse-link-mtls-design.md) |
 | [2026-12-runtime-template-init-container](features/2026-12-runtime-template-init-container.md) | F | 运行时模板 initContainer 装配模式 + 容器模板 restartPolicy | taoliankuan123 | 无独立 D：依据外部 spiffe 方案 v2（非本仓 D 资产）；两级分工、指纹兼容与被否方案记录在本文，无独立设计 |
 | [F_20261208_1144_csi-volume-source](features/F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
+| [F_20261223_1907_pod-level-config-delivery](features/F_20261223_1907_pod-level-config-delivery.md) | F | 企业版 Memory Pod 级配置下发 | robin1217 | [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
+| [B_20261224_1737_memory-config-release](bugfix/agent_runtime/B_20261224_1737_memory-config-release.md) | B | 企业版 Memory 配置的部署隔离、发布拒绝与工作负载切换 | robin1217 | [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
+| [config-plane-api](specs/agent_runtime/config-plane-api.md) | S | agent-runtime 配置面接口文档 | wangmingqi | — |
 
 <a id="module-applications-manager-identity_center"></a>
 
@@ -90,6 +97,7 @@ generated: true
 
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
+| [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) | D | JiuwenSwarm 企业版 Pod 级配置下发设计 | robin1217 | — |
 | [2026-08-production-observability](features/2026-08-production-observability.md) | F | 生产可观测性:日志体系完善 + /visualization 诊断端点 | wangmingqi | 无独立 D：可观测性补齐，无独立设计 |
 | [2026-09-agentserver-ns-follow-runtime](features/2026-09-agentserver-ns-follow-runtime.md) | F | AgentServer 默认 namespace 跟随 runtime 自身 ns(POD_NAMESPACE 兜底) | wangmingqi | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
 | [2026-09-http-sse-link-mtls](features/2026-09-http-sse-link-mtls.md) | F | HTTP/SSE 内部链路 mTLS | u010240195 | [http-sse-link-mtls-design](designs/archive/http-sse-link-mtls-design.md) |
@@ -100,6 +108,7 @@ generated: true
 | [2026-11-subprocess-deploy-mode](features/2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
 | [2026-12-09-jiuwenswarm-ee-lite-deploy](features/F_20261209_1825_jiuwenswarm-ee-lite-deploy.md) | F | jiuwenswarm 企业版 lite 单机部署:纯 shell 编排 + 三仓克隆 + 一键 init | caoyuzhe | 无独立 D：单机部署编排,无上游设计资产;关键取舍与上游 skew 补偿记录在本文 |
 | [F_20261217_1154_ee-agent-memory-deploy](features/F_20261217_1154_ee-agent-memory-deploy.md) | F | JiuwenSwarm 企业版随产品部署 Agent Memory | xy3pe | 无独立 D：按已确认的单副本方案复用产品面组件编排和 Manager 部署参数传递机制，不引入新的调度协议、配置表或页面。 |
+| [F_20261223_1907_pod-level-config-delivery](features/F_20261223_1907_pod-level-config-delivery.md) | F | 企业版 Memory Pod 级配置下发 | robin1217 | [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
 | [B_20261222_1456_keycloak-skill-publish](bugfix/deploy/B_20261222_1456_keycloak-skill-publish.md) | B | 企业版部署清单遗漏 Keycloak Skill 发布配置 | yandong1109 | 无独立 D：依据 agent-runtime issue 254 补齐已有业务配置的传递与校验。 |
 | [S_01_lite-user-plane-view-contract](specs/deploy/S_01_lite-user-plane-view-contract.md) | S | lite 部署工具与用户面 Catalog 的视图契约(强耦合) | caoyuzhe | — |
 | [S_02_keycloak-skill-publish](specs/deploy/S_02_keycloak-skill-publish.md) | S | 企业版 Keycloak Skill 发布配置渲染规约 | yandong1109 | — |
@@ -113,6 +122,7 @@ generated: true
 | [F_20261215_1715_retire-agent-client-registration](features/F_20261215_1715_retire-agent-client-registration.md) | F | 移除 Manager 的 Keycloak Agent 注册与凭据下发 | u010240195 | 无独立 D：按已确认的分步回退要求执行，保留 MCP 用户令牌，未单独立项设计。 |
 | [B_20261208_2145_gateway-user-plane-env](bugfix/deploy/B_20261208_2145_gateway-user-plane-env.md) | B | 部署模板缺少 Gateway 企业版用户面认证所需的环境变量 | yechenzhen | 无独立 D：部署侧补齐配置，没有独立设计；行为来自 agent-gateway 仓库的设计 D-20261205-1646-enterprise-user-plane-auth（企业版用户面认证与准入收进 Gateway）。 |
 | [B_20261224_1117_agent-rpc-auth](bugfix/deploy/B_20261224_1117_agent-rpc-auth.md) | B | 企业版 AgentServer HTTP 服务凭据自动配置 | zhangfuzhi | 无独立 D：用户已确认以独立 Secret 修复默认 HTTP 部署，沿用部署工具的凭据生命周期。 |
+| [B_20261224_1737_memory-config-release](bugfix/agent_runtime/B_20261224_1737_memory-config-release.md) | B | 企业版 Memory 配置的部署隔离、发布拒绝与工作负载切换 | robin1217 | [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
 
 <a id="module-evaluation"></a>
 
@@ -143,6 +153,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261208_1144_csi-volume-source](features/F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
+| [F_20261223_1907_pod-level-config-delivery](features/F_20261223_1907_pod-level-config-delivery.md) | F | 企业版 Memory Pod 级配置下发 | robin1217 | [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
 
 <a id="module-jiuwenswarm-channels-web-enterprise_web_server"></a>
 
@@ -165,7 +176,6 @@ generated: true
 | [F_20261216_1257_enterprise-web-compact-admin](features/F_20261216_1257_enterprise-web-compact-admin.md) | F | 企业版 Web /compact 命令管理面配置（批次一） | hanxinyang | 无独立 D：无独立 D：按需求实施。 |
 | [F_20261217_1154_ee-agent-memory-deploy](features/F_20261217_1154_ee-agent-memory-deploy.md) | F | JiuwenSwarm 企业版随产品部署 Agent Memory | xy3pe | 无独立 D：按已确认的单副本方案复用产品面组件编排和 Manager 部署参数传递机制，不引入新的调度协议、配置表或页面。 |
 | [F_20261221_1605_enterprise-web-mcp-admin](features/F_20261221_1605_enterprise-web-mcp-admin.md) | F | 企业版 Web /mcp 命令管理面配置（批次二） | hanxinyang | 无独立 D：无独立 D：按需求实施。 |
-| B_20261225_1743_team-quota-int32max（agent-gateway 仓 bugfix/enterprise） | B | 团队配额三参数上限放宽到 INT32_MAX（本仓为 manager 侧配套：服务、管理面前端与文档） | zmingh | 主文档见 agent-gateway 仓 B_20261225_1743_team-quota-int32max；本仓不另建 B。 |
 | [B_20261222_1456_keycloak-skill-publish](bugfix/deploy/B_20261222_1456_keycloak-skill-publish.md) | B | 企业版部署清单遗漏 Keycloak Skill 发布配置 | yandong1109 | 无独立 D：依据 agent-runtime issue 254 补齐已有业务配置的传递与校验。 |
 | [S_02_keycloak-skill-publish](specs/deploy/S_02_keycloak-skill-publish.md) | S | 企业版 Keycloak Skill 发布配置渲染规约 | yandong1109 | — |
 
@@ -176,6 +186,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) | D | Agent-Runtime 服务化高层设计(HLD) | wangmingqi | — |
+| [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) | D | JiuwenSwarm 企业版 Pod 级配置下发设计 | robin1217 | — |
 | [http-sse-link-mtls-design](designs/archive/http-sse-link-mtls-design.md) | D | HTTP/SSE 内部链路 mTLS 设计 | u010240195 | — |
 | [resource-manager-design](designs/archive/resource-manager-design.md) | D | Resource Manager 详细设计 | wangmingqi | — |
 | [routing-deploy-mode-design](designs/archive/routing-deploy-mode-design.md) | D | agent-runtime 外部预建 Pod 模式(routing 供给模式)设计 | wangmingqi | — |
@@ -227,6 +238,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) | D | Agent-Runtime 服务化高层设计(HLD) | wangmingqi | — |
+| [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) | D | JiuwenSwarm 企业版 Pod 级配置下发设计 | robin1217 | — |
 | [routing-deploy-mode-design](designs/archive/routing-deploy-mode-design.md) | D | agent-runtime 外部预建 Pod 模式(routing 供给模式)设计 | wangmingqi | — |
 | [session-manager-design](designs/archive/session-manager-design.md) | D | Session Manager 详细设计 | wangmingqi | — |
 | [2026-08-27-audit-e2e-repro-fixes](features/2026-08-27-audit-e2e-repro-fixes.md) | F | 全量审计 → e2e 实锤 → 修复:16 项缺陷闭环 | wangmingqi | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |

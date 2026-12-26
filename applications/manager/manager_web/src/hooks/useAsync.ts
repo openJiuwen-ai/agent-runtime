@@ -7,14 +7,16 @@ interface AsyncState<T> {
   error: string | null;
 }
 
-export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []): AsyncState<T> & { reload: () => Promise<void> } {
+export function useAsync<T>(
+  fn: () => Promise<T>, deps: unknown[] = [], { keepPreviousData = false } = {},
+): AsyncState<T> & { reload: () => Promise<void> } {
   const [state, setState] = useState<AsyncState<T>>({ data: null, loading: true, error: null });
 
   const requestId = useRef(0);
 
   const reload = useCallback(async () => {
     const current = ++requestId.current;
-    setState((s) => ({ ...s, loading: true, error: null }));
+    setState((s) => ({ ...s, loading: true, error: keepPreviousData ? s.error : null }));
     try {
       const data = await fn();
       if (current !== requestId.current) return;
@@ -22,7 +24,7 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[] = []): AsyncSt
     } catch (e) {
       if (current !== requestId.current) return;
       const message = e instanceof ApiError ? e.detail || e.message : (e as Error).message;
-      setState({ data: null, loading: false, error: message });
+      setState(s => ({ data: keepPreviousData ? s.data : null, loading: false, error: message }));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, deps);

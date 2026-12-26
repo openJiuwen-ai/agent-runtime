@@ -75,6 +75,7 @@ export function ClusterWorkspaceNavigation({ instanceId, name, section, onRefres
     { key: 'access', label: t('redesign.navAccess') },
     { key: 'agent-resources', label: t('redesign.navAgents') },
     { key: 'service-resources', label: t('redesign.navRuntime') },
+    { key: 'memory-service', label: t('redesign.navMemory') },
     { key: 'other-settings', label: t('redesign.navOther') },
     { key: 'status', label: t('redesign.navStatus') },
   ];

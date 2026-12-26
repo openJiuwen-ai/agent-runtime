@@ -186,7 +186,7 @@ test('remapCreateBodyContainerIds is a no-op when no inline containers', () => {
 });
 
 test('initContainer marks round-trip: ordered subset remapped, out-of-bound dropped', () => {
-  const { body, templateCount } = parseConfigSyncImport({
+  const bodies = parseConfigSyncImport({
     type: 'config_sync',
     rawdata: {
       containers: [
@@ -210,7 +210,8 @@ test('initContainer marks round-trip: ordered subset remapped, out-of-bound drop
     },
   });
 
-  assert.equal(templateCount, 1);
+  assert.equal(bodies.length, 1);
+  const [body] = bodies;
   assert.deepEqual(body.sidecar_container_ids?.length, 2);
   // init 标记保序且同步重映射；越界的 c-ghost 被丢弃
   assert.equal(body.init_sidecar_container_ids?.length, 1);

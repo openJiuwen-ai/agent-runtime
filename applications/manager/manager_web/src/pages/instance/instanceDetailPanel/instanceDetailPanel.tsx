@@ -27,6 +27,7 @@ const HOST_MAX = 512;
 const COMPONENT_LABELS: Record<string, { zh: string; en: string }> = {
   gateway: { zh: 'Gateway', en: 'Gateway' },
   runtime: { zh: 'Runtime', en: 'Runtime' },
+  agentmemory: { zh: 'AgentMemory', en: 'AgentMemory' },
   agentserver: { zh: 'AgentServer', en: 'AgentServer' },
 };
 

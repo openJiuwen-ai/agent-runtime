@@ -40,6 +40,7 @@ interface FormState {
   api_key: string;
   model_id: string;
   model_provider: string;
+  dimensions: string;
 }
 
 const empty: FormState = {
@@ -49,6 +50,7 @@ const empty: FormState = {
   api_key: '',
   model_id: '',
   model_provider: DEFAULT_MODEL_PROVIDER,
+  dimensions: '',
 };
 
 function FieldLabel({ children, required }: { children: ReactNode; required?: boolean }) {
@@ -77,6 +79,7 @@ export function EmbeddingTemplateModal({ open, template, copyFrom, onClose, onSa
           api_key: sourceTemplate.api_key,
           model_id: sourceTemplate.model_id,
           model_provider: sourceTemplate.model_provider || DEFAULT_MODEL_PROVIDER,
+          dimensions: String(sourceTemplate.parameters?.dimensions ?? sourceTemplate.parameters?.dimension ?? ''),
         }
       : empty;
     if (!template && copyFrom) next.template_name = `${next.template_name.slice(0, 117)} - copy`;
@@ -116,6 +119,17 @@ export function EmbeddingTemplateModal({ open, template, copyFrom, onClose, onSa
       return;
     }
 
+    if (form.dimensions && (!Number.isInteger(Number(form.dimensions)) || Number(form.dimensions) < 1)) {
+      toast('warn', t('embeddingTemplate.invalidDimensions'));
+      return;
+    }
+    const parameters = { ...(template ?? copyFrom)?.parameters };
+    const editDimensions = !!form.dimensions || 'dimension' in parameters || 'dimensions' in parameters;
+    if (editDimensions) {
+      delete parameters.dimension;
+      if (form.dimensions) parameters.dimensions = Number(form.dimensions);
+      else delete parameters.dimensions;
+    }
     const body: EmbeddingTemplateCreateBody | EmbeddingTemplateUpdateBody = {
       template_name: form.template_name.trim(),
       description: form.description.trim() || null,
@@ -123,7 +137,8 @@ export function EmbeddingTemplateModal({ open, template, copyFrom, onClose, onSa
       api_key: form.api_key,
       model_id: form.model_id.trim(),
       model_provider: form.model_provider,
-      enabled: true,
+      ...(editDimensions && { parameters }),
+      enabled: template?.enabled ?? true,
     };
 
     setSaving(true);
@@ -198,6 +213,10 @@ export function EmbeddingTemplateModal({ open, template, copyFrom, onClose, onSa
           <FieldLabel required>{t('embeddingTemplate.modelId')}</FieldLabel>
           <LimitedTextInput value={form.model_id} maxLength={FIELD_MAX_LENGTH.model_id} onChange={(value) => update('model_id', value)} />
         </div>
+        <label className="label">{t('embeddingTemplate.dimensions')}
+          <input type="number" className="input" min={1} step={1} value={form.dimensions}
+            onChange={(e) => update('dimensions', e.target.value)} />
+        </label>
         <div className="md:col-span-2">
           <FieldLabel>{t('embeddingTemplate.templateDescription')}</FieldLabel>
           <LimitedTextInput value={form.description} maxLength={FIELD_MAX_LENGTH.description} onChange={(value) => update('description', value)} />

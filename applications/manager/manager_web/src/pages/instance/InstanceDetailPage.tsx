@@ -12,10 +12,11 @@ import { InstanceAgentResourceTab } from './instanceResourcePanel/InstanceAgentR
 import { InstanceServiceResourceTab } from './instanceResourcePanel/InstanceServiceResourceTab';
 import { WorkspaceNote } from '../../components/WorkspaceNote';
 import { ClusterWorkspaceNavigation, type ClusterWorkspaceSection } from '../../components/ClusterWorkspaceNavigation';
+import { MemoryServicePanel } from './MemoryServicePanel';
 import { ClusterOtherSettingsPanel } from './ClusterOtherSettingsPanel';
 import './instanceDetailPanel/ConnectivityCard.css';
 
-export type InstancePageTab = 'access' | 'agentResources' | 'serviceResources' | 'otherSettings' | 'status';
+export type InstancePageTab = 'access' | 'agentResources' | 'serviceResources' | 'memoryService' | 'otherSettings' | 'status';
 
 interface Props {
   instanceId: string;
@@ -53,6 +54,10 @@ export function InstanceDetailPage({ instanceId, tab = 'access' }: Props) {
     serviceResources: {
       title: zh ? '为 Agent 选择实际运行资源' : 'Choose the runtime resources for Agents',
       body: zh ? '运行规格是可复用定义；只有在当前集群启用后，运行时才会参与调度。' : 'Runtime profiles are reusable definitions and only participate in scheduling after being enabled for this cluster.',
+    },
+    memoryService: {
+      title: zh ? '配置生效范围' : 'Configuration scope',
+      body: zh ? '单 Pod 覆盖优先于集群默认值。Deployment 临时覆盖随 Pod 销毁而结束。' : 'Pod overrides take precedence. Deployment overrides expire with the original Pod.',
     },
     otherSettings: {
       title: zh ? '集中管理当前集群的运行策略' : 'Manage cluster policies in one place',
@@ -134,6 +139,7 @@ export function InstanceDetailPage({ instanceId, tab = 'access' }: Props) {
     access: 'access',
     agentResources: 'agent-resources',
     serviceResources: 'service-resources',
+    memoryService: 'memory-service',
     otherSettings: 'other-settings',
     status: 'status',
   };
@@ -165,6 +171,7 @@ export function InstanceDetailPage({ instanceId, tab = 'access' }: Props) {
           <ClusterOtherSettingsPanel instanceId={instanceId} />
         ) : (
           <>
+            {tab === 'memoryService' && <MemoryServicePanel key={instanceId} id={instanceId} />}
             {tab === 'access' && <InstanceAccessPanel instanceId={instanceId} />}
             {tab === 'agentResources' && <InstanceAgentResourceTab instanceId={instanceId} />}
             {tab === 'serviceResources' && <InstanceServiceResourceTab instanceId={instanceId} />}

@@ -1162,7 +1162,31 @@
       "unknown": "请检查 API Base、API Key 与网络后重试。"
     }
   },
+  "memoryService": {
+    "selectTemplate": "请选择模板",
+    "selectUnmatchedTemplate": "请先为未匹配的模型选择模板。",
+    "confirmDeploymentItems": "请先确认保留部署侧托管项。",
+    "clusterReferences": "集群记忆配置（{{count}}）",
+    "unsavedChanges": "有 {{count}} 项未发布修改",
+    "modified": "已修改",
+    "advancedParameters": "高级参数（已配置 {{configured}} / {{total}} 项）",
+    "restartUnknown": "重启需求待确认",
+    "unsupportedLlm": "请检查 LLM 模板的模型名和密钥，并使用有效的 HTTP 或 HTTPS 地址。地址不能包含用户信息、查询参数或片段。",
+    "embedderLocked": "当前已锁定 {{model}} · {{dimension}} 维。运行期间不能切换向量模型，仅可修改同一模型的地址或密钥。",
+    "embedderLockedUnknown": "向量模型已锁定。运行期间仅可修改同一模型的地址或密钥。",
+    "rolloutRestart": "滚动重启",
+    "unsupportedEmbedder": "请选用 OpenAI 兼容的向量模型模板，检查服务地址、模型和密钥。DashScope 请使用兼容模式地址。",
+    "rolling": "滚动中",
+    "rolloutConflict": "当前正在滚动更新。请等待滚动完成后再重启，期间仍可恢复未就绪的 Pod。",
+    "rolloutTitle": "滚动重启所有记忆服务副本？",
+    "rolloutMessage": "建议先对单个 Pod 灰度重启，确认状态为已生效（synced）后再全量滚动。\n\nKubernetes 将沿用部署时的滚动策略。关闭页面不会中断滚动。",
+    "rolloutGrace": "在途请求有 330 秒的优雅退出时间，超过时限的请求可能会被中断。",
+    "rolloutConfirm": "确认滚动重启",
+    "rolloutStarted": "已触发滚动重启，请在 Pod 列表查看生效状态。"
+  },
   "embeddingTemplate": {
+    "dimensions": "向量维度（记忆配置必填）",
+    "invalidDimensions": "向量维度应为正整数",
     "title": "向量模型",
     "subtitle": "管理可用于知识库或向量检索的向量模型配置",
     "new": "新建向量模型",
@@ -1996,6 +2020,8 @@
     "slashCommandToggleArgs": "展开或收起参数"
   },
   "templateInUse": {
+    "memoryReferencedDisable": "该模板仍有 {{count}} 处引用（含记忆配置），请先解除引用后再禁用",
+    "memoryReferencedDelete": "该模板仍有 {{count}} 处引用（含记忆配置），请先解除引用后再删除",
     "agentConfigInstances": "该模板仍被 {{count}} 个集群 Agent 引用，请先解除引用后再操作",
     "runtimeServices": "该模板仍被 {{count}} 个集群运行时资源引用，请先解除引用后再操作",
     "runtimeServicesDisable": "该运行时模板仍被 {{count}} 个集群运行时资源引用，请先解除引用后再禁用",
@@ -2339,6 +2365,7 @@
     "navAccess": "集群准入",
     "navRuntime": "运行资源",
     "navAgents": "Agent资源",
+    "navMemory": "记忆配置",
     "navOther": "其他配置",
     "navStatus": "连接状态",
     "draftUnavailable": "无法暂存绑定草稿，返回后需重新填写。",

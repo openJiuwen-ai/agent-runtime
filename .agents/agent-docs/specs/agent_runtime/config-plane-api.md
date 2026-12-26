@@ -8,16 +8,25 @@ modules:
   - applications/agent_runtime/session_manager
   - applications/agent_runtime
   - applications/agent_runtime/resource_manager
+  - applications/manager
 files:
   - applications/agent_runtime/src/agent_runtime/session_manager/handlers.py
   - applications/agent_runtime/src/agent_runtime/visualization_api.py
+  - applications/agent_runtime/src/agent_runtime/config_plane.py
+  - applications/agent_runtime/src/agent_runtime/resource_manager/k8s.py
+  - foundation/openjiuwen_runtime/foundation/config_contract/pod_config.py
+  - applications/manager/manager_server/src/manager_server/core/application_config/memory_fields.py
+  - applications/manager/manager_server/src/manager_server/core/application_config/memory_native.py
+  - applications/manager/manager_server/src/manager_server/core/application_config/memory_service.py
+  - applications/manager/manager_server/src/manager_server/routers/application_config_routers.py
+  - applications/manager/manager_server/src/manager_server/manager_config_push/client.py
 created: 2026-09-04
 author_note: "作者取自本文件在仓库中的首次提交（2026-09-04 11:40）；此后多位贡献者参与修订"
 ---
 
 # agent-runtime 配置面接口文档
 
-> 覆盖 runtime 服务配置平面三个能力:**配置下发**(`config_sync`)、**配置刷新**(`config_refresh`)、**可视化**(`/visualization/*` 只读观测端点)。
+> 覆盖 runtime 服务配置平面四项能力:**配置下发**(`config_sync`)、**配置刷新**(`config_refresh`)、**可视化**(`/visualization/*` 只读观测端点)、**Memory Pod 下发**(见 §4)。
 > 语义权威为 `designs/archive/Agent-Runtime-HLD.md` §3.1(冲突以它为准);本文面向调用方(Claw Manager / 运维 / 可视化前端),给出功能说明、入参出参字段表、curl 与真实返回示例。
 > 示例来源:curl 载荷取自 HLD §3.1 完整示例(develop1 分支);返回示例为 local 模式真实拉起服务抓取(镜像名/命名空间等环境值以实际部署为准)。
 
@@ -1444,6 +1453,93 @@ curl -s "http://127.0.0.1:8091/visualization/evaluation?limit=10"
 > 上例为 LLM 启用(`AGENT_RUNTIME_EVAL_LLM_*` env,模型 GLM-5.3)的真实报告,长文案处有截断省略;未配置 LLM 时 `llm.status="disabled"`、无 `llm_analysis`,`findings` 只含 `source="rule"` 条目。
 
 ---
+
+## 4. 企业版 Memory 配置下发
+
+以下接口以 `/api/v1/config-plane` 为前缀，服务标识为 `agentmemory`。Manager 对读取状态、下发、单 Pod 重启、滚动重启使用独立的 Bearer 令牌 `AGENT_MEMORY_MANAGER_TOKEN`。未提供或不匹配返回 `403 MANAGER_TOKEN_REQUIRED`。管理令牌未配置或与对账令牌相同时管理接口返回 `503 CONFIG_PLANE_UNAVAILABLE`。Memory 仅用 `AGENT_MEMORY_CONTROL_TOKEN` 对账，不能调用管理接口。Redis 不可用时返回 `503 CONFIG_PLANE_UNAVAILABLE`，K8s 清单不可用时返回 `503 INVENTORY_UNAVAILABLE`。如果运行模式不支持 Memory 清单查询，Runtime 在写入快照前返回该错误。仅支持清单查询的客户端可以读取状态，执行不支持的重启操作时返回 `404 WORKLOAD_NOT_FOUND`。
+
+| 方法和路径 | 请求与响应 |
+|---|---|
+| POST `/dispatch` | Manager 提交 `service_kind=agentmemory`（旧调用可省略）、`release_revision` 与完整 `profiles` 数组。版本须为正整数。逐项检查非空数组中每层的 `target_type`（`cluster` 或 `pod`）、字符串 `target_key` 和已解析对象 `spec`。`pod_uid` 可选。格式错误返回 `400 INVALID_SNAPSHOT`，不改写缓存。同版相同内容可重试，旧版或同版异内容返回 409。先保存再扇出，返回逐 Pod 状态。 |
+| GET `/pods` | 返回 `current_release_revision`（缓存缺失为 null）、`max_existing_revision`（快照版本与有效 Pod 已接受版本的最大值）、`expected_replicas`、只读布尔值 `rollout_in_progress` 和 `pods`。每项含名称、UID、临时标记、就绪状态、接受和生效版本、应用状态、在途请求及后台任务数。另含 `schema_hash`、`restart_required_fields`、`embedder`（仅 provider、model、dimension）、`uses_deployment_embedder` 和 `has_existing_vector_index`（未知为 null）。失联标记 `unreachable`，应用被拒绝标记 `apply_failed`。 |
+| GET `/pods?include_schema=true` | 在 `/pods` 响应中附带 `schema_result`，复用同一次 K8s 清单和状态采集。失联 Pod 的历史状态仅供展示。期望副本齐全、控制面可达且版本一致时返回 `consistent=true`、`schema_hash` 和 `schema`。否则返回 `consistent=false` 和 `reason`，取值为 `missing_replicas`（无副本或少于期望数）、`mixed_versions`（哈希不一致）或 `schema_unavailable`（失联、缺少哈希或旧版未提供 Schema）。 |
+| POST `/reconcile` | 校验令牌和当前 K8s 清单中的名称与 UID，失败返回 403。按 UID 刷新状态。快照缺失或落后于 Pod 已接受版本时返回 503 CONFIG_PLANE_SYNCING。同版本且已同步或待重启时返回空对象。冷启等待装配或应用失败时即使同版也返回最终快照。 |
+| POST `/pods/{name}/restart` | 滚动期间，目标 Pod 为 Ready 时返回 `409 ROLLOUT_IN_PROGRESS`。未就绪副本仍可恢复性重启。允许重启时实时查询控制端口，有在途请求或后台任务返回 `409 POD_BUSY`，控制端不可用时拒绝删除。空闲时按 UID 前置条件删除并保留 330 秒优雅终止期。目标已消失返回 `404 UNKNOWN_POD`，UID 冲突或前置条件失败返回 `409 POD_CHANGED`，其他删除失败返回 `503 WORKLOAD_UNAVAILABLE`。 |
+| POST `/rollout-restart` | 无策略参数。目标工作负载不存在返回 `404 WORKLOAD_NOT_FOUND`，滚动中返回 `409 ROLLOUT_IN_PROGRESS`，读取或更新失败返回 `503 WORKLOAD_UNAVAILABLE`。成功返回 `{workload_kind, restarted_at, restarting: true}`，时间为 UTC ISO 8601。 |
+
+Runtime 在自身命名空间查询 `jiuwenswarm-agent-memory`，先读 StatefulSet，仅在 404 时改读 Deployment。期望副本数和滚动状态来自同一次工作负载读取。下表任一条件成立时 `rollout_in_progress=true`，包括升级、扩缩容或副本未就绪期间。工作负载尚无 status 时也按滚动中处理。省略 `spec.replicas` 时默认为 1，显式设置 0 时保留 0。status 中缺失的副本计数按 0 计。
+
+| 工作负载 | 滚动中条件 |
+|---|---|
+| 两种工作负载 | `status.observedGeneration != metadata.generation` 或 `status.updatedReplicas < spec.replicas` |
+| Deployment | `status.replicas > status.updatedReplicas`、`status.availableReplicas < spec.replicas` 或 `status.unavailableReplicas > 0` |
+| StatefulSet | `status.currentRevision != status.updateRevision` 或 `status.readyReplicas < spec.replicas` |
+
+每次重启请求重新读取工作负载。滚动重启仅发送一次 Merge Patch，写入 `spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]`。Kubernetes 沿用部署时的策略，包括 `maxUnavailable` 和 `maxSurge`。收到成功响应表示已提交重启，配置是否生效仍看逐 Pod 的 `apply_state` 和版本。滚动重启不做全局空闲检查，在途请求超过 330 秒终止宽限期可能中断。
+
+推送和对账共用集群默认、单 Pod 覆盖两层合并。模型连接整组替换。StatefulSet 按名称匹配，Deployment 额外要求原 UID。最终快照包含 `pod_uid`、`release_revision`、`snapshot_hash` 和 `desired_config`。Runtime 直连 Pod 的 8138 端口访问 `/internal/v1/config/apply` 和 `/internal/v1/config/status`。外部响应不含 Pod IP 或模型连接。
+
+Pod 的 `/apply` 返回 400 或 422 时，Runtime 记录拒绝该发布号的 Pod UID。该副本继续上报旧版本 `synced` 时，刷新与心跳仍显示 `apply_failed` 和实际生效版本，发布状态为 `partial_failed`。失联时显示 `unreachable`。副本接受该版本或更高版本后清除拒绝记录，新 UID 或新发布号不继承旧拒绝。
+
+每次查询 Schema 均按实时 K8s 清单并发访问各 Pod 的 `:8138/internal/v1/config/status`，核对名称、UID 和 `schema_hash`。首次接管允许业务端口 8137 尚未 Ready。仅在哈希和 Pod UID 集合均未变化时复用[当前部署的 Redis Schema 缓存](service-core.md#企业版-memory-受管部署)。未命中时逐副本读取 `:8138/internal/v1/config/schema`，全部通过后写入缓存。缓存可删除重建，读写使用同槽普通 GET / SET，兼容 Redis Cluster 和关闭 Lua 的部署。
+
+### Manager 管理员接口
+
+前缀为 `/api/v1/{cluster_id}/memory-service`。原有 Gateway 客户端开关仍由独立的 `memory` 接口管理。当前配置、历史查询、原生配置解析及配置编辑均在访问 Runtime 前核对集群，缺失时返回 `404 CLUSTER_NOT_FOUND`。
+
+| 方法和路径 | 参数与语义 |
+|---|---|
+| GET `/config` | 返回当前声明、脱敏模板选项、版本与 Pod 状态，透传 `expected_replicas`、`rollout_in_progress`，另含 `schema_source`、`schema_hash`、`schema_consistent`、`schema_reason` 和 `publish_allowed`。离线时 `online=false`，保留最近观测的版本和状态。传 `include_fields=true` 附带 `schema`，字段定义只在 `schema.properties` 返回。`limit=0`（默认）省略发布列表。打开发布历史时传 `limit`（1～100）和 `offset`，按发布版本倒序分页。列表中的当前发布与页面顶部使用同一份实时状态。 |
+| GET `/config?release_id=…` | 仅从当前集群的发布记录读取指定版本，返回 `history`（完整历史声明数组）。无匹配记录返回 404 `RELEASE_NOT_FOUND`。不访问 Runtime，也不查询模板和发布列表。 |
+| PUT `/profiles/{cluster\|pod}/{key}` | JSON 包含 `expected_revision`（新建为 0）、整份本层 `spec` 和可选的高级参数对象 `advanced`。集群键为集群 ID，单 Pod 键为名称，Deployment 必须同时传当前 `pod_uid`。省略原覆盖项即恢复继承。单 Pod 合并 `spec` 与 `advanced` 后不得为空，空覆盖返回 `400 INVALID_POD_OVERRIDE`，撤销全部覆盖使用 DELETE。单 Pod 历史回填使用当前编辑版本走此接口。 |
+| DELETE `/profiles/pod/{key}` | 查询参数传 `expected_revision`，撤销该 Pod 全部覆盖。 |
+| POST `/rollback` | JSON 传 `release_id`，替换所有配置层，忽略失效的临时 UID，按当前模板解析并校验启用态。 |
+| POST `/pods/{name}/restart` | 仅重建指定 Pod。名称须符合 DNS 子域名格式且不超过 253 个字符，非法名称返回 `400 INVALID_POD_NAME`。透传 `404 UNKNOWN_POD`、`409 POD_CHANGED`、`409 POD_BUSY` 和 `409 ROLLOUT_IN_PROGRESS`，滚动期间保留未就绪副本的恢复入口。 |
+| POST `/rollout-restart` | 无策略参数。调用 Runtime 同名接口，成功时 `data` 包含 `workload_kind`、`restarted_at` 和 `restarting`。透传 `409 ROLLOUT_IN_PROGRESS` 和 `404 WORKLOAD_NOT_FOUND`。 |
+
+「记忆配置 → 实例与灰度」仅在 `online=true` 且 `expected_replicas > 1` 时展示「滚动重启」。建议先重启一个 Pod，确认已达到目标版本且状态为 `synced`，再确认全量滚动。页面刷新 Pod 列表观察收敛，关闭页面不影响 K8s 推进。副本回退至上次可用配置后即使已 Ready，仍按上报的 `apply_failed` 展示。
+
+当前配置查询、预览与确认各自调用一次 `/pods?include_schema=true`。Manager 发出的 GET 不带请求体。查询只计算当前状态，不写发布表或触发下发。提交事务后推送。已有发布记录的集群由心跳通过普通 `/pods` 查询版本、补推和更新发布状态。没有发布记录时心跳跳过 Memory 控制面查询，管理台仍可主动读取实时 Schema 并按 Runtime 的 `max_existing_revision` 首次接管。
+
+Schema 来源依次为 Runtime 实时查询（`runtime`）及当前 Manager 进程按数据库和集群保存的上次一致结果（`cache`）。两者均不可用时来源为 `none`，Schema 为 null，仍可查看原声明和编辑本地原生草稿。仅实时查询一致且副本在线时允许预览与手工发布。混跑、缺副本、`schema_result` 缺失、为 null 或格式异常 或 Runtime 离线时，手工发布返回 503，禁止使用缓存授权发布。已有模板禁用、临时 UID 清理、心跳补推与对账继续工作。
+
+保存、撤销与整服务恢复均先传 `dry_run=true`（DELETE 用查询参数，其余用请求体）。预览不写库、不下发，返回脱敏模板解析结果 `templates`、逐 Pod 影响 `pods`、`counts` 和按配置层列出的 `diff`。每层含 `before`、`after` 和 `changes`，每项的 `action` 为 `added`、`modified`、`deleted` 或 `reset`。集群层省略原有参数时按 Schema 默认值展示「恢复默认」。替换集群层保留单 Pod 覆盖。
+
+逐 Pod 的 `fields` 表示本次声明变化，`restart_required_fields` 表示预期仍需重启的字段。尚未首次装配的副本可直接装配。仅在接受版本等于当前发布号时沿用未变化的待重启字段。撤销或副本漏收发布时，按 `applied_release_revision` 查生效声明并合并该 Pod 的覆盖。回到已装配值时清除对应重启提示。重新纳管已运行的 Pod 时，Manager 可能没有其生效声明。部署配置可覆盖 Schema 默认值，在显式设置与继承之间切换时不能按 Schema 默认值推断重启需求。接受版本落后时，比较生效声明与候选声明的向量绑定。绑定与未绑定之间切换需重启，两者都未绑定则无需因模板重启，两者都绑定时无法用当前模板推断历史连接参数。生效声明缺失、无法确认部署默认值是否与显式值相同或无法还原历史连接参数，且没有其他确定需重启的字段时，`pods[].apply` 返回 `restart_unknown`，`counts.restart_unknown` 返回对应副本数。提交时重新计算以上结果并校验预览摘要。
+
+| 预览值 | 正式提交回传 | 校验内容 |
+|---|---|---|
+| `release_revision` | `expected_release_revision` | 预览所依据的全服务发布号 |
+| `schema_hash` | `expected_schema_hash` | 本次读取的实时 Schema 版本 |
+| `template_versions` | `expected_template_versions` | 新旧声明涉及的模板，以 `表名/模板 ID` 为键、UTC `updated_at` 为值。DELETE 将该对象编码为 JSON 查询参数 |
+| `impact_hash` | `expected_impact_hash` | 脱敏预览及目标 Pod UID 集合的摘要，防止同版本下替换请求或实例 |
+
+确认请求沿用原声明或恢复目标。服务端重新查询实时 Schema 和 Pod 状态，在同一事务内锁定相关模板、集群与配置层并重算影响。缺少预览版本、版本或影响变化时返回 409 `REVISION_CONFLICT`，客户端重新预览并再次确认。
+
+字段由 Memory 的 `HOST_CONFIG_SCHEMA` 定义。表单视图按 `groups` 分组展示 `display=basic` 的字段，`display=advanced` 的字段在「高级参数」中默认收起。两种视图共用草稿，YAML / JSON 按 `native_path` 导入导出。声明及历史使用扁平字段。`spec.workload_guard` 嵌套对象返回 `400 INVALID_MEMORY_FIELD`。原生 YAML / JSON 中的 `workload_guard` 仍按 `native_path` 解析。PUT 的 `advanced` 仅接受 `display=advanced` 的字段。按 JSON Schema 校验值，整数不接受布尔值和浮点数。模板由 `binding=model_template|embedding_template` 确定。单 Pod 仅允许 `pod_override=true` 的非向量字段，临时 Pod 另排除 `apply=restart_required` 的字段。
+
+管理员调用 `POST /api/v1/clusters/{cluster_id}/memory-service/config/parse`，传入 JSON 对象，`content` 为以 `memory_api` 为根的 YAML 或 JSON 文本。粘贴与文件导入共用此入口。浏览器先移除凭据值和部署段内容，保留路径。接口只读查询生效 Schema 和模板，返回 `schema_hash`，不创建声明或发布。缺少可用 Schema 时返回 503 `MEMORY_SCHEMA_UNAVAILABLE`。
+
+依次识别托管参数、模型绑定、部署字段、系统默认段和未知字段。保留显式填写的托管值（包括与默认相等的值）。具名实例与内联实例按相同路径解析，实例 `params` 优先于 `globals`，同级冲突时报错。`engine.default.params.retriever` 可引用默认或具名检索器，也可内联检索器。仅在引擎选用其他具名或内联检索器时跳过 `retriever.default`。其余未引用的检索实例按未知路径返回 400 `UNSUPPORTED_MEMORY_CONFIG_PATHS`。选中实例的 `params.rerank_enabled` 优先于 `globals.rerank_enabled`。省略的默认值不会写入草稿。模板 ID 与同模型连接参数互斥。
+
+| 返回项 | 客户端处理 |
+|---|---|
+| `spec`、`hot_fields`、`restart_required_fields` | 映射后的整层声明和生效分类。根据 `display` 拆分 PUT 的 `spec` 和 `advanced`，预览与发布沿用原版本检查。 |
+| `matched`、`unmatched`、`template_paths`、`blocked_credentials` | 模型连接仅按 `(base_url, model)` 唯一匹配启用模板，兼容地址末尾斜杠。向量模板需正整数维度，文件指定维度时须相符。未匹配须手选。原生导出仅用 `memory_api.globals.{llm_template_id,embedder_template_id}`。模型连接与密钥只返回路径。 |
+| `deployment_paths` | 逐项列出跳过的部署段，确认保留部署侧管理后才能回填或预览。 |
+| `ignored_defaults` | 仅包含路径和值与 `system_defaults` 均相同的未托管项。示例中的 hashing 配合 `embedder_dim=64` 可忽略，改为 128 则阻止导入。 |
+
+格式错误或重复键返回 400 `INVALID_MEMORY_CONFIG`。未支持路径、字段类型或范围错误分别返回 400 `UNSUPPORTED_MEMORY_CONFIG_PATHS`、`INVALID_MEMORY_FIELD`，结构化错误含 `detail.code` 和 `detail.paths`。未支持路径另含 `detail.reasons`，逐项区分未知、自定义未托管、同级冲突和绑定冲突。解析失败保留输入，阻止预览。
+
+GET 的 `embedder_template_ids[].dimension` 兼容参数 `dimensions` 和旧名 `dimension`，缺失或无效时返回 null 并禁止选择。Pod 列表展示 `embedder` 实测值和 `has_existing_vector_index`，未知索引状态单列。历史快照通过 `release_id` 只读展开，不触发预览或恢复。模板 `reference_count` 表示 Agent 模板与记忆配置引用总数，`memory_references` 包含 `cluster_id`、`cluster_name`、`target_type` 和 `target_key`。连接状态的 AgentMemory 与 AgentServer 共用 Manager 的 K8s 库存和资源用量采集。
+
+Memory 绑定的启用态 LLM 模板在预览、确认和模板更新时校验模型名、密钥与服务地址。地址须使用 HTTP(S)，含主机名且端口合法，不允许用户信息、查询参数或片段。无效时返回 `422 UNSUPPORTED_LLM_TEMPLATE`。已禁用或本次解绑的模板若无法解析旧地址，预览中的 `endpoint` 留空，允许撤销绑定。未绑定 Memory 的模板沿用原有校验规则。
+
+向量模型驱动固定为 `target=openai`，保留模板的 `provider` 识别向量空间。支持 OpenAI 协议模板和地址路径以 `/compatible-mode/v1` 结尾的 DashScope 模板。地址须使用 HTTP(S)，包含主机名，端口格式和范围须合法，不允许用户信息。模型名和密钥不能为空。预览、确认和已绑定模板更新时，维度无效返回 `422 EMBEDDER_DIMENSION_REQUIRED`，不支持的协议或无效连接参数返回 `422 UNSUPPORTED_EMBEDDER_TEMPLATE`。
+
+首次创建集群声明必须核对全部副本，无法确认存量索引或所需模型身份返回 422 MEMORY_BASELINE_UNKNOWN。仅当首次接管显式绑定有效向量模板、索引明确为空且接受版本和生效版本均为 0 时，才跳过原向量身份检查。继承部署向量模型时，预览与确认均须核对所有副本的部署模型标志及身份一致性，检查失败不写入声明。重挂 PVC 后即使尚未装配，也须核对已接受配置的向量模型。向量空间由 provider、model 和 dimension 共同确定，变更身份或禁用被引用的向量模板返回 422 EMBEDDER_MODEL_CHANGE_REQUIRES_REINDEX。同模型更新地址或凭据只在集群层发布，需手动重启。重新纳管从 `max_existing_revision + 1` 分配首个版本。
+
+仅当有效目标均为 `synced`，且接受、生效和 Runtime 快照版本均等于当前发布号，发布才成功。集群范围还须满足期望副本数。手工发布前已收敛的上一版在提交时记为 `succeeded`，即使心跳尚未刷新。上一版未收敛且新目标不能覆盖旧目标时，按全服务检查并将旧版标为 `superseded`。待重启或待同步时发布保持 `applying`，页面按实时状态分别计数。
 
 ## 附:本文档示例的生成方式
 

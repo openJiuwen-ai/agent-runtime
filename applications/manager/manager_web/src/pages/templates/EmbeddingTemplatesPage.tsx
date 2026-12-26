@@ -1,4 +1,4 @@
-import { agentResourceReferencesPath } from '../../utils/agentTemplateNavigation';
+import { ModelReferences } from './ModelReferences';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ConfirmDialog } from '../../components/ConfirmDialog';
@@ -22,7 +22,6 @@ import {
   disableBlockedByReferences,
   templateInUseMessage,
 } from '../../utils/templateInUse';
-import { useRouter } from '../../router';
 import { EmbeddingTemplateModal } from './EmbeddingTemplateModal';
 import { ResourceExportButton, ResourceImportButton } from '../../components/ResourceImportExport';
 import { WorkspaceNote } from '../../components/WorkspaceNote';
@@ -35,10 +34,14 @@ type EmbeddingTemplateSortField =
   | 'api_base'
   | 'updated_at';
 
+function embeddingDimension(row: EmbeddingTemplate) {
+  const value = row.parameters?.dimensions ?? row.parameters?.dimension;
+  return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : undefined;
+}
+
 export function EmbeddingTemplatesPage() {
   const { t, i18n } = useTranslation();
   const zh = i18n.language.startsWith('zh');
-  const { navigate } = useRouter();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const [enabledFilter, setEnabledFilter] = useState('');
@@ -91,7 +94,8 @@ export function EmbeddingTemplatesPage() {
 
   const toggleEnabled = async (row: EmbeddingTemplate, enabled: boolean) => {
     if (togglingId) return;
-    const blocked = disableBlockedByReferences(enabled, row.reference_count, t);
+    const blocked = disableBlockedByReferences(enabled, row.reference_count, t,
+      row.memory_references?.length ? 'templateInUse.memoryReferencedDisable' : undefined);
     if (blocked) {
       toast('warn', blocked);
       return;
@@ -118,7 +122,8 @@ export function EmbeddingTemplatesPage() {
   };
 
   const requestDelete = (row: EmbeddingTemplate) => {
-    const blocked = deleteBlockedByReferences(row.reference_count, t);
+    const blocked = deleteBlockedByReferences(row.reference_count, t,
+      row.memory_references?.length ? 'templateInUse.memoryReferencedDelete' : undefined);
     if (blocked) {
       toast('warn', blocked);
       return;
@@ -191,6 +196,7 @@ export function EmbeddingTemplatesPage() {
                           onChange={(value) => handleSortChange('model_id', value)}
                         />
                       </th>
+                      <th>{zh ? '维度' : 'Dimensions'}</th>
                       <th>
                         <TableColumnSort
                           label={t('embeddingTemplate.apiBase')}
@@ -225,7 +231,7 @@ export function EmbeddingTemplatesPage() {
                   </thead>
                   <tbody>
                     {items.length === 0 ? (
-                      <tr><td colSpan={9}><Empty text={t('common.empty')} /></td></tr>
+                      <tr><td colSpan={10}><Empty text={t('common.empty')} /></td></tr>
                     ) : items.map((row) => (
                       <tr key={row.template_id}>
                         <td className="align-top">
@@ -237,6 +243,7 @@ export function EmbeddingTemplatesPage() {
                         </td>
                         <td className="whitespace-nowrap"><span className="tag">{row.model_provider}</span></td>
                         <td className="mono text-xs min-w-[10rem] max-w-[18rem] break-all align-top text-text-strong" title={row.model_id}>{row.model_id}</td>
+                        <td>{embeddingDimension(row) ?? <span className="text-muted">{zh ? '未填写' : 'Missing'}</span>}</td>
                         <td className="mono text-[11px] text-muted max-w-[12rem]" title={row.api_base}>{truncate(row.api_base, 36)}</td>
                         <td className="whitespace-nowrap">
                           <Switch
@@ -247,18 +254,7 @@ export function EmbeddingTemplatesPage() {
                           />
                         </td>
                         <td className="whitespace-nowrap">
-                          {row.reference_count > 0 ? (
-                            <button
-                              type="button"
-                              className="tag cursor-pointer"
-                              title={t('embeddingTemplate.referenceHint')}
-                              onClick={() => navigate(agentResourceReferencesPath('embedding', row.template_id, row.template_name))}
-                            >
-                              {row.reference_count}
-                            </button>
-                          ) : (
-                            <span className="text-[11px] text-muted">0</span>
-                          )}
+                          <ModelReferences kind="embedding" row={row} />
                         </td>
                         <td className="mono text-[11px] text-muted whitespace-nowrap">{formatTime(row.updated_at)}</td>
                         <td className="whitespace-nowrap min-w-[9.5rem]">

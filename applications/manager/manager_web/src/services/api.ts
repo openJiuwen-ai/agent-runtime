@@ -2230,3 +2230,114 @@ export const AuditLogApi = {
   remove: (instanceId: string) =>
     http<void>(`${instanceBase(instanceId)}/audit-log`, { method: 'DELETE' }),
 };
+
+export type MemorySpec = Record<string, string | number | boolean | string[]>;
+export type MemoryText = { zh: string; en: string };
+export type MemorySchema = {
+  groups: { id: string; label: MemoryText }[];
+  properties: Record<string, MemoryField>;
+  deployment_paths: string[];
+  system_defaults: Record<string, unknown>;
+};
+export interface MemoryImport {
+  spec: MemorySpec;
+  hot_fields: string[];
+  restart_required_fields: string[];
+  matched: Record<string, { template_name: string; template_id: string }>;
+  unmatched: string[];
+  schema_hash: string;
+  template_paths: string[];
+  blocked_credentials: string[];
+  deployment_paths: string[];
+}
+export type MemoryField = {
+  native_path: string;
+  help?: MemoryText;
+  label: MemoryText; group: string; type: string; default?: MemorySpec[string] | null; unit?: MemoryText;
+  binding?: 'model_template' | 'embedding_template';
+  minimum?: number; maximum?: number; exclusiveMinimum?: number; enum?: string[];
+  display: 'basic' | 'advanced'; apply: 'hot' | 'restart_required'; pod_override: boolean;
+};
+export type MemoryChange =
+  | { method: 'PUT'; pod: string; expected_revision: number; spec: MemorySpec; advanced: MemorySpec; pod_uid?: string }
+  | { method: 'DELETE'; pod: string; expected_revision: number }
+  | { method: 'POST'; release_id: string };
+export interface MemoryPreview {
+  release_revision: number;
+  schema_hash: string;
+  template_versions: Record<string, string | null>;
+  impact_hash: string;
+  counts: { hot: number; restart_required: number; unchanged: number; restart_unknown?: number };
+  pods: { pod_name: string; apply: string; fields: string[]; masked_fields: string[]; restart_required_fields: string[] }[];
+  diff: { target_key: string; target_type: string; before: MemorySpec | null; after: MemorySpec | null;
+    changes: { field: string; action: 'added' | 'modified' | 'deleted' | 'reset';
+      before: MemorySpec[string] | null; after: MemorySpec[string] | null }[] }[];
+  templates: { field: string; template_id: string; template_name: string; model: string;
+    provider: string; endpoint: string; dimension?: number; enabled: boolean }[];
+}
+type MemoryProfile = {
+  target_type: 'cluster' | 'pod'; target_key: string; pod_uid?: string; ephemeral: boolean;
+  revision: number; spec: MemorySpec;
+};
+type TemplateOption = { template_id: string; template_name: string; enabled: boolean; dimension?: number | null };
+export interface MemoryState {
+  schema: MemorySchema | null;
+  schema_hash: string | null;
+  schema_consistent: boolean;
+  schema_source: 'runtime' | 'cache' | 'none';
+  schema_reason: string | null;
+  publish_allowed: boolean;
+  online: boolean;
+  status: string;
+  release_revision: number;
+  current_release_revision?: number;
+  expected_replicas?: number;
+  readonly rollout_in_progress?: boolean;
+  profiles: MemoryProfile[];
+  llm_template_ids: TemplateOption[];
+  embedder_template_ids: TemplateOption[];
+  pods: {
+    pod_name: string; pod_uid: string; ephemeral: boolean; ready: boolean;
+    apply_state: string; restart_required_fields?: string[]; accepted_release_revision?: number; applied_release_revision?: number;
+    in_flight_requests?: number; active_background_tasks?: number;
+    embedder?: { provider?: string; model?: string; dimension?: number } | null;
+    has_existing_vector_index?: boolean | null;
+  }[];
+  releases?: {
+    release_id: string; release_revision: number; target_selector: Pick<MemoryProfile, 'target_type' | 'target_key'>;
+    created_by: string; created_at: string; status: string; rollback_from_id?: string;
+  }[];
+}
+
+export function memoryService(id: string) {
+  const base = '/v1/' + encodeURIComponent(id) + '/memory-service';
+  const profile = (pod: string) => base + '/profiles/' + (pod ? 'pod/' : 'cluster/') + encodeURIComponent(pod || id);
+  function send<T>(change: MemoryChange, preview?: MemoryPreview) {
+    const { method } = change;
+    const version = {
+      dry_run: !preview, expected_release_revision: preview?.release_revision,
+      expected_schema_hash: preview?.schema_hash, expected_impact_hash: preview?.impact_hash,
+      expected_template_versions: preview?.template_versions,
+    };
+    if (method === 'POST') return http<T>(base + '/rollback', { method, body: { release_id: change.release_id, ...version } });
+    const { pod, expected_revision } = change;
+    if (method === 'DELETE') return http<T>(profile(pod), { method, query: {
+      expected_revision, ...version, expected_template_versions: JSON.stringify(version.expected_template_versions),
+    } });
+    const { spec, advanced, pod_uid } = change;
+    return http<T>(profile(pod), { method, body: { spec, advanced, pod_uid, expected_revision, ...version } });
+  }
+  return {
+    read: (offset?: number) => http<MemoryState>(base + '/config', {
+      query: { limit: offset === undefined ? 0 : 10, offset: offset ?? 0, include_fields: true },
+    }),
+    history: (release_id: string) => http<{ history: MemoryProfile[] }>(base + '/config', { query: { release_id } }),
+    parse: (content: string) => http<MemoryImport>('/v1/clusters/' + encodeURIComponent(id) + '/memory-service/config/parse',
+      { method: 'POST', body: { content } }),
+    preview: (change: MemoryChange) => send<MemoryPreview>(change),
+    publish: (change: MemoryChange, preview: MemoryPreview) => send<MemoryState>(change, preview),
+    restart: (pod: string) => http(base + '/pods/' + encodeURIComponent(pod) + '/restart', { method: 'POST' }),
+    rolloutRestart: () => http<{ workload_kind: 'Deployment' | 'StatefulSet'; restarted_at: string; restarting: true }>(
+      base + '/rollout-restart', { method: 'POST' }),
+  };
+}
