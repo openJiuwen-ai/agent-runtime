@@ -73,6 +73,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from agent_rpc_secret import NAME as RPC_SECRET, ensure_rpc_secret, needs_rpc_secret
+
 # ---------------------------------------------------------------- 参数
 
 SCENARIOS = ["route", "route_touch", "queued",
@@ -232,7 +234,7 @@ def _envelope(msg_type, request_id, session_id, group_id):
     }
 
 
-def _main_container(container_id, agent_image, health_path, agent_env):
+def main_container(container_id, agent_image, health_path, agent_env):
     return {
         "container_id": container_id,
         "name": "agent",
@@ -244,6 +246,7 @@ def _main_container(container_id, agent_image, health_path, agent_env):
         "imagePullPolicy": "IfNotPresent",
         "readinessProbe": {"httpGet": {"path": health_path, "port": 8086},
                            "initialDelaySeconds": 5, "periodSeconds": 5},
+        **({"envFrom": [{"secretRef": {"name": RPC_SECRET}}]} if needs_rpc_secret(agent_env) else {}),
         **({"env": [{"name": k, "value": v} for k, v in agent_env.items()]}
            if agent_env else {}),
     }
@@ -288,8 +291,8 @@ def _seed_payload(run: str, args, params: dict) -> dict:
          "routing_rules": f"group_id in ('grp-{run}-{gi}')"}
         for gi in range(args.groups)
     ]
-    return {"containers": [_main_container(cid, args.agent_image, args.health_path,
-                                           args.agent_env)],
+    return {"containers": [main_container(cid, args.agent_image, args.health_path,
+                                          args.agent_env)],
             "templates": [tpl], "scopes": scopes}
 
 
@@ -1139,6 +1142,8 @@ async def post_run_sweep(vis: VisClient, checks: CheckRecorder, args,
 
 async def main() -> int:
     args = _parse_args()
+    if not args.no_seed and needs_rpc_secret(args.agent_env):
+        await asyncio.to_thread(ensure_rpc_secret, args.namespace)
     base = args.base_url.rstrip("/")
     root = base.rsplit("/api/session", 1)[0]
     run = "load-" + time.strftime("%m%d%H%M%S") + "-" + "".join(

@@ -169,9 +169,9 @@ The `$` syntax has three forms (there must be a space after `$member-name`):
 
 | Setting | Description |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Personal team limit | The Teams page and the new-task input area show "N used / M limit". If the limit is exceeded, team creation fails with the message "Create failed. A user can have at most M teams" |
-| Organization team limit | The same places show "Org N used / M limit". If the limit is exceeded, team creation fails with the message "Create failed. An organization can have at most M teams" |
-| Members per team | Requests that declare more members than the configured limit are rejected |
+| Personal team limit | The Teams page and the new-task input area show "N used / M limit"; when the limit is unlimited (2147483647), they show "N used / unlimited". If the limit is exceeded, team creation fails with the message "Create failed. A user can have at most M teams" |
+| Organization team limit | The same places show "Org N used / M limit"; when the limit is unlimited (2147483647), they show "Org N used / unlimited". If the limit is exceeded, team creation fails with the message "Create failed. An organization can have at most M teams" |
+| Members per team | Requests that declare more members than the configured limit are rejected; unlimited never blocks |
 
 ---
 

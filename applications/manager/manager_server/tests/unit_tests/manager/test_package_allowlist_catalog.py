@@ -15,7 +15,7 @@ from manager_server.infrastructure.config import Settings
 
 pytestmark = pytest.mark.unit
 
-_HIDDEN = "794db1bfe8884d6897d62d3584894a59"
+_CONNECTOR_EXPERT = "794db1bfe8884d6897d62d3584894a59"
 
 
 class _HubResponse:
@@ -57,9 +57,9 @@ class _HubClient:
                             "download_url": "https://example.invalid/pkg",
                         },
                         {
-                            "asset_id": _HIDDEN,
+                            "asset_id": _CONNECTOR_EXPERT,
                             "plugin_type": "agent-template",
-                            "display_name": "隐藏",
+                            "display_name": "鸿蒙 App 开发专家",
                             "public_latest_version": "1.0.0",
                         },
                         {
@@ -122,13 +122,20 @@ async def test_catalog_reads_hub_platform_not_a_cluster(
     assert payload["items"] == [
         {
             "kind": "agent_template",
+            "id": _CONNECTOR_EXPERT,
+            "display_name": "鸿蒙 App 开发专家",
+            "version": "1.0.0",
+            "description": "",
+        },
+        {
+            "kind": "agent_template",
             "id": "asset-1",
             "display_name": "专家甲",
             "version": "1.2.0",
             "description": "销售",
-        }
+        },
     ]
-    assert "download_url" not in payload["items"][0]
+    assert all("download_url" not in item for item in payload["items"])
 
 
 @pytest.mark.asyncio

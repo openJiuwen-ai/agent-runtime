@@ -95,6 +95,7 @@ interface TemplateRefEditorProps {
   requiredSlots?: readonly string[];
   value: TemplateRefMap;
   onChange: (value: TemplateRefMap) => void;
+  refreshNonce?: number;
 }
 
 function extractTemplateIds(refs: string[] | undefined): string[] {
@@ -170,24 +171,27 @@ function CheckboxSelect({
   onChange,
   label,
   emptyMessage,
+  loading = false,
 }: {
   label: string;
   emptyMessage: string;
   options: TemplateOption[];
   selected: string[];
   onChange: (ids: string[]) => void;
+  loading?: boolean;
 }) {
   const { t } = useTranslation();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const [popoverEl, setPopoverEl] = useState<HTMLDivElement | null>(null);
   const [open, setOpen] = useState(false);
   const optionIds = useMemo(() => new Set(options.map((o) => o.template_id)), [options]);
-  const orphanIds = selected.filter((id) => !optionIds.has(id));
+  const orphanIds = loading ? [] : selected.filter((id) => !optionIds.has(id));
+  const deletedLabel = (id: string) => t('policies.templateRef.deletedOption', { id });
   const labelById = useMemo(() => {
     const map = new Map(options.map((o) => [o.template_id, o.label]));
-    for (const id of orphanIds) map.set(id, id);
+    for (const id of orphanIds) map.set(id, deletedLabel(id));
     return map;
-  }, [options, orphanIds]);
+  }, [options, orphanIds, t]);
 
   const positionPopover = useCallback(() => {
     const trigger = triggerRef.current;
@@ -275,7 +279,7 @@ function CheckboxSelect({
     ? selected.map((id) => labelById.get(id) ?? id).join(', ')
     : options.length ? t('policies.templateRef.none') : emptyMessage;
   const selectable = options.filter((option) => !option.readOnly || selected.includes(option.template_id));
-  const items = [...orphanIds.map((id) => ({ template_id: id, label: id, readOnly: false })), ...selectable];
+  const items = [...orphanIds.map((id) => ({ template_id: id, label: deletedLabel(id), readOnly: false })), ...selectable];
 
   return (
     <div className="relative w-full min-w-0 max-w-full">
@@ -330,6 +334,7 @@ export function TemplateRefEditor({
   requiredSlots,
   value,
   onChange,
+  refreshNonce = 0,
 }: TemplateRefEditorProps) {
   const { t, i18n } = useTranslation();
   const inline = useInlineEditor();
@@ -384,7 +389,7 @@ export function TemplateRefEditor({
     return () => {
       cancelled = true;
     };
-  }, [revision]);
+  }, [revision, refreshNonce]);
 
   const setSlotIds = (slot: TemplateRefEditorSlot, ids: string[]) => {
     emit({ ...editor, [slot]: ids }, slot);
@@ -430,11 +435,12 @@ export function TemplateRefEditor({
           ? <a href={`/manager${configPath}`} target="_blank" rel="noopener noreferrer" className="btn sm agent-capability-card__link">{t('guide.gotoPageLink', { page: t(hintPageKey) })} ↗</a>
           : <HintTooltip text={t('guide.gotoPageLink', { page: t(hintPageKey) })}><GuideLink page={t(hintPageKey)} to={configPath} className="btn sm agent-capability-card__link" /></HintTooltip>)}
       </div>
-      {multi ? <CheckboxSelect label={title} emptyMessage={emptyMessage} options={options} selected={selected} onChange={(ids) => setSlotIds(slot, ids)} /> : <select
+      {multi ? <CheckboxSelect label={title} emptyMessage={emptyMessage} options={options} selected={selected} onChange={(ids) => setSlotIds(slot, ids)} loading={loadingTemplates} /> : <select
         className="select h-10 w-full" aria-label={title} value={selected[0] ?? ''}
         onChange={(e) => setSlotIds(slot, e.target.value ? [e.target.value] : [])}>
         <option value="" disabled={!options.length && !selected.length}>{options.length || selected.length ? t('policies.templateRef.none') : emptyMessage}</option>
-        {selected[0] && !options.some((option) => option.template_id === selected[0]) && <option value={selected[0]}>{selected[0]}</option>}
+        {selected[0] && !loadingTemplates && !options.some((option) => option.template_id === selected[0]) && <option value={selected[0]}>{t('policies.templateRef.deletedOption', { id: selected[0] })}</option>}
+        {selected[0] && loadingTemplates && !options.some((option) => option.template_id === selected[0]) && <option value={selected[0]}>{selected[0]}</option>}
         {options.map(option => <option key={option.template_id} value={option.template_id}>{option.label}</option>)}
       </select>}
       {inline && selected.length > 0 && <div className="mt-2 flex flex-wrap gap-2">

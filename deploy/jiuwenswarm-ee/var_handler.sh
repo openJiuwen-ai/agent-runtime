@@ -907,6 +907,10 @@ check_vars() {
   resolve_manager_web_resolver     # MANAGER_WEB_RESOLVER 为空时按形态/环境自动解析
   resolve_manager_plane_urls       # 管理面服务跨 ns 定位（MANAGER_PLANE_NS 注入时改写 IDP/manager 上游地址）
   check_image_vars
+  case "${DEPLOY_VARS[AGENTSERVER_NETWORK_POLICY_ENABLED]}" in
+    true|false) ;;
+    *) error "AGENTSERVER_NETWORK_POLICY_ENABLED must be true or false";;
+  esac
   check_replicas_vars
   check_web_server_vars
   resolve_deploy_mode_vars         # 三模式派生：gateway 条件 env + off 单副本校验

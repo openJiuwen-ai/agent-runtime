@@ -9,7 +9,7 @@ import { TemplateRefEditor } from '../../components/TemplateRefEditor';
 import { LimitedTextInput } from '../../components/LimitedTextInput';
 import { JsonField } from '../../components/JsonField';
 import { useFormDirty } from '../../hooks/useFormDirty';
-import { AgentTemplate, AgentTemplateApi, ApiError } from '../../services/api';
+import { AgentTemplate, AgentTemplateApi, ApiError, SourceConfigTemplateApi } from '../../services/api';
 import { toast } from '../../stores/uiStore';
 import { bumpGuideRevision } from '../../stores/guideStore';
 import { jsonContentForValidation } from '../../utils/jsonExample';
@@ -23,6 +23,10 @@ import {
   readAgentSlashCommands,
   type AgentSlashCommandSelection,
 } from '../../utils/agentSlashCommands';
+import {
+  isReferencedTemplateMissing,
+  referencedTemplateMessage,
+} from '../../utils/referencedTemplate';
 
 interface Props {
   open: boolean;
@@ -52,6 +56,7 @@ interface FormState {
   template_ref: TemplateRefMap;
   custom_config_json: string;
   upload_local_skill: boolean;
+  upload_local_expert: boolean;
   allow_skill_publish: boolean;
   allow_custom_connector: boolean;
   slash_commands: AgentSlashCommandSelection;
@@ -63,10 +68,31 @@ const empty: FormState = {
   template_ref: {},
   custom_config_json: '',
   upload_local_skill: false,
+  upload_local_expert: false,
   allow_skill_publish: false,
   allow_custom_connector: false,
   slash_commands: {},
 };
+
+const BUILTIN_SKILL_SOURCE_ID = 'swarmskillhub';
+
+async function loadBuiltinSkillSourceTemplateId(): Promise<string | null> {
+  try {
+    const page = await SourceConfigTemplateApi.list({
+      page: 1,
+      page_size: 200,
+      enabled: true,
+      kind: 'skill',
+    });
+    const match = (page.items ?? []).find((row) => {
+      const sourceId = row.source_entry?.source_id;
+      return typeof sourceId === 'string' && sourceId.trim() === BUILTIN_SKILL_SOURCE_ID;
+    });
+    return match?.template_id ?? null;
+  } catch {
+    return null;
+  }
+}
 
 function customConfigText(data: AgentTemplate['data']): string {
   const value = data?.custom_config;
@@ -97,6 +123,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
   const { markClean, isDirty } = useFormDirty(open);
   const [form, setForm] = useState<FormState>(empty);
   const [saving, setSaving] = useState(false);
+  const [refRefresh, setRefRefresh] = useState(0);
   const presentation = useEditorPresentation();
   const sourceTemplate = template ?? copyFrom;
   const currentTemplate = template;
@@ -104,22 +131,57 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
 
   useEffect(() => {
     if (!open) return;
-    const next: FormState = sourceTemplate
-      ? {
-          template_name: sourceTemplate.template_name.slice(0, FIELD_MAX_LENGTH.template_name),
-          description: (sourceTemplate.description ?? '').slice(0, FIELD_MAX_LENGTH.description),
-          template_ref: normalizeTemplateRefFromApi(sourceTemplate.template_ref),
-          custom_config_json: customConfigText(sourceTemplate.data),
-          upload_local_skill: sourceTemplate.data?.upload_local_skill === true,
-          allow_skill_publish: sourceTemplate.data?.allow_skill_publish === true,
-          allow_custom_connector: sourceTemplate.data?.allow_custom_connector === true,
-          slash_commands: readAgentSlashCommands(sourceTemplate.data),
+    let cancelled = false;
+    const apply = (next: FormState) => {
+      if (cancelled) return;
+      setForm(next);
+      markClean(next);
+    };
+    if (sourceTemplate) {
+      const next: FormState = {
+        template_name: sourceTemplate.template_name.slice(0, FIELD_MAX_LENGTH.template_name),
+        description: (sourceTemplate.description ?? '').slice(0, FIELD_MAX_LENGTH.description),
+        template_ref: normalizeTemplateRefFromApi(sourceTemplate.template_ref),
+        custom_config_json: customConfigText(sourceTemplate.data),
+        upload_local_skill: sourceTemplate.data?.upload_local_skill === true,
+        upload_local_expert: sourceTemplate.data?.upload_local_expert === true,
+        allow_skill_publish: sourceTemplate.data?.allow_skill_publish === true,
+        allow_custom_connector: sourceTemplate.data?.allow_custom_connector === true,
+        slash_commands: readAgentSlashCommands(sourceTemplate.data),
+      };
+      if (!template && copyFrom) next.template_name = `${next.template_name.slice(0, 117)} - copy`;
+      apply(next);
+      return () => {
+        cancelled = true;
+      };
+    }
+    apply(empty);
+    void loadBuiltinSkillSourceTemplateId().then((sourceTemplateId) => {
+      if (!sourceTemplateId || cancelled) return;
+      setForm((current) => {
+        if ((current.template_ref.source_config ?? []).length > 0) {
+          return current;
         }
-      : empty;
-    if (!template && copyFrom) next.template_name = `${next.template_name.slice(0, 117)} - copy`;
-    setForm(next);
-    markClean(next);
-  }, [open, template, copyFrom, markClean]);
+        const untouched = (
+          !current.template_name
+          && !current.description
+          && Object.keys(current.template_ref).length === 0
+        );
+        const next = {
+          ...current,
+          template_ref: {
+            ...current.template_ref,
+            source_config: [sourceTemplateId],
+          },
+        };
+        if (untouched) markClean(next);
+        return next;
+      });
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, template, copyFrom, sourceTemplate, markClean]);
 
   const update = <K extends keyof FormState>(k: K, v: FormState[K]) =>
     setForm((s) => ({ ...s, [k]: v }));
@@ -158,6 +220,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
       nextData.custom_config = customConfig.value;
     }
     nextData.upload_local_skill = form.upload_local_skill;
+    nextData.upload_local_expert = form.upload_local_expert;
     nextData.allow_skill_publish = form.allow_skill_publish;
     nextData.allow_custom_connector = form.allow_custom_connector;
 
@@ -183,7 +246,12 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
       markClean(form);
       onSaved(saved);
     } catch (e) {
-      toast('danger', t('errors.saveFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }));
+      if (isReferencedTemplateMissing(e)) setRefRefresh((value) => value + 1);
+      toast(
+        'danger',
+        referencedTemplateMessage(e, t)
+          ?? t('errors.saveFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }),
+      );
     } finally {
       setSaving(false);
     }
@@ -225,6 +293,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
         <div className="md:col-span-2 min-w-0">
           <TemplateRefEditor
             key={template?.template_id ?? 'new'}
+            refreshNonce={refRefresh}
             resourceLinksInNewTab
             collapseOptional
             expandOptional={presentation.readOnly || !!customConfig.error}
@@ -235,6 +304,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
             onChange={(v) => update('template_ref', v)}
             optionalSelectedCount={
               (form.upload_local_skill ? 1 : 0)
+              + (form.upload_local_expert ? 1 : 0)
               + (form.allow_skill_publish ? 1 : 0)
               + (form.allow_custom_connector ? 1 : 0)
               + Object.keys(form.slash_commands).length
@@ -252,6 +322,20 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
                       onChange={(value) => update('upload_local_skill', value)}
                       disabled={busy}
                       aria-label={t('agentTemplate.uploadLocalSkill')}
+                    />
+                  </div>
+                </section>
+                <section className="agent-capability-card" data-testid="agent-template-upload-local-expert">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="agent-capability-card__heading">
+                      <strong>{t('agentTemplate.uploadLocalExpert')}</strong>
+                      <p>{t('agentTemplate.uploadLocalExpertHint')}</p>
+                    </div>
+                    <Switch
+                      checked={form.upload_local_expert}
+                      onChange={(value) => update('upload_local_expert', value)}
+                      disabled={busy}
+                      aria-label={t('agentTemplate.uploadLocalExpert')}
                     />
                   </div>
                 </section>

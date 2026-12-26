@@ -47,7 +47,27 @@ start_identity() {
 start_manager() {
   export PYTHONPATH="$PP_MANAGER"
   spawn manager "$PID_DIR/manager.pid" "$LOG_DIR/manager.log" bash -c "
-    cd '$MANAGER_SERVER_DIR' && exec env   MANAGER_REST_HOST='$BIND_HOST' MANAGER_REST_PORT='$PORT_MANAGER'   MANAGER_DB_TYPE=sqlite MANAGER_SQLITE_PATH='$DATA_DIR/manager.db'   IDENTITY_PUBLIC_KEY_URL='$IDENTITY_URL/v1/auth/public_key'   REDIS_URL=   MANAGER_WEB_USER_WEB_TARGET='$USER_WEB_URL'   MANAGER_WEB_GATEWAY_HTTP_TARGET='$USER_BACKEND_URL'   MANAGER_WEB_GATEWAY_WS_TARGET='ws://127.0.0.1:$PORT_USER_BACKEND'   '$VENV_MANAGER_PY' -m manager_server.main"
+    cd '$MANAGER_SERVER_DIR' && exec env   MANAGER_REST_HOST='$BIND_HOST' MANAGER_REST_PORT='$PORT_MANAGER'   MANAGER_DB_TYPE=sqlite MANAGER_SQLITE_PATH='$DATA_DIR/manager.db'   IDENTITY_PUBLIC_KEY_URL='$IDENTITY_URL/v1/auth/public_key'   REDIS_URL=   WEB_SERVER_DB_USER='$WEB_SERVER_DB_USER' WEB_SERVER_DB_PASSWORD='$WEB_SERVER_DB_PASSWORD'   MANAGER_WEB_USER_WEB_TARGET='$USER_WEB_URL'   MANAGER_WEB_GATEWAY_HTTP_TARGET='$USER_BACKEND_URL'   MANAGER_WEB_GATEWAY_WS_TARGET='ws://127.0.0.1:$PORT_USER_BACKEND'   '$VENV_MANAGER_PY' -m manager_server.main"
+}
+
+# Both entry points start the pair together. Keep the credential local to
+# their child processes, out of command lines, templates and other services.
+start_runtime_and_gateway() {
+  local JIUWENSWARM_AGENT_RPC_TOKEN
+  JIUWENSWARM_AGENT_RPC_TOKEN=$("$VENV_RUNTIME_PY" -c 'import secrets; print(secrets.token_hex(32))') ||
+    { fail "Cannot generate AgentServer RPC credential"; return 1; }
+  [[ "$JIUWENSWARM_AGENT_RPC_TOKEN" =~ ^[a-f0-9]{64}$ ]] ||
+    { fail "Invalid AgentServer RPC credential"; return 1; }
+  local JIUWENSWARM_AGENT_RPC_TOKEN_SHA256
+  export -n JIUWENSWARM_AGENT_RPC_TOKEN
+  JIUWENSWARM_AGENT_RPC_TOKEN_SHA256=$(printf '%s' "$JIUWENSWARM_AGENT_RPC_TOKEN" |
+    "$VENV_RUNTIME_PY" -c 'import hashlib, sys; print(hashlib.sha256(sys.stdin.buffer.read()).hexdigest())') ||
+    { fail "Cannot derive AgentServer RPC verifier"; return 1; }
+  export JIUWENSWARM_AGENT_RPC_TOKEN_SHA256
+  start_runtime || return 1
+  export -n JIUWENSWARM_AGENT_RPC_TOKEN_SHA256
+  export JIUWENSWARM_AGENT_RPC_TOKEN
+  start_gateway
 }
 
 start_runtime() {
@@ -60,73 +80,11 @@ start_gateway() {
     cd '$REPO_GATEWAY' && exec env   WEB_HOST='$BIND_HOST' WEB_PORT='$PORT_GATEWAY_WEB'   GATEWAY_HOST='$BIND_HOST' GATEWAY_PORT='$PORT_GATEWAY_TUI'   JIUWENSWARM_EDITION=enterprise   JIUWENSWARM_DATA_DIR='$DATA_DIR/gateway_workspace'   JIUWENSWARM_CLI_PORTS=1   GATEWAY_EPHEMERAL_BACKEND=memory   GATEWAY_DB_TYPE=sqlite GATEWAY_SQLITE_PATH='$GATEWAY_DB_FILE'   GATEWAY_DB_HOST=127.0.0.1   GATEWAY_AGENT_CLIENT_MODE=runtime   GATEWAY_RUNTIME_MANAGER_URL='$RUNTIME_URL'   GATEWAY_MANAGER_HTTP_URL='$MANAGER_URL'   GATEWAY_CONFIG_POLL_ENABLED=false   JIUWENSWARM_LINK_MTLS_MODE=off   GATEWAY_WEB_READY_TIMEOUT_SECONDS=40   GATEWAY_IDENTITY_CENTER_URL='$IDENTITY_URL'   GATEWAY_MANAGER_DB_TYPE=sqlite GATEWAY_MANAGER_DB_SQLITE_PATH='$MANAGER_DB_FILE'   AGENT_SERVER_URL=   '$VENV_GATEWAY_PY' -m agent_gateway.app_gateway"
 }
 
-# ---------- sqlite 只读视图(幂等;user_backend 准入查这批视图) ----------
-provision_views() {
-  mkdir -p "$DATA_DIR"
-  "$VENV_JIUWENCLAW_PY" - "$DATA_DIR/manager.db" <<'PY'
-import sqlite3, sys
-conn = sqlite3.connect(sys.argv[1])
-# 列名对齐用户面 Catalog 与 manager 新 schema(cluster 重命名已落到管理面
-# 表层,jiuwenclaw_id 旧列名不复存在)。
-views = (
-    ("user_access_instance",
-     "SELECT cluster_id, cluster_name, "
-     "gateway_host AS gateway_http, gateway_host AS gateway_ws FROM instance_info"),
-    ("user_access_instance_grant",
-     "SELECT cluster_id, subject_type, subject_id, login_policy, "
-     "enabled, expires_at FROM instance_grant"),
-    ("user_access_agent_definition",
-     "SELECT agent_config_template_id, runtime_template_id, agent_name "
-     "FROM agent_definition WHERE deleted = 0"),
-    ("user_access_instance_service_resource",
-     "SELECT cluster_id, resource_id, ref_template_id, priority, "
-     "match_expr, enabled, expires_at FROM instance_service_resource"),
-    ("user_access_agent_resource",
-     "SELECT r.cluster_id, r.resource_id, r.resource_name, r.match_expr, "
-     "r.enabled, r.expires_at, r.ref_template_id, "
-     "COALESCE(json_extract(t.data, '$.upload_local_skill') = 'true', 0) "
-     "AS upload_local_skill, "
-     "COALESCE(json_extract(t.data, '$.allow_custom_connector') = 'true', 0) "
-     "AS allow_custom_connector, "
-     "COALESCE(json_type(t.data, '$.allow_skill_publish') = 'true', 0) "
-     "AS allow_skill_publish "
-     "FROM instance_agent_resource r LEFT JOIN agent_template t "
-     "ON t.template_id = r.ref_template_id"),
-)
-for name, sel in views:
-    conn.execute(f"DROP VIEW IF EXISTS {name}")
-    conn.execute(f"CREATE VIEW {name} AS {sel}")
-conn.commit()
-
-# 当场校验两类漂移(否则静默后置到用户面 /ready 503 才暴露):
-# ① 管理面 schema 漂移:视图 SELECT 触发底层列检查(no such column 立刻炸)
-# ② 契约漂移:视图列集合 vs Catalog Table 定义(jiuwenswarm tip 演化补列,
-#    如 upload_local_skill→allow_custom_connector→allow_skill_publish)
-# 不一致即 exit 3,30-start/deploy 在供应阶段就给出缺列明细并终止。
-import importlib.util as _iu
-cat = None
-try:
-    from jiuwenswarm.channels.web.enterprise_web_server.enterprise_catalog import Catalog
-    cat = Catalog(None)   # 仅取 Table 列定义,不连库
-except Exception:
-    pass
-for name, _sel in views:
-    cols = [r[1] for r in conn.execute(f"PRAGMA table_info({name})")]
-    conn.execute(f"SELECT * FROM {name} LIMIT 0")   # ① 管理面 schema 漂移即炸
-    if cat is not None:
-        table = next((t for t in cat.tables() if t.name == name), None)
-        if table is not None:
-            expected = [c.name for c in table.columns]
-            missing = [c for c in expected if c not in cols]
-            if missing:
-                print(f"[views][contract] {name} 缺列: {missing} —— "
-                      f"jiuwenswarm tip 的 Catalog 已演化,请同步 provision_views", file=sys.stderr)
-                sys.exit(3)
-print(f"[views] 契约校验通过 x{len(views)}(含 Catalog 列比对)")
-PY
-}
-
 # ---------- 用户面三进程 ----------
+# 只读视图不再由本工具供应:manager 启动时自动创建(sqlite 分支见
+# manager_server/core/user_console/shared_views.py,DDL 三方言一份实现);
+# 视图契约漂移由 e2e 用例 contract/view-columns 检出,用户面 /ready 亦含
+# 逐视图 LIMIT 0 的 schema 漂移检查。
 start_user_backend() {
   spawn user_backend "$PID_DIR/user_backend.pid" "$LOG_DIR/user_backend.log" bash -c "
     cd '$DATA_DIR/user_backend_workspace' && exec env   JIUWENSWARM_EDITION=enterprise   USER_BACKEND_DB_TYPE=sqlite   USER_BACKEND_SQLITE_PATH='$USER_BACKEND_SQLITE_PATH'   USER_BACKEND_IDENTITY_URL='$IDENTITY_URL'   USER_BACKEND_MANAGER_URL='$MANAGER_URL'   USER_BACKEND_DEFAULT_GATEWAY_HTTP='$GATEWAY_URL'   USER_BACKEND_DEFAULT_GATEWAY_WS='ws://127.0.0.1:$PORT_GATEWAY_WEB'   '$VENV_JIUWENCLAW_PY' -m uvicorn jiuwenswarm.channels.web.enterprise_web_server.enterprise_backend:create_app --factory --host '$BIND_HOST' --port '$PORT_USER_BACKEND'"

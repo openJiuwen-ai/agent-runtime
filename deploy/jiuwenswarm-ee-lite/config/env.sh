@@ -18,7 +18,16 @@
 : "${REPO_JIUWENCLAW:=$RUN_DIR/repos/jiuwenswarm}"
 : "${REPO_RUNTIME:=$RUN_DIR/repos/agent-runtime}"
 
-# ---- dev 模式(.env.custom 可选;见该文件内的规则说明) ----
+# ---- 运行配置(默认值层) ----
+# 优先级从高到低:.env.custom 中打开注释的赋值 > 进程环境变量(export) >
+# 此处默认值。.env.custom 全部默认注释——注释关闭时 export 即可生效,
+# 打开注释则无条件覆盖(见该文件头部说明)。
+: "${MODE:=product}"
+: "${RUNTIME_CODE_PATH:=}"
+: "${GATEWAY_CODE_PATH:=}"
+: "${SWARM_CODE_PATH:=}"
+
+# ---- dev 模式规则(.env.custom 或环境变量任一可配) ----
 # MODE=dev 且设置了对应 *_CODE_PATH 的仓:代码定向到宿主机开发检出,
 # 00-repos.sh 跳过克隆/更新;10-sync.sh 照常 uv sync(幂等增量,各仓用
 # 各自 uv.lock);未设置/留空的仓仍走 repos/ 克隆+同步。
@@ -109,6 +118,12 @@ MANAGER_DB_FILE="$DATA_DIR/manager.db"
 GATEWAY_DB_FILE="$DATA_DIR/gateway.db"
 # 注意:正斜杠。enterprise_backend 的 URL.create 遇反斜杠会百分号编码导致打不开库
 USER_BACKEND_SQLITE_PATH="$MANAGER_DB_FILE"
+
+# ---- 用户面只读账号(与全量版同一启动契约:manager 启动经
+#      initialize_user_access 创建视图;sqlite 无账号/授权体系,该账号
+#      在 sqlite 下不产生实际授权,仅保证与其他方言走同一创建路径) ----
+: "${WEB_SERVER_DB_USER:=user_web_reader}"
+: "${WEB_SERVER_DB_PASSWORD:=user_web_reader}"
 
 # ---- pod 兼容垫片(sqlite 企业组合的 checkpointer/team_store 补丁) ----
 : "${POD_SHIM_DIR:=$ROOT/pod_shim}"

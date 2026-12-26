@@ -43,6 +43,13 @@ export function switchesFromTemplate(
   };
 }
 
+export function isProgressiveToolOptimizeActive(state: AdvancedConfigSwitchState): boolean {
+  return state.progressive_tool_enabled && state.progressive_tool_optimize;
+}
+
 export function enabledSwitchFields(state: AdvancedConfigSwitchState): AdvancedConfigSwitchField[] {
-  return ADVANCED_CONFIG_VISIBLE_SWITCH_FIELDS.filter((key) => state[key]);
+  return ADVANCED_CONFIG_VISIBLE_SWITCH_FIELDS.filter((key) => {
+    if (key === 'progressive_tool_optimize') return isProgressiveToolOptimizeActive(state);
+    return state[key];
+  });
 }

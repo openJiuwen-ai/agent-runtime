@@ -13,21 +13,24 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 from openjiuwen_runtime.foundation.db.sqlalchemy_handler import SQLAlchemyHandler
 from sqlalchemy import delete, select, update
 
+from manager_server.core.template.template_ref_guard import assert_template_refs_exist
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.logger import get_logger
 from manager_server.infrastructure.template_ref import read_template_ref_from_row
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, strip_optional, utc_now
 from manager_server.models.instance_resource_models import INSTANCE_AGENT_RESOURCE_TABLE_DEF
-from manager_server.models.template_models import AGENT_TEMPLATE_TABLE_DEF
-from manager_server.models.template_models import A2A_ACCESS_POLICY_TEMPLATE_TABLE_DEF
-from manager_server.schemas.template_slot_schemas import A2A_ACCESS_POLICY_SLOT
+from manager_server.models.template_models import (
+    A2A_ACCESS_POLICY_TEMPLATE_TABLE_DEF,
+    AGENT_TEMPLATE_TABLE_DEF,
+)
 from manager_server.schemas.template_schemas import (
     AGENT_TEMPLATE_OPERATION_KEY,
+    PRIVATE_AGENT_TEMPLATE_KEYS,
     AgentTemplateCreateBody,
     AgentTemplateListQuery,
     AgentTemplateUpdateBody,
-    PRIVATE_AGENT_TEMPLATE_KEYS,
 )
+from manager_server.schemas.template_slot_schemas import A2A_ACCESS_POLICY_SLOT
 
 _log = get_logger(__name__)
 _AGENT_TPL = AGENT_TEMPLATE_TABLE_DEF.table_name
@@ -218,6 +221,7 @@ class AgentTemplateService:
         await self._validate_a2a_policy_ref(body.template_ref)
         template_id = new_uuid4()
         now = utc_now()
+        await assert_template_refs_exist(self._h, body.template_ref)
         await self._h.create(
             _AGENT_TPL,
             {
@@ -312,6 +316,7 @@ class AgentTemplateService:
 
         if body.template_ref is not None:
             await self._validate_a2a_policy_ref(body.template_ref)
+            await assert_template_refs_exist(self._h, body.template_ref)
         async with self.reserve_template(template_id) as operation:
             if operation is None:
                 return None
@@ -327,7 +332,11 @@ class AgentTemplateService:
                     operation.row,
                     reference_count=await _reference_count(self._h, template_id),
                 )
+            if "template_ref" in updates:
+                await assert_template_refs_exist(self._h, updates["template_ref"])
             await update_template_on_referencing_gateways(self._h, AGENT_TEMPLATES_KIND, template_id, updates)
+            if "template_ref" in updates:
+                await assert_template_refs_exist(self._h, updates["template_ref"])
             await self._finish_template(operation, changes=updates)
         return await self.get(template_id)
 

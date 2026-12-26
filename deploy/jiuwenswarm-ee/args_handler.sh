@@ -25,15 +25,19 @@ parse_args() {
       -mn)       [ $# -ge 2 ] || error "-mn 需要参数"
                  MANAGER_DEFAULTS_NS="$2"; shift;;
       --render-only) DEPLOY_VARS["RENDER_ONLY"]="true";;
+      --purge-data) DEPLOY_VARS["PURGE_DATA"]="true";;
       -y|--yes)  ;;   # 兼容保留参数，无实际作用（卸载无需确认）
       -h|--help) usage; exit 0;;
-      *)         component_managed "$1" || error "不支持的参数: $1（可用：[manager] up|down，组件名，-n，-mn，--render-only，-y，-h）"
+      *)         component_managed "$1" || error "不支持的参数: $1（可用：[manager] up|down，组件名，-n，-mn，--render-only，--purge-data，-y，-h）"
                  in_array "$1" "${TARGETS[@]}" || TARGETS+=("$1");;   # 显式指定组件
     esac
     shift
   done
 
   [ -n "$CMD" ] || error "缺少命令 up|down（用法见 -h）"
+
+  [ "${DEPLOY_VARS["PURGE_DATA"]:-}" != "true" ] || [ "$CMD" = down ] \
+    || error "--purge-data 仅用于 down（卸载时连数据卷 PVC 一并删除）"
 
   if [ -n "$MANAGER_DEFAULTS_NS" ]; then
     [ "$CMD" = up ] || error "-mn 仅用于 up（指定默认运行时模板写入的目标管理面命名空间）"
@@ -83,6 +87,10 @@ usage() {
                     配置 AGENT_MEMORY_IMAGE 后，默认 up 在 runtime/agentserver 前启动 agent-memory。
                     单独部署 runtime 或 agentserver 时复用已有的 agent-memory，缺失时自动部署。
                     可单独执行 ./deploy.sh up agent-memory 和 ./deploy.sh down agent-memory，卸载保留数据卷。
+                    升级：数据卷已由 volumeClaimTemplates 迁移为独立 PVC 文档（agent-memory），
+                     旧形态集群需 down/up 重建一次（卷名变更，旧 PVC
+                     agent-memory-data-jiuwenswarm-agent-memory-0 数据需手工迁移）；
+                     MOUNT_TYPE=nfs 时旧数据在 NFS 目录，同样不自动迁移。
                     若 MANAGER_RUNTIME_DEFAULTS_ENABLED=true（默认）且本次目标含runtime，将本次渲染的
                      conf/agentserver.json中的运行时模板写入管理面 DB
   manager up        拉起管理套件与用户面: web-server → web → identity → manager-server → manager-web
@@ -101,6 +109,8 @@ usage() {
                     模式切换（routing→off）后遗留的 runtime 用 `down runtime` 清理
   -n NAMESPACE      指定 namespace（默认取 .env.custom 的 NAMESPACE）
   -mn NAMESPACE     up：默认运行时模板写入的目标管理面命名空间（省略则与 -n 相同）
+  --purge-data      down：连数据卷 PVC 一并删除（默认保留——所有 PVC 不随卸载删除，
+                    nfs 直连模式数据目录本就不随组件删除；彻底清数据时使用）
   --render-only     只渲染本次目标组件的清单到 conf/，不连接集群（核对/交付 yaml 用；仅 up）
   -y                兼容保留参数，无实际作用（卸载不再需要确认）
 前置条件: 基础服务已拉起（./deploy.sh up mariadb minio，见 README）

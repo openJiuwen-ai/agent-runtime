@@ -3,11 +3,27 @@
 #   - 镜像为 OpenShift 适配版，适配 restricted-v2 SCC（强制随机 uid，不指定 runAsUser/fsGroup）
 #   - 配置经 Secret jiuwenswarm-secret-configmap 与 ConfigMap jiuwenswarm-gateway-envfile 注入
 #   - 数据卷挂载（profile 分层契约，见 jiuwenswarm/common/paths.py）：
-#     · 共享卷 PVC gateway-pvc → /home/app/.jiuwenswarm：统一用户数据目录，
+#     · 共享卷 PVC gateway-data → /home/app/.jiuwenswarm：统一用户数据目录，
 #       gateway 各副本共享同一数据卷（application_plugins/（运维部署的应用插件）等
 #       zone 级资产跨副本/跨 Pod 存活）；与 agentserver 数据卷相互独立
 #   - 数据根 /home/app/.jiuwenswarm 自身不挂载（Pod 本地存储），仅 profile/ 经共享卷挂载
 #   - 依赖前置：mariadb 已建库 gateway_<<NAMESPACE>> / web_<<NAMESPACE>>（utf8mb4）
+# gateway 共享工作区 PVC（gateway 各副本共享挂载；与 agentserver 的 agentserver-data 相互独立）
+# 存储类经 WORKSPACE_STORAGE_CLASS 配置（.env.custom，留空走集群默认）；ReadWriteMany 支持多副本跨节点共享。
+# MOUNT_TYPE=nfs（k8s 形态）时部署工具将 Deployment 数据卷改写为 NFS 直连挂载，并剔除本 PVC 文档
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: gateway
+  namespace: "<<NAMESPACE>>"
+spec:
+  storageClassName: <<WORKSPACE_STORAGE_CLASS>>
+  accessModes:
+    - ReadWriteMany
+  resources:
+    requests:
+      storage: 1Gi
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -48,7 +64,7 @@ spec:
               containerPort: 19001
           readinessProbe:
             httpGet:
-              path: /api/v1/health
+              path: /api/v1/health/agent-rpc
               port: web-ws
             initialDelaySeconds: 10
             periodSeconds: 5
@@ -68,6 +84,11 @@ spec:
             - configMapRef:
                 name: jiuwenswarm-gateway-envfile
           env:
+            - name: JIUWENSWARM_AGENT_RPC_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: jiuwenswarm-agent-rpc
+                  key: JIUWENSWARM_AGENT_RPC_TOKEN
             - name: POD_IP
               valueFrom:
                 fieldRef:
@@ -84,7 +105,7 @@ spec:
       volumes:
         - name: gateway-data
           persistentVolumeClaim:
-            claimName: gateway-pvc
+            claimName: gateway
         - name: jiuwenswarm-home
           emptyDir: {}
 ---

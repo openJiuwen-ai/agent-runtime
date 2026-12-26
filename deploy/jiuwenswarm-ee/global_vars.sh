@@ -214,6 +214,7 @@ declare -A DEPLOY_VARS=(
 
     # agent-runtime 三模式部署形态（routing | off | full），默认 full
     ["AGENT_RUNTIME_DEPLOY_MODE"]="full"
+    ["AGENTSERVER_NETWORK_POLICY_ENABLED"]="false"
     ["JIUWENSWARM_LINK_MTLS_MODE"]="off"
     ["AGENT_RUNTIME_LINK_MTLS_SYNC_SIDECAR"]="off"
     ["AGENT_RUNTIME_LINK_MTLS_CLUSTER_DOMAIN"]="cluster.local"

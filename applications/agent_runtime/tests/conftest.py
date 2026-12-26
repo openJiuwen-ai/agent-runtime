@@ -310,7 +310,7 @@ class Runtime:
             return await self.rm_facade.bump_generation(scope_id)
 
         self.config_store = ConfigStore(
-            db, self.sm_state, push_pool_config=_push,
+            db, self.sm_state, push_pool_config=_push, deploy_mode=deploy_mode,
             known_rm_scopes=self.rm_facade.known_scope_ids,
             bump_generation=_bump,
             sunset_pending_pods=self.rm_facade.sunset_pending_pods,

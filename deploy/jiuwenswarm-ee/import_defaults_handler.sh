@@ -316,5 +316,9 @@ maybe_import_runtime_defaults() {
     fi
     return 0
   fi
-  success "$out"
+  if [[ "$out" == *"AGENTSERVER_IMAGE"* ]]; then
+    warning "$out"
+  else
+    success "$out"
+  fi
 }

@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { useRouter } from '../../router';
 import { DeploymentTaskForm } from './DeploymentTaskForm';
+import '../ConfigurationWizardPage.css';
 
 /** 发起任务后进入详情页跟进执行进度。 */
 export function CreateDeploymentPage() {
@@ -23,11 +24,24 @@ export function CreateDeploymentPage() {
       <div className="wizard-workspace">
         <div className="page-header page-hero wizard-header">
           <div>
-            <button type="button" className="btn ghost sm" disabled={saving} onClick={leave}>← {t('deployments.title')}</button>
-            <h1 className="page-title mt-3">{tr('新建部署任务', 'New deployment task')}</h1>
-            <p className="page-subtitle">{tr('在目标命名空间部署或卸载服务，提交后可在任务详情中查看进度。', 'Deploy or remove services in a namespace, then track progress in the task details.')}</p>
+            <div className="cluster-workspace-header__identity">
+              <button
+                type="button"
+                className="btn ghost sm shrink-0"
+                disabled={saving}
+                onClick={leave}
+                aria-label={t('deployments.title')}
+                title={t('deployments.title')}
+              >
+                ←
+              </button>
+              <h1 className="page-title min-w-0">{tr('新建部署任务', 'New deployment task')}</h1>
+            </div>
+            <p className="page-subtitle pl-3">{tr('在目标命名空间部署或卸载服务，提交后可在任务详情中查看进度。', 'Deploy or remove services in a namespace, then track progress in the task details.')}</p>
           </div>
-          <span className="tag">{tr('第 1 步 · 提交任务', 'Step 1 · Submit task')}</span>
+          <div className="cluster-create-header-actions">
+            <span className="tag">{tr('第 1 步 · 提交任务', 'Step 1 · Submit task')}</span>
+          </div>
         </div>
 
         {notice}

@@ -17,6 +17,11 @@ export function isNonNegInt32(value: number): boolean {
   return Number.isInteger(value) && value >= 0 && value <= INT32_MAX;
 }
 
+/** 正整数 INT32（团队配额 X/Y 用：0 不再是「不限制」别名）。 */
+export function isPosInt32(value: number): boolean {
+  return Number.isInteger(value) && value >= 1 && value <= INT32_MAX;
+}
+
 /** 配额字节数是否在安全范围；``allowUnlimited`` 用于 -1 无限制哨兵。 */
 export function isQuotaBytes(value: number, allowUnlimited = false): boolean {
   if (!Number.isSafeInteger(value)) return false;

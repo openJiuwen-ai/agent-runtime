@@ -25,6 +25,11 @@
         "envFrom": [
           {
             "secretRef": {
+              "name": "jiuwenswarm-agent-rpc-verifier"
+            }
+          },
+          {
+            "secretRef": {
               "name": "jiuwenswarm-secret-configmap"
             }
           },
@@ -76,7 +81,7 @@
           {
             "name": "data",
             "persistentVolumeClaim": {
-              "claimName": "jiuwenswarm-pvc"
+              "claimName": "agentserver"
             }
           }
         ]

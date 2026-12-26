@@ -133,3 +133,20 @@ def test_deploy_end_to_end_expansion(tmp_path, monkeypatch):
         assert probe_out.read_text(encoding="utf-8") == str(db_path)
     finally:
         asyncio.run(client.delete(info.pod_id, "ns"))
+
+
+@pytest.mark.parametrize("custom", ["", "module", "script"])
+def test_lite_rpc_token_is_scoped_to_agentserver(client, monkeypatch, tmp_path, custom):
+    key = "JIUWENSWARM_AGENT_RPC_TOKEN"
+    monkeypatch.setenv(key + "_SHA256", "ba" * 32)
+    monkeypatch.setenv("AGENT_RUNTIME_SUBPROCESS_MODULE", "custom.app" if custom == "module" else "")
+    monkeypatch.setenv("AGENT_RUNTIME_SUBPROCESS_LAUNCHER_SCRIPT", "custom.py" if custom == "script" else "")
+    template = {"JIUWENSWARM_EDITION": "enterprise", "OTHER": "${JIUWENSWARM_AGENT_RPC_TOKEN}"}
+    template["DIGEST_REF"] = "${JIUWENSWARM_AGENT_RPC_TOKEN_SHA256}"
+    if not custom:
+        template[key] = "stale"
+    env, _ = client.build_env({"env": template}, workspace=tmp_path)
+    assert env["DIGEST_REF"] == "${JIUWENSWARM_AGENT_RPC_TOKEN_SHA256}"
+    assert key not in env
+    assert env.get(key + "_SHA256") == (None if custom else "ba" * 32)
+    assert env["OTHER"] == "${JIUWENSWARM_AGENT_RPC_TOKEN}"

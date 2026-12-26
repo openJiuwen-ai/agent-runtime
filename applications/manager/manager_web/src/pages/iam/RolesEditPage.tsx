@@ -369,8 +369,8 @@ export function RolesEditPage({ roleId }: { roleId?: string }) {
 
   return (
     <div className="flex min-w-0 flex-col gap-4 overflow-x-auto">
-      <div className="page-header page-hero flex w-full min-w-0 shrink-0 flex-col items-stretch gap-3 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-4">
-        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 lg:justify-self-start">
+      <header className="cluster-workspace-header w-full min-w-0">
+        <div className="cluster-workspace-header__identity min-w-0 flex-wrap">
           <button
             type="button"
             className="btn ghost sm shrink-0"
@@ -380,41 +380,19 @@ export function RolesEditPage({ roleId }: { roleId?: string }) {
           >
             ←
           </button>
-          <div className="min-w-0 max-w-full flex-1 sm:max-w-[32rem] sm:flex-none">
-            <div className="page-title truncate" title={pageTitle}>
-              {pageTitle}
-            </div>
-            <div className="text-[11px] text-muted mono truncate" title={formRoleId || undefined}>
-              {formRoleId || '—'}
-            </div>
-          </div>
+          <h1 className="page-title min-w-0 truncate" title={pageTitle}>
+            {pageTitle}
+          </h1>
           {isSystem && (
             <span className="pill sm muted shrink-0" title={t('roles.systemHint')}>
               {t('roles.builtin')}
             </span>
           )}
         </div>
-
-        <div className="tabs-bar max-w-full shrink-0 self-center overflow-x-auto lg:justify-self-center">
-          {tabs.map((tab) => (
-            <button
-              key={tab.id}
-              type="button"
-              className={`tab ${section === tab.id ? 'active' : ''}`}
-              onClick={() => setSection(tab.id)}
-            >
-              {tab.label}
-              {tab.count != null && (
-                <span className="tab__count">{tab.count}</span>
-              )}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex min-w-0 flex-wrap items-center justify-end gap-2 lg:justify-self-end">
+        <div className="cluster-workspace-header__actions">
           {canWrite && (
             <button
-              className="btn primary sm"
+              className="btn primary"
               disabled={saving || !canSave}
               onClick={() => void submit()}
             >
@@ -422,7 +400,26 @@ export function RolesEditPage({ roleId }: { roleId?: string }) {
             </button>
           )}
         </div>
-      </div>
+        <p className="cluster-workspace-header__id text-xs text-muted mono break-all" title={formRoleId || undefined}>
+          {formRoleId || '—'}
+        </p>
+      </header>
+      <nav className="cluster-workspace-nav" aria-label={t('roles.title')}>
+        {tabs.map((tab) => (
+          <button
+            key={tab.id}
+            type="button"
+            className={`cluster-workspace-nav__item ${section === tab.id ? 'active' : ''}`}
+            aria-current={section === tab.id ? 'page' : undefined}
+            onClick={() => setSection(tab.id)}
+          >
+            <span>{tab.label}</span>
+            {tab.count != null && (
+              <span className="tab__count">{tab.count}</span>
+            )}
+          </button>
+        ))}
+      </nav>
 
       <div className="w-full min-w-0 shrink-0">
         {section === 'basic' && (
@@ -679,50 +676,40 @@ function AssigneesPanel({
   return (
     <>
       <div className="flex min-w-0 flex-col gap-4">
-        <div className="page-header w-full min-w-0 flex-wrap items-start gap-y-3">
-          <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">
-            <div
-              className="page-title truncate"
-              title={t('roles.tabAssignees')}
+        <div className="flex w-full min-w-0 flex-wrap items-center justify-end gap-2">
+          <ListSearchInput
+            value={searchInput}
+            onChange={setSearchInput}
+            placeholder={t('roles.assigneesSearchPlaceholder')}
+            className="basis-full sm:basis-auto"
+          />
+          <button className="btn sm" onClick={() => void reload()}>
+            {t('common.refresh')}
+          </button>
+          {canAssign && (
+            <button
+              className="btn primary sm"
+              onClick={() => {
+                void (async () => {
+                  try {
+                    const ids = await loadAllAssignmentUserIds();
+                    setAddExcludedIds(ids);
+                    setShowAdd(true);
+                  } catch (loadError) {
+                    toast('danger', t('errors.loadFailed', {
+                      detail: errorMessage(loadError),
+                    }));
+                  }
+                })();
+              }}
             >
-              {t('roles.tabAssignees')}
-            </div>
-          </div>
-          <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
-            <ListSearchInput
-              value={searchInput}
-              onChange={setSearchInput}
-              placeholder={t('roles.assigneesSearchPlaceholder')}
-              className="basis-full sm:basis-auto"
-            />
-            <button className="btn sm" onClick={() => void reload()}>
-              {t('common.refresh')}
+              + {t('roles.addAssignee')}
             </button>
-            {canAssign && (
-              <button
-                className="btn primary sm"
-                onClick={() => {
-                  void (async () => {
-                    try {
-                      const ids = await loadAllAssignmentUserIds();
-                      setAddExcludedIds(ids);
-                      setShowAdd(true);
-                    } catch (loadError) {
-                      toast('danger', t('errors.loadFailed', {
-                        detail: errorMessage(loadError),
-                      }));
-                    }
-                  })();
-                }}
-              >
-                + {t('roles.addAssignee')}
-              </button>
-            )}
-          </div>
+          )}
         </div>
 
         <div className="flex w-full min-w-0 shrink-0 flex-col gap-4">
-          <div className="card manager-page-table !p-0">
+          <div className="card manager-page-table manager-page-table--hug iam-table-card !p-0">
             {loading ? (
               <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
             ) : error ? (

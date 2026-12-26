@@ -185,5 +185,9 @@ async def init_all_tables(handler: DBHandler) -> None:
     # 方言对齐：PG/SQLite 补 LOWER(template_name) 唯一索引（非版本升级迁移）
     await _ensure_model_template_name_ci_unique(handler)
     from manager_server.core.authz import seed_authz_defaults
+    from manager_server.core.template.builtin_skill_source import (
+        seed_builtin_skill_source,
+    )
 
     await seed_authz_defaults(handler)
+    await seed_builtin_skill_source(handler)

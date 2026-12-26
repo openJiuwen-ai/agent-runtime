@@ -12,6 +12,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 from openjiuwen_runtime.foundation.log import get_logger
 
 from manager_server.infrastructure.common import resolve_order_by
+from manager_server.infrastructure.db_errors import is_unique_violation
 from manager_server.infrastructure.utils import iso_datetime, strip_optional, utc_now
 from manager_server.models.authz_models import (
     AUTHZ_PERMISSION_TABLE_DEF,
@@ -270,20 +271,17 @@ def _sort_role_items(
 async def _seed_insert(handler: DBHandler, table: str, values: dict[str, Any]) -> None:
     """多副本同时首启会竞争插入同一批预置行：唯一键冲突视为另一副本已写入，告警后继续。
 
-    MySQL/MariaDB 1062 / PostgreSQL 23505；其余冲突照常抛出。
+    MySQL/MariaDB 1062 / PostgreSQL 23505 / SQLite UNIQUE；其余冲突照常抛出。
     """
     try:
         await handler.create(table, values)
     except IntegrityError as exc:
-        orig = exc.orig
-        errno = orig.args[0] if orig is not None and getattr(orig, "args", None) else None
-        pgcode = getattr(orig, "pgcode", None)
-        if errno == 1062 or pgcode == "23505":
+        if is_unique_violation(exc):
             _log.warning(
-                "seed_authz_defaults raced with concurrent creator (table=%s, errno=%s), "
+                "seed_authz_defaults raced with concurrent creator (table=%s, error=%s), "
                 "treated as idempotent",
                 table,
-                errno or pgcode,
+                str(exc.orig or exc),
             )
             return
         raise
