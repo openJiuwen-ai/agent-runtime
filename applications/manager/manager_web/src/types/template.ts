@@ -444,6 +444,8 @@ export interface ServiceConfigTemplate {
   periodic_refresh_times?: string[] | null;
   periodic_refresh_timezone?: string;
   enabled: boolean;
+  /** 只读：被多少条集群运行时资源绑定 */
+  reference_count?: number;
   data?: Record<string, unknown> | null;
   created_at?: string | null;
   updated_at?: string | null;

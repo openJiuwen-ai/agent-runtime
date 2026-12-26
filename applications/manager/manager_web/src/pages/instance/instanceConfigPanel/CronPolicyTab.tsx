@@ -115,7 +115,7 @@ export function CronPolicyTab({ instanceId }: Props) {
               {t('instanceConfig.cronPolicy.managed')}
             </span>
             {updatedAt && (
-              <span className="text-[11px] text-muted mono">{formatTime(updatedAt)}</span>
+              <span className="text-[11px] text-muted">{t('common.updatedAt')} <span className="mono">{formatTime(updatedAt)}</span></span>
             )}
           </>
         )}

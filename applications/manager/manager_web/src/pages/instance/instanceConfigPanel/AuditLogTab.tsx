@@ -185,7 +185,7 @@ export function AuditLogTab({ instanceId }: Props) {
               {t('instanceConfig.auditLog.managed')}
             </span>
             {updatedAt && (
-              <span className="text-[11px] text-muted mono">{formatTime(updatedAt)}</span>
+              <span className="text-[11px] text-muted">{t('common.updatedAt')} <span className="mono">{formatTime(updatedAt)}</span></span>
             )}
           </>
         )}

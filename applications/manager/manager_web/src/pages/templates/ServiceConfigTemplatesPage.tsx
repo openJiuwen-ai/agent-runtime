@@ -18,7 +18,11 @@ import { ServiceConfigTemplateModal } from './ServiceConfigTemplateModal';
 import { toast } from '../../stores/uiStore';
 import { bumpGuideRevision } from '../../stores/guideStore';
 import { formatTime, truncate } from '../../utils/format';
-import { templateInUseMessage } from '../../utils/templateInUse';
+import {
+  deleteBlockedByReferences,
+  disableBlockedByReferences,
+  templateInUseMessage,
+} from '../../utils/templateInUse';
 import { useRouter } from '../../router';
 import { runtimeCatalogPath, runtimeClusterReturnPath } from '../../utils/runtimeResourceNavigation';
 import { formI18nMessage } from '../../utils/formI18n';
@@ -238,6 +242,16 @@ export function ServiceConfigTemplatesPage({
 
   const toggleEnabled = async (row: ServiceConfigTemplate, enabled: boolean) => {
     if (togglingId) return;
+    const blocked = disableBlockedByReferences(
+      enabled,
+      row.reference_count,
+      t,
+      'templateInUse.runtimeServicesDisable',
+    );
+    if (blocked) {
+      toast('warn', blocked);
+      return;
+    }
     const previous = row.enabled;
     setItems((list) =>
       list.map((item) => (item.template_id === row.template_id ? { ...item, enabled } : item)),
@@ -362,6 +376,7 @@ export function ServiceConfigTemplatesPage({
                     }}
                   />
                 </th>
+                <th>{t('serviceConfigTemplate.referenceCount')}</th>
                 <th>
                   <TableColumnSort
                     label={t('serviceConfigTemplate.updatedAt')}
@@ -376,7 +391,7 @@ export function ServiceConfigTemplatesPage({
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={6}>
+                  <td colSpan={7}>
                     <Empty text={t('common.empty')} />
                   </td>
                 </tr>
@@ -408,6 +423,20 @@ export function ServiceConfigTemplatesPage({
                       onChange={(enabled) => void toggleEnabled(row, enabled)}
                     />
                   </td>
+                  <td className="whitespace-nowrap">
+                    {(row.reference_count ?? 0) > 0 ? (
+                      <button
+                        type="button"
+                        className="tag cursor-pointer"
+                        title={t('serviceConfigTemplate.referenceHint')}
+                        onClick={() => navigate('/instances')}
+                      >
+                        {row.reference_count}
+                      </button>
+                    ) : (
+                      <span className="text-[11px] text-muted">0</span>
+                    )}
+                  </td>
                   <td className="mono text-[11px] text-muted whitespace-nowrap">{formatTime(row.updated_at)}</td>
                   <td className="whitespace-nowrap min-w-[12rem]">
                     <div className="flex items-center gap-1">
@@ -433,7 +462,21 @@ export function ServiceConfigTemplatesPage({
                       <button className="btn sm ghost" onClick={() => handleExport(row)}>
                         {t('serviceConfigTemplate.export')}
                       </button>
-                      <button className="btn sm danger" onClick={() => setDelTarget(row)}>
+                      <button
+                        className="btn sm danger"
+                        onClick={() => {
+                          const blocked = deleteBlockedByReferences(
+                            row.reference_count,
+                            t,
+                            'templateInUse.runtimeServicesDelete',
+                          );
+                          if (blocked) {
+                            toast('warn', blocked);
+                            return;
+                          }
+                          setDelTarget(row);
+                        }}
+                      >
                         {t('common.delete')}
                       </button>
                     </div>
