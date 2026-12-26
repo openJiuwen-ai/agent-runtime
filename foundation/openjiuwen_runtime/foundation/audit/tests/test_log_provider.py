@@ -98,12 +98,13 @@ def test_installs_http_provider(monkeypatch: pytest.MonkeyPatch):
     assert resource.attributes.get("service.name") == "jiuwenclaw-gateway"
 
 
-def test_logs_endpoint_is_used_as_is(monkeypatch: pytest.MonkeyPatch):
+@pytest.mark.parametrize("endpoint", ["http://collector:4318/v1/logs", "http://collector:4318/custom/logs/"])
+def test_logs_endpoint_is_used_as_is(monkeypatch: pytest.MonkeyPatch, endpoint: str):
     _clear_otel(monkeypatch)
     monkeypatch.setenv("OTEL_ENABLED", "true")
     monkeypatch.setenv(
         "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-        "http://collector:4318/v1/logs",
+        endpoint,
     )
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://ignored:4318")
     created: dict[str, object] = {}
@@ -135,7 +136,7 @@ def test_logs_endpoint_is_used_as_is(monkeypatch: pytest.MonkeyPatch):
     )
 
     assert install_log_provider_from_env("agentserver") is True
-    assert created.get("endpoint") == "http://collector:4318/v1/logs"
+    assert created.get("endpoint") == endpoint
     resource = created.get("resource")
     assert resource is not None
     assert resource.attributes.get("service.name") == "jiuwenclaw-agentserver"
