@@ -9,6 +9,22 @@ from openjiuwen_runtime.service.context.primitives.stream_queue import StreamQue
 
 
 @pytest.mark.unit
+@pytest.mark.parametrize("decode_responses", [False, True])
+async def test_message_id_round_trips_as_text(decode_responses):
+    async with fakeredis.aioredis.FakeRedis(decode_responses=decode_responses) as client:
+        queue = StreamQueue(client, prefix="svc")
+        message_id = await queue.enqueue("tasks", {"x": 1})
+        assert isinstance(message_id, str)
+        entries = await client.xrange("svc:tasks", min=message_id, max=message_id)
+        assert len(entries) == 1
+
+        items = [item async for item in queue.consume("g1", "c1", stream="tasks")]
+        assert [item.id for item in items] == [message_id]
+        await items[0].ack()
+        assert (await client.xpending("svc:tasks", "g1"))["pending"] == 0
+
+
+@pytest.mark.unit
 async def test_enqueue_consume_ack():
     sq = StreamQueue(fakeredis.aioredis.FakeRedis(), prefix="svc")
     await sq.enqueue("tasks", {"x": 1})
