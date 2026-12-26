@@ -530,9 +530,25 @@ ensure_workload() {
   done
 }
 
+# Sum fixed replica counts across rendered manifests. DaemonSets depend on node count.
+component_expected_replicas() {
+  local comp="$1" file_list f counts replicas total=""
+  file_list=$(component_files "$comp") || return 1
+  for f in $file_list; do
+    [ -f "$CONF_DIR/$f" ] || continue
+    counts=$(yq -N -r 'select(.kind == "Deployment" or .kind == "StatefulSet") | (.spec.replicas // 1)' "$CONF_DIR/$f") || return 1
+    while IFS= read -r replicas; do
+      [ -n "$replicas" ] || continue
+      [[ "$replicas" =~ ^[0-9]+$ ]] || return 1
+      total=$(( ${total:-0} + replicas ))
+    done <<< "$counts"
+  done
+  printf '%s' "$total"
+}
+
 # 等待组件达到就绪策略（每 10s 轮询，预算 WAIT_TIMEOUT_SECS 默认 300s）
 wait_ready() { # $1=组件
-  local comp="$1" label mode i iters total ready imgok want_img
+  local comp="$1" label mode i iters total ready imgok want_img want_count
   mode=$(component_wait_mode "$comp")
   if [ "$mode" = submitted ]; then
     info "$comp 已部署，Kubernetes 将在 Identity 和数据库视图可用后标记就绪"
@@ -544,16 +560,20 @@ wait_ready() { # $1=组件
   fi
   label=$(component_label "$comp")
   want_img=$(component_expected_images "$comp")
+  want_count=$(component_expected_replicas "$comp") || error "Cannot read the expected replica count for $comp"
   iters=$(( ${WAIT_TIMEOUT_SECS:-300} / 10 ))
   (( iters >= 1 )) || iters=1   # 预算不足 10s 时至少轮询一次
   for ((i = 1; i <= iters; i++)); do
     read -r total ready imgok <<< "$(read_pods "$label" "$want_img")"
     if [ "$total" -gt 0 ]; then
-      if [ "$mode" = "all" ] && [ "$ready" -eq "$total" ] && [ "$imgok" -eq "$total" ]; then
+      if [ -n "$want_count" ] && [ "$total" -ne "$want_count" ]; then
+        [ $((i % 3)) -eq 1 ] && info "Waiting for $comp Pods: current $total, expected $want_count"
+      elif [ "$mode" = "all" ] && [ "$ready" -eq "$total" ] && [ "$imgok" -eq "$total" ]; then
         success "$comp 就绪（$ready/$total）"
         return 0
+      else
+        [ $((i % 3)) -eq 1 ] && info "等 Pod 就绪…（就绪 $ready/$total，期望镜像就位 $imgok/$total）"
       fi
-      [ $((i % 3)) -eq 1 ] && info "等 Pod 就绪…（就绪 $ready/$total，期望镜像就位 $imgok/$total）"
     else
       [ $((i % 3)) -eq 1 ] && info "等 Pod 出现…"
     fi
