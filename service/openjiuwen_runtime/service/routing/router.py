@@ -347,6 +347,10 @@ class MessageRouter:
                 logger.exception("stream handler failed: type=%s", env.type)
                 sequence += 1
                 yield self._error_chunk(sequence, env, FrameworkError(str(exc)))
+            finally:
+                close = getattr(stream, "aclose", None)
+                if callable(close):
+                    await close()
 
         return gen()
 
