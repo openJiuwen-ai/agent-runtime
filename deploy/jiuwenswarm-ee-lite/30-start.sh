@@ -20,10 +20,9 @@ start_gateway
 wait_core_ready || exit 1
 info "核心四服务全部就绪"
 
-# ---------- 段2:供应只读视图 + 用户面三进程 ----------
-step "段2:供应只读视图,拉起用户面后端与前端"
+# ---------- 段2:用户面三进程(只读视图由 manager 启动时自动创建) ----------
+step "段2:拉起用户面后端与前端"
 mkdir -p "$DATA_DIR/user_backend_workspace" "$DATA_DIR/user_web_workspace"
-provision_views || exit 1
 start_user_backend
 start_user_web
 start_manager_web

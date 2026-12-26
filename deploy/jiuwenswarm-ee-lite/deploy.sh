@@ -198,7 +198,6 @@ EOF
         start_identity
         start_manager
         wait_manager_core_ready || exit 1
-        provision_views || exit 1
         start_user_backend
         start_user_web
         start_manager_web

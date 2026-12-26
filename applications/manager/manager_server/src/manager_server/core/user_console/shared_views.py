@@ -1,4 +1,9 @@
-"""Initialize the user-plane views and read-only account during Manager startup."""
+"""Initialize the user-plane views and read-only account during Manager startup.
+
+``create_views`` is dialect-aware (PostgreSQL / MySQL / MariaDB / SQLite) and is
+also used standalone by the lite single-machine deployment tool, which shares
+this one implementation for its SQLite database instead of keeping its own DDL.
+"""
 
 import asyncio
 import hashlib
@@ -25,6 +30,10 @@ _VIEWS = (
 async def _create_reader(
     connection: AsyncConnection, username: str, password: str, schema: str | None = None,
 ) -> None:
+    if connection.dialect.name == "sqlite":
+        # SQLite has no accounts or grants: the user plane reads the same
+        # database file directly, so there is nothing to provision or audit.
+        return
     database = connection.engine.url.database
     quote = connection.dialect.identifier_preparer.quote
     if connection.dialect.name in {"mysql", "mariadb"}:
@@ -102,12 +111,21 @@ async def initialize_user_access(handler: DBHandler) -> None:
         raise ValueError("A separate user-plane account and password are required")
     engine = handler.get_engine()
     schema = getattr(handler, "schema", None)
-    if engine.dialect.name not in {"mysql", "mariadb", "postgresql"}:
-        raise ValueError("User-plane database initialization requires MySQL/MariaDB or PostgreSQL")
+    sqlite_dialect = engine.dialect.name == "sqlite"
+    if engine.dialect.name not in {"mysql", "mariadb", "postgresql", "sqlite"}:
+        raise ValueError(
+            "User-plane database initialization requires MySQL/MariaDB, PostgreSQL or SQLite"
+        )
     lock = "user_access_" + hashlib.sha256(f"{engine.url.database}/{username}".encode()).hexdigest()[:40]
     try:
         async with engine.begin() as connection:
-            if engine.dialect.name == "postgresql":
+            if sqlite_dialect:
+                # SQLite (lite single-machine deployment): no advisory lock is
+                # needed — one manager process owns the database file and the
+                # file lock already serializes writers.
+                await create_views(connection, schema)
+                await _create_reader(connection, username, password, schema)
+            elif engine.dialect.name == "postgresql":
                 await connection.execute(
                     text("SELECT pg_advisory_xact_lock(hashtext(:name))"), {"name": lock},
                 )
@@ -122,15 +140,18 @@ async def initialize_user_access(handler: DBHandler) -> None:
                     await _create_reader(connection, username, password, schema)
                 finally:
                     await connection.execute(text("SELECT RELEASE_LOCK(:name)"), {"name": lock})
-        reader = create_async_engine(
-            engine.url.set(username=username, password=password), poolclass=NullPool,
-            hide_parameters=True,
-        )
-        try:
-            async with reader.connect() as connection:
-                await connection.execute(text("SELECT 1"))
-        finally:
-            await reader.dispose()
+        if not sqlite_dialect:
+            # The dedicated-account connectivity check only applies to server
+            # dialects; SQLite has no accounts to verify.
+            reader = create_async_engine(
+                engine.url.set(username=username, password=password), poolclass=NullPool,
+                hide_parameters=True,
+            )
+            try:
+                async with reader.connect() as connection:
+                    await connection.execute(text("SELECT 1"))
+            finally:
+                await reader.dispose()
     except SQLAlchemyError:
         # DDL failures must not expose password literals or connection parameters.
         raise RuntimeError(
@@ -142,10 +163,29 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
     """Publish stable, explicitly enumerated projections."""
     dialect = connection.dialect
     mysql_family = dialect.name in {"mysql", "mariadb"}
+    sqlite_dialect = dialect.name == "sqlite"
     quote = dialect.identifier_preparer.quote
     prefix = f"{quote(schema)}." if schema else ""
-    if dialect.name not in {"postgresql", "mysql", "mariadb"}:
-        raise ValueError("User backend projections require PostgreSQL or MySQL/MariaDB")
+    if dialect.name not in {"postgresql", "mysql", "mariadb", "sqlite"}:
+        raise ValueError("User backend projections require PostgreSQL, MySQL/MariaDB or SQLite")
+
+    async def _publish(name: str, select_sql: str) -> None:
+        # MySQL/PostgreSQL use CREATE OR REPLACE so an already-deployed view is
+        # replaced without drop/recreate (PG requires existing columns to keep
+        # their names and order; new columns are appended at the end). SQLite
+        # has neither OR REPLACE nor SECURITY DEFINER: drop + create instead.
+        if sqlite_dialect:
+            await connection.execute(text(f"DROP VIEW IF EXISTS {prefix}{quote(name)}"))
+            await connection.execute(
+                text(f"CREATE VIEW {prefix}{quote(name)} AS SELECT {select_sql}")
+            )
+        else:
+            security = "SQL SECURITY DEFINER " if mysql_family else ""
+            await connection.execute(text(
+                f"CREATE OR REPLACE {security}VIEW {prefix}{quote(name)} "
+                f"AS SELECT {select_sql}"
+            ))
+
     views = (
         # 基表列与视图对外列统一为 cluster_*。
         ("user_access_instance", "instance_info",
@@ -164,11 +204,8 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
          "match_expr, enabled, expires_at"),
     )
     for view, table, columns in views:
-        security = "SQL SECURITY DEFINER " if mysql_family else ""
-        await connection.execute(text(
-            f"CREATE OR REPLACE {security}VIEW {prefix}{quote(view)} "
-            f"AS SELECT {columns} FROM {prefix}{quote(table)}"
-        ))
+        await _publish(view, f"{columns} FROM {prefix}{quote(table)}")
+
     agent_select = (
         "r.cluster_id, r.resource_id, r.resource_name, "
         "r.match_expr, r.enabled, r.expires_at, r.ref_template_id, "
@@ -191,7 +228,20 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
             "AND JSON_UNQUOTE(JSON_EXTRACT(t.data, '$.upload_local_expert')) = 'true' "
             "THEN 1 ELSE 0 END AS upload_local_expert"
         )
-        security = "SQL SECURITY DEFINER "
+    elif sqlite_dialect:
+        # SQLite json_type returns the literal type name for JSON booleans
+        # ('true'/'false'), so one type comparison matches the MySQL branch's
+        # BOOLEAN type check plus UNQUOTE value check.
+        agent_select += (
+            "CASE WHEN json_type(t.data, '$.upload_local_skill') = 'true' "
+            "THEN 1 ELSE 0 END AS upload_local_skill, "
+            "CASE WHEN json_type(t.data, '$.allow_custom_connector') = 'true' "
+            "THEN 1 ELSE 0 END AS allow_custom_connector, "
+            "CASE WHEN json_type(t.data, '$.allow_skill_publish') = 'true' "
+            "THEN 1 ELSE 0 END AS allow_skill_publish, "
+            "CASE WHEN json_type(t.data, '$.upload_local_expert') = 'true' "
+            "THEN 1 ELSE 0 END AS upload_local_expert"
+        )
     else:
         agent_select += (
             "COALESCE((CAST(t.data AS jsonb) -> 'upload_local_skill') = 'true'::jsonb, false) "
@@ -203,14 +253,13 @@ async def create_views(connection: AsyncConnection, schema: str | None = None) -
             "COALESCE((CAST(t.data AS jsonb) -> 'upload_local_expert') = 'true'::jsonb, false) "
             "AS upload_local_expert"
         )
-        security = ""
-    await connection.execute(text(
-        f"CREATE OR REPLACE {security}VIEW {prefix}{quote('user_access_agent_resource')} "
-        f"AS SELECT {agent_select} "
+    await _publish(
+        "user_access_agent_resource",
+        f"{agent_select} "
         f"FROM {prefix}{quote('instance_agent_resource')} r "
         f"LEFT JOIN {prefix}{quote('agent_template')} t "
-        f"ON t.template_id = r.ref_template_id"
-    ))
+        f"ON t.template_id = r.ref_template_id",
+    )
 
 
 async def _main() -> None:
