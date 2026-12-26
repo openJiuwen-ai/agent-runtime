@@ -318,9 +318,11 @@ class CodexHarness(SerialTurnHarness):
             else tempfile.mkdtemp(prefix=_CODEX_HOME_PREFIX)
         )
         os.makedirs(home, exist_ok=True)
-        toml = build_config_toml(self._config, mcp_overrides=self._mcp_overrides)
-        with open(os.path.join(home, "config.toml"), "w", encoding="utf-8") as f:
-            f.write(toml)
+        config_path = os.path.join(home, "config.toml")
+        if not os.path.exists(config_path):
+            toml = build_config_toml(self._config, mcp_overrides=self._mcp_overrides)
+            with open(config_path, "w", encoding="utf-8") as f:
+                f.write(toml)
         return home
 
     def _prepare_task_dirs(self, context: HarnessContext) -> None:
