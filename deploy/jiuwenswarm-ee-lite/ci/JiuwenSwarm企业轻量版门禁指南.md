@@ -4,7 +4,7 @@
 
 ## 1 门禁简介
 
-各仓库门禁执行脚本参考`ci/jiuwenswarm-ee/smoke.sh`，主流程为 jiuwenswarm-ee-lite 的 `./deploy.sh smoke` 命令，流程如下：
+门禁主流程为 jiuwenswarm-ee-lite 的 `./deploy.sh smoke` 命令，流程如下：
 
 1. 准备三仓代码：本仓库使用 PR 检出代码，其余两个仓库使用官方仓 develop 分支
 2. 依赖同步：五个服务各自执行 `uv sync`
@@ -15,6 +15,16 @@
 门禁验证的是三仓代码组合后的系统可用性。门禁失败表示本 PR 代码与其他两仓 develop 分支的组合存在问题。
 
 **说明：smoke 不包含前端构建，前端编译问题不在门禁检测范围内**
+
+### 1.1 门禁入口脚本
+
+门禁入口脚本在 lite 工具目录 `ci/` 下，每个仓库一个，最终都汇到共用的 `ci/run-smoke.sh` 执行冒烟：
+
+| 仓库 | 门禁入口脚本 |
+|---|---|
+| agent-serving | `ci/runtime.sh` |
+| agent-gateway | `ci/gateway.sh` |
+| jiuwenswarm | `ci/jiuwenswarm.sh` |
 
 ## 2 三仓关联关系
 
@@ -163,6 +173,14 @@ GATEWAY_CODE_PATH=/path/to/agent-gateway
 
 ```
 ci-pipeline
+<!--
+RUNTIME_URL=
+RUNTIME_BRANCH=
+GATEWAY_URL=
+GATEWAY_BRANCH=
+JIUWENCLAW_URL=
+JIUWENCLAW_BRANCH=
+-->
 ```
 
 ### 6.3 参数说明
@@ -180,21 +198,19 @@ ci-pipeline
 
 参数规则：
 
-1. 本仓库对应的 URL 与 BRANCH 不允许修改。本仓库代码固定使用 PR 检出，例如在 agent-gateway 提交的 PR 中修改 GATEWAY_URL 或 GATEWAY_BRANCH 会被拒绝
-2. 仓库地址仅允许指向组织内仓库。门禁在 CI 执行环境中克隆并运行指定代码，外部仓库地址会被拒绝
+1. 本仓库对应的 URL 与 BRANCH 不允许修改，本仓库代码固定使用 PR 检出。
 3. 参数仅对本次重跑生效，下次自动触发恢复默认组合
 
 示例：
 
 ```
-# 将 jiuwenswarm 指向个人分支验证
-/ci-pipeline rerun lite-gate JIUWENCLAW_URL=https://gitcode.com/<个人名>/jiuwenswarm.git JIUWENCLAW_BRANCH=feature/xxx
-
-# 将 agent-serving 指定到指定 commit
-/ci-pipeline rerun lite-gate RUNTIME_BRANCH=<commit-id>
+# 在gateway仓库PR下评论，将 jiuwenswarm 指向个人分支
+ci-pipeline
+<!--
+JIUWENCLAW_URL=xxx
+JIUWENCLAW_BRANCH=xxx
+-->
 ```
-
-
 
 ## 7 相关文档
 
