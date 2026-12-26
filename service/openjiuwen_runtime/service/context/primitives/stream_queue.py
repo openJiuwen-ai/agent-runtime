@@ -77,15 +77,11 @@ class StreamQueue:
                 yield self._to_item(key, group, msg_id, fields)
 
         # 2) 读新消息
-        if block == 0:
-            resp = await self._redis.xreadgroup(group, consumer, {key: ">"}, count=count)
-            for _stream_name, messages in resp:
-                for msg_id, fields in messages:
-                    yield self._to_item(key, group, msg_id, fields)
-            return  # 排空即停
-
         while True:
-            resp = await self._redis.xreadgroup(group, consumer, {key: ">"}, count=count, block=block)
+            # Redis BLOCK 0 waits indefinitely. Omit BLOCK for a nonblocking drain.
+            resp = await self._redis.xreadgroup(group, consumer, {key: ">"}, count=count, block=block or None)
+            if block == 0 and (not resp or not resp[0][1]):
+                return
             for _stream_name, messages in resp:
                 for msg_id, fields in messages:
                     yield self._to_item(key, group, msg_id, fields)
