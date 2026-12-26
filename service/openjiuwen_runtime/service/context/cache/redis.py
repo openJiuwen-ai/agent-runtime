@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from .._redis_pattern import namespace_pattern
 from .base import BaseCacheBackend
 
 
@@ -61,7 +62,7 @@ class RedisCacheBackend(BaseCacheBackend):
     async def _clear_namespace(self) -> int:
         cursor: int | bytes = 0
         keys_to_delete: list[Any] = []
-        pattern = f"{self.prefix}:*"
+        pattern = namespace_pattern(self.prefix, "*")
         while True:
             cursor, keys = await self._redis.scan(
                 cursor=cursor,
