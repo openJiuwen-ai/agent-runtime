@@ -169,6 +169,92 @@ async def test_container_template_delete_blocked_when_bound(manager_api: Manager
         h.templates_url(f"/container-templates/{container['template_id']}")
     )
     assert resp.status_code == codes.BAD_REQUEST
+    detail = resp.json()["detail"]
+    assert detail["code"] == "container_referenced_by_runtimes"
+    assert detail["count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_container_template_disable_blocked_when_bound(manager_api: ManagerApiHarness):
+    """容器模板被运行时模板绑定时禁用须 400。"""
+    from httpx import codes
+
+    h = manager_api
+    _c_key, container_body = container_templates()[0]
+    container = await h.post_json("/container-templates", container_body)
+
+    _s_key, svc_body = service_config_templates()[0]
+    await h.post_json("/service-config-templates", svc_body)
+
+    resp = await h.http.patch(
+        h.templates_url(f"/container-templates/{container['template_id']}"),
+        json={"enabled": False},
+    )
+    assert resp.status_code == codes.BAD_REQUEST
+    detail = resp.json()["detail"]
+    assert detail["code"] == "container_referenced_by_runtimes"
+    assert detail["count"] == 1
+    fetched = await h.get_json(f"/container-templates/{container['template_id']}")
+    assert fetched["enabled"] is True
+
+
+@pytest.mark.asyncio
+async def test_service_config_template_reference_count_and_guards(
+    manager_api: ManagerApiHarness,
+):
+    """运行时模板返回被引用数；被集群运行时资源引用时不能禁用或删除。"""
+    from httpx import codes
+
+    from manager_server.infrastructure.utils import utc_now
+
+    h = manager_api
+    _c_key, container_body = container_templates()[0]
+    await h.post_json("/container-templates", container_body)
+
+    _s_key, svc_body = service_config_templates()[0]
+    created = await h.post_json("/service-config-templates", svc_body)
+    assert created["reference_count"] == 0
+
+    await h.handler.create(
+        "instance_service_resource",
+        {
+            "resource_id": "binding-runtime-ref",
+            "cluster_id": "cluster-runtime-ref",
+            "ref_template_id": created["template_id"],
+            "resource_name": "runtime",
+            "priority": 0,
+            "enabled": True,
+            "granted_by": "admin",
+            "created_at": utc_now(),
+            "updated_at": utc_now(),
+        },
+    )
+
+    fetched = await h.get_json(f"/service-config-templates/{created['template_id']}")
+    assert fetched["reference_count"] == 1
+    listed = await h.get_json("/service-config-templates", page=1, page_size=50)
+    by_id = {item["template_id"]: item for item in listed["items"]}
+    assert by_id[created["template_id"]]["reference_count"] == 1
+
+    disable = await h.http.patch(
+        h.templates_url(f"/service-config-templates/{created['template_id']}"),
+        json={"enabled": False},
+    )
+    assert disable.status_code == codes.BAD_REQUEST
+    disable_detail = disable.json()["detail"]
+    assert disable_detail["code"] == "runtime_referenced_by_services"
+    assert disable_detail["count"] == 1
+
+    delete = await h.http.delete(
+        h.templates_url(f"/service-config-templates/{created['template_id']}")
+    )
+    assert delete.status_code == codes.BAD_REQUEST
+    delete_detail = delete.json()["detail"]
+    assert delete_detail["code"] == "runtime_referenced_by_services"
+    assert delete_detail["count"] == 1
+    still = await h.get_json(f"/service-config-templates/{created['template_id']}")
+    assert still["enabled"] is True
+    assert still["reference_count"] == 1
 
 
 @pytest.mark.asyncio

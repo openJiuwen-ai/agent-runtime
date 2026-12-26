@@ -28,6 +28,16 @@ async def test_assert_template_not_referenced_raises_for_disable(monkeypatch):
         _count,
     )
 
+    async def _agent_counts(_handler, slot_keys=None):
+        _ = slot_keys
+        return {"tpl-1": 2}
+
+    monkeypatch.setattr(
+        "manager_server.core.template.push_template_to_gateway."
+        "count_agent_template_reference_counts",
+        _agent_counts,
+    )
+
     with pytest.raises(TemplateInUseError) as exc:
         await assert_template_not_referenced(
             handler=None,  # type: ignore[arg-type]
@@ -50,6 +60,16 @@ async def test_assert_template_not_referenced_allows_when_unused(monkeypatch):
         "manager_server.core.template.push_template_to_gateway."
         "count_config_effective_policy_references_for_template",
         _count,
+    )
+
+    async def _agent_counts(_handler, slot_keys=None):
+        _ = slot_keys
+        return {}
+
+    monkeypatch.setattr(
+        "manager_server.core.template.push_template_to_gateway."
+        "count_agent_template_reference_counts",
+        _agent_counts,
     )
 
     await assert_template_not_referenced(
