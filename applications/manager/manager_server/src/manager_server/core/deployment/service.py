@@ -121,7 +121,13 @@ class DeploymentService:
         defaults = {**env_builder.manager_plane_defaults(defaults), **defaults}
         # .env.custom 全量文本导入：解析后作为覆盖基底，显式 env 键优先于文本键
         parsed_text = env_builder.parse_env_custom_text(body.env_custom_text or "")
-        overrides = env_builder.overlay_deploy_env(parsed_text, dict(body.env or {}))
+        explicit_env = dict(body.env or {})
+        # Generated files include NAMESPACE. Check both inputs before overlay and
+        # keep the task namespace as the sole source when the executor renders it.
+        for source in (parsed_text, explicit_env):
+            if source.pop("NAMESPACE", namespace).strip() != namespace:
+                raise ValueError("NAMESPACE must match the deployment namespace")
+        overrides = env_builder.overlay_deploy_env(parsed_text, explicit_env)
         deploy_mode = str(body.deploy_mode or "full").strip()
         overrides.setdefault("AGENT_RUNTIME_DEPLOY_MODE", deploy_mode)
         merged = merge_env(defaults, overrides)
@@ -153,7 +159,7 @@ class DeploymentService:
         persist_text = {
             k: v for k, v in parsed_text.items() if k not in env_builder.FORCED_KEY_NAMES
         }
-        params["env"] = env_builder.overlay_deploy_env(persist_text, dict(params.get("env") or {}))
+        params["env"] = env_builder.overlay_deploy_env(persist_text, explicit_env)
         params["env"]["AGENT_RUNTIME_DEPLOY_MODE"] = deploy_mode
         action_value = str(getattr(body, "action", "up") or "up")
         params["action"] = action_value

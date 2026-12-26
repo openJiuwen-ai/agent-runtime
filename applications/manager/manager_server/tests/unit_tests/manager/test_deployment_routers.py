@@ -326,9 +326,50 @@ async def test_create_with_env_custom_text_import(manager_api, tool_available):
         json={
             "namespace": "ns-import2",
             "cluster_name": "x",
-            "env_custom_text": "EVIL_KEY=1",
+            "env_custom_text": "NAMESPACE=ns-import2\nEVIL_KEY=1",
             "env": _BASE_ENV,
         },
     )
     assert resp.status_code == 400
     assert "EVIL_KEY" in resp.json()["detail"]
+
+
+@pytest.mark.parametrize("source", ["env_custom_text", "env"])
+async def test_import_generated_deployment_namespace(manager_api, tool_available, source):
+    from manager_server.core.deployment.env_builder import build_env_custom, parse_env_custom_text
+
+    namespace = "ns-import"
+    text = build_env_custom({**_BASE_ENV, "GATEWAY_REPLICAS": "2"}, namespace=namespace)
+    # The web form sends parsed keys in env. API clients can submit the original text.
+    payload = text if source == "env_custom_text" else parse_env_custom_text(text)
+    resp = await manager_api.http.post(
+        f"{_DEPLOYMENTS}/",
+        json={"namespace": namespace, "cluster_name": "import", source: payload},
+    )
+    assert resp.status_code == 200, resp.text
+    deployment_id = resp.json()["data"]["deployment_id"]
+    detail = (await manager_api.http.get(f"{_DEPLOYMENTS}/{deployment_id}")).json()["data"]
+    assert detail["namespace"] == namespace
+    assert "NAMESPACE" not in detail["params"]["env"]
+    assert detail["params"]["env"]["GATEWAY_REPLICAS"] == "2"
+
+
+@pytest.mark.parametrize(
+    ("text", "env"),
+    [
+        ("NAMESPACE=other", {"NAMESPACE": "ns-import"}),
+        ("NAMESPACE=ns-import", {"NAMESPACE": "other"}),
+    ],
+)
+async def test_reject_conflicting_deployment_namespace(manager_api, tool_available, text, env):
+    resp = await manager_api.http.post(
+        f"{_DEPLOYMENTS}/",
+        json={
+            "namespace": "ns-import",
+            "cluster_name": "import",
+            "env_custom_text": text,
+            "env": {**_BASE_ENV, **env},
+        },
+    )
+    assert resp.status_code == 400
+    assert "NAMESPACE must match" in resp.json()["detail"]
