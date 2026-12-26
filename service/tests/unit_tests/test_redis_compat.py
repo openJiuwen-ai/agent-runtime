@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import fakeredis.aioredis
 import pytest
-from redis.exceptions import ConnectionError, ResponseError, WatchError
+from redis.exceptions import ConnectionError as RedisConnectionError, ResponseError
 
 from openjiuwen_runtime.service.context.locks.backends.redis import RedisLockBackend
 from openjiuwen_runtime.service.context.periodic.coordinator.single_leader import (
@@ -47,7 +47,7 @@ def test_eval_disabled_error_classification():
     assert eval_disabled_error("user default has no permissions to run the eval command")
     # 非禁用错误不得命中（避免把网络/语法问题误判成禁用）
     assert not eval_disabled_error(ResponseError("ERR wrong number of arguments"))
-    assert not eval_disabled_error(ConnectionError("Connection reset by peer"))
+    assert not eval_disabled_error(RedisConnectionError("Connection reset by peer"))
     assert not eval_disabled_error(ResponseError("unknown command 'FLUSHALL'"))
     # 大小写不敏感
     assert eval_disabled_error("Unknown command 'eval'")
@@ -148,9 +148,9 @@ async def test_eval_or_watch_lazy_fallback_and_memo():
 
     # 非禁用错误：原样上抛，不降级不 memo
     async def conn_error():
-        raise ConnectionError("boom")
+        raise RedisConnectionError("boom")
 
-    with pytest.raises(ConnectionError):
+    with pytest.raises(RedisConnectionError):
         await eval_or_watch(redis, conn_error, watch_call, op="t")
     assert not is_eval_disabled(redis)
 
@@ -171,9 +171,10 @@ async def test_redis_lock_backend_works_when_eval_disabled():
         cred = await backend.try_acquire("job", ttl=30)
         assert cred is not None
 
-        # renew 走 WATCH 降级仍成功
-        renewed = await backend.renew(cred, ttl=30)
+        # 用更长的 TTL 验证 WATCH 续约，避免依赖两次读取单调时钟之间的时间差。
+        renewed = await backend.renew(cred, ttl=60)
         assert renewed.expires_at > cred.expires_at
+        assert 30_000 < await redis.pttl(cred.key) <= 60_000
 
         # 他人夺锁后 renew/release 失败（owner 校验仍在）
         await redis.set(cred.key, "other-owner")
