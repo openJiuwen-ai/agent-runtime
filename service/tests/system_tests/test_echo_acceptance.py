@@ -34,7 +34,7 @@ def _envelope(request_id: str, message: str) -> dict:
 # ---------- 1) 核心分布式验收：双副本共享 redis，idx 全局递增 ----------
 @pytest.mark.system
 async def test_global_idx_across_two_replicas():
-    shared = fakeredis.aioredis.FakeServer()                  # 模拟两副本共享的 redis
+    shared = fakeredis.FakeServer()                  # 模拟两副本共享的 redis
 
     ctx_a = SystemContext(redis=fakeredis.aioredis.FakeRedis(server=shared))
     ctx_b = SystemContext(redis=fakeredis.aioredis.FakeRedis(server=shared))

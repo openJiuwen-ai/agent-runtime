@@ -38,7 +38,7 @@ async def test_incr_atomic_sequential():
 @pytest.mark.unit
 async def test_incr_shared_across_two_instances():
     # 两个副本共享同一 redis（FakeServer）→ 计数全局递增（无内存状态硬约束）
-    shared = fakeredis.aioredis.FakeServer()
+    shared = fakeredis.FakeServer()
     kv_a = KVStore(fakeredis.aioredis.FakeRedis(server=shared), prefix="svc")
     kv_b = KVStore(fakeredis.aioredis.FakeRedis(server=shared), prefix="svc")
     assert await kv_a.incr("echo:idx") == 1
