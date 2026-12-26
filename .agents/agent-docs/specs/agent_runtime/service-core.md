@@ -43,7 +43,7 @@ SM 侧 ctx,级联管理全部生命周期(框架 App 的 lifespan 只认一个 c
 - `_bind_modules()`:先构造后绑定,破解 SM↔RM 循环引用——
   `SessionState`/`ResourceState` → `SessionManagerFacade`/`ResourceManagerFacade(ResourceOrchestrator)` → `ConfigStore(push_pool_config=rm_facade.update_pool_config)` → `SessionOrchestrator` → `SessionSweeper`/`ResourceSweeper`。
 - full 模式启用 RPC Secret 时，启动在后台任务运行前完成官方模板的暖池版本对齐。配置锁竞争时最多等待 5 秒，超时或迁移失败时释放资源并终止本次启动，由部署平台重试。未启用此迁移的模式保留首次路由重建快照的降级逻辑。
-- `_build_jobs()`:7 个后台任务,全部 `create_single_leader_job`(tick 级 Redis 选主锁,多副本全局单副本执行;`tick_timeout_sec` 取 `TICK_TIMEOUTS` 常量表——单次 tick 上限,防 redis/k8s IO 抖动挂死 `_run_forever` 循环,超时取消本拍记日志、下一拍重试)。**四个 rm_\* 的上限不在本表写死,而是取 `resource_manager/sweeper` 的 `*_TICK_TIMEOUT` 常量**——sweeper 的业务执行锁 TTL 由同一组常量派生(+10s),两处各写一份必漂移(2026-11:reclaim 锁 TTL=2s 而单拍上限 60s):
+- `_build_jobs()`:8 个后台任务,全部 `create_single_leader_job`(tick 级 Redis 选主锁,多副本全局单副本执行;`tick_timeout_sec` 取 `TICK_TIMEOUTS` 常量表——单次 tick 上限,防 redis/k8s IO 抖动挂死 `_run_forever` 循环,超时取消本拍记日志、下一拍重试)。**四个 rm_\* 的上限不在本表写死,而是取 `resource_manager/sweeper` 的 `*_TICK_TIMEOUT` 常量**——sweeper 的业务执行锁 TTL 由同一组常量派生(+10s),两处各写一份必漂移(2026-11:reclaim 锁 TTL=2s 而单拍上限 60s):
 
 | 任务 | tick | tick 超时 | 锁键(`agent_runtime:job:*`) | 动作 |
 |---|---|---|---|---|
@@ -55,6 +55,7 @@ SM 侧 ctx,级联管理全部生命周期(框架 App 的 lifespan 只认一个 c
 | rm_reconcile | `reconcile_interval`(30s) | 300s | `rm_reconcile` | 孤儿/stale 对账 |
 | sys_sample | `eval_sample_interval`(30s,钳 5) | 30s | `sys_sample` | 自评估:per-scope 池态+计数快照采样(specs/agent_runtime/evaluation.md) |
 | sys_eval | `eval_interval`(300s,钳 30) | 120s(盖住 LLM timeout 60) | `sys_eval` | 自评估:规则引擎(+可选 LLM)产报告落 Redis |
+| periodic_refresh | `PERIODIC_REFRESH_INTERVAL_SEC`(60s) | 300s | `periodic_refresh` | 按模板配置的时刻和时区定期刷新。始终注册，无启用模板时空转 |
 
 框架侧租约纪律(2026-11,`service/.../periodic`):**选主锁 TTL = `max(interval, 10s)` 下限**
 ——原先恒等于调度间隔,1s 间隔任务于是拿 1s 租约、0.33s 续一次,高延迟/公用 Redis 上
@@ -67,7 +68,7 @@ SM 侧 ctx,级联管理全部生命周期(框架 App 的 lifespan 只认一个 c
 周期 drain 热路径计数缓冲 → `{agent_runtime:eval}:ct:scope:{sid}` HINCRBY
 (10s 超时防御,失败留到下轮);`stop()` cancel + 终结 drain。
 
-- `start()` 顺序:super().start() → rm_sysctx.start() → k8s.start()(**失败仅降级扩缩容,不阻断启动**)→ 启动 7 个 job + telemetry flusher。`stop()` 逆序且**逐步兜底**(2026-09 加固:jobs/k8s/rm_sysctx/super().stop() 每段独立 try/except,单组件停机失败只留痕不阻断其余资源回收——连接泄漏比单点报错难排查)。
+- `start()` 顺序:super().start() → rm_sysctx.start() → k8s.start()(**失败仅降级扩缩容,不阻断启动**)→ 启动 8 个 job + telemetry flusher。`stop()` 逆序且**逐步兜底**(2026-09 加固:jobs/k8s/rm_sysctx/super().stop() 每段独立 try/except,单组件停机失败只留痕不阻断其余资源回收——连接泄漏比单点报错难排查)。
 - DB 表初始化:构造参数 `table_definitions=[SERVICE_CONFIG_TEMPLATE_TABLE_DEF, SERVICE_CONFIG_CONTAINER_TABLE_DEF, ROUTING_SCOPE_TABLE_DEF]`(表结构在 `config_store.py`)。
 
 ### create_app(settings, arc, *, resources=None, instance_id=None, own_resources=True)
@@ -142,7 +143,7 @@ SM 侧 ctx,级联管理全部生命周期(框架 App 的 lifespan 只认一个 c
 
 | 端点 | 内容 |
 |---|---|
-| `/visualization/overview` | instance/mode/uptime/pid/python、脱敏配置摘要(含 eval 四项:sample_interval/interval/llm enabled/pod_budget)、`sysctx.readiness()`、7 个 job 的 interval/tick_timeout/JobRunner 计数快照/当前 leader(`GET agent_runtime:job:{name}` 解析 token;tick 间隙锁瞬时缺失 → leader=null 属正常) |
+| `/visualization/overview` | instance/mode/uptime/pid/python、脱敏配置摘要(含 eval 四项:sample_interval/interval/llm enabled/pod_budget)、`sysctx.readiness()`、8 个 job 的 interval/tick_timeout/JobRunner 计数快照/当前 leader(`GET agent_runtime:job:{name}` 解析 token;tick 间隙锁瞬时缺失 → leader=null 属正常) |
 | `/visualization/session?session_id=` | 会话 HASH、ttl_remaining_s、所属 scope 会话数/候选 Pod、绑定 Pod sse_url/deploy_ver |
 | `/visualization/scope?scope_id=&limit=50` | RM:pod_count/idle/deploying/deploy_followers/scope_config(脱敏)/逐 Pod 详情(phase/ip/health_fails/idle_since);SM:session_count/候选 Pod/`capacity` 容量闸门子对象(scope_concurrency/pod_concurrency/session_ttl/pod_ttl/min_idle_pods/派生 max_pods/session_utilization/route_budget_sec=ready_timeout+10)与路由定义;顶层 phase(active/disabled/orphan_rm/missing_rm_cfg) |
 | `/visualization/scopes?limit=100` | scope 清单 = RM 键 ∪ 路由快照(2026-09)+ 每 scope 一行摘要(pods/idle/deploying/session_count/max_pods/min_idle_pods + phase/template_id/scope_enabled/expires_at/scope_concurrency/pod_concurrency/session_ttl);total/truncated |
