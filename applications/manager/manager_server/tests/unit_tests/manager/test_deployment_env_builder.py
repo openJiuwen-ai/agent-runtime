@@ -8,7 +8,6 @@ from asyncio import run as asyncio_run
 
 from manager_server.core.deployment.env_builder import (
     ALLOWED_ENV_KEYS,
-    FORCED_ENV,
     build_env_custom,
     derive_db_connection,
     derive_instance_hosts,
@@ -37,6 +36,15 @@ _MIN_ENV = {
 
 
 class TestMergeEnv:
+    @pytest.mark.parametrize(("key", "value"), [
+        ("AGENT_MEMORY_REPLICAS", "0"), ("AGENT_MEMORY_VECTOR_INDEX", "auto"),
+        ("AGENT_MEMORY_WORKLOAD", "DaemonSet"),
+    ])
+    @staticmethod
+    def test_memory_deployment_boundaries(key, value):
+        with pytest.raises(ValueError, match=key):
+            merge_env(_MIN_ENV, {key: value})
+
     def test_whitelist_rejects_unknown_key(self):
         with pytest.raises(ValueError, match="不支持的配置键"):
             merge_env({}, {"EVIL_KEY": "x"})
@@ -407,7 +415,6 @@ class TestManagerPlaneNs:
         assert env_builder._detect_manager_plane_ns() == ""
 
     def test_forced_env_carries_plane_ns(self, monkeypatch):
-        from manager_server.core.deployment import env_builder
         monkeypatch.setenv("MANAGER_PLANE_NS", "mgr-ns")
         merged = merge_env(_MIN_ENV, {})
         assert merged["MANAGER_PLANE_NS"] == "mgr-ns"

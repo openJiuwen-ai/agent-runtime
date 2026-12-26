@@ -17,8 +17,15 @@ spec:
       ports:
         - protocol: TCP
           port: 8137
+    - from:
+        - podSelector:
+            matchLabels:
+              app: jiuwenswarm-agent-runtime
+      ports:
+        - protocol: TCP
+          port: 8138
 ---
-# One writer per product namespace. Kubernetes retains its claim on scale-down/deletion.
+# Only the data port is exposed through the Service.
 apiVersion: v1
 kind: Service
 metadata:
@@ -39,7 +46,7 @@ metadata:
   namespace: "<<NAMESPACE>>"
 spec:
   serviceName: jiuwenswarm-agent-memory
-  replicas: 1
+  replicas: <<AGENT_MEMORY_REPLICAS>>
   selector:
     matchLabels:
       app: jiuwenswarm-agent-memory
@@ -48,6 +55,7 @@ spec:
       labels:
         app: jiuwenswarm-agent-memory
     spec:
+      terminationGracePeriodSeconds: 330
       automountServiceAccountToken: false
       containers:
         - name: agent-memory
@@ -61,14 +69,28 @@ spec:
           envFrom:
             - secretRef:
                 name: jiuwenswarm-memory-gateway
+            - secretRef:
+                name: jiuwenswarm-memory-control
           env:
+            - name: POD_NAME
+              valueFrom: {fieldRef: {fieldPath: metadata.name}}
+            - name: POD_UID
+              valueFrom: {fieldRef: {fieldPath: metadata.uid}}
+            - name: AGENT_RUNTIME_URL
+              value: "http://jiuwenswarm-agent-runtime:8091"
+            - name: AGENT_MEMORY_VECTOR_INDEX
+              value: "<<AGENT_MEMORY_VECTOR_INDEX>>"
+            - name: AGENT_MEMORY_PVC
+              value: "true"
             - name: JIUWEN_MEMORY_EE_INTERNAL
               value: "true"
           ports:
             - name: http
               containerPort: 8137
+            - name: control
+              containerPort: 8138
           startupProbe:
-            httpGet: {path: /healthz, port: http}
+            tcpSocket: {port: control}
             periodSeconds: 5
             failureThreshold: 36
           readinessProbe:
@@ -76,23 +98,16 @@ spec:
             periodSeconds: 5
             timeoutSeconds: 3
           livenessProbe:
-            httpGet: {path: /healthz, port: http}
+            tcpSocket: {port: control}
             periodSeconds: 20
             timeoutSeconds: 5
           volumeMounts:
             - name: agent-memory-data
               mountPath: /app/agent-memory/data
-            - name: agent-memory-config
-              mountPath: /tmp/agent-memory-config.yml
-              readOnly: true
       volumes:
         - name: agent-memory-data
           persistentVolumeClaim:
             claimName: agent-memory
-        - name: agent-memory-config
-          hostPath:
-            path: /tmp/agent-memory-config.yml
-            type: FileOrCreate
 ---
 # Data volume PVC (same convention as mariadb/postgresql: standalone PVC doc +
 # `<component>-data` volume in the StatefulSet). The deploy tool rewrites it to

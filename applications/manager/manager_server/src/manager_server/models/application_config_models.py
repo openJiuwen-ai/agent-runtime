@@ -202,3 +202,45 @@ AUDIT_LOG_CONFIG_TABLE_DEF = TableDefinition(
         IndexDefinition(["cluster_id"], unique=True),
     ],
 )
+
+
+def _pod_config_table(name, fields, unique):
+    return TableDefinition(
+        table_name="pod_config_" + name,
+        columns=with_reserve_columns([
+            ColumnDefinition("id", "integer", primary_key=True, autoincrement=True, nullable=False),
+            ColumnDefinition(name + "_id", "string", length=64, nullable=False),
+            ColumnDefinition("cluster_id", "string", length=64, nullable=False),
+            ColumnDefinition("service_kind", "string", length=32, nullable=False),
+            *fields,
+            ColumnDefinition("created_at", "datetime", nullable=False),
+            ColumnDefinition("created_by", "string", length=128, nullable=False),
+        ]),
+        indexes=[IndexDefinition(
+            ["cluster_id", "service_kind", *unique],
+            unique=True,
+            name="uq_pod_config_" + name,
+        )],
+    )
+
+
+POD_CONFIG_PROFILE = _pod_config_table("profile", [
+    ColumnDefinition("target_type", "string", length=16, nullable=False),
+    ColumnDefinition("target_key", "string", length=253, nullable=False),
+    ColumnDefinition("pod_uid", "string", length=64, nullable=True),
+    ColumnDefinition("ephemeral", "boolean", nullable=False),
+    ColumnDefinition("template_refs", "json", nullable=False),
+    ColumnDefinition("spec", "json", nullable=False),
+    ColumnDefinition("revision", "integer", nullable=False),
+    ColumnDefinition("updated_at", "datetime", nullable=False),
+    ColumnDefinition("updated_by", "string", length=128, nullable=False),
+], ["target_type", "target_key"])
+
+POD_CONFIG_RELEASE = _pod_config_table("release", [
+    ColumnDefinition("release_revision", "integer", nullable=False),
+    ColumnDefinition("target_selector", "json", nullable=False),
+    ColumnDefinition("profiles_spec_snapshot", "json", nullable=False),
+    ColumnDefinition("result_summary", "json", nullable=True),
+    ColumnDefinition("status", "string", length=32, nullable=False),
+    ColumnDefinition("rollback_from_id", "string", length=64, nullable=True),
+], ["release_revision"])

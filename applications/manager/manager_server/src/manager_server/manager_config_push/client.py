@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any, Literal
 
 import httpx
@@ -131,8 +132,13 @@ async def http_request(
     )
     endpoint = link_target.endpoint
     headers = link_target.headers
+    if role == "runtime" and path.startswith("/api/v1/config-plane/"):
+        token = os.getenv("AGENT_MEMORY_MANAGER_TOKEN")
+        if not token:
+            raise ValueError("CONFIG_PLANE_UNAVAILABLE")
+        headers = {**headers, "Authorization": f"Bearer {token}"}
     url = f"{endpoint}{path}"
-    payload = dict(json_body or {})
+    body = {} if method.upper() == "GET" and json_body is None else {"json": dict(json_body or {})}
 
     try:
         async with httpx.AsyncClient(
@@ -144,7 +150,7 @@ async def http_request(
                 resp = await client.request(
                     method.upper(),
                     url,
-                    json=payload,
+                    **body,
                     **({"headers": headers} if headers else {}),
                 )
             else:
@@ -154,7 +160,7 @@ async def http_request(
                 request = client.build_request(
                     method.upper(),
                     pinned.url,
-                    json=payload,
+                    **body,
                     headers={**headers, "Host": pinned.headers["Host"]},
                     extensions=pinned.extensions,
                 )

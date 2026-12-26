@@ -9,6 +9,7 @@ import pytest
 
 from manager_server.core.instance.component_status import build_component_status
 from manager_server.infrastructure.k8s.inventory import (
+    COMPONENT_LABEL_SELECTORS,
     ComponentInventory,
     NamespaceInventory,
     PodInventoryItem,
@@ -28,7 +29,7 @@ def test_format_cpu_and_memory():
 
 
 @pytest.mark.asyncio
-async def test_build_component_status_aggregates_agentserver_from_pods():
+async def test_build_component_status_aggregates_pods_when_runtime_offline():
     handler = AsyncMock()
     row = SimpleNamespace(
         cluster_id="jc-1",
@@ -37,7 +38,7 @@ async def test_build_component_status_aggregates_agentserver_from_pods():
         runtime_host="http://rt:8091",
         gateway_status="online",
         gateway_last_alive=None,
-        runtime_status="online",
+        runtime_status="offline",
         runtime_last_alive=None,
     )
     inventory = NamespaceInventory(
@@ -90,6 +91,10 @@ async def test_build_component_status_aggregates_agentserver_from_pods():
                     ),
                 ],
             ),
+            ComponentInventory(type="agentmemory", pods=[
+                PodInventoryItem(name="memory-0", phase="Running", ready=True, restarts=2,
+                                 cpu="250m", memory="128Mi", cpu_limit="1", memory_limit="1Gi"),
+            ]),
         ],
     )
 
@@ -112,8 +117,13 @@ async def test_build_component_status_aggregates_agentserver_from_pods():
     assert data is not None
     assert data["namespace"] == "wx"
     by_type = {item["type"]: item for item in data["components"]}
+    assert COMPONENT_LABEL_SELECTORS["agentmemory"] == "app=jiuwenswarm-agent-memory"
+    assert by_type["agentmemory"]["status"] == "online"
+    assert by_type["agentmemory"]["pods"] == [{
+        "name": "memory-0", "phase": "Running", "ready": True, "restarts": 2, "started_at": None,
+        "cpu": "250m", "memory": "128Mi", "cpu_limit": "1", "memory_limit": "1Gi"}]
     assert by_type["gateway"]["status"] == "online"
-    assert by_type["runtime"]["status"] == "online"
+    assert by_type["runtime"]["status"] == "offline"
     assert by_type["agentserver"]["status"] == "pending"
     assert len(by_type["agentserver"]["pods"]) == 2
     assert by_type["gateway"]["pods"][0]["cpu"] == "120m"

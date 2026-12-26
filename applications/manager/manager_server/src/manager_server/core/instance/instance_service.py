@@ -490,6 +490,8 @@ async def apply_health_probe_result(
                 jid,
                 previous_runtime_status=prev_status,
             )
+            from manager_server.core.application_config.memory_service import check_memory_service
+            await check_memory_service(handler, jid)
         return True
 
     if prev_status == "online":

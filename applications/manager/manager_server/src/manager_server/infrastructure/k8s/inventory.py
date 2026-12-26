@@ -28,13 +28,14 @@ from manager_server.infrastructure.logger import get_logger
 
 _log = get_logger(__name__)
 
-ComponentType = Literal["gateway", "runtime", "agentserver"]
+ComponentType = Literal["gateway", "runtime", "agentserver", "agentmemory"]
 
 COMPONENT_LABEL_SELECTORS: dict[ComponentType, str] = {
     "gateway": "app=jiuwenswarm-gateway",
     "runtime": "app=jiuwenswarm-agent-runtime",
     # 静态 StatefulSet 与 Runtime 动态 Pod 均打 jiuwenswarm-component=agentserver
     "agentserver": "jiuwenswarm-component=agentserver",
+    "agentmemory": "app=jiuwenswarm-agent-memory",
 }
 
 _LIST_TIMEOUT = 8.0

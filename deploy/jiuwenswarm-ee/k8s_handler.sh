@@ -131,6 +131,7 @@ apply_nfs_direct_mounts() { # $@=本次渲染的清单文件名
   # 其清单按 <组件>-data 卷名改写为 NFS 直连挂载；其余清单（含 nfs 自身）不涉及
   local -a need=() cmp
   for cmp in mariadb mysql postgresql minio agentserver gateway agent-memory; do
+    [ "$cmp" = agent-memory ] && [ "${DEPLOY_VARS[AGENT_MEMORY_WORKLOAD]}" = Deployment ] && continue
     in_array "$cmp.yaml" "$@" && need+=("$cmp")
   done
   in_array "agentserver.json" "$@" && need+=("agentserver.json")
@@ -145,7 +146,7 @@ apply_nfs_direct_mounts() { # $@=本次渲染的清单文件名
   local external="${DEPLOY_VARS["ENABLE_EXTERNAL_NFS"]}" server=""
   if [ "$external" = "true" ]; then
     server="${DEPLOY_VARS["NFS_SERVER_ADDR"]}"
-    info "外部 NFS 模式：$server（数据目录须已存在于 NFS 服务器）"
+    info "外部 NFS 模式：${server}（数据目录须已存在于 NFS 服务器）"
   elif [ "${DEPLOY_VARS["RENDER_ONLY"]}" = "true" ]; then
     info "内置 NFS 模式 + --render-only：跳过数据卷改写（NFS 地址需连接集群解析），部署请走完整 up"
     return 0
@@ -155,7 +156,7 @@ apply_nfs_direct_mounts() { # $@=本次渲染的清单文件名
     [[ "$server" =~ ^[A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?$ ]] \
       || error "解析到的 NFS 地址非法: $server"
     DEPLOY_VARS["NFS_SERVER_ADDR"]="$server"   # 回填解析结果，下游统一取用
-    info "内置 NFS 模式：$server（数据目录自动创建）"
+    info "内置 NFS 模式：${server}（数据目录自动创建）"
   fi
 
   local -a rewritten=()
@@ -163,7 +164,7 @@ apply_nfs_direct_mounts() { # $@=本次渲染的清单文件名
   # 卷名与模板不符时 _nfs_rewrite_volume 的结果校验会报错拦截
   local cmp
   for cmp in mariadb mysql postgresql minio agentserver gateway agent-memory; do
-    in_array "$cmp.yaml" "$@" || continue
+    in_array "$cmp" "${need[@]}" || continue
     _nfs_rewrite_file "$CONF_DIR/$cmp.yaml" "${cmp}-data" "$base/$ns/$cmp" "$server"
     info "NFS 直连改写完成: $server:$base/$ns/$cmp"
     rewritten+=("$cmp")
@@ -355,7 +356,7 @@ ensure_node_port() { # $1=DEPLOY_VARS 变量名（如 MANAGER_WEB_NODE_PORT）[$
       DEPLOY_VARS[$name]="$port"
       _ENSURED_NODE_PORTS+="${port}"
       _ENSURED_NODE_PORTS+=$'\n'
-      info "自动分配 NodePort: ${name}=$port（范围 ${DEPLOY_VARS["NODE_PORT_RANGE_START"]}-${DEPLOY_VARS["NODE_PORT_RANGE_END"]}）"
+      info "自动分配 NodePort: ${name}=${port}（范围 ${DEPLOY_VARS["NODE_PORT_RANGE_START"]}-${DEPLOY_VARS["NODE_PORT_RANGE_END"]}）"
       return 0
     fi
   done
@@ -366,7 +367,7 @@ ensure_node_port() { # $1=DEPLOY_VARS 变量名（如 MANAGER_WEB_NODE_PORT）[$
 append_nodeport_svc() { # $1=conf文件 $2=Service名 $3=app标签 $4=nodePort $5=端口名 $6=端口号
   local file="$1" name="$2" app="$3" node_port="$4" pname="$5" pnum="$6"
   local ns="${DEPLOY_VARS["NAMESPACE"]}"
-  [ -n "$node_port" ] || error "NodePort 未分配（$name，先调用 ensure_node_port）"
+  [ -n "$node_port" ] || error "NodePort 未分配（${name}，先调用 ensure_node_port）"
   [ -z "$(yq 'select(.kind == "Service" and .metadata.name == "'"$name"'") | .metadata.name' "$file")" ] \
     || { info "NodePort Service $name 已存在，跳过追加"; return 0; }
   yq eval-all -i 'select(fileIndex == 0), select(fileIndex == 1)' "$file" \
@@ -376,7 +377,7 @@ append_nodeport_svc() { # $1=conf文件 $2=Service名 $3=app标签 $4=nodePort $
     || error "NodePort Service 校验失败: $name"
   local scheme=http
   [ "$pname" != https ] || scheme=https
-  info "NodePort Service 已追加: $name（nodePort=$node_port，外部访问 $scheme://<节点IP>:$node_port）"
+  info "NodePort Service 已追加: ${name}（nodePort=${node_port}，外部访问 $scheme://<节点IP>:${node_port}）"
 }
 
 # k8s 形态清单后处理分发（与 apply_nfs_direct_mounts 并列；其余形态 no-op）
@@ -501,7 +502,7 @@ ensure_manager_deploy_credentials() {
       # 确保「清单引用的 Secret 一定存在」——否则 manager-server 卡
       # ContainerCreating，管理面整体不可用。无凭证时 pod 正常启动，部署功能
       # 降级为任务 validate 阶段的明确 403 文案；预建 Secret 后重跑 up 即恢复注入
-      warning "部署机 kubeconfig 不存在（$src），跳过部署凭证注入（不创建 Secret、不挂载卷）；
+      warning "部署机 kubeconfig 不存在（${src}），跳过部署凭证注入（不创建 Secret、不挂载卷）；
 可手工预建后重跑: kubectl -n $KCTL_NS create secret generic $secret --from-file=kubeconfig=<文件>"
       DEPLOY_VARS["MANAGER_DEPLOY_KUBECONFIG_SECRET"]=""
       return 0
@@ -522,7 +523,7 @@ ensure_manager_deploy_credentials() {
     fi
     key="token"
   fi
-  _ensure_deploy_secret_via_kctl "$KCTL_NS" "$secret" "$key" "$value"     && success "已自动创建部署凭证 Secret: $secret（ns: $KCTL_NS）"
+  _ensure_deploy_secret_via_kctl "$KCTL_NS" "$secret" "$key" "$value"     && success "已自动创建部署凭证 Secret: ${secret}（ns: ${KCTL_NS}）"
   return 0
 }
 
@@ -532,9 +533,9 @@ _ensure_deploy_secret_via_kctl() { # $1=ns $2=secret名 $3=键名 $4=base64值
   resp="$(kctl_tmpdir)/ensure-deploy-secret"
   code=$(kctl_http GET "/api/v1/namespaces/$ns/secrets/$secret" "$resp")
   case "$code" in
-    200) info "部署凭证 Secret 已存在: $secret（沿用，不覆盖）"; return 1;;
+    200) info "部署凭证 Secret 已存在: ${secret}（沿用，不覆盖）"; return 1;;
     404) ;;
-    *)   warning "部署凭证 Secret 探测失败（HTTP $code），跳过自动创建"; return 1;;
+    *)   warning "部署凭证 Secret 探测失败（HTTP ${code}），跳过自动创建"; return 1;;
   esac
   if is_k8s_cluster; then
     # k8s 通道资源操作走文件动词（raw POST 不支持）：Secret 落清单后 kubectl create；
@@ -549,9 +550,9 @@ _ensure_deploy_secret_via_kctl() { # $1=ns $2=secret名 $3=键名 $4=base64值
     fi
     code=$(_kctl_k8s_err_code "$(cat "$err")")
     [ "$code" = 409 ] \
-      && { info "部署凭证 Secret 已存在: $secret（并发创建，沿用）"; return 1; }
+      && { info "部署凭证 Secret 已存在: ${secret}（并发创建，沿用）"; return 1; }
     # The server error may include the submitted Secret. Log only the resource and mapped status.
-    error "kubectl 创建 Secret $ns/$secret 失败（映射状态码 $code），请检查权限和配额"
+    error "kubectl 创建 Secret $ns/$secret 失败（映射状态码 ${code}），请检查权限和配额"
   fi
   # openshift：curl 通道支持 raw POST。kctl_http 第4参数约定为 body 文件路径
   # （内部 --data-binary @file），须先落盘再传，直接传内容字符串会被 curl 当文件名
@@ -562,8 +563,8 @@ _ensure_deploy_secret_via_kctl() { # $1=ns $2=secret名 $3=键名 $4=base64值
   code=$(kctl_http POST "/api/v1/namespaces/$ns/secrets" "$resp" "$body")
   case "$code" in
     200|201) return 0;;
-    409) info "部署凭证 Secret 已存在: $secret（并发创建，沿用）"; return 1;;
-    *)   error "OpenShift 创建 Secret $ns/$secret 失败（HTTP $code），请检查权限和配额";;
+    409) info "部署凭证 Secret 已存在: ${secret}（并发创建，沿用）"; return 1;;
+    *)   error "OpenShift 创建 Secret $ns/$secret 失败（HTTP ${code}），请检查权限和配额";;
   esac
 }
 

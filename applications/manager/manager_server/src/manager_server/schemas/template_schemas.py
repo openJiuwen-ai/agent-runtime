@@ -330,6 +330,7 @@ class ModelTemplateOut(BaseModel):
     retry_count: int
     verify_ssl: bool
     enabled: bool
+    memory_references: list[dict[str, str]] = Field(default_factory=list)
     reference_count: int = 0
     data: dict[str, Any] | None
     created_at: str | None
@@ -449,6 +450,7 @@ class EmbeddingTemplateOut(BaseModel):
     parameters: dict[str, Any] | None
     client_config: dict[str, Any] | None
     enabled: bool
+    memory_references: list[dict[str, str]] = Field(default_factory=list)
     reference_count: int = 0
     data: dict[str, Any] | None
     created_at: str | None

@@ -48,6 +48,7 @@ REPLICA_ENV_KEYS = (
     "MANAGER_SERVER_REPLICAS",
     "MANAGER_WEB_REPLICAS",
     "AGENT_RUNTIME_REPLICAS",
+    "AGENT_MEMORY_REPLICAS",
 )
 
 # 请求/默认表允许出现的全部 env 键（拼 .env.custom 时白名单过滤）
@@ -57,6 +58,8 @@ ALLOWED_ENV_KEYS = frozenset(
         *REPLICA_ENV_KEYS,
         "AGENT_MEMORY_IMAGE",
         "AGENT_MEMORY_STORAGE_SIZE",
+        "AGENT_MEMORY_WORKLOAD",
+        "AGENT_MEMORY_VECTOR_INDEX",
         # 形态
         "AGENT_RUNTIME_DEPLOY_MODE",
         "SANDBOX_TYPE",
@@ -238,6 +241,10 @@ def validate_env_value(key: str, value: str) -> str:
         raise ValueError(f"{key} 含非法字符（引号/反斜杠/换行）")
     if key in IMAGE_ENV_KEYS and not ENV_VALUE_RE.match(text):
         raise ValueError(f"{key} 镜像名非法: {text}")
+    if key == "AGENT_MEMORY_VECTOR_INDEX" and text not in ("unknown", "true", "false"):
+        raise ValueError("AGENT_MEMORY_VECTOR_INDEX 应为 unknown、true 或 false")
+    if key == "AGENT_MEMORY_WORKLOAD" and text not in ("StatefulSet", "Deployment"):
+        raise ValueError("AGENT_MEMORY_WORKLOAD 应为 StatefulSet 或 Deployment")
     if key == "AGENT_MEMORY_IMAGE" and text and not re.fullmatch(r"[A-Za-z0-9._:@/-]+", text):
         raise ValueError("AGENT_MEMORY_IMAGE 镜像名非法")
     if key == "AGENT_MEMORY_STORAGE_SIZE" and not re.fullmatch(r"[1-9][0-9]*(Mi|Gi|Ti)", text):

@@ -40,7 +40,6 @@ from manager_server.core.instance.cluster_identity import (
 )
 from manager_server.core.instance.instance_service import (
     _LOG_MASKING_SEEDED_KEY,
-    get_instance_row,
     is_log_masking_seeded,
     merge_instance_data,
 )
@@ -69,6 +68,7 @@ from manager_server.models.application_config_models import (
     LOGGING_CONFIG_TABLE_DEF,
     USER_PREFERENCE_DEFAULT_TABLE_DEF,
     MODEL_RESPONSE_LANGUAGE_DEFAULT_TABLE_DEF,
+    POD_CONFIG_PROFILE, POD_CONFIG_RELEASE,
     _MEMORY_CONFIG_TABLE_DEF,
     _TASK_MEMORY_CONFIG_TABLE_DEF,
 )
@@ -86,6 +86,7 @@ _MANAGER_INSTANCE_TABLES = (
     USER_PREFERENCE_DEFAULT_TABLE_DEF.table_name,
     MODEL_RESPONSE_LANGUAGE_DEFAULT_TABLE_DEF.table_name,
     _TASK_MEMORY_CONFIG_TABLE_DEF.table_name,
+    POD_CONFIG_PROFILE.table_name, POD_CONFIG_RELEASE.table_name,
     _MEMORY_CONFIG_TABLE_DEF.table_name,
     AUDIT_LOG_CONFIG_TABLE_DEF.table_name,
     INSTANCE_AGENT_RESOURCE_TABLE_DEF.table_name,

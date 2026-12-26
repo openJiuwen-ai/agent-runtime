@@ -228,3 +228,28 @@ async def test_http_request_gateway_422_list_detail_passes_through_readable(
     assert "HTTP push rejected" not in str(exc.value)
     # 不能是整段 JSON 原文
     assert not str(exc.value).lstrip().startswith("{")
+
+
+@pytest.mark.asyncio
+async def test_memory_transport_scopes_authorization_and_omits_get_body(monkeypatch) -> None:
+    _patch_fake_link(monkeypatch)
+    monkeypatch.setenv("AGENT_MEMORY_MANAGER_TOKEN", "manager")
+    requests = []
+
+    async def send(client, request, **kwargs):
+        requests.append(request)
+        return httpx.Response(200, json={}, request=request)
+
+    monkeypatch.setattr(httpx.AsyncClient, "send", send)
+    for method, path in (("get", "/api/v1/config-plane/pods?include_schema=true"),
+                         ("POST", "/api/v1/config-plane/rollout-restart"), ("POST", "/api/session/config_sync")):
+        await http_request("c", "runtime", method, path, endpoint="http://runtime.example")
+    read, restart, unrelated = requests
+    assert read.content == b"" and "content-type" not in read.headers
+    assert restart.content == unrelated.content == b"{}"
+    assert read.headers["authorization"] == restart.headers["authorization"] == "Bearer manager"
+    assert "authorization" not in unrelated.headers
+    monkeypatch.delenv("AGENT_MEMORY_MANAGER_TOKEN")
+    with pytest.raises(ValueError, match="CONFIG_PLANE_UNAVAILABLE"):
+        await http_request("c", "runtime", "GET", "/api/v1/config-plane/pods", endpoint="http://runtime.example")
+    assert len(requests) == 3

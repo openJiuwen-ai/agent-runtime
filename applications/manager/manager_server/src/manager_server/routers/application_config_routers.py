@@ -2,18 +2,15 @@
 
 from __future__ import annotations
 
+import json
+import re
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 from pydantic import BaseModel, ConfigDict, Field
 
-from manager_server.core.application_config.task_memory_config import (TaskMemoryConfigService,
-                                                                           TaskMemoryUpsertParams)
-
-from manager_server.core.application_config.log_masking_rule import (
-    LogMaskingRuleService,
-)
+from manager_server.core.application_config.audit_log_config import AuditLogConfigService
 from manager_server.core.application_config.content_masking_config import (
     ContentMaskingConfigService,
 )
@@ -21,16 +18,29 @@ from manager_server.core.application_config.cron_policy import CronPolicyService
 from manager_server.core.application_config.hub_package_catalog import (
     fetch_platform_package_catalog,
 )
+from manager_server.core.application_config.log_masking_rule import (
+    LogMaskingRuleService,
+)
 from manager_server.core.application_config.logging_config import LoggingConfigService
 from manager_server.core.application_config.memory_config import MemoryConfigService
-from manager_server.core.application_config.audit_log_config import AuditLogConfigService
+from manager_server.core.application_config.memory_native import parse_memory_config
+from manager_server.core.application_config.memory_service import (
+    MemoryConfigQuery,
+    MemoryEdit,
+    MemoryService,
+)
 from manager_server.core.application_config.model_response_language_default import (
     ModelResponseLanguageDefaultService,
+)
+from manager_server.core.application_config.task_memory_config import (
+    TaskMemoryConfigService,
+    TaskMemoryUpsertParams,
 )
 from manager_server.core.application_config.user_preference_default import (
     UserPreferenceDefaultService,
 )
 from manager_server.infrastructure.db import get_db_handler
+from manager_server.routers.auth_guards import AdminUser
 from manager_server.schemas.application_config_schemas import (
     LogMaskingRuleCreateBody,
     LogMaskingRuleListQuery,
@@ -639,3 +649,111 @@ async def delete_audit_log_config(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     return ResponseModel(code=200, message="success")
 
+
+
+memory_service_router = APIRouter()
+_MEMORY = "/{cluster_id}/memory-service"
+_Handler = Annotated[DBHandler, Depends(get_db_handler)]
+
+
+class PreviewVersion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    expected_release_revision: int | None = Field(None, ge=0)
+    expected_schema_hash: str | None = None
+    expected_template_versions: dict[str, str | None] | None = None
+    expected_impact_hash: str | None = None
+    dry_run: bool = False
+
+    def versions(self):
+        return {"dry_run": self.dry_run, "expected_release": self.expected_release_revision,
+                "expected_schema_hash": self.expected_schema_hash,
+                "expected_template_versions": self.expected_template_versions,
+                "expected_impact_hash": self.expected_impact_hash}
+
+
+class ProfileEdit(PreviewVersion):
+    expected_revision: int = Field(ge=0)
+    spec: dict[str, Any]
+    advanced: Any = None
+    pod_uid: str | None = None
+
+
+class ServiceRollback(PreviewVersion):
+    release_id: str
+
+
+class NativeConfig(BaseModel):
+    content: str
+
+
+@memory_service_router.post(f"/clusters{_MEMORY}/config/parse")
+async def parse_memory_service_config(cluster_id: str, body: NativeConfig, handler: _Handler):
+    data = await parse_memory_config(handler, cluster_id, body.content)
+    return ResponseModel(code=200, data=data)
+
+
+class ProfilePath(BaseModel):
+    cluster_id: str
+    target_type: str
+    key: str
+
+
+class ProfileDelete(BaseModel):
+    expected_revision: int = Field(ge=0)
+    dry_run: bool = False
+    expected_release_revision: int | None = Field(None, ge=0)
+    expected_schema_hash: str | None = None
+    expected_template_versions: str | None = None
+    expected_impact_hash: str | None = None
+
+
+@memory_service_router.get(f"{_MEMORY}/config")
+async def memory_service_config(cluster_id: str, handler: _Handler, query: Annotated[MemoryConfigQuery, Query()]):
+    data = await MemoryService(handler).config(cluster_id, query)
+    return ResponseModel(code=200, data=data)
+
+
+@memory_service_router.put(f"{_MEMORY}/profiles/{{target_type}}/{{key}}")
+async def edit_memory_profile(path: Annotated[ProfilePath, Depends()], body: ProfileEdit,
+                              handler: _Handler, user: AdminUser):
+    change = MemoryEdit(path.cluster_id, path.target_type, path.key, body.expected_revision, user.user_id,
+                        patch=body.spec, uid=body.pod_uid, advanced=body.advanced, **body.versions())
+    return ResponseModel(code=200, data=await MemoryService(handler).edit(change))
+
+
+@memory_service_router.delete(f"{_MEMORY}/profiles/{{target_type}}/{{key}}")
+async def delete_memory_profile(path: Annotated[ProfilePath, Depends()], query: Annotated[ProfileDelete, Query()],
+                                handler: _Handler, user: AdminUser):
+    raw = query.expected_template_versions
+    try:
+        versions = json.loads(raw) if raw else None
+    except ValueError:
+        raise HTTPException(409, "REVISION_CONFLICT") from None
+    change = MemoryEdit(path.cluster_id, path.target_type, path.key, query.expected_revision, user.user_id,
+                        expected_release=query.expected_release_revision, dry_run=query.dry_run,
+                        expected_schema_hash=query.expected_schema_hash, expected_template_versions=versions,
+                        expected_impact_hash=query.expected_impact_hash)
+    return ResponseModel(code=200, data=await MemoryService(handler).edit(change))
+
+
+@memory_service_router.post(f"{_MEMORY}/rollback", summary="整服务回滚，影响集群默认和全部单 Pod 配置层")
+async def rollback_memory_service(cluster_id: str, body: ServiceRollback, handler: _Handler,
+                                  user: AdminUser):
+    change = MemoryEdit(cluster_id, "cluster", cluster_id, None, user.user_id,
+                        rollback=body.release_id, **body.versions())
+    return ResponseModel(code=200, data=await MemoryService(handler).edit(change))
+
+
+@memory_service_router.post(f"{_MEMORY}/pods/{{pod_name:path}}/restart")
+async def restart_memory_pod(cluster_id: str, pod_name: str, handler: _Handler):
+    if len(pod_name) > 253 or not all(re.fullmatch(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?", label)
+                                      for label in pod_name.split(".")):
+        raise HTTPException(400, "INVALID_POD_NAME")
+    data = await MemoryService(handler).restart(cluster_id, pod_name)
+    return ResponseModel(code=200, data=data)
+
+
+@memory_service_router.post(f"{_MEMORY}/rollout-restart")
+async def rollout_restart_memory(cluster_id: str, handler: _Handler):
+    data = await MemoryService(handler).restart(cluster_id)
+    return ResponseModel(code=200, data=data)
