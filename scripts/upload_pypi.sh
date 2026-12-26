@@ -3,7 +3,7 @@ pip config set global.trusted-host repo.huaweicloud.com
 pip install uv==0.8.13 -i https://repo.huaweicloud.com/repository/pypi/simple
 
 # 强制卸载旧版本
-pip uninstall -y setuptools twine -y
+pip uninstall -y setuptools twine
 
 # 安装依赖
 pip install setuptools==82.0.1 wheel==0.46.3

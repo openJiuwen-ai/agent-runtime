@@ -81,7 +81,14 @@ run/             # 运行产物层(整个入 .gitignore):repos=三仓克隆, dat
 
 ## dev 模式(挂载宿主机检出调试)
 
-编辑 `.env.custom`(不存在则全走 product 行为):
+配置优先级从高到低:`.env.custom` 打开注释的赋值 > 环境变量(export) > 内置默认(product)。
+环境变量方式(CI 推荐,无需改文件):
+
+```bash
+MODE=dev RUNTIME_CODE_PATH=../.. ./deploy.sh smoke
+```
+
+或编辑 `.env.custom`(全部默认注释;打开注释即无条件覆盖环境变量):
 
 ```
 MODE=dev                    # dev / product 总开关

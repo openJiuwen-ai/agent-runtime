@@ -23,8 +23,9 @@ jiuwenswarm 企业版 lite 单机部署的 shell 工程目录。AI 在本目录�
 
 - 命名:播种实体前缀 = `cluster-`(实例)、`agent-`(Agent 资源/定义)、
   `org-`(组织)、`model-/service-/container-`(模板);不带 shell- 等历史前缀
-- uv 包源:统一 `.env.custom` 的 `UV_PYPI_INDEX`(默认华为云镜像),
-  所有 uv venv/sync/pip 操作经 10-sync.sh 从它派生,禁止在别处硬编码源地址
+- uv 包源:统一 `UV_PYPI_INDEX`(env.sh 默认华为云镜像;环境变量或
+  `.env.custom` 打开注释均可覆盖),所有 uv venv/sync/pip 操作经
+  10-sync.sh 从它派生,禁止在别处硬编码源地址
 - 服务监听地址:一律 `$BIND_HOST`(默认 127.0.0.1,容器内由镜像 ENV 设 0.0.0.0),
   禁止在 spawn 命令里写死 127.0.0.1
 - 停机:必须经 `kill_pidfile`(psutil 按签名树杀),禁止裸 `kill <pid>`
