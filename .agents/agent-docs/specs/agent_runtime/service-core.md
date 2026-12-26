@@ -135,6 +135,8 @@ SM 侧 ctx,级联管理全部生命周期(框架 App 的 lifespan 只认一个 c
 
 `MetricsRegistry`(挂 `app.asgi.state.metrics`):per-endpoint `{total, ok, error, by_error_code, p50/p95/max_ms}`(延迟窗口 deque 1024,读取时算分位)+ `recent_errors` 环形缓冲(200 条,新在前:`{ts, endpoint, error_code, request_id, session_id, duration_ms, detail}`)。`request_metrics_middleware` 经 `App.use()` 进 router 派发链(最外层),读 `UnaryResult.response.ok/error_code` 即客户端最终结果。
 
+当下游调用以 `asyncio.CancelledError` 退出时，请求汇总与实例指标按一次错误记录，诊断码为 `CANCELLED`，保留原取消传播。该诊断码只用于日志、错误分桶和最近错误记录，不生成新的 HTTP 响应。
+
 ### visualization_api.py —— 可视化端点(全 GET、只读;前缀 2026-08 由 /debug 更名)
 
 挂裸 FastAPI(同 /healthz 模式,`register_visualization_api(app, registry=registry)` 在 create_app 调用)。响应统一 `{ok, instance_id, generated_at, …}`;sysctx 未就绪 503、缺参 400、未知对象 404、内部异常 503 JSON+服务端堆栈;limit 夹取 [1,500]。**访问控制:默认开放**(靠网络边界,Service ClusterIP);输出统一 `redact()` 脱敏(敏感 key→`***`、URL 剥 userinfo、嵌套 JSON 字符串深入)。
