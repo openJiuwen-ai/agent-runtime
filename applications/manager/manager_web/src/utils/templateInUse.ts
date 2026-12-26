@@ -60,6 +60,22 @@ export function templateInUseMessage(
       { count },
     );
   }
+  if (code === 'runtime_referenced_by_services') {
+    return t(
+      action === 'disable'
+        ? 'templateInUse.runtimeServicesDisable'
+        : 'templateInUse.runtimeServicesDelete',
+      { count },
+    );
+  }
+  if (code === 'container_referenced_by_runtimes') {
+    return t(
+      action === 'disable'
+        ? 'templateInUse.runtimeTemplatesDisable'
+        : 'templateInUse.runtimeTemplatesDelete',
+      { count },
+    );
+  }
   const key = CODE_TO_KEY[code];
   if (!key) return undefined;
   return t(key, { count });

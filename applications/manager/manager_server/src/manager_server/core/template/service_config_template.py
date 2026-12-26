@@ -58,23 +58,52 @@ def _g(row: Any, key: str, default: Any = None) -> Any:
     return getattr(row, key, default)
 
 
-async def _assert_service_config_deletable(
-    handler: DBHandler,
-    template_id: str,
-) -> None:
-    """删除前校验：仍被实例服务资源引用则拒绝。"""
+async def _count_service_resource_refs(handler: DBHandler, template_id: str) -> int:
+    """统计绑定该运行时模板的集群服务资源条数。"""
     tid = str(template_id or "").strip()
     if not tid:
-        return
-    grant_count = await handler.count_records(
+        return 0
+    return await handler.count_records(
         _SERVICE_RESOURCE_TABLE,
         {"ref_template_id": tid},
     )
+
+
+async def _count_service_resource_ref_counts(handler: DBHandler) -> dict[str, int]:
+    """批量统计各运行时模板被实例服务资源引用的条数，供列表和导入回读。"""
+    counts: dict[str, int] = {}
+    offset = 0
+    while True:
+        rows = await handler.list_records(
+            _SERVICE_RESOURCE_TABLE,
+            {},
+            limit=_LIST_ALL_CAP,
+            offset=offset,
+        )
+        for row in rows:
+            tid = str(_g(row, "ref_template_id", "") or "").strip()
+            if not tid:
+                continue
+            counts[tid] = counts.get(tid, 0) + 1
+        if len(rows) < _LIST_ALL_CAP:
+            return counts
+        offset += len(rows)
+
+
+async def _assert_service_config_not_referenced(
+    handler: DBHandler,
+    template_id: str,
+    *,
+    action: str = "delete",
+) -> None:
+    """禁用/删除前校验：仍被实例服务资源引用则拒绝。"""
+    grant_count = await _count_service_resource_refs(handler, template_id)
     if grant_count > 0:
+        verb = "disable" if action == "disable" else "delete"
         raise TemplateInUseError(
             "runtime_referenced_by_services",
             grant_count,
-            f"cannot delete template: {grant_count} instance service "
+            f"cannot {verb} template: {grant_count} instance service "
             "resource reference(s) exist, remove grants first",
         )
 
@@ -98,7 +127,12 @@ def _as_int(value: Any, default: int) -> int:
     return int(value)
 
 
-async def row_to_out(handler: DBHandler, row: Any) -> ServiceConfigTemplateOut:
+async def row_to_out(
+    handler: DBHandler,
+    row: Any,
+    *,
+    reference_count: int = 0,
+) -> ServiceConfigTemplateOut:
     sidecar_ids = _g(row, "sidecar_container_ids")
     if sidecar_ids is not None and not isinstance(sidecar_ids, list):
         sidecar_ids = None
@@ -145,6 +179,7 @@ async def row_to_out(handler: DBHandler, row: Any) -> ServiceConfigTemplateOut:
         periodic_refresh_timezone=str(
             _g(row, "periodic_refresh_timezone") or "Asia/Shanghai"),
         enabled=bool(_g(row, "enabled", True)),
+        reference_count=reference_count,
         # data 不再回填容器列表（绑定关系由 bound_containers 表达），仅保留
         # scopes / source_template_id 等元数据，供导入导出往返
         data=_strip_wire_containers_if_any(_g(row, "data")),
@@ -292,7 +327,7 @@ class ServiceConfigTemplateService:
         payload.setdefault("created_at", now)
         payload.setdefault("updated_at", now)
         created = await self._handler.create(_TABLE, payload)
-        return await row_to_out(self._handler, created)
+        return await self._out(created)
 
     async def import_templates(
         self, bodies: list[ServiceConfigTemplateCreateBody]
@@ -347,16 +382,21 @@ class ServiceConfigTemplateService:
             raise ValueError("Runtime template import conflicts with an existing record") from exc
 
         result = []
+        reference_counts = await _count_service_resource_ref_counts(handler)
         for template in templates:
             saved = await handler.get(_TABLE, {"template_id": template["template_id"]})
-            result.append(await row_to_out(handler, saved))
+            result.append(await row_to_out(
+                handler,
+                saved,
+                reference_count=reference_counts.get(str(saved.template_id), 0),
+            ))
         return result
 
     async def get(self, template_id: str) -> ServiceConfigTemplateOut | None:
         row = await self._handler.get(_TABLE, {"template_id": template_id})
         if row is None:
             return None
-        return await row_to_out(self._handler, row)
+        return await self._out(row)
 
     async def list_templates(
         self,
@@ -374,6 +414,7 @@ class ServiceConfigTemplateService:
             query.sort_by, query.sort_order, allowed_sort_fields=_ALLOWED_SORT_FIELDS
         )
         search_query = (query.search or "").strip()
+        reference_counts = await _count_service_resource_ref_counts(self._handler)
         if search_query:
             rows = await self._handler.list_records(
                 _TABLE,
@@ -387,7 +428,11 @@ class ServiceConfigTemplateService:
                 main_image = await main_image_from_table(self._handler, r)
                 if not _matches_search(r, search_query, main_image=main_image):
                     continue
-                items.append((await row_to_out(self._handler, r)).model_dump(mode="json"))
+                items.append((await row_to_out(
+                    self._handler,
+                    r,
+                    reference_count=reference_counts.get(str(r.template_id), 0),
+                )).model_dump(mode="json"))
             total = len(items)
             offset = (page - 1) * page_size
             page_items = items[offset:offset + page_size]
@@ -408,7 +453,12 @@ class ServiceConfigTemplateService:
         )
         total = await self._handler.count_records(_TABLE, filters)
         items = [
-            (await row_to_out(self._handler, r)).model_dump(mode="json") for r in rows
+            (await row_to_out(
+                self._handler,
+                r,
+                reference_count=reference_counts.get(str(r.template_id), 0),
+            )).model_dump(mode="json")
+            for r in rows
         ]
         return {
             "items": items,
@@ -426,11 +476,16 @@ class ServiceConfigTemplateService:
 
         if not updates:
             row = await self._handler.get(_TABLE, {"template_id": template_id})
-            return await row_to_out(self._handler, row) if row is not None else None
+            return await self._out(row) if row is not None else None
 
         existing = await self._handler.get(_TABLE, {"template_id": template_id})
         if existing is None:
             return None
+
+        if updates.get("enabled") is False and bool(_g(existing, "enabled", True)):
+            await _assert_service_config_not_referenced(
+                self._handler, template_id, action="disable"
+            )
 
         # 随请求内联提交的容器 wire（历史兼容形态）同属目标态：Runtime 接受前不写
         # 容器表，否则被拒时容器目录已被覆盖——#7170 只是从模板层转移到容器层。
@@ -542,12 +597,23 @@ class ServiceConfigTemplateService:
         )
         if row is None:
             return None
-        return await row_to_out(self._handler, row)
+        return await self._out(row)
+
+    async def _out(self, row: Any) -> ServiceConfigTemplateOut:
+        return await row_to_out(
+            self._handler,
+            row,
+            reference_count=await _count_service_resource_refs(
+                self._handler, str(row.template_id)
+            ),
+        )
 
     async def delete(self, template_id: str) -> bool:
         row = await self._handler.get(_TABLE, {"template_id": template_id})
         if row is None:
             return False
-        await _assert_service_config_deletable(self._handler, template_id)
+        await _assert_service_config_not_referenced(
+            self._handler, template_id, action="delete"
+        )
         # 容器表为全局目录，删模板不级联删 container 行（可能被其它模板引用）。
         return bool(await self._handler.delete(_TABLE, {"template_id": template_id}))

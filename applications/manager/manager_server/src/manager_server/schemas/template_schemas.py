@@ -1660,6 +1660,8 @@ class ServiceConfigTemplateOut(BaseModel):
     periodic_refresh_times: list[str] | None = None
     periodic_refresh_timezone: str = "Asia/Shanghai"
     enabled: bool
+    # 引用统计：被多少条集群运行时资源绑定
+    reference_count: int = 0
     data: dict[str, Any] | None
     created_at: str | None
     updated_at: str | None
