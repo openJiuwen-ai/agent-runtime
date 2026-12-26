@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 from manager_server.schemas.common_schemas import INT32_MAX, QUOTA_MAX_BYTES
 from manager_server.schemas.template_schemas import SwarmflowConfig
@@ -88,15 +88,6 @@ class WorkspaceQuotaUsageListQuery(BaseModel):
 
 
 class TeamQuotaPolicyUpsertBody(BaseModel):
-    """团队配额策略 upsert。
-
-    ``max_teams_per_user`` / ``max_teammates_per_team`` 取值 [1, INT32_MAX]
-    （B_20261225_1743_team-quota-int32max，见 agent-gateway 仓主文档）：
-    0 不再是「不限制」别名，直接校验拒绝；``max_teams_per_org`` 取值
-    [0, INT32_MAX]，0 是旧「不限制」写法，归一为 INT32_MAX，
-    下发与落库值域恒为 [1, INT32_MAX]。
-    """
-
     model_config = ConfigDict(extra="forbid")
 
     policy_id: str | None = Field(default=None, max_length=64)
@@ -104,18 +95,10 @@ class TeamQuotaPolicyUpsertBody(BaseModel):
     policy_desc: str | None = Field(default=None, max_length=512)
     match_expr: Any = None
     priority: int = Field(default=0, ge=0, le=INT32_MAX)
-    max_teams_per_user: int = Field(default=INT32_MAX, ge=1, le=INT32_MAX)
-    max_teammates_per_team: int = Field(default=INT32_MAX, ge=1, le=INT32_MAX)
-    max_teams_per_org: int = Field(default=INT32_MAX, ge=0, le=INT32_MAX)
+    max_teams_per_user: int = Field(default=5, ge=1, le=1000)
+    max_teammates_per_team: int = Field(default=5, ge=1, le=1000)
+    max_teams_per_org: int = Field(default=0, ge=0, le=1000)
     enabled: bool = True
-
-    @model_validator(mode="after")
-    def _normalize_limits(self) -> "TeamQuotaPolicyUpsertBody":
-        # 写时归一：X/Y 由字段校验限定 [1, INT32_MAX]（0 拒绝）；
-        # 旧 Z=0（不限制）转 INT32_MAX，落库值域 [1, INT32_MAX]。
-        if self.max_teams_per_org == 0:
-            self.max_teams_per_org = INT32_MAX
-        return self
 
 
 class TeamSwarmflowPolicyUpsertBody(BaseModel):

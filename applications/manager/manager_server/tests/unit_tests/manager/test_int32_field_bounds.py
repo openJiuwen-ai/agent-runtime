@@ -88,26 +88,6 @@ def test_quota_priority_rejects_out_of_range():
     _assert_priority_error(caught.value)
 
 
-def test_team_quota_user_and_teammate_limits_reject_zero():
-    # B_20261225_1743_team-quota-int32max：X/Y 取值 [1, INT32_MAX]，0 不再是
-    # 「不限制」别名；Z 保留 [0, INT32_MAX]（0 归一为 INT32_MAX）。
-    for field in ("max_teams_per_user", "max_teammates_per_team"):
-        with pytest.raises(ValidationError) as caught:
-            TeamQuotaPolicyUpsertBody(**{field: 0})
-        assert any(err["loc"][-1] == field for err in caught.value.errors())
-
-        with pytest.raises(ValidationError) as caught:
-            TeamQuotaPolicyUpsertBody(**{field: INT32_MAX + 1})
-        assert any(err["loc"][-1] == field for err in caught.value.errors())
-
-    ok = TeamQuotaPolicyUpsertBody(max_teams_per_user=1, max_teammates_per_team=INT32_MAX)
-    assert ok.max_teams_per_user == 1
-    assert ok.max_teammates_per_team == INT32_MAX
-
-    org_zero = TeamQuotaPolicyUpsertBody(max_teams_per_org=0)
-    assert org_zero.max_teams_per_org == INT32_MAX
-
-
 def test_model_timeout_and_cron_reject_out_of_range():
     with pytest.raises(ValidationError) as caught:
         ModelTemplateCreateBody(

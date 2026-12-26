@@ -69,11 +69,9 @@ TEAM_QUOTA_POLICY_TABLE_DEF = TableDefinition(
         ColumnDefinition("policy_desc", "string", length=512, nullable=True),
         ColumnDefinition("match_expr", "json", nullable=True),
         ColumnDefinition("priority", "integer", nullable=False, default=0),
-        # INT32_MAX = 不限制（D-20261225-1743-team-quota-int32max）；存量 0 行
-        # 读取时归一，新写入一律归一后落库。
-        ColumnDefinition("max_teams_per_user", "integer", nullable=False, default=2147483647),
-        ColumnDefinition("max_teammates_per_team", "integer", nullable=False, default=2147483647),
-        ColumnDefinition("max_teams_per_org", "integer", nullable=False, default=2147483647),
+        ColumnDefinition("max_teams_per_user", "integer", nullable=False, default=5),
+        ColumnDefinition("max_teammates_per_team", "integer", nullable=False, default=5),
+        ColumnDefinition("max_teams_per_org", "integer", nullable=False, default=0),
         ColumnDefinition("source", "string", length=32, nullable=False, default="manual"),
         ColumnDefinition("enabled", "boolean", nullable=False, default=True),
         ColumnDefinition("created_at", "datetime", nullable=False),

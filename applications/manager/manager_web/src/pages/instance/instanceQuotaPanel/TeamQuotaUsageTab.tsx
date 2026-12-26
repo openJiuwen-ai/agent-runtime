@@ -5,8 +5,6 @@ import { Pagination } from '../../../components/Pagination';
 import { useAsync } from '../../../hooks/useAsync';
 import { TeamQuotaApi } from '../../../services/api';
 import type { TeamQuotaUsage } from '../../../types';
-import { formatQuotaNumber } from '../../../utils/format';
-import { INT32_MAX } from '../../../utils/intBounds';
 
 export function TeamQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanceId: string; refreshKey?: number }) {
   const { t } = useTranslation();
@@ -67,8 +65,7 @@ export function TeamQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanceId: 
                     <tr key={org.group_id}>
                       <td>{org.group_id}</td>
                       <td>{org.used}</td>
-                      {/* Older Gateways return zero for an unlimited organization quota. */}
-                      <td>{formatQuotaNumber(org.limit === 0 ? INT32_MAX : org.limit)}</td>
+                      <td>{org.limit > 0 ? org.limit : t('instanceDetail.teamQuota.usage.orgUnlimited')}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -136,7 +133,7 @@ export function TeamQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanceId: 
                           <td>{row.group_id || '—'}</td>
                           <td>{row.bot_id || '—'}</td>
                           <td>{row.used}</td>
-                          <td>{formatQuotaNumber(row.limit)}</td>
+                          <td>{row.limit}</td>
                         </tr>
                         {expanded
                           ? (row.teams ?? []).map((team) => (
@@ -146,7 +143,7 @@ export function TeamQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanceId: 
                                   {t('instanceDetail.teamQuota.usage.teamId')}: {team.team_id}
                                 </td>
                                 <td>{team.used}</td>
-                                <td>{formatQuotaNumber(team.limit)}</td>
+                                <td>{team.limit}</td>
                               </tr>
                             ))
                           : null}

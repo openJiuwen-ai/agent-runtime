@@ -14,8 +14,8 @@ import { Switch } from '../../../components/Switch';
 import { LimitedTextInput } from '../../../components/LimitedTextInput';
 import { HintTooltip } from '../../../components/HintTooltip';
 import { toast } from '../../../stores/uiStore';
-import { formatQuotaNumber, formatTime } from '../../../utils/format';
-import { INT32_MAX, isNonNegInt32, isPosInt32 } from '../../../utils/intBounds';
+import { formatTime } from '../../../utils/format';
+import { INT32_MAX, isNonNegInt32 } from '../../../utils/intBounds';
 import { matchExprToEditorString } from '../../../utils/matchExpr';
 import { quotaErrorMessage } from '../../../utils/quotaError';
 
@@ -66,10 +66,9 @@ const emptyForm: FormState = {
   policyDesc: '',
   matchExpr: '',
   priority: 0,
-  // INT32_MAX = 不限制（D-20261225-1743-team-quota-int32max）。
-  maxTeams: INT32_MAX,
-  maxTeammates: INT32_MAX,
-  maxTeamsPerOrg: INT32_MAX,
+  maxTeams: 5,
+  maxTeammates: 5,
+  maxTeamsPerOrg: 0,
   enabled: true,
 };
 
@@ -121,7 +120,7 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
           priority: editing.priority,
           maxTeams: editing.max_teams_per_user,
           maxTeammates: editing.max_teammates_per_team,
-          maxTeamsPerOrg: editing.max_teams_per_org ?? INT32_MAX,
+          maxTeamsPerOrg: editing.max_teams_per_org ?? 0,
           enabled: editing.enabled,
         }
       : emptyForm;
@@ -146,13 +145,13 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
       return;
     }
     if (
-      !isPosInt32(form.maxTeams)
-      || !isPosInt32(form.maxTeammates)
+      !Number.isInteger(form.maxTeams) || form.maxTeams < 1 || form.maxTeams > 1000
+      || !Number.isInteger(form.maxTeammates) || form.maxTeammates < 1 || form.maxTeammates > 1000
     ) {
       toast('warn', t('instanceDetail.teamQuota.invalidLimit'));
       return;
     }
-    if (!isNonNegInt32(form.maxTeamsPerOrg)) {
+    if (!Number.isInteger(form.maxTeamsPerOrg) || form.maxTeamsPerOrg < 0 || form.maxTeamsPerOrg > 1000) {
       toast('warn', t('instanceDetail.teamQuota.invalidOrgLimit'));
       return;
     }
@@ -282,9 +281,9 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
                           </div>
                         </td>
                         <td>{row.priority}</td>
-                        <td>{formatQuotaNumber(row.max_teams_per_user)}</td>
-                        <td>{formatQuotaNumber(row.max_teammates_per_team)}</td>
-                        <td>{formatQuotaNumber(row.max_teams_per_org ?? INT32_MAX)}</td>
+                        <td>{row.max_teams_per_user}</td>
+                        <td>{row.max_teammates_per_team}</td>
+                        <td>{row.max_teams_per_org ?? 0}</td>
                         <td>
                           <Switch
                             checked={row.enabled}
@@ -299,7 +298,7 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
                                 priority: row.priority,
                                 max_teams_per_user: row.max_teams_per_user,
                                 max_teammates_per_team: row.max_teammates_per_team,
-                                max_teams_per_org: row.max_teams_per_org ?? INT32_MAX,
+                                max_teams_per_org: row.max_teams_per_org ?? 0,
                                 enabled: checked,
                               }).then(async () => {
                                 await reload();
@@ -423,7 +422,7 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
                 className="input w-full"
                 type="number"
                 min={1}
-                max={INT32_MAX}
+                max={1000}
                 step={1}
                 value={Number.isInteger(form.maxTeams) ? form.maxTeams : ''}
                 onChange={(e) => update('maxTeams', e.target.value === '' ? Number.NaN : Number(e.target.value))}
@@ -438,7 +437,7 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
                 className="input w-full"
                 type="number"
                 min={1}
-                max={INT32_MAX}
+                max={1000}
                 step={1}
                 value={Number.isInteger(form.maxTeammates) ? form.maxTeammates : ''}
                 onChange={(e) => update('maxTeammates', e.target.value === '' ? Number.NaN : Number(e.target.value))}
@@ -453,7 +452,7 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
                 className="input w-full"
                 type="number"
                 min={0}
-                max={INT32_MAX}
+                max={1000}
                 step={1}
                 value={Number.isInteger(form.maxTeamsPerOrg) ? form.maxTeamsPerOrg : ''}
                 onChange={(e) => update('maxTeamsPerOrg', e.target.value === '' ? Number.NaN : Number(e.target.value))}
