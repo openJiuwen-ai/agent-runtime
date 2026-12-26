@@ -23,6 +23,7 @@ from manager_server.models.table_init import init_all_tables
 from manager_server.routers.register import router_register
 from manager_server.schedulers.approval_expirer import run_approval_expirer_loop
 from manager_server.schedulers.heartbeat_scanner import run_heartbeat_scan_loop
+from manager_server.security.jwt_verify import validate_public_key_source
 from manager_server.security.keys import get_or_create_manager_signing_key
 from manager_server.security.sign_provider import set_manager_signing_key
 from openjiuwen_runtime.service.bootstrap import build_redis_client
@@ -33,6 +34,7 @@ _log = get_logger(__name__)
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     configure_logging()
+    validate_public_key_source()
     if offline_dev_enabled():
         _log.warning(
             "LOCAL OFFLINE DEVELOPMENT: cluster probes and config delivery are simulated; "
