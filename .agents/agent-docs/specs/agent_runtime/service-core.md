@@ -129,6 +129,7 @@ SM 侧 ctx,级联管理全部生命周期(框架 App 的 lifespan 只认一个 c
 - **异常拍留痕**:handler 失败 WARNING+`exc_info`(异常链);`NO_POD_AVAILABLE` 粗化前记录真因(`mapped_from=MAX_PODS_REACHED|DEPLOY_FAILED|PODS_STARTING_UP`);框架 `FrameworkError`(validation/not_found/deadline)在 router 层补 WARNING。
 - **Redis 延迟探针**:两个 state.py 的 `eval()` 计时,>200ms WARNING(`lua eval slow`);Lua 返回空表属真异常 → WARNING(`lua returned empty (anomaly)`)。
 - **降噪**:框架 `tick lock acquired`/`single_leader claimed` 降 DEBUG;`tick done` 常态 DEBUG、异常/慢拍(>1s)/每 600 拍心跳保留 INFO。1Hz 三任务从 ~6 行/秒降到 INFO 下 ~0 行/秒。
+- 同一协调器当选后发现执行锁仍被占用时，首次记录 `elected but lock busy` WARNING，之后 60 秒内的重复事件记录为 DEBUG。各协调器独立计时。
 - **DEBUG 解锁明细**:lua eval 明细、k8s get/list/delete 耗时、touch 命中明细、resolve 缓存命中。
 
 ### metrics.py —— 请求指标
