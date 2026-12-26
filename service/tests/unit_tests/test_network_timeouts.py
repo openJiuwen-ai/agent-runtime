@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -422,6 +423,54 @@ class _HangRedis:
                 except asyncio.CancelledError:
                     continue
         return (1_700_000_000, 0)
+
+
+@pytest.mark.unit
+async def test_stop_bounds_wait_for_unresponsive_clock():
+    started = asyncio.Event()
+    release = asyncio.Event()
+    finished = asyncio.Event()
+
+    async def read_time():
+        started.set()
+        while not release.is_set():
+            try:
+                await release.wait()
+            except asyncio.CancelledError:
+                continue
+        finished.set()
+        return (1_700_000_000, 0)
+
+    redis = AsyncMock()
+    redis.time.side_effect = read_time
+    runner = JobRunner(
+        name="blocked-clock",
+        schedule=IntervalSchedule(60),
+        coordinator=_StubCoordinator(),
+        on_tick=AsyncMock(),
+        instance_id="test-instance",
+        redis=redis,
+        stop_timeout_sec=0.05,
+    )
+    await runner.start()
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+        stopping = asyncio.create_task(runner.stop())
+        try:
+            done, _ = await asyncio.wait({stopping}, timeout=1)
+            assert stopping in done
+            assert runner.snapshot()["running"]
+            await runner.start()
+            await asyncio.sleep(0)
+            redis.time.assert_awaited_once()
+        finally:
+            release.set()
+            await stopping
+        await asyncio.wait_for(finished.wait(), timeout=2)
+        assert not runner.snapshot()["running"]
+    finally:
+        release.set()
+        await runner.stop()
 
 
 @pytest.mark.unit
