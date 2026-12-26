@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 TOOL_DIR = Path(__file__).resolve().parents[1]
+BASH = shutil.which("bash")
 POLL = r"""
 set -uo pipefail
 source ./deploy.sh || exit 1
@@ -24,7 +25,7 @@ kctl_http() {
   echo 200
 }
 sleep() { :; }
-wait_ready "$3"
+wait_ready "$3" < "$CONF_DIR/responses"
 """
 
 
@@ -36,7 +37,7 @@ def pods(count, *, image="web:v1", ready=True):
     return json.dumps({"items": [pod] * count}) + "\n"
 
 
-@unittest.skipUnless(shutil.which("bash") and shutil.which("yq"), "requires bash and yq v4")
+@unittest.skipUnless(BASH and shutil.which("yq"), "requires bash and yq v4")
 class TestReplicaReadiness(unittest.TestCase):
     def poll(self, responses, *, component="web", kind="Deployment", replicas=2, success=True):
         spec = {"template": {"spec": {"containers": [{"image": "web:v1"}]}}}
@@ -49,9 +50,11 @@ class TestReplicaReadiness(unittest.TestCase):
                 "kind: Service\nmetadata: {name: fixture}\n---\n" + json.dumps(workload),
                 encoding="utf-8",
             )
+            (conf / "responses").write_text("".join(responses), encoding="utf-8")
             result = subprocess.run(
-                ["bash", "-c", POLL, "poll", directory, str(10 * len(responses)), component],
-                cwd=TOOL_DIR, input="".join(responses), text=True, capture_output=True, timeout=20,
+                [BASH, "-s", "--", directory, str(10 * len(responses)), component],
+                cwd=TOOL_DIR, input=POLL, check=False, capture_output=True,
+                encoding="utf-8", timeout=20,
             )
             log = result.stdout + result.stderr
             self.assertEqual(result.returncode == 0, success, log)
