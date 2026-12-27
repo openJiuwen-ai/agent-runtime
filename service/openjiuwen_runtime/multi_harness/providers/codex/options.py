@@ -213,6 +213,34 @@ def build_argv(
     return argv
 
 
+def session_config_args(config: CodexConfig, mcp_overrides: tuple[str, ...]) -> list[str]:
+    """Apply host settings per process without rewriting shared user config."""
+    import json
+    import tomllib
+
+    def value(item: Any) -> str:
+        if isinstance(item, dict):
+            return '{' + ', '.join(json.dumps(k) + ' = ' + value(v)
+                                  for k, v in item.items()) + '}'
+        if isinstance(item, list):
+            return '[' + ', '.join(value(v) for v in item) + ']'
+        return json.dumps(item, ensure_ascii=False)
+
+    args: list[str] = []
+    if config.api_key or config.api_base:
+        settings = tomllib.loads(build_config_toml(config))
+        for key, item in settings.items():
+            if key == 'model_providers':
+                for name, provider in item.items():
+                    args += ['-c', f'model_providers.{json.dumps(name)}={value(provider)}']
+            else:
+                args += ['-c', f'{key}={value(item)}']
+    for override in mcp_overrides:
+        for name, server in tomllib.loads(override).get('mcp_servers', {}).items():
+            args += ['-c', f'mcp_servers.{json.dumps(name)}={value(server)}']
+    return args
+
+
 def build_config_toml(
     config: CodexConfig,
     *,

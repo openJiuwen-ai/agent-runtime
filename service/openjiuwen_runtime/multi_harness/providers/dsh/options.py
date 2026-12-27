@@ -56,6 +56,11 @@ def build_env(config: DshConfig, context_env: Mapping[str, str], *, dsh_home: st
            if not k.startswith('DSH_')}
     env.update(config.env)
     env.update(context_env)
+    key = config.api_key or env.get('OPENAI_API_KEY') or env.get('DEEPSEEK_API_KEY')
+    if key:
+        env['DEEPSEEK_API_KEY'] = key
+    if config.api_base:
+        env['DEEPSEEK_BASE_URL'] = config.api_base
     if dsh_home:
         env['DSH_HOME'] = dsh_home
     return env

@@ -112,16 +112,11 @@ class DshHarness(SerialTurnHarness):
         env = build_env(self._config, context.env, dsh_home=self._home)
         env['HOME'] = self._home
         env['DSH_PERMISSION_MODE'] = self._config.permission_mode
-        key = self._config.api_key or env.get('DEEPSEEK_API_KEY') or env.get('OPENAI_API_KEY')
-        if key:
-            env['DEEPSEEK_API_KEY'] = key
-        if self._config.api_base:
-            env['DEEPSEEK_BASE_URL'] = self._config.api_base
         client = self._client = AcpClient()
-        await client.start([*resolve_bundled_launch_args(), '--profile', 'acp',
-                            '--patch', self._patch], cwd=cwd, env=env,
-                           on_request=self._handle_request)
         try:
+            await client.start([*resolve_bundled_launch_args(), '--profile', 'acp',
+                                '--patch', self._patch], cwd=cwd, env=env,
+                               on_request=self._handle_request)
             await client.request('initialize', {'protocolVersion': 1,
                 'clientCapabilities': {}, 'clientInfo': {
                     'name': 'multi-harness', 'version': CARD.implementation_version}},
@@ -137,16 +132,32 @@ class DshHarness(SerialTurnHarness):
                 self._session_id = result['sessionId']
             self.set_provider_session_id(self._session_id)
             return self._session_id
-        except BaseException:
-            await self._close_session()
+        except BaseException as original:
+            try:
+                await self._close_session()
+            except BaseException as cleanup_error:
+                original.add_note(f'DSH cleanup failed: {type(cleanup_error).__name__}')
             raise
 
     async def _close_session(self) -> None:
-        if self._client is not None:
-            if self._session_id is not None and self._client.failure is None:
-                await self._client.cancel(self._session_id)
-            await self._client.close(timeout=self._config.shutdown_timeout_seconds)
-            self._client = None
+        client = self._client
+        try:
+            if client is not None:
+                try:
+                    if self._session_id is not None and client.failure is None:
+                        await client.cancel(self._session_id)
+                finally:
+                    # Even a broken cancel pipe must reach EOF shutdown.
+                    await client.close(timeout=self._config.shutdown_timeout_seconds)
+        finally:
+            proc = client.proc if client is not None else None
+            # A timed-out process may still use HOME. Keep it and the client for
+            # a later close attempt; never kill it or remove its live files.
+            if proc is None or proc.returncode is not None:
+                self._client = None
+                self._cleanup_local_resources()
+
+    def _cleanup_local_resources(self) -> None:
         if self._patch:
             Path(self._patch).unlink(missing_ok=True)
             self._patch = None
@@ -226,7 +237,9 @@ class DshHarness(SerialTurnHarness):
                     await asyncio.gather(read, return_exceptions=True)
                     read = None
             for call_id in acc.open_tools():
-                acc.tool_completed(call_id=call_id, is_error=True)
+                closed = acc.tool_completed(call_id=call_id, is_error=True)
+                if closed is not None:
+                    await self.emit(closed, turn_id=turn.turn_id)
             if turn.abort_requested or turn.stop_requested or result.get('stopReason') == 'cancelled':
                 kind = TerminationKind.HARNESS_STOP if turn.stop_requested else TerminationKind.USER_ABORT
                 return TurnPhase.ABORTED, acc.build_interrupted(kind=kind)

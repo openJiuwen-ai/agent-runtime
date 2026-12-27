@@ -64,3 +64,26 @@ failures and disconnect races need more end-to-end coverage. Current deployment
 retags the node-local 0.0.12g cache; registry and manager version configuration
 still need normalization. Multiple steers execute sequentially rather than
 being combined. No agent-core changes were required.
+
+## PR review follow-up
+
+Accepted findings: restore build_env credential/endpoint translation and the
+existing OPENAI_API_KEY precedence; emit unfinished tool completion events;
+include process startup in failure cleanup; attempt EOF close even when cancel
+fails. Cleanup retains a still-live process and its HOME after timeout rather
+than deleting resources in unconditional finally. Original startup errors are
+preserved if cleanup also fails.
+
+Codex host configuration now uses per-process -c overrides for managed settings
+and named MCP servers, preserving the shared user config file. The installed
+Codex app-server help confirms -c accepts TOML values and dotted keys, although
+the option is deprecated. Actual MCP connectivity was not exercised here.
+
+The suggested late-reasoning end-frame failure is not reproducible: a committed
+assistant/message end accepts pending reasoning, and the later block reconciles
+normally. Added a regression instead of weakening failed-attempt protection.
+
+Validation: 171 tests passed including provider_env, Codex HOME, DSH HOME,
+ACP boundaries, live projection, server and turn runtime. After adding startup
+failure and tool-completion coverage, all six review-specific tests passed.
+This follow-up has not been deployed to the running Pods.

@@ -68,6 +68,7 @@ from .options import (
     build_refusal_response,
     build_argv,
     build_config_toml,
+    session_config_args,
     build_env,
     build_initialize_request,
     build_thread_resume_request,
@@ -360,6 +361,7 @@ class CodexHarness(SerialTurnHarness):
         """拉起 app-server 子进程。开会话、续不上重试共用这一段。"""
         task_cwd = self._work_dir or context.cwd
         argv = build_argv(self._config, cwd=task_cwd)
+        argv += session_config_args(self._config, self._mcp_overrides)
         env = build_env(self._config, context.env, codex_home=self._codex_home)
         self._proc = NdjsonProcess(
             argv,
