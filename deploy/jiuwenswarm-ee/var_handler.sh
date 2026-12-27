@@ -524,11 +524,20 @@ resolve_storage_class_vars() {
       || error "StorageClass $val 不存在（HTTP $code）：$v 配置有误，请修正，或部署 NFS 存储供给组件（./deploy.sh up nfs）"
     info "$v → $val（已确认集群中存在）"
   done
-  local need_resolve=0
-  for v in "${STORAGE_CLASS_VARS[@]}"; do
-    [ -z "${DEPLOY_VARS[$v]:-}" ] && need_resolve=1
+  # A partial up must not require a default class for unrelated PVCs.
+  local comp file
+  local -a templates=() unresolved=()
+  for comp in "${TARGETS[@]}"; do
+    for file in $(component_files "$comp"); do
+      templates+=("$(manifest_template "$file")")
+    done
   done
-  [ "$need_resolve" = 1 ] || return 0
+  [ ${#templates[@]} -gt 0 ] || return 0
+  for v in "${STORAGE_CLASS_VARS[@]}"; do
+    [ -z "${DEPLOY_VARS[$v]:-}" ] || continue
+    grep -Fq "<<$v>>" "${templates[@]}" && unresolved+=("$v")
+  done
+  [ ${#unresolved[@]} -gt 0 ] || return 0
   # 留空的变量：优先指向 NFS 存储供给组件的 StorageClass
   local prov_exists=0
   in_array nfs-sc "${TARGETS[@]:-}" && prov_exists=1
@@ -536,8 +545,7 @@ resolve_storage_class_vars() {
     [ "$(component_probe_code nfs-sc)" = 200 ] && prov_exists=1
   fi
   if [ "$prov_exists" = 1 ]; then
-    for v in "${STORAGE_CLASS_VARS[@]}"; do
-      [ -n "${DEPLOY_VARS[$v]:-}" ] && continue
+    for v in "${unresolved[@]}"; do
       DEPLOY_VARS[$v]="${DEPLOY_VARS["NFS_SC_NAME"]}"
       code=$(kctl_http GET "$(kctl_kind_path StorageClass)/${DEPLOY_VARS[$v]}" "$out")
       [ "$code" = 200 ] \
@@ -554,8 +562,7 @@ resolve_storage_class_vars() {
   [ -n "$default_sc" ] \
     || error "集群无默认 StorageClass，且 NFS 存储供给组件未部署：PVC 将无法绑定（Pod 卡 Pending）。
 请任选其一：./deploy.sh up nfs 部署 NFS 存储供给组件（自动解析为 nfs-sc）；或在 .env.custom 配置 DATA_STORAGE_CLASS / WORKSPACE_STORAGE_CLASS；或为集群中某个 StorageClass 添加默认注解"
-  for v in "${STORAGE_CLASS_VARS[@]}"; do
-    [ -n "${DEPLOY_VARS[$v]:-}" ] && continue
+  for v in "${unresolved[@]}"; do
     DEPLOY_VARS[$v]="$default_sc"
     info "$v → 集群默认 StorageClass $default_sc"
   done
