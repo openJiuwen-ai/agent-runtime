@@ -8,7 +8,7 @@ modules: [multi_harness]
 files:
   - service/openjiuwen_runtime/multi_harness/providers/dsh
   - service/openjiuwen_runtime/multi_harness/app/chat_service.py
-  - docker/jiuwenswarm-ee/Dockerfile.multi-harness-dsh
+  - docker/jiuwenswarm-ee/Dockerfile.multi-harness
 designs: []
 design_note: User approved direct implementation and testing of the provider-private bridge.
 ---
@@ -31,8 +31,16 @@ the turn rather than concatenate a retry. Projection errors cancel active work.
 Each turn owns a fresh projection; other sessions and cancelled-turn output are
 ignored. Old SSE cleanup checks turn identity before interrupting a newer turn.
 
-The bundled runtime is pinned to 0.3.0rc2. The DSH Dockerfile installs the runtime
-wheel instead of npm. The private CJS plugin is included as package data.
+The bundled runtime is pinned to 0.3.0rc2. The shared Dockerfile selects runtime
+installation using HARNESS_PROVIDER: DSH skips Node/npm and installs the dsh
+extra; Claude Code and Codex retain npm CLI installation. User, directories,
+application dependencies and startup configuration remain shared. The private
+CJS plugin is included as package data. The separate DSH Dockerfile is removed.
+
+Build consolidation checks: all three provider argument selections and DSH's
+rejection of npm offline packages passed. A fresh full image build was not run:
+the build host had only 379 MB free. Existing deployed-image evidence below
+predates this build-only consolidation; it is not evidence of a clean build.
 Legacy mapping.py remains available but is not used by the ACP harness.
 
 ## Evidence
