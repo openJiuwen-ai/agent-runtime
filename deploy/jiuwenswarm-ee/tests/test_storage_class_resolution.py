@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
+BASH = shutil.which("bash")
 
 # Run the actual target selection, including optional dependencies, and stop
 # before rendering. By default the only class is "fast", with no default.
@@ -55,14 +56,14 @@ main up "$@"
 """
 
 
+@unittest.skipUnless(BASH, "requires bash")
 class StorageClassResolutionTest(unittest.TestCase):
     def deploy(self, *targets, data="", workspace="", memory="", provider=""):
         with tempfile.TemporaryDirectory() as home:
             return subprocess.run(
                 [
-                    "bash",
-                    "-c",
-                    PROBE,
+                    BASH,
+                    "-s",
                     "--",
                     data,
                     workspace,
@@ -71,6 +72,7 @@ class StorageClassResolutionTest(unittest.TestCase):
                     *targets,
                 ],
                 cwd=ROOT,
+                input=PROBE,
                 capture_output=True,
                 text=True,
                 timeout=15,
