@@ -70,11 +70,12 @@ case "${PROVIDER}" in
         NODE_MAJOR_DEFAULT="22"
         ;;
     dsh)
-        CLI_PACKAGE_DEFAULT="@deepseek-ai/dsh"
-        CLI_VERSION_DEFAULT="0.2.2-rc.5"
-        CLI_BIN_DEFAULT="dsh"
-        # dsh 要求 Node >= 24.9.0；claudecode / codex 只要 22。
-        NODE_MAJOR_DEFAULT="24"
+        # SDK 长驻版：dsh 二进制来自 runtime-bin wheel，不走 npm
+        DOCKERFILE="Dockerfile.multi-harness-dsh"
+        CLI_PACKAGE_DEFAULT=""
+        CLI_VERSION_DEFAULT=""
+        CLI_BIN_DEFAULT=""
+        NODE_MAJOR_DEFAULT=""
         ;;
     *) echo "unknown provider: ${PROVIDER} (use 'claudecode', 'codex' or 'dsh')" >&2; exit 2 ;;
 esac

@@ -22,6 +22,7 @@ generated: true
 | [foundation/openjiuwen_runtime](#module-foundation-openjiuwen_runtime) |
 | [foundation/openjiuwen_runtime/foundation/config_contract](#module-foundation-openjiuwen_runtime-foundation-config_contract) |
 | [manager](#module-manager) |
+| [multi_harness](#module-multi_harness) |
 | [resource_manager](#module-resource_manager) |
 | [service/openjiuwen_runtime](#module-service-openjiuwen_runtime) |
 | [service/openjiuwen_runtime/multi_harness](#module-service-openjiuwen_runtime-multi_harness) |
@@ -136,6 +137,14 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [F_20261208_2015_swarmflow-numeric-field-hint](features/F_20261208_2015_swarmflow-numeric-field-hint.md) | F | Swarmflow 策略数字上限分字段校验提示 | taoliankuan123 | 无独立 D：日常明确修复，经 jw-coding-flow 评估不命中 jw-design 触发条件（单组件提示优化，不新增公开能力、不跨模块、无 schema 变化），直接进入 jw-dev。 |
+
+<a id="module-multi_harness"></a>
+
+## multi_harness
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [B_20261227_1800_dsh-acp-live-stream](bugfix/multi_harness/B_20261227_1800_dsh-acp-live-stream.md) | B | DSH ACP cancellation and live output | sandrew0916 | 无独立 D：User approved direct implementation and testing of the provider-private bridge. |
 
 <a id="module-resource_manager"></a>
 

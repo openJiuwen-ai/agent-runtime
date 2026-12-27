@@ -132,6 +132,10 @@ class _TurnOutcome:
     finished: bool = False
     #: 因等待交互审批而挂起，当前 SSE 正常结束但不中止 harness 轮次。
     suspended: bool = False
+    #: 这一轮的 turn_id（``_run_turn`` 拿到 receipt 后设）。客户端断开时
+    #: ``chat_stream`` 的 finally 用它判断"还在跑的 turn 是不是我这条流的"，
+    #: 避免误 abort 已经开始的新 turn。
+    turn_id: str | None = None
 
 
 @dataclass(slots=True)
@@ -368,7 +372,7 @@ class ChatService:
                         dropped,
                         ref.session_id,
                     )
-                await self._abort_quietly(entry.harness)
+                await self._abort_quietly(entry.harness, outcome.turn_id)
             entry.lock.release()
 
     async def _wait_turn_lock(self, lock: asyncio.Lock) -> AsyncIterator[bytes]:
@@ -410,6 +414,7 @@ class ChatService:
 
         try:
             receipt = await harness.send(HarnessInput(text=text), mode=DeliveryMode.AUTO)
+            outcome.turn_id = receipt.turn_id
         except HarnessError as exc:
             outcome.finished = True
             yield encode(error_frame(message=str(exc), category="invalid_request"))
@@ -677,9 +682,16 @@ class ChatService:
                 await suspended.stream.aclose()
 
     @staticmethod
-    async def _abort_quietly(harness: Any) -> None:
+    async def _abort_quietly(harness: Any, turn_id: str | None = None) -> None:
         try:
             if harness.state is HarnessState.RUNNING:
+                # 客户端断开时只应停掉"这条流的 turn"。async generator 的 finally
+                # 可能在 turn 已结束、新 turn 已开始后才跑（GeneratorExit 延迟注入），
+                # 此时 ``abort()`` 中断的是新 turn——用 turn_id 比对挡掉。
+                if turn_id is not None:
+                    active_id_getter = getattr(harness, "active_turn_id", None)
+                    if callable(active_id_getter) and active_id_getter() != turn_id:
+                        return
                 await harness.abort()
         except Exception as exc:  # noqa: BLE001 - 清理路径不因失败中断
             logger.warning("abort after disconnect failed: %s", exc.__class__.__name__)
