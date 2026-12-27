@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Mapping
 
 from fastapi import FastAPI, Request
@@ -14,18 +15,25 @@ SUPPORTED = ("zh", "en")
 
 
 def normalize_locale(value: str | None) -> str | None:
+    """Pick the highest-weight supported language, keeping header order for ties."""
     if not value:
         return None
-    token = value.strip().lower().replace("_", "-")
-    if not token:
-        return None
-    # Accept-Language 可能是 "zh-CN,zh;q=0.9,en;q=0.8"
-    primary = token.split(",", 1)[0].split(";", 1)[0].strip()
-    if primary.startswith("zh"):
-        return "zh"
-    if primary.startswith("en"):
-        return "en"
-    return None
+    best_locale = None
+    best_weight = 0.0
+    for item in value.lower().replace("_", "-").split(","):
+        tag, separator, parameter = item.partition(";")
+        primary = tag.strip().partition("-")[0]
+        if primary not in SUPPORTED:
+            continue
+        weight = 1.0
+        if separator:
+            match = re.fullmatch(r"q=(0(?:\.[0-9]{0,3})?|1(?:\.0{0,3})?)", parameter.strip())
+            if not match:
+                continue
+            weight = float(match.group(1))
+        if weight > best_weight:
+            best_locale, best_weight = primary, weight
+    return best_locale
 
 
 def resolve_locale(request: Request | None = None, *, explicit: str | None = None) -> str:
