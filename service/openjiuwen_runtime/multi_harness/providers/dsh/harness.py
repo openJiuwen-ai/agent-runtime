@@ -170,7 +170,7 @@ class DshHarness(SerialTurnHarness):
         if client is None or self._session_id is None:
             raise ProviderError('dsh: ACP session unavailable', category='provider_crash')
         if self._unsettled:
-            raise ProviderError('dsh: previous cancellation has not settled', category='provider_crash')
+            self._recover_settled_prompt()
         while not client.notifications.empty():
             client.notifications.get_nowait()
         acc = self._acc = TurnAccumulator(turn.turn_id, started_at=turn.started_at)
@@ -265,6 +265,23 @@ class DshHarness(SerialTurnHarness):
                 prompt.add_done_callback(lambda task: task.exception() if not task.cancelled() else None)
             self._acc = None
             self._turn = None
+
+    def _recover_settled_prompt(self) -> None:
+        """Only reuse the session after an ordered ACP terminal response."""
+        prompt, client = self._prompt, self._client
+        if (client is None or client.failure is not None or prompt is None
+                or not prompt.done() or prompt.cancelled()):
+            raise ProviderError('dsh: previous cancellation has not settled', category='provider_crash')
+        try:
+            result = prompt.result()
+        except Exception as exc:
+            raise ProviderError('dsh: previous prompt failed; recreate the session',
+                                category='provider_crash') from exc
+        if not isinstance(result, dict) or not result.get('stopReason'):
+            raise ProviderError('dsh: previous prompt has no terminal response', category='provider_crash')
+        # ACP output and responses share one ordered reader. Old notifications
+        # are drained by _execute_turn before the next prompt is sent.
+        self._unsettled = False
 
     async def _interrupt_turn(self, turn: PendingTurn, mode: AbortMode) -> None:
         if turn is not self._turn or self._cancel_sent:

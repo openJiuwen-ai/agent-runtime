@@ -87,3 +87,23 @@ Validation: 171 tests passed including provider_env, Codex HOME, DSH HOME,
 ACP boundaries, live projection, server and turn runtime. After adding startup
 failure and tool-completion coverage, all six review-specific tests passed.
 This follow-up has not been deployed to the running Pods.
+
+## Cancellation settlement follow-up
+
+An unsettled prompt no longer permanently poisons the instance after a successful
+late terminal response. Before the next turn, recovery requires a completed,
+non-cancelled request with a stopReason and a healthy ACP client. Outstanding,
+failed or malformed requests remain blocked. The next turn drains old queued
+notifications before sending its prompt. This relies on the shared ordered ACP
+reader and does not force-kill or restart the runtime.
+
+Removed the unreferenced legacy SDK mapping.py; acp_mapping.py is the active
+session/update adapter. Simulated steer still returns False for ChatService's
+automatic follow-up. The validated YAML patch and private event name are retained.
+
+Added deterministic coverage for cancellation timeout, rejection while pending,
+late terminal response and follow-up, approval allow/deny/abort, simulated steer,
+and rejection of failed/cancelled/malformed requests or a broken ACP connection.
+The first regression run passed 169 tests; the additional rejection cases are
+checked separately. These are backend regressions, not new deployment or real
+tool-approval end-to-end acceptance.
