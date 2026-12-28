@@ -2687,7 +2687,7 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 
 企业用户使用「我的连接器」和「连接器广场」。我的连接器、聊天扩展面板、智能体编辑器调用 `mcp.list`，`filter` 为 `local`。连接器广场按已下发的连接器源搜索：`mcp.list` 传 `filter=hub` 和该源的 `source_id`，安装走 `mcp.install`。
 
-预置连接器（`source=preset`）由管理面下发，会话里直接开关，详情页不提供安装、解绑、卸载。其余出现在「我的」里的连接器可以走 `show`、`connect`、`wait_auth`、`cancel_connect`、`save_credentials`、`disconnect`。未安装且非预置的条目可以 `install`；Hub 来源的卸载走 `uninstall`，自定义连接器删除走 `delete_custom`。`register_custom` 只有当前 Agent 模板打开了「允许自定义连接器」才会出现入口。
+预置连接器（`source=enterprise`）由管理面下发，会话里直接开关，详情页不提供安装、解绑、卸载。广场连接器为 `source=hub`，自定义连接器为 `source=local`。其余出现在「我的」里的连接器可以走 `show`、`connect`、`wait_auth`、`cancel_connect`、`save_credentials`、`disconnect`。未安装且非预置的条目可以 `install`；Hub 来源的卸载走 `uninstall`，自定义连接器删除走 `delete_custom`。`register_custom` 只有当前 Agent 模板打开了「允许自定义连接器」才会出现入口。
 
 ### 13.1 列出连接器
 
@@ -2701,7 +2701,7 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `filter` | string | 是 | strip+lower。只接受 `hub`、`local`。缺省、`builtin` 或其他值报 `filter must be hub or local`，不静默兜底内置目录。`hub`=所选广场的远端目录；`local`=已连接的广场包 + 全部自定义（含已注册未连接）+ 当前 Agent 模板下发的预置（`source=preset`） |
+| `filter` | string | 是 | strip+lower。只接受 `hub`、`local`。缺省、`builtin` 或其他值报 `filter must be hub or local`，不静默兜底内置目录。`hub`=所选广场的远端目录；`local`=已连接的广场包（`source=hub`）+ 全部自定义（含已注册未连接，`source=local`）+ 当前 Agent 模板下发的预置（`source=enterprise`） |
 | `source_id` | string | `filter=hub` 时必填 | 所选连接器源。缺省报 `source_id is required`；源未注册报 `connector source is not registered`。`filter=local` 不需要 |
 | `query` | string | 否 | 缺省 ""；casefold 分词 **AND** 匹配 name/display_name/description/category/tags。搜索词 |
 | `cache_mode` | string | 否 | 仅精确 `"prefer_cache"` 且 **query 为空**时走目录缓存并附 `cache`；其他值静默忽略。缓存策略 |
@@ -2729,10 +2729,23 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 | `connection_state` | string | 否 | 连接状态 |
 | `has_bundled_skills` | bool | 否 | 是否带捆绑技能 |
 | `icon` | string | 否 | 图标 |
-| `source` | string | 否 | 来源 |
+| `source` | string | 否 | 来源。预置为 `enterprise`，广场为 `hub`，自定义为 `local`。列表会把历史值 `preset` 规范成 `enterprise` |
 | `installed` | bool | 是 | 是否已安装 |
 | `version` | string | 否 | 版本 |
 | `tags` | array | 否 | 标签 |
+
+`filter=local` 时，同一列表里三类来源对照如下（只保留名称和来源）：
+
+```json
+{
+  "type": "list",
+  "items": [
+    { "name": "qa-orders", "source": "enterprise", "installed": true },
+    { "name": "qa-vault-east", "source": "hub", "installed": true },
+    { "name": "qa-mine", "source": "local", "installed": true }
+  ]
+}
+```
 
 ### 13.2 连接器详情
 
@@ -2790,16 +2803,116 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `id` | string | 是 | strip；空 → `MCP_NOT_FOUND`；未知 id **不报错**：`{removed:false, already_removed:true}`。asset id 或包名 |
+| `id` | string | 与 `ids` / `names` 至少提供一个 | 单包卸载。asset id 或包名。服务端会收成单元素列表 |
+| `ids` | string 或 string[] | 与 `id` / `names` 至少提供一个 | 批量卸载。优先于 `id` |
+| `names` | string 或 string[] | 与 `id` / `ids` 至少提供一个 | `ids` 缺省时的别名 |
+| `source_id` | string | 否 | 广场源 ID。传入后，目标不在该源时按未找到处理，不回落到自定义连接器 |
 
-- **返回参数**：删除 `mcp/mcp_hub/` 下的安装包和 `hub_state.json` 中的安装记录，并清连接状态、捆绑技能已安装副本和本地凭据。live 注销 15 秒超时则 `applied` 为 `false` 并附 `error`。清凭据和刷新 skill rails 尽力而为。断开连接不走本接口。
+未提供 `id`、`ids`、`names` 时，HTTP 200 且信封 `ok: false`，`code` 为 `MCP_BAD_REQUEST`，`error` 为 `ids is required`。
+
+- **返回参数**：删除 `mcp/mcp_hub/` 下的安装包和 `hub_state.json` 中的安装记录，并清连接状态、捆绑技能已安装副本和本地凭据。单包卸载同样返回 `results` 数组。清凭据和刷新 skill rails 尽力而为。断开连接不走本接口。预置连接器（`source=enterprise`）不可卸载。
+
+业务处理完成后，即使个别条目失败，HTTP 仍为 200，信封 `ok: true`，`data.type` 为 `uninstalled`。调用方应按 `results[].ok` 判断每一条是否成功，不要只看 HTTP 状态或顶层 `applied`。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `type` | string | 是 | 固定 `uninstalled` |
-| `item` | object | 是 | `id`、`name`、`removed`；未知 id 时另有 `already_removed` |
-| `applied` | bool | 是 | live 注销是否生效 |
-| `error` | string | 否 | 注销超时等原因 |
+| `applied` | bool | 是 | 全部 `results[].ok` 为 `true` 时为 `true`。任一条失败则为 `false` |
+| `results` | array | 是 | 与请求中的 id 一一对应 |
+
+`results` 元素：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `id` | string | 是 | 请求中的标识 |
+| `ok` | bool | 是 | 该条是否卸载成功 |
+| `package_name` | string | 否 | 实际包名 |
+| `source` | string | 否 | `hub` / `local` / `enterprise` / `builtin`；找不到时可能为空串 |
+| `applied` | bool | 否 | 仅在包已卸、但 live 注销失败或目录仍被占用时出现，值为 `false`。此时该条 `ok` 仍为 `true`，顶层 `applied` 仍可能为 `true` |
+| `code` | string | 否 | 失败码，如 `MCP_NOT_FOUND`、`MCP_BAD_REQUEST`、`MCP_BUILTIN_NOT_REMOVABLE`、`MCP_INTERNAL` |
+| `error` | string | 否 | 失败或 live 注销未完成的原因 |
+
+- **请求示例（单包）**：
+
+```json
+{
+  "id": "qa-ea4f1751151e-vault-stdio"
+}
+```
+
+- **返回示例（单包成功）**：
+
+```json
+{
+  "type": "uninstalled",
+  "applied": true,
+  "results": [
+    {
+      "id": "qa-ea4f1751151e-vault-stdio",
+      "ok": true,
+      "package_name": "qa-ea4f1751151e-vault-stdio",
+      "source": "hub"
+    }
+  ]
+}
+```
+
+- **返回示例（目标不存在）**：
+
+```json
+{
+  "type": "uninstalled",
+  "applied": false,
+  "results": [
+    {
+      "id": "missing-connector",
+      "package_name": "missing-connector",
+      "source": "",
+      "ok": false,
+      "code": "MCP_NOT_FOUND",
+      "error": "mcp 'missing-connector' not found"
+    }
+  ]
+}
+```
+
+- **返回示例（预置连接器不可卸载）**：
+
+```json
+{
+  "type": "uninstalled",
+  "applied": false,
+  "results": [
+    {
+      "id": "preset-connector",
+      "package_name": "preset-connector",
+      "source": "enterprise",
+      "ok": false,
+      "code": "MCP_BUILTIN_NOT_REMOVABLE",
+      "error": "enterprise connector cannot be removed"
+    }
+  ]
+}
+```
+
+- **返回示例（包已卸，但 live 注销未完成）**：
+
+```json
+{
+  "type": "uninstalled",
+  "applied": true,
+  "results": [
+    {
+      "id": "qa-ea4f1751151e-vault-stdio",
+      "ok": true,
+      "package_name": "qa-ea4f1751151e-vault-stdio",
+      "source": "hub",
+      "applied": false,
+      "error": "MCP package directory is still in use; it will be removed after restart"
+    }
+  ]
+}
+```
 
 ### 13.5 连接
 

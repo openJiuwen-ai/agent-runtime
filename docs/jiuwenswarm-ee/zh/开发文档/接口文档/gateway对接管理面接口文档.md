@@ -110,7 +110,7 @@ Content-Type: application/json
 - **形态**：仅同步写——`POST` 创建、`PATCH /{id}` 更新、`DELETE /{id}` 删除；**无**列表/详情。
 - **ID**：创建 Body **必须**带 Manager 已生成的 `template_id`（A2A 访问策略为 `policy_id`）。
 - **路径参数**：`template_id` / `policy_id` / `rule_id` / `resource_id` 长度 1–100（规则 ID 上限 64）。
-- **副作用**：多数写成功后 `trigger_runtime_config_update()`，通知 Runtime `config_refresh`；**例外**：`cron-policy`、`user-preference-default`、配额策略/用量、`instance-data-lifecycle` 不走该通知（或按各自服务约定）。工作区配额策略 `PUT` / `DELETE` 成功后，Gateway 向本集群已知 AgentServer 广播 `workspace.quota_policy.refresh`，见 §17.1、§17.2。
+- **副作用**：多数写成功后 `trigger_runtime_config_update()`，通知 Runtime `config_refresh`；**例外**：`cron-policy`、`user-preference-default`、配额策略/用量、`instance-data-lifecycle` 不走该通知（或按各自服务约定）。工作区配额策略 `PUT` / `DELETE` 成功后，Gateway 向本集群已知 AgentServer 广播 `workspace.quota_policy.refresh`，见 §18.1、§18.2。
 
 
 | 操作 | 方法 | 路径模式 |
@@ -462,11 +462,71 @@ Manager REST 写
 
 
 
-## 8. 专家包模板（`/api/v1/expert-package-templates`）
+## 8. 源配置模板（`/api/v1/source-config-templates`）
+
+写成功后触发 Runtime 配置刷新。技能源、连接器源、插件源共用本接口，用 `kind` 区分。Manager 在 Agent 模板引用该模板、或已引用模板发生变更时推送。
+
+
+### 8.1 创建源配置模板
+
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/source-config-templates`
+- **请求参数**（Body）：
+
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `template_id` | string | 是 | Manager 已生成，1–100 |
+| `template_name` | string | 是 | 1–128 |
+| `kind` | string | 是 | `skill` / `connector` / `plugin` |
+| `source_entry` | object | 是 | 须含非空 `source_id`、`provider_type`。Gateway 不要求 `options.display_name` 与 `download_policy.allowed_hosts`；Manager 下发时会带上这两项 |
+| `description` | string | 否 | ≤512 |
+| `enabled` | bool | 否 | 缺省 `true` |
+| `data` | object | 否 | — |
+
+
+- **请求示例**：
+
+```json
+{
+  "template_id": "sc100001-0000-4000-8000-00000000hub1",
+  "template_name": "企业技能广场",
+  "kind": "skill",
+  "enabled": true,
+  "source_entry": {
+    "source_id": "customer-hub",
+    "provider_type": "swarmskillhub",
+    "endpoint_ref": "https://skills.example.com",
+    "options": {
+      "display_name": "企业技能广场"
+    },
+    "download_policy": {
+      "allowed_hosts": [
+        "skills.example.com",
+        "artifacts.example.com"
+      ]
+    }
+  }
+}
+```
 
 
 
-### 8.1 创建专家包模板
+### 8.2 更新 / 删除
+
+- **更新**：`PATCH /api/v1/source-config-templates/{template_id}`
+- **删除**：`DELETE /api/v1/source-config-templates/{template_id}`，Body `{}`
+- **说明**：目标不存在时 HTTP `404`。
+
+
+---
+
+
+## 9. 专家包模板（`/api/v1/expert-package-templates`）
+
+
+
+### 9.1 创建专家包模板
 
 - **请求方法**：`POST`
 - **请求路径**：`/api/v1/expert-package-templates`
@@ -507,7 +567,7 @@ Manager REST 写
 
 
 
-### 8.2 更新 / 删除
+### 9.2 更新 / 删除
 
 - **更新**：`PATCH /api/v1/expert-package-templates/{template_id}`；`packages` 可整表替换（至少 1 项）
 - **删除**：`DELETE /api/v1/expert-package-templates/{template_id}`，Body `{}`
@@ -517,11 +577,11 @@ Manager REST 写
 
 
 
-## 9. 安全护栏模板（`/api/v1/permissions-templates`）
+## 10. 安全护栏模板（`/api/v1/permissions-templates`）
 
 
 
-### 9.1 创建安全护栏模板
+### 10.1 创建安全护栏模板
 
 - **请求方法**：`POST`
 - **请求路径**：`/api/v1/permissions-templates`
@@ -554,7 +614,7 @@ Manager REST 写
 
 
 
-### 9.2 更新 / 删除
+### 10.2 更新 / 删除
 
 - **更新**：`PATCH /api/v1/permissions-templates/{template_id}`
 - **删除**：`DELETE /api/v1/permissions-templates/{template_id}`，Body `{}`
@@ -564,13 +624,13 @@ Manager REST 写
 
 
 
-## 10. MCP 模板（`/api/v1/mcp-templates`）
+## 11. MCP 模板（`/api/v1/mcp-templates`）
 
 企业模板仅允许**远程** MCP；本地 stdio 不开放。
 
 
 
-### 10.1 创建 MCP 模板
+### 11.1 创建 MCP 模板
 
 - **请求方法**：`POST`
 - **请求路径**：`/api/v1/mcp-templates`
@@ -614,7 +674,7 @@ Manager REST 写
 
 
 
-### 10.2 更新 / 删除
+### 11.2 更新 / 删除
 
 - **更新**：`PATCH /api/v1/mcp-templates/{template_id}`
 - **删除**：`DELETE /api/v1/mcp-templates/{template_id}`，Body `{}`
@@ -624,11 +684,11 @@ Manager REST 写
 
 
 
-## 11. Agent 模板（`/api/v1/agent-templates`）
+## 12. Agent 模板（`/api/v1/agent-templates`）
 
 
 
-### 11.1 创建 Agent 模板
+### 12.1 创建 Agent 模板
 
 - **请求方法**：`POST`
 - **请求路径**：`/api/v1/agent-templates`
@@ -661,7 +721,7 @@ Manager REST 写
 
 
 
-### 11.2 更新 / 删除
+### 12.2 更新 / 删除
 
 - **更新**：`PATCH /api/v1/agent-templates/{template_id}`
 - **删除**：`DELETE /api/v1/agent-templates/{template_id}`，Body `{}`
@@ -671,13 +731,13 @@ Manager REST 写
 
 
 
-## 12. A2A 出站模板（`/api/v1/a2a-outbound-templates`）
+## 13. A2A 出站模板（`/api/v1/a2a-outbound-templates`）
 
 `credential.operation=replace` 时会按 `data.network_policy` 做网络目标校验；失败 **400**（`A2A credential sync blocked by network access settings`）。
 
 
 
-### 12.1 创建 A2A 出站模板
+### 13.1 创建 A2A 出站模板
 
 - **请求方法**：`POST`
 - **请求路径**：`/api/v1/a2a-outbound-templates`
@@ -739,7 +799,7 @@ Manager REST 写
 
 
 
-### 12.2 更新 A2A 出站模板
+### 13.2 更新 A2A 出站模板
 
 - **请求方法**：`PATCH`
 - **请求路径**：`/api/v1/a2a-outbound-templates/{template_id}`
@@ -747,7 +807,7 @@ Manager REST 写
 
 
 
-### 12.3 删除 A2A 出站模板
+### 13.3 删除 A2A 出站模板
 
 - **请求方法**：`DELETE`
 - **请求路径**：`/api/v1/a2a-outbound-templates/{template_id}`
@@ -758,13 +818,13 @@ Manager REST 写
 
 
 
-## 13. A2A 访问策略（`/api/v1/a2a-access-policies`）
+## 14. A2A 访问策略（`/api/v1/a2a-access-policies`）
 
 路径参数名为 `{template_id}`（工厂统一），业务主键字段为 **`policy_id`**。
 
 
 
-### 13.1 创建访问策略
+### 14.1 创建访问策略
 
 - **请求方法**：`POST`
 - **请求路径**：`/api/v1/a2a-access-policies`
@@ -800,7 +860,7 @@ Manager REST 写
 
 
 
-### 13.2 更新 / 删除
+### 14.2 更新 / 删除
 
 - **更新**：`PATCH /api/v1/a2a-access-policies/{template_id}`（路径 ID 即 `policy_id`）
 - **删除**：`DELETE /api/v1/a2a-access-policies/{template_id}`，Body `{}`
@@ -810,13 +870,13 @@ Manager REST 写
 
 
 
-## 14. 实例 Agent 资源（`/api/v1/instance-agent-resources`）
+## 15. 实例 Agent 资源（`/api/v1/instance-agent-resources`）
 
 按 `resource_id` **upsert**；写成功后触发 Runtime 刷新。
 
 
 
-### 14.1 Upsert 实例 Agent 资源
+### 15.1 Upsert 实例 Agent 资源
 
 - **接口名称**：Upsert 实例 Agent 资源
 - **请求方法**：`POST`
@@ -853,7 +913,7 @@ Manager REST 写
 
 
 
-### 14.2 删除实例 Agent 资源
+### 15.2 删除实例 Agent 资源
 
 - **请求方法**：`DELETE`
 - **请求路径**：`/api/v1/instance-agent-resources/{resource_id}`
@@ -865,11 +925,11 @@ Manager REST 写
 
 
 
-## 15. 实例数据生命周期（`/api/v1/instance-data-lifecycle`）
+## 16. 实例数据生命周期（`/api/v1/instance-data-lifecycle`）
 
 
 
-### 15.1 Purge 本机实例数据
+### 16.1 Purge 本机实例数据
 
 - **接口名称**：实例数据生命周期
 - **请求方法**：`POST`
@@ -910,11 +970,11 @@ Manager REST 写
 
 
 
-## 16. 应用配置
+## 17. 应用配置
 
 
 
-### 16.1 Logging（`/api/v1/logging`）
+### 17.1 Logging（`/api/v1/logging`）
 
 #### 写入/更新
 
@@ -955,7 +1015,7 @@ Manager REST 写
 
 
 
-### 16.2 Task Memory（`/api/v1/task-memory`）
+### 17.2 Task Memory（`/api/v1/task-memory`）
 
 #### 写入/更新
 
@@ -983,7 +1043,7 @@ Manager REST 写
 
 
 
-### 16.3 Memory（`/api/v1/memory`）
+### 17.3 Memory（`/api/v1/memory`）
 
 #### 写入/更新
 
@@ -1015,7 +1075,7 @@ Manager REST 写
 
 
 
-### 16.4 Cron Policy（`/api/v1/cron-policy`）
+### 17.4 Cron Policy（`/api/v1/cron-policy`）
 
 界面同时运行中的定时任务上限；**不**触发 Runtime `config_refresh`。
 
@@ -1043,7 +1103,7 @@ Manager REST 写
 
 
 
-### 16.5 用户偏好默认语言（`/api/v1/user-preference-default`）
+### 17.5 用户偏好默认语言（`/api/v1/user-preference-default`）
 
 写入 Gateway `user_preference` 的 `__default__` 行；**不**触发 Runtime 刷新。
 
@@ -1071,7 +1131,7 @@ Manager REST 写
 
 
 
-### 16.6 Audit Log（`/api/v1/audit-log`）
+### 17.6 Audit Log（`/api/v1/audit-log`）
 
 #### 写入/更新
 
@@ -1106,7 +1166,7 @@ Manager REST 写
 
 
 
-### 16.7 日志脱敏规则（`/api/v1/log-masking-rules`）
+### 17.7 日志脱敏规则（`/api/v1/log-masking-rules`）
 
 #### 创建
 
@@ -1162,13 +1222,13 @@ Manager REST 写
 
 
 
-## 17. 工作区配额（`/api/v1/workspace-quota`）
+## 18. 工作区配额（`/api/v1/workspace-quota`）
 
 一套 Gateway 对应一个集群；策略表**不含** `cluster_id`。详细选路与阈值语义见 [用户空间配额管理设计](../设计文档/用户空间配额管理设计.md)。投影写入或删除成功后，Gateway 通知本集群已知 AgentServer 强制重载进程内策略缓存。通知失败只记日志，不回滚已写入的 Gateway 策略，投影接口仍返回成功。单次超时 5 秒，最多 3 次，只重试失败目标。没有在线 AgentServer 时同样记日志；Pod 启动后会再从库加载。导入等路径在通知未到达时按 60 秒 TTL 再读 Gateway 库。
 
 
 
-### 17.1 Upsert 工作区配额策略
+### 18.1 Upsert 工作区配额策略
 
 - **接口名称**：Upsert 工作区配额策略
 - **调用方**：Manager `gateway_request`
@@ -1213,7 +1273,7 @@ Manager REST 写
 
 
 
-### 17.2 删除工作区配额策略
+### 18.2 删除工作区配额策略
 
 - **请求方法**：`DELETE`
 - **请求路径**：`/api/v1/workspace-quota/policies/{policy_id}`
@@ -1223,7 +1283,7 @@ Manager REST 写
 
 
 
-### 17.3 查询本集群用量缓存
+### 18.3 查询本集群用量缓存
 
 - **接口名称**：查询本集群用量
 - **请求方法**：`GET`
@@ -1271,13 +1331,13 @@ Manager REST 写
 
 
 
-## 18. 团队配额（`/api/v1/team-quota`）
+## 19. 团队配额（`/api/v1/team-quota`）
 
-本章为 Manager 向目标部署集群 Gateway 下发配置及查询占用的接口。策略与集群的关联由管理面 `PUT /api/v1/instances/{cluster_id}/team-quota/policy` 完成；Gateway 无额外绑定接口，也不提供策略列表接口。管理面列表、删除和用量接口见[管理面接口文档第24章：团队配额](./管理面接口文档.md#team-quota)。
+本章为 Manager 向目标部署集群 Gateway 下发配置及查询占用的接口。策略与集群的关联由管理面 `PUT /api/v1/instances/{cluster_id}/team-quota/policy` 完成；Gateway 无额外绑定接口，也不提供策略列表接口。管理面列表、删除和用量接口见[管理面接口文档第25章：团队配额](./管理面接口文档.md#team-quota)。
 
 
 
-### 18.1 Upsert 团队配额策略
+### 19.1 Upsert 团队配额策略
 
 - **请求方法**：`PUT`
 - **请求路径**：`/api/v1/team-quota/policies`
@@ -1317,18 +1377,18 @@ Manager REST 写
 
 
 
-### 18.2 删除团队配额策略
+### 19.2 删除团队配额策略
 
 - **请求方法**：`DELETE`
 - **请求路径**：`/api/v1/team-quota/policies/{policy_id}`
 - **请求参数**（Body）：`{}`
 - **返回参数**：`data` 为 `null`
-- **说明**：按 `policy_id` 删除，幂等；目标不存在时仍返回 `200 {"code":200,"message":"success","data":null}`，不返回 404。本接口为内部配置下发幂等接口，不代表管理面 `DELETE /api/v1/instances/{cluster_id}/team-quota/policies/{policy_id}` 的语义（见[管理面接口文档第24章](./管理面接口文档.md#team-quota)）。
+- **说明**：按 `policy_id` 删除，幂等；目标不存在时仍返回 `200 {"code":200,"message":"success","data":null}`，不返回 404。本接口为内部配置下发幂等接口，不代表管理面 `DELETE /api/v1/instances/{cluster_id}/team-quota/policies/{policy_id}` 的语义（见[管理面接口文档第25章](./管理面接口文档.md#team-quota)）。
 - **可观测性**：因删除幂等，HTTP 状态码无法区分「Manager 已同步删除」与「目标原本不存在」；验证 Manager→Gateway 同步结果请检查 Gateway 策略表或同步日志/审计记录。
 
 
 
-### 18.3 查询团队用量
+### 19.3 查询团队用量
 
 - **请求方法**：`GET`
 - **请求路径**：`/api/v1/team-quota/usage`
@@ -1352,7 +1412,7 @@ Manager REST 写
 
 
 
-## 19. 团队 SwarmFlow 策略（`/api/v1/team-swarmflow/policies`）
+## 20. 团队 SwarmFlow 策略（`/api/v1/team-swarmflow/policies`）
 
 集群维度管控 SwarmFlow（动态工作流）的企业策略：能力开关、并行工作流数、Agent 并发与总量上限、Token 预算。管理面「配额管理 → Swarmflow 配置」页新建、编辑、启停、删除策略时，与团队配额同顺序——**先推 Gateway 再落 Manager DB**；网关不可达时整个操作失败。鉴权同 §2.1 管理面 path 守卫（与 `team-quota` 同为 Manager 专用配额接口）。用户文档见 [Swarmflow 配置](../../核心功能/统一管理平台/集群管理/配额管理/Swarmflow配置.md)。
 
@@ -1360,7 +1420,7 @@ Manager REST 写
 - **生效方式**：策略解析（match_expr 命中、priority 仲裁）由 AgentServer 进程内在团队启动 / 编排发起时消费，**不**触发 Runtime `config_refresh`。
 - **仲裁规则**：已启用且匹配当前身份（user_id / group_id / bot_id）的策略中 `priority` **大者生效**；同优先级时 `updated_at` 新者生效；全部未命中回落到无条件（`match_expr` 为空）的已启用策略，仍无则按引擎默认——用户面不开放动态工作流。
 
-### 19.1 Upsert 团队 SwarmFlow 策略
+### 20.1 Upsert 团队 SwarmFlow 策略
 
 - **请求方法**：`PUT`
 - **请求路径**：`/api/v1/team-swarmflow/policies`
@@ -1452,7 +1512,7 @@ Manager REST 写
 - **常见错误**：字段越界 / `swarmflow` 含未知键 / `match_expr` 非法为 400（`detail`）；未启用共享企业库时 500。
 
 
-### 19.2 删除团队 SwarmFlow 策略
+### 20.2 删除团队 SwarmFlow 策略
 
 - **请求方法**：`DELETE`
 - **请求路径**：`/api/v1/team-swarmflow/policies/{policy_id}`
@@ -1463,7 +1523,7 @@ Manager REST 写
 
 ---
 
-## 20. 接口速查
+## 21. 接口速查
 
 
 | 方法 | 路径 | 说明 |
@@ -1474,6 +1534,7 @@ Manager REST 写
 | `POST` / `PATCH` / `DELETE` | `/api/v1/embedding-templates[/{id}]` | Embedding |
 | `POST` / `PATCH` / `DELETE` | `/api/v1/extension-config-templates[/{id}]` | 扩展配置 |
 | `POST` / `PATCH` / `DELETE` | `/api/v1/skill-prebuilt-templates[/{id}]` | 预置 Skill |
+| `POST` / `PATCH` / `DELETE` | `/api/v1/source-config-templates[/{id}]` | 源配置（技能源 / 连接器源） |
 | `POST` / `PATCH` / `DELETE` | `/api/v1/expert-package-templates[/{id}]` | 专家包 |
 | `POST` / `PATCH` / `DELETE` | `/api/v1/permissions-templates[/{id}]` | 安全护栏 |
 | `POST` / `PATCH` / `DELETE` | `/api/v1/mcp-templates[/{id}]` | MCP |
@@ -1500,7 +1561,7 @@ Manager REST 写
 
 
 
-## 21. 相关文档
+## 22. 相关文档
 
 - [Gateway 对接用户面接口文档](./gateway对接用户面接口文档.md) — 同端口浏览器 HTTP/SSE（会话、聊天等）
 - [管理面接口文档](./管理面接口文档.md) — Manager REST；写路径经 `gateway_request` 调用本文接口
