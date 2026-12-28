@@ -33,10 +33,11 @@ LEAK = "sk-live-0123456789abcdef"
 class ApprovalHarness(FakeHarness):
     """在单轮中请求一次或多次工具审批的通用测试 harness。"""
 
-    def __init__(self, *, steps: int = 1, leak_arg: bool = False, **kwargs: Any) -> None:
+    def __init__(self, *, steps: int = 1, leak_arg: bool = False, preambles: bool = False, **kwargs: Any) -> None:
         super().__init__(tool_name=None, **kwargs)
         self._steps = steps
         self._leak_arg = leak_arg
+        self._preambles = preambles
         self.decisions: list[ToolApprovalResponse] = []
 
     async def _execute_turn(self, turn: PendingTurn) -> tuple[TurnPhase, TurnResult]:
@@ -44,7 +45,11 @@ class ApprovalHarness(FakeHarness):
         assert HostCapability.TOOL_APPROVAL in self.context.host_capabilities
 
         parts: list[str] = []
+        prefixes: list[str] = []
         for idx in range(1, self._steps + 1):
+            if self._preambles:
+                prefixes.append(f"before approval {idx}.")
+                await self.emit(OutputEvent(output_id=f"intro-{idx}", text=prefixes[-1]))
             args: dict[str, Any] = {"file_path": f"hello_{idx}.py"}
             if self._leak_arg:
                 args["token"] = f"Bearer {LEAK}"
@@ -79,7 +84,7 @@ class ApprovalHarness(FakeHarness):
             messages=(
                 TurnMessage(
                     role=MessageRole.ASSISTANT,
-                    blocks=(ContentBlock(kind="text", content=text),),
+                    blocks=(ContentBlock(kind="text", content="".join(prefixes) + text),),
                     message_id=turn.message_id,
                 ),
             ),
@@ -88,6 +93,11 @@ class ApprovalHarness(FakeHarness):
 
 
 register("t-approve-1", lambda: FakeProvider(harness_cls=ApprovalHarness), replace=True)
+register(
+    "t-approve-preambles",
+    lambda: FakeProvider(harness_cls=lambda **kw: ApprovalHarness(steps=2, preambles=True, **kw)),
+    replace=True,
+)
 register(
     "t-approve-2",
     lambda: FakeProvider(harness_cls=lambda **kw: ApprovalHarness(steps=2, **kw)),
@@ -181,6 +191,28 @@ async def test_single_approval_allow_once_and_history(make_app: Any) -> None:
     roles = [m["role"] for m in hist.json()["data"]["messages"]]
     assert roles == ["user", "assistant"]
     assert hist.json()["data"]["messages"][1]["content"] == "wrote:1:allow"
+
+
+@pytest.mark.asyncio
+async def test_approval_continuations_finalize_only_new_text_but_history_is_full(make_app):
+    app = make_app("t-approve-preambles")
+    sid = "s-preambles"
+    response = await request(app, "POST", "/api/v1/chat/completions",
+                             headers=_headers(sid, "r1"), json_body={"query": "write"})
+    for idx in (1, 2):
+        frames = [f["payload"] for f in response.sse()]
+        assert "".join(f.get("content", "") for f in frames if f["event_type"] == "chat.delta") == f"before approval {idx}."
+        prompt = frames[-1]
+        assert prompt["event_type"] == "chat.ask_user_question"
+        response = await request(app, "POST", "/api/v1/chat/completions",
+                                 headers=_headers(sid, f"r{idx + 1}"),
+                                 json_body=_answer_body(sid, prompt, "allow_once"))
+    final = response.sse()[-1]["payload"]
+    assert final["event_type"] == "chat.final"
+    assert final["content"] == "wrote:1:allow,wrote:2:allow"
+    history = await request(app, "GET", f"/api/v1/sessions/{sid}/history")
+    assert history.json()["data"]["messages"][-1]["content"] == (
+        "before approval 1.before approval 2.wrote:1:allow,wrote:2:allow")
 
 
 @pytest.mark.asyncio

@@ -35,6 +35,8 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
+import uuid
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, NamedTuple
 
@@ -147,6 +149,8 @@ class _SuspendedTurn:
     event_task: asyncio.Task[Any]
     on_answer: Callable[[str], Awaitable[None]]
     pending: PendingInteraction
+    #: Answer deltas already displayed on earlier approval-delimited streams.
+    displayed_prefix: str = ""
 
 
 class ChatService:
@@ -466,6 +470,7 @@ class ChatService:
                 suspended.on_answer,
                 outcome,
                 initial_event_task=suspended.event_task,
+                displayed_prefix=suspended.displayed_prefix,
             ):
                 yield chunk
         except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
@@ -552,10 +557,15 @@ class ChatService:
         outcome: _TurnOutcome,
         *,
         initial_event_task: asyncio.Task[Any] | None = None,
+        displayed_prefix: str = "",
     ) -> AsyncIterator[bytes]:
         """驱动事件流与交互桥接竞速，直到终态或挂起等待审批。"""
         completed = False
         swallowed = False
+        segment_answer = ""
+        phase_id = f"phase-{uuid.uuid4().hex}"
+        phase_pending = True
+        applied_input_ids: list[str] = []
         prompt_task: asyncio.Task[PendingInteraction] = asyncio.create_task(bridge.next_prompt())
         event_task: asyncio.Task[Any] | None = initial_event_task
         try:
@@ -582,11 +592,38 @@ class ChatService:
                     frame = project_event(event, session_id=ref.session_id)
                     if frame is None:
                         continue
+                    if frame.event_type == "chat.input_received":
+                        applied_input_ids.append(str(frame.payload["input_request_id"]))
+                        phase_id = f"phase-{uuid.uuid4().hex}"
+                        phase_pending = True
+                    else:
+                        if phase_pending:
+                            yield encode(ChatFrame("chat.output_phase", {
+                                "session_id": ref.session_id,
+                                "output_phase_id": phase_id,
+                                "applied_input_ids": applied_input_ids,
+                                "timestamp": int(time.time() * 1000),
+                            }))
+                            phase_pending = False
+                            applied_input_ids = []
+                        frame = ChatFrame(frame.event_type,
+                                          {**frame.payload, "output_phase_id": phase_id},
+                                          is_complete=frame.is_complete)
+                    if frame.event_type == "chat.delta":
+                        segment_answer += str(frame.payload.get("content") or "")
                     if frame.is_complete and frame.event_type == "chat.final":
                         outcome.answer = str(frame.payload.get("content") or "")
                         # 先写历史，再发收尾帧。对方一收到收尾帧就会关连接，写在它后面的
                         # 代码不会执行——历史里助手那一半就永远缺着。
                         await on_answer(outcome.answer)
+                        # Approval ends one HTTP stream; its text remains in the UI.
+                        # Keep full history, but finalize only this continuation.
+                        if displayed_prefix and outcome.answer.startswith(displayed_prefix):
+                            frame = ChatFrame(
+                                frame.event_type,
+                                {**frame.payload, "content": outcome.answer[len(displayed_prefix):]},
+                                is_complete=frame.is_complete,
+                            )
                     if frame.is_complete and self._peek_followup(ref):
                         # 伪插话接棒（claudecode）：这一轮被打断收尾了，但用户已插话要
                         # 另起一轮。吞掉本轮终态帧（不发 is_complete，本流不收尾），
@@ -616,6 +653,7 @@ class ChatService:
                             event_task=event_task,
                             on_answer=on_answer,
                             pending=pending,
+                            displayed_prefix=displayed_prefix + segment_answer,
                         )
                         outcome.suspended = True
                         yield encode(
@@ -880,6 +918,14 @@ class ChatService:
         def encode(frame: ChatFrame) -> bytes:
             nonlocal sequence
             sequence += 1
+            if frame.event_type.startswith("chat."):
+                frame = ChatFrame(
+                    frame.event_type,
+                    {**frame.payload, "output_order": {
+                        "request_id": ident.request_id, "sequence": sequence,
+                    }},
+                    is_complete=frame.is_complete,
+                )
             return sse_frame(
                 self._mask_frame(frame).to_wire(
                     request_id=ident.request_id,
