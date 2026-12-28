@@ -1,5 +1,5 @@
 {
-  "_说明": "mock LLM 的请求→固定回复映射表。注意:内容含「端到端验证固定台词」的请求保留给 deploy.sh verify 的默认断言,规则不要匹配它。按数组顺序匹配,首个命中生效;都没有则返回默认回复。match 为对【最后一条 user 消息文本】的子串匹配;以 're:' 开头则为正则表达式。文件每次请求都会重新读取,改完即生效,无需重启。",
+  "_说明": "mock LLM 的请求→固定回复映射表。注意:内容含「端到端验证固定台词」的请求保留给 deploy.sh verify 的默认断言,规则不要匹配它。按数组顺序匹配,首个命中生效;都没有则返回默认回复。match 为对【最后一条 user 消息文本】的子串匹配;以 're:' 开头则为正则表达式。文件每次请求都会重新读取,改完即生效,无需重启。规则可携带 asserts 数组做请求字段断言:每项 {name, field(system/last_user/all_text), regex, group},命中的规则每次请求都会评估并把 {ok, captured} 记入内存,经 GET /assertions 查询、POST /assertions/reset 清空。",
   "rules": [
     {
       "match": "示例触发串(改成你的)",
@@ -8,6 +8,19 @@
     {
       "match": "re:^总结",
       "reply": "这是总结回复(正则匹配示例)"
+    },
+    {
+      "match": "多租断言",
+      "match_field": "all_text",
+      "reply": "多租断言命中,工作空间路径已记录",
+      "asserts": [
+        {
+          "name": "workspace_path",
+          "field": "all_text",
+          "regex": "[^\\s\"']*agentserver_pods[/\\\\]pods[/\\\\]agentserver-[A-Za-z0-9_-]+[/\\\\]workspace[^\\s\"']*",
+          "group": 0
+        }
+      ]
     }
   ]
 }

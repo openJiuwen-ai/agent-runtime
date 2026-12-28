@@ -78,14 +78,15 @@ case "$plane" in
     step "smoke 4/5:配置绑定"
     bash "$ROOT/60-seed.sh" || exit 1
     step "smoke 5/5:执行全部 e2e 用例"
-    bash "$ROOT/62-e2e.sh" || exit 1
+    bash "$ROOT/62-e2e.sh" full || exit 1
     echo "smoke 完成:系统从零拉起并通过全部 e2e 用例。"
     ;;
 
   verify)
-    # 端到端校验(需要全栈在线 + 已 bind):见 62-e2e.sh / tools/e2e_check.py
+    # 端到端校验(需要全栈在线 + 已 bind):仅基础 chat 链路用例(快速);
+    # 全部用例由 smoke 执行
     [[ -f "$PID_DIR/venvs.env" ]] || { fail "缺 $PID_DIR/venvs.env——先 init 或 up+manager up+bind"; exit 1; }
-    bash "$ROOT/62-e2e.sh"
+    bash "$ROOT/62-e2e.sh" basic
     ;;
 
   bind)

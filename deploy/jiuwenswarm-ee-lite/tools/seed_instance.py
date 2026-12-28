@@ -10,9 +10,18 @@
 """
 
 import argparse
+import sys
 import uuid
 
 import httpx
+
+# Windows 控制台默认 GBK,任何非 GBK 字符的 print 都会让整个种子中断——
+# 统一重配置为 UTF-8(Jenkins/容器控制台按 UTF-8 解码,本地终端仅显示乱码不中断)。
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8")
+    except Exception:  # noqa: BLE001 - 非 TTY/已重配置场景忽略
+        pass
 
 
 def main() -> None:
@@ -26,6 +35,8 @@ def main() -> None:
     ap.add_argument("--admin-password", required=True)
     ap.add_argument("--user", default="user1")
     ap.add_argument("--user-password", required=True)
+    ap.add_argument("--user2-password", default="user2",
+                    help="第二用户(user2)密码,多租用例用")
     ap.add_argument("--pod-compat", required=True, help="pod 兼容垫片目录(正斜杠)")
     ap.add_argument("--gateway-db", required=True, help="gateway.db 路径(写 cluster_identity)")
     ap.add_argument("--out-env", required=True, help="导出变量文件路径")
@@ -103,6 +114,33 @@ def main() -> None:
     assert r.status_code == 200, r.text
     print(f"[seed] 组织 {org_id} 已建,{args.user} 已入组")
 
+    # 3.6) user2(多租用例第二用户;幂等——已存在则直接复用)
+    r = c.post(f"{idp}/v1/auth/token", data={
+        "username": "user2", "password": args.user2_password})
+    if r.status_code != 200:
+        r = c.post(f"{idp}/v1/users/", headers=h, json={
+            "display_name": "user2", "username": "user2",
+            "password": args.user2_password, "is_admin": False})
+        assert r.status_code == 200, r.text
+        r = c.post(f"{idp}/v1/auth/token", data={
+            "username": "user2", "password": args.user2_password})
+        assert r.status_code == 200, r.text
+    print("[seed] user2 就绪")
+
+    # 3.7) org2(user1 的第二组织)+ 跨组织成员关系:
+    #     user2 加入 org1、user1 加入 org2——多租用例靠组织差异区分租户。
+    r = c.post(f"{idp}/v1/orgs/", headers=h, json={
+        "display_name": f"org-{uuid.uuid4().hex[:8]}"})
+    assert r.status_code == 200, r.text
+    org2_id = r.json()["group_id"]
+    r = c.post(f"{idp}/v1/orgs/{org_id}/members", headers=h, json={
+        "user_ids": ["user2"]})
+    assert r.status_code == 200, r.text
+    r = c.post(f"{idp}/v1/orgs/{org2_id}/members", headers=h, json={
+        "user_ids": [args.user]})
+    assert r.status_code == 200, r.text
+    print(f"[seed] org2 {org2_id} 已建,user1 入 org2、user2 入 org1 已拉通")
+
     # 4) 模型模板(mock LLM 不在此脚本内,由环境变量 MODEL_API_BASE 指定;可留空走占位)
     suffix = uuid.uuid4().hex[:8]
     import os
@@ -129,14 +167,33 @@ def main() -> None:
     assert r.status_code == 200, r.text
     agent_tid = r.json()["data"]["template_id"]
 
-    # 6) Agent 资源(实例绑定;user1 可用)
+    # 6) Agent 资源(实例绑定;match_expr 空 = 无条件匹配所有用户,即"全员可用"
+    #    ——实例准入由步骤 9 显式授权,match_expr 置空后上游 auto_bind 不再补写)
     r = c.post(f"{base}/api/v1/instances/{jid}/agent-resources", headers=h, json={
         "resource_name": f"agent-{suffix}",
         "ref_template_id": agent_tid,
-        "match_exprs": [f"user_id == '{args.user}'"],
+        "match_exprs": [""],
     })
     assert r.status_code == 200, r.text
     bot_id = r.json()["data"]["items"][0]["resource_id"]
+
+    # 6.5) Agent 模板/资源 B(多租用例第二 Agent;match_expr 空 = 全员可用)
+    suffix2 = uuid.uuid4().hex[:8]
+    r = c.post(f"{base}/api/v1/agent-templates/", headers=h, json={
+        "template_name": f"agent-template-{suffix2}",
+        "template_ref": {"default_model": [model_tid]},
+        "enabled": True,
+    })
+    assert r.status_code == 200, r.text
+    agent_tid2 = r.json()["data"]["template_id"]
+    r = c.post(f"{base}/api/v1/instances/{jid}/agent-resources", headers=h, json={
+        "resource_name": f"agent-{suffix2}",
+        "ref_template_id": agent_tid2,
+        "match_exprs": [""],
+    })
+    assert r.status_code == 200, r.text
+    bot_id2 = r.json()["data"]["items"][0]["resource_id"]
+    print(f"[seed] Agent B {bot_id2} OK(全员可用)")
 
     # 7) 容器模板(env:模型凭证改走模型模板,这里仅保留 edition/垫片/http 门)
     r = c.post(f"{base}/api/v1/container-templates", headers=h, json={
@@ -176,18 +233,19 @@ def main() -> None:
     r = c.post(f"{base}/api/v1/instances/{jid}/service-resources", headers=h, json={
         "resource_name": f"service-resource-{suffix}",
         "ref_template_id": service_tid,
-        "match_exprs": [f"user_id == '{args.user}'"],
+        "match_exprs": [""],
     })
     assert r.status_code == 200, r.text
     svc_rid = r.json()["data"]["items"][0]["resource_id"]
 
-    # 9) 授权 user1 使用本实例(上游已下线 agent_definition 实体——
-#    agent_name 直接取实例 Agent 资源的 resource_name,无需单独创建)
+    # 9) 授权本实例的全部测试用户(match_expr 已置空,上游 auto_bind 不再
+#    自动补写 instance_grant,准入必须显式授权;上游已下线 agent_definition
+#    实体——agent_name 直接取实例 Agent 资源的 resource_name)
     r = c.post(f"{base}/api/v1/instances/{jid}/users", headers=h, json={
-        "ids": [args.user],
+        "ids": [args.user, "user2"],
     })
     assert r.status_code == 200, r.text
-    print(f"[seed] 已授权 {args.user} 使用实例")
+    print(f"[seed] 已授权 {args.user}/user2 使用实例")
 
     # 9.5) cluster_identity(用户面准入的实例身份):gateway tip 的
     #     user_plane_auth 需要 gateway 库 cluster_identity 唯一行才知道自己
@@ -229,6 +287,10 @@ def main() -> None:
         f.write(f"SEED_ORG={org_id}\n")
         f.write(f"SEED_BOT={bot_id}\n")
         f.write(f"SEED_TOKEN={user1}\n")
+        f.write(f"SEED_ORG2={org2_id}\n")
+        f.write(f"SEED_BOT2={bot_id2}\n")
+        f.write(f"SEED_USER2=user2\n")
+        f.write(f"SEED_USER2_PASSWORD={args.user2_password}\n")
     print(f"[seed] 实例链就绪(jid={jid} bot={bot_id} org={org_id}),环境已写入 {env_file}")
 
 
