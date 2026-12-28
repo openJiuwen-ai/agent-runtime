@@ -31,9 +31,6 @@ from manager_server.core.template.source_config_template import (
     _display_name_key,
     effective_plaza_display_name,
 )
-from manager_server.core.template.compressor_model_resolver import (
-    extract_react_model_template_ids,
-)
 from manager_server.infrastructure.config import settings
 from manager_server.infrastructure.logger import get_logger
 from manager_server.infrastructure.match_expr import (
@@ -683,19 +680,11 @@ async def _collect_rows(handler: DBHandler, cluster_id: str) -> dict[str, list[d
                 collected.append(_row_dict(row, table_def))
         rows[table] = collected
 
-    # react / recommendation 会再引用 model_template；补收这些二层模型行，
-    # 避免导出工作簿缺失仅被它们引用的模型。
+    # recommendation 会再引用 model_template；补收这些二层模型行，
+    # 避免导出工作簿缺失仅被它引用的模型。
+    # react 压缩器的 model_template_id 已随压缩器模型下线而不可配（#9059），
+    # 不再作为模型依赖收集（存量残留字段无运行时语义，导入后会被推送剥离）。
     extra_model_ids: set[str] = set()
-    for react_row in rows.get("react_template", []):
-        data = react_row.get("data")
-        if not isinstance(data, dict):
-            # data 非 dict（异常数据）时无法提取模型引用，记日志避免静默漏收集模型行。
-            logger.warning(
-                "[export] react template %s data is not a dict; skip model collection",
-                react_row.get("template_id"),
-            )
-            continue
-        extra_model_ids.update(extract_react_model_template_ids(data))
     for rec_row in rows.get("recommendation_template", []):
         model_id = str(rec_row.get("model") or "").strip()
         if model_id:
@@ -1805,11 +1794,8 @@ async def _dependency_actions(
             if table:
                 key = "policy_id" if table == "a2a_access_policy_template" else "template_id"
                 await require(table, key, template_id, "agent_template")
-    for item in rows.get("react_template", []):
-        data = item.get("data")
-        if isinstance(data, dict):
-            for model_id in extract_react_model_template_ids(data):
-                await require("model_template", "template_id", model_id, "react_template")
+    # react 模板历史 body 中可能残留压缩器 model_template_id（已下线不可配，
+    # #9059）：导入时不校验也不依赖，残留字段由推送路径统一剥离。
     for item in rows.get("recommendation_template", []):
         model_id = str(item.get("model") or "").strip()
         if model_id:

@@ -7,10 +7,6 @@ from typing import Any
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 from sqlalchemy.exc import IntegrityError
 
-from manager_server.core.template.compressor_model_resolver import (
-    count_react_model_reference_counts,
-    count_react_model_references,
-)
 from manager_server.core.template.errors import TemplateInUseError
 from manager_server.core.template.model_template_connectivity import (
     probe_model_template_connection,
@@ -20,7 +16,6 @@ from manager_server.core.template.push_template_to_gateway import (
     assert_template_not_referenced,
     count_agent_template_reference_counts,
     delete_template_on_referencing_gateways,
-    resync_react_templates_referencing_model,
     update_template_on_referencing_gateways,
 )
 from manager_server.core.template.recommendation_template import (
@@ -51,20 +46,6 @@ _ALLOWED_SORT_FIELDS = frozenset({
     "model_type",
     "api_base",
     "updated_at",
-})
-
-# 压缩器内联配置（model/model_client）只依赖这些字段：仅当它们变更时才需要
-# 重推引用本模型的 react 模板，避免改 template_name/description 等无关字段时额外全量重推。
-_RESOLVER_RELEVANT_FIELDS = frozenset({
-    "model_id",
-    "model_provider",
-    "api_key",
-    "api_base",
-    "timeout",
-    "retry_count",
-    "verify_ssl",
-    "parameters",
-    "data",
 })
 
 
@@ -116,12 +97,15 @@ class ModelTemplateService:
         self._handler = handler
 
     async def _reference_counts(self) -> dict[str, int]:
-        """被引用数：Agent 模板模型槽位 + react 压缩器 + 推荐配置（与删除保护同源）。"""
+        """被引用数：Agent 模板模型槽位 + 推荐配置（与删除保护同源）。
+
+        react 压缩器的 model_template_id 已随压缩器模型下线而不可配（#9059），
+        存量残留字段不计入引用数——字段无运行时语义且界面上不可见/不可编辑，
+        参与拦截会形成无显式出口的删除阻塞；残留内容在 react 模板推送时剥离。
+        """
         counts = await count_agent_template_reference_counts(
             self._handler, slot_keys=MODEL_TEMPLATE_SLOTS
         )
-        for model_id, num in (await count_react_model_reference_counts(self._handler)).items():
-            counts[model_id] = counts.get(model_id, 0) + num
         for model_id, num in (
             await count_recommendation_model_reference_counts(self._handler)
         ).items():
@@ -129,16 +113,17 @@ class ModelTemplateService:
         return counts
 
     async def _assert_extra_model_refs(self, template_id: str, *, action: str) -> None:
-        """react 压缩器与推荐配置引用不走 Agent 模板槽位，需单独拦截。"""
-        react_refs = await count_react_model_references(self._handler, template_id)
+        """推荐配置引用不走 Agent 模板槽位，需单独拦截。
+
+        react 压缩器残留的 model_template_id 不参与拦截（同上，#9059）。
+        """
         rec_refs = await count_recommendation_model_references(self._handler, template_id)
-        extra = react_refs + rec_refs
-        if extra > 0:
+        if rec_refs > 0:
             raise TemplateInUseError(
                 "model_referenced",
-                extra,
-                f"cannot {action} model template: referenced by {extra} "
-                "react template(s) or recommendation config(s)",
+                rec_refs,
+                f"cannot {action} model template: referenced by {rec_refs} "
+                "recommendation config(s)",
             )
 
     @staticmethod
@@ -298,11 +283,8 @@ class ModelTemplateService:
             ) from exc
         if row is None:
             return None
-        # 模型模板变更已落库后再重推引用它的 react 模板，
-        # 确保 resolver 读到的是最新模型配置（避免网关内联过期配置）。
-        # 仅当模型解析相关字段变化才重推；resync 内部已 try/except，失败只记日志不阻断更新。
-        if _RESOLVER_RELEVANT_FIELDS & updates.keys():
-            await resync_react_templates_referencing_model(self._handler, template_id)
+        # 压缩器模型已下线不可配（#9059）：模型模板更新不再触发引用它的
+        # react 模板重推（历史上用于刷新推送时内联的 model/model_client）。
         counts = await self._reference_counts()
         return row_to_out(row, reference_count=counts.get(str(row.template_id), 0))
 
