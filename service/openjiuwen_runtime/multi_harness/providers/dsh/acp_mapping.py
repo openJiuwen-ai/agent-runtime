@@ -3,12 +3,27 @@ from __future__ import annotations
 
 from typing import Any, Mapping
 
-from ...contract.events import OutputChannel
+from ...contract.events import ItemEvent, ItemPhase, OutputChannel
 from ...kit.accumulator import TurnAccumulator
 
 
 def apply_update(update: Mapping[str, Any], acc: TurnAccumulator) -> list[Any]:
     kind = update.get('sessionUpdate')
+    if kind == 'multi_harness/tool_input_progress':
+        name = str(update.get('name') or 'tool')
+        try:
+            size = int(update.get('bytes') or 0)
+        except (TypeError, ValueError):
+            size = 0
+        label = (f'工具参数已生成，等待执行：{name}（{size} 字节）'
+                 if update.get('complete') else
+                 f'正在生成工具参数：{name}（已接收 {size} 字节）')
+        item_id = str(update.get('itemId') or '')
+        if not item_id:
+            return []
+        return [ItemEvent(item_id=item_id,
+                          item_type='provider:dsh-tool-input', phase=ItemPhase.UPDATED,
+                          data={'name': label})]
     if kind in ('agent_message_chunk', 'agent_thought_chunk'):
         content = update.get('content') or {}
         if content.get('type') != 'text':

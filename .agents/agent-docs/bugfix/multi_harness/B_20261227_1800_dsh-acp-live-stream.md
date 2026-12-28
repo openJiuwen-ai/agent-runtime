@@ -15,6 +15,76 @@ design_note: User approved direct implementation and testing of the provider-pri
 
 # DSH cancellation and live output
 
+## Output-order correction after frontend acceptance (2026-12-28)
+
+0.0.19 still merged the supplemental answer into the old bubble. Inspection of
+the deployed web bundle confirms final ownership requires BOTH output_phase_id
+and output_order matching a supplemental input's parent request. The prior fix
+only supplied the phase, so its validation was incomplete. The common encoder
+now supplies output_order={request_id, sequence} inside every chat payload using
+the same parent request identity and sequence as its envelope. The pseudo-steer
+HTTP regression verifies the input boundary and final share that identity and
+have strictly increasing order. Frontend acceptance remains required.
+
+## Steer output ownership follow-up (2026-12-28)
+
+Gateway records at 14:29:23 show runtime.accepted on the supplemental request and
+chat.input_received on the parent stream, followed by the fallback answer. The
+frontend sessionInput.ts consumes chat.output_phase and useWebSocket.ts requires
+output_phase_id for supplemental-boundary final ownership. Multi-harness emitted
+input_received but omitted that output-phase contract, leaving the new answer
+eligible for old-bubble final handling.
+
+ChatService now emits an output phase before projected output on each driven
+stream and after input_received, and attaches the phase id to subsequent frames.
+Fallback turns and approval continuations obtain distinct phases. The HTTP steer
+regression checks that continuation output/final belongs to a newly announced
+phase; existing stream-shape expectations include the new boundary marker.
+This uses the existing frontend protocol; no frontend files are changed.
+
+## Approval continuation final-text fix (2026-12-28)
+
+Frontend acceptance found introductory text repeated after a tool approval.
+Session b313e517-f868-4891-b2c6-7162d7fa3bab records each introductory assistant
+message exactly once; ChatService resumed a new HTTP stream after approval but
+sent the entire turn text in its final frame, including text on the closed stream.
+Track answer deltas across approval-delimited streams in _SuspendedTurn. Preserve
+the full answer for history; strip only an exact previously displayed prefix from
+the continuation final frame. Do not perform fuzzy text deduplication or modify
+provider output. Multiple approvals accumulate the displayed prefix. Existing
+final metadata is retained, and unmatched final text is left intact.
+
+Added HTTP-entry regression with text before two approvals: each continuation
+gets only its own deltas, final contains only post-approval text, and history
+retains all segments once. Ten approval tests pass. This is shared ChatService
+logic packaged in the DSH deployment; other running provider images are unchanged.
+
+## Tool-input progress follow-up (2026-12-28)
+
+User observed 82–106 seconds of silence after introductory text. Runtime stream
+records show incremental tool arguments throughout that interval. LiveTextProjection
+previously projected only reasoning/text; tool preparation had no visible status.
+The existing approved status-display approach is implemented without changing
+public frame shape or model configuration. No separate design is required for
+this bounded projection fix.
+
+The pinned real runtime, exercised against a local synthetic Messages SSE endpoint,
+emits tool-call-delta with index, id, name and argumentsDelta. Projection now counts
+UTF-8 bytes per attempt/block without retaining or exposing raw arguments. It emits
+preparation status immediately, at most once per second thereafter, and at block
+completion. Attempt end clears tracking. Turn-local projection and existing revision
+deduplication preserve cancellation and replay boundaries. A provider-namespaced
+ItemEvent UPDATED maps to the existing chat.processing_status frame; it does not
+register an executed tool or become reasoning/answer text. Actual ACP tool events
+continue to own execution and approval lifecycle.
+
+Validation: 377 passed, 8 skipped inside the DSH image with candidate source mounted.
+Host virtualenv alone lacks runtime-bin and fails one existing startup test; image
+validation includes that dependency and passes. Real bundled runtime + synthetic
+SSE smoke verified preparation statuses before execution, exact probe.txt content,
+and a completed turn. Browser rendering and real-model latency remain frontend
+acceptance items. No model endpoint changes; no speedup claim.
+
 ## Cause and implementation
 
 The previous SDK cancellation path closed the runtime; committed ACP messages
@@ -107,3 +177,76 @@ and rejection of failed/cancelled/malformed requests or a broken ACP connection.
 The first regression run passed 169 tests; the additional rejection cases are
 checked separately. These are backend regressions, not new deployment or real
 tool-approval end-to-end acceptance.
+
+## 2026-12-28 15:40 — cron 输出不可见根因定位与修复（0.0.21-cron-id）
+
+### 根因
+cron 任务执行时，网关 `/sessions/{id}/live` 端点靠 runtime 返回的
+`data.cron_id` 判定是否走 `cron_live_bus`（`web_http_routes.py:478`）。
+DSH multi_harness 的 `create_session_payload` **从不读取或回显 `cron_id`**，
+`session_metadata` 也不返回 `cron_id`。因此网关判定不是 cron 会话，返回 404，
+前端拿不到实时流 → 看不到 cron 输出。
+
+agentserver（agent-core 原生实现）的 session metadata 带 `cron_id`，所以前端
+能正常订阅 `/sessions/{id}/live` 并看到输出。
+
+### 修复（全在 multi_harness 范围内）
+1. `sessions_api.py` `create_session_payload`：从 body 读 `cron_id` 并回显到响应。
+2. `chat_service.py` `__init__`：加 `_cron_ids: dict[_SessionRef, str]`（in-memory）。
+3. `chat_service.py` 新增 `remember_cron_id` 方法：session.create 时存入 cron_id。
+4. `chat_service.py` `session_metadata`：回显 `cron_id`。
+5. `chat_service.py` `session_list`：每个会话回显 `cron_id`。
+6. `chat_service.py` `delete_session`：清理 `cron_id`。
+7. `server.py` `session_create`：提取 body 中的 `cron_id`，调 `service.remember_cron_id`。
+
+### 测试
+- `test_sessions_api.py`：`test_cron_id_is_echoed_back`、`test_no_cron_id_means_no_field`
+- `test_server.py`：`test_cron_id_echoed_in_create_metadata_and_list`（create + metadata + list + delete）
+- 全量 379 passed / 2 failed（预存 tomllib/deepseek_harness_runtime 缺失）/ 8 skipped
+
+### 部署
+- 镜像 `0.0.21-cron-id`（digest `sha256:05bc0aac...`）
+- 节点 .142 上 `0.0.12g` 标签已重新指向新镜像
+- 回滚标签 `rollback-before-0.0.21-cron-id` 指向旧镜像（`sha256:b73a5a0a...`）
+- Pod `jiuwenswarm-multi-harness-dsh-gp7dl10g5y-5wy8k` 运行新镜像
+- API 验证：`session.create` 和 `session.get_metadata` 均回显 `cron_id` ✅
+
+### 完整因果链
+1. cron scheduler 发 `session.create`，body 里有 `cron_id`（`scheduler.py:1788`）
+2. DSH multi_harness `create_session_payload` **丢弃 `cron_id`**（修复前）
+3. `session_metadata` 也**不返回 `cron_id`**
+4. 前端调 `GET /sessions/{id}/live` → 网关调 runtime `session.get_metadata` → 无 `cron_id` → 返回 404
+5. 前端检查 `session.cron_id` → 无 → 也不订阅
+
+修复后：步骤 2-5 全部打通，`cron_id` 从 create 到 metadata 到 live 端点全链路回显。
+## 2026-12-28 15:40 — cron 输出不可见根因定位与修复（0.0.21-cron-id）
+
+### 根因
+cron 任务执行时，网关 /sessions/{id}/live 端点靠 runtime 返回的 data.cron_id
+判定是否走 cron_live_bus（web_http_routes.py:478）。DSH multi_harness 的
+create_session_payload 从不读取或回显 cron_id，session_metadata 也不返回 cron_id。
+因此网关判定不是 cron 会话，返回 404，前端拿不到实时流 → 看不到 cron 输出。
+
+agentserver（agent-core 原生实现）的 session metadata 带 cron_id，所以前端
+能正常订阅 /sessions/{id}/live 并看到输出。
+
+### 修复（全在 multi_harness 范围内）
+1. sessions_api.py create_session_payload：从 body 读 cron_id 并回显到响应。
+2. chat_service.py __init__：加 _cron_ids: dict[_SessionRef, str]（in-memory）。
+3. chat_service.py 新增 remember_cron_id 方法：session.create 时存入 cron_id。
+4. chat_service.py session_metadata：回显 cron_id。
+5. chat_service.py session_list：每个会话回显 cron_id。
+6. chat_service.py delete_session：清理 cron_id。
+7. server.py session_create：提取 body 中的 cron_id，调 service.remember_cron_id。
+
+### 测试
+- test_sessions_api.py：test_cron_id_is_echoed_back、test_no_cron_id_means_no_field
+- test_server.py：test_cron_id_echoed_in_create_metadata_and_list
+- 全量 379 passed / 2 failed（预存 tomllib/deepseek_harness_runtime 缺失）/ 8 skipped
+
+### 部署
+- 镜像 0.0.21-cron-id（digest sha256:05bc0aac...）
+- 节点 .142 上 0.0.12g 标签已重新指向新镜像
+- 回滚标签 rollback-before-0.0.21-cron-id 指向旧镜像
+- Pod jiuwenswarm-multi-harness-dsh-gp7dl10g5y-5wy8k 运行新镜像
+- API 验证：session.create 和 session.get_metadata 均回显 cron_id

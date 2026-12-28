@@ -201,7 +201,8 @@ async def test_chat_stream_shape(make_app: Any) -> None:
     frames = response.sse()
 
     kinds = [f["payload"]["event_type"] for f in frames]
-    assert kinds[0] == "chat.processing_status" and frames[0]["payload"]["is_processing"] is True
+    assert kinds[0] == "chat.output_phase"
+    assert kinds[1] == "chat.processing_status" and frames[1]["payload"]["is_processing"] is True
     assert "chat.delta" in kinds
     # 收尾帧带整轮的完整回答：前端会拿它整体替换正在流式显示的气泡。
     assert kinds[-1] == "chat.final" and frames[-1]["is_complete"] is True
@@ -283,7 +284,7 @@ async def test_a_second_message_on_a_busy_session_queues_instead_of_interleaving
     # 第二条请求不能干等：中间层对"多久没收到数据"有上限，所以要立刻说一声"已排队"。
     await wait_until(lambda: len(second.sse()) >= 1)
     assert second.sse()[0]["payload"]["current_task"] == "queued"
-    assert len(first.sse()) == 2  # 状态 + 第一段增量，然后卡住
+    assert len(first.sse()) == 3  # 输出阶段 + 状态 + 第一段增量，然后卡住
 
     assert harness.gate is not None
     harness.gate.set()
@@ -386,6 +387,26 @@ async def test_a_pseudo_steer_falls_back_to_a_new_turn_on_the_parent_stream(make
     assert frames[-1]["is_complete"] is True
     assert frames[-1]["payload"]["content"] == ANSWER
     assert {f["request_id"] for f in frames} == {"a"}
+
+    boundary = kinds.index("chat.input_received")
+    old_phase = next(f["payload"]["output_phase_id"] for f in frames[:boundary]
+                     if f["payload"]["event_type"] == "chat.output_phase")
+    continuation = frames[boundary + 1:]
+    final_phase = frames[-1]["payload"]["output_phase_id"]
+    assert final_phase != old_phase
+    marker = next(i for i, f in enumerate(continuation)
+                  if f["payload"]["event_type"] == "chat.output_phase"
+                  and f["payload"]["output_phase_id"] == final_phase)
+    outputs = [f["payload"] for f in continuation[marker + 1:]
+               if f["payload"]["event_type"] in ("chat.delta", "chat.reasoning", "chat.final")]
+    assert outputs and all(p["output_phase_id"] == final_phase for p in outputs)
+    notice_order = frames[boundary]["payload"]["output_order"]
+    final_order = frames[-1]["payload"]["output_order"]
+    assert notice_order["request_id"] == final_order["request_id"] == "a"
+    assert notice_order["sequence"] < final_order["sequence"]
+    orders = [f["payload"]["output_order"]["sequence"] for f in frames
+              if f["payload"]["event_type"].startswith("chat.")]
+    assert orders == sorted(set(orders))
 
     # 历史按真实顺序落账：第一轮的半截回答、插话那句、回落轮的完整回答。
     history = await request(app, "GET", "/api/v1/sessions/web_s1/history")
@@ -510,6 +531,40 @@ async def test_session_list_metadata_switch_and_delete(make_app: Any) -> None:
     assert app.state.registry.get("web_s1", scope=TENANT) is None
     history = await request(app, "GET", "/api/v1/sessions/web_s1/history")
     assert history.json()["data"]["messages"] == []
+
+
+@pytest.mark.asyncio
+async def test_cron_id_echoed_in_create_metadata_and_list(make_app: Any) -> None:
+    """cron_id 必须在 session.create / get_metadata / session.list 三处回显。
+
+    网关 ``/sessions/{id}/live`` 靠 ``data.cron_id`` 判定是否走 cron_live_bus；
+    前端靠 ``session.cron_id`` 决定是否订阅实时流。任何一处缺失 → 看不到实时输出。
+    """
+    app = make_app("t-plain")
+    created = await request(
+        app, "POST", "/api/v1/sessions",
+        headers={"X-Request-Id": "r-cron", "X-Session-Id": "web_cron1"},
+        json_body={"cron_id": "job-cron-test"},
+    )
+    assert created.json()["data"]["cron_id"] == "job-cron-test"
+
+    # 发一条消息让 journal 有记录（session.list 只列有消息的会话）
+    await request(app, "POST", "/api/v1/chat/completions", **chat("web_cron1", "搜索AI资讯"))
+
+    meta = await request(app, "GET", "/api/v1/sessions/web_cron1")
+    assert meta.json()["data"]["cron_id"] == "job-cron-test"
+
+    listed = await request(app, "GET", "/api/v1/sessions?limit=10")
+    cron_sessions = [
+        s for s in listed.json()["data"]["sessions"]
+        if s["session_id"] == "web_cron1"
+    ]
+    assert cron_sessions and cron_sessions[0]["cron_id"] == "job-cron-test"
+
+    # 删除后 cron_id 也清掉
+    await request(app, "DELETE", "/api/v1/sessions/web_cron1")
+    meta_after = await request(app, "GET", "/api/v1/sessions/web_cron1")
+    assert "cron_id" not in (meta_after.json().get("data") or {})
 
 
 # --------------------------------------------------------------------------

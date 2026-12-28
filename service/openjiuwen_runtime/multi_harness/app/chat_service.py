@@ -35,6 +35,8 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
+import uuid
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, NamedTuple
 
@@ -70,6 +72,32 @@ logger = logging.getLogger(__name__)
 
 #: 推送通道里多久没数据就发一条保活注释。
 KEEPALIVE_SECONDS = 15.0
+
+
+def _finalize_frame(
+    answer: str | None,
+    *,
+    phase_id: str,
+    displayed_prefix: str = "",
+    interrupted: bool | None = None,
+) -> ChatFrame:
+    """构建带 output_phase_id 的 chat.final，并剥离已显示前缀。
+
+    三处产出 chat.final 的路径共用——正常终态、接棒队列被清空、事件流早断——
+    保证边界路径与新契约一致：带 phase_id 归属，前缀不重发。``interrupted``
+    为 None 时不写该字段（正常终态），非 None 时写出（中断补发）。
+    """
+    content = str(answer or "")
+    if displayed_prefix and content.startswith(displayed_prefix):
+        content = content[len(displayed_prefix):]
+    payload: dict[str, Any] = {
+        "content": content,
+        "output_phase_id": phase_id,
+        "reason": None,
+    }
+    if interrupted is not None:
+        payload["interrupted"] = interrupted
+    return ChatFrame("chat.final", payload, is_complete=True)
 
 #: 一次最多回放多少条历史。
 HISTORY_LIMIT = 200
@@ -147,6 +175,8 @@ class _SuspendedTurn:
     event_task: asyncio.Task[Any]
     on_answer: Callable[[str], Awaitable[None]]
     pending: PendingInteraction
+    #: Answer deltas already displayed on earlier approval-delimited streams.
+    displayed_prefix: str = ""
 
 
 class ChatService:
@@ -181,6 +211,10 @@ class ChatService:
         #: **正在跑那一轮的请求**（父请求）在自己那条流上接棒提交。正文必须出在父流
         #: ——前端只渲染父流，插话请求自己的流它不画（线上缺陷实测）。
         self._steer_followups: dict[_SessionRef, asyncio.Queue[str]] = {}
+        #: cron 会话的 job_id。session.create 时存入，session_metadata /
+        #: session_list 回显——网关 /sessions/{id}/live 靠 data.cron_id
+        #: 判定是否走 cron_live_bus，前端靠它决定是否订阅实时流。
+        self._cron_ids: dict[_SessionRef, str] = {}
 
     @property
     def journal(self) -> Journal:
@@ -265,6 +299,16 @@ class ChatService:
             return
         ref = _SessionRef(tenant, ident.session_id)
 
+        text = _extract_text(body)
+        is_answer = _is_permission_answer(body, text)
+        wants_steer = _wants_steer(body)
+        # 预写用户消息：harness 初始化要几秒，前端在那之前就拉了 history，
+        # 拿不到用户消息 → 用户输入气泡不显示。不是审批答复、也不是插话的消息，
+        # 在 acquire 之前先落盘。
+        prewritten_user_record = not is_answer and not wants_steer
+        if prewritten_user_record:
+            await self._record(ref, user_record(self._mask(text)))
+
         try:
             entry = await self._registry.acquire(ref.session_id, scope=ref.tenant)
         except SessionCapacityError as exc:
@@ -276,15 +320,12 @@ class ChatService:
             yield encode(error_frame(message=self._error(exc), category="provider_crash"))
             return
 
-        text = _extract_text(body)
-        is_answer = _is_permission_answer(body, text)
-
         # 明确要求插话、harness 又支持：并进正在执行的那一轮，不排队。其余情形
         # （会话空闲、这一轮刚好结束、harness 不支持）都按普通新消息走下面的路，
         # 与 agentserver 一致：排到下一轮，照常得到回答。审批答复永远不算插话。
         # 一轮挂起等待审批时会话锁是放开的，这时的插话请求同样走下面的路：按上游的
         # 规则，新消息取代挂起的那一轮。
-        if not is_answer and _wants_steer(body) and entry.harness.card.supports(Capability.STEER):
+        if not is_answer and wants_steer and entry.harness.card.supports(Capability.STEER):
             steered = False
             merged = True
             if entry.lock.locked():
@@ -342,7 +383,9 @@ class ChatService:
                     await self._discard_suspended(ref, reason="superseded by new query")
                     await self._abort_quietly(entry.harness)
                 # 先记用户的话：这一轮哪怕崩了，历史上也看得到当时问了什么。
-                await self._record(ref, user_record(self._mask(text)))
+                # （非插话、非审批的消息已在 acquire 之前预写，这里不重复。）
+                if not prewritten_user_record:
+                    await self._record(ref, user_record(self._mask(text)))
                 try:
                     # 链式回落：伪插话把话登记进待回落队列（见上面的 steer 分支）。
                     # 每一轮跑到终态时若队列里还有插话，_drive_turn 会吞掉这一轮的
@@ -353,7 +396,7 @@ class ChatService:
                     ):
                         yield chunk
                     async for chunk in self._chain_followups(
-                        ref, entry.harness, bridge, encode, on_answer, outcome
+                        ref, entry.harness, bridge, encode, on_answer, outcome,
                     ):
                         yield chunk
                 except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
@@ -399,6 +442,8 @@ class ChatService:
         encode: Callable[[ChatFrame], bytes],
         on_answer: Callable[[str], Awaitable[None]],
         outcome: _TurnOutcome,
+        *,
+        displayed_prefix: str = "",
     ) -> AsyncIterator[bytes]:
         """跑一轮并投影事件，直到终态或因交互审批挂起。
 
@@ -422,7 +467,8 @@ class ChatService:
 
         stream = harness.turn_events(receipt.turn_id)
         async for chunk in self._drive_turn(
-            ref, receipt.turn_id, stream, bridge, encode, on_answer, outcome
+            ref, receipt.turn_id, stream, bridge, encode, on_answer, outcome,
+            displayed_prefix=displayed_prefix,
         ):
             yield chunk
 
@@ -466,6 +512,7 @@ class ChatService:
                 suspended.on_answer,
                 outcome,
                 initial_event_task=suspended.event_task,
+                displayed_prefix=suspended.displayed_prefix,
             ):
                 yield chunk
         except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
@@ -476,7 +523,8 @@ class ChatService:
         # 挂起的轮次收尾后，同样要接棒待回落插话（与 chat_stream 的链式回落一致）：
         # 插话可能在恢复驱动的期间登记进来，其回答继续出在本请求这条流上。
         async for chunk in self._chain_followups(
-            ref, harness, bridge, encode, suspended.on_answer, outcome
+            ref, harness, bridge, encode, suspended.on_answer, outcome,
+            displayed_prefix=suspended.displayed_prefix,
         ):
             yield chunk
 
@@ -507,24 +555,29 @@ class ChatService:
         encode: Callable[[ChatFrame], bytes],
         on_answer: Callable[[str], Awaitable[None]],
         outcome: _TurnOutcome,
+        *,
+        displayed_prefix: str = "",
     ) -> AsyncIterator[bytes]:
         """接棒提交待回落插话，直到队列空或再次挂起。
 
         前一轮的终态帧已被 :meth:`_drive_turn` 吞掉（见其中的 ``swallowed`` 分支），
         这里把插话逐条提交成新轮，回复继续出在**调用方那条流**上。最后以最后一轮
         的终态帧收尾；队列被并发清空（如用户按了停止）时补一帧"已中断"收尾。
+
+        每轮各自持有 phase_id 与 displayed_prefix：接棒的新轮回复归到新阶段，
+        已显示前缀不重发。被并发清空时用累积前缀剥离后补发终态帧。
         """
+        prefix = displayed_prefix
         while not outcome.finished and not outcome.suspended:
             followup = await self._take_followup(ref)
             if followup is None:
                 outcome.finished = True
-                yield encode(
-                    ChatFrame(
-                        "chat.final",
-                        {"content": outcome.answer, "interrupted": True, "reason": None},
-                        is_complete=True,
-                    )
-                )
+                yield encode(_finalize_frame(
+                    outcome.answer,
+                    phase_id=f"phase-{uuid.uuid4().hex}",
+                    displayed_prefix=prefix,
+                    interrupted=True,
+                ))
                 return
             await self._record(ref, user_record(self._mask(followup)))
             entry = self._registry.get(ref.session_id, scope=ref.tenant)
@@ -532,7 +585,8 @@ class ChatService:
                 entry.touch()
             try:
                 async for chunk in self._run_turn(
-                    ref, harness, followup, bridge, encode, on_answer, outcome
+                    ref, harness, followup, bridge, encode, on_answer, outcome,
+                    displayed_prefix=prefix,
                 ):
                     yield chunk
             except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
@@ -540,6 +594,9 @@ class ChatService:
                 outcome.finished = True
                 yield encode(error_frame(message=self._error(exc), category="provider_crash"))
                 return
+            # 下一轮接棒时把本轮完整回答累积进前缀，避免重发。
+            if outcome.answer:
+                prefix = prefix + outcome.answer
 
     async def _drive_turn(
         self,
@@ -552,10 +609,15 @@ class ChatService:
         outcome: _TurnOutcome,
         *,
         initial_event_task: asyncio.Task[Any] | None = None,
+        displayed_prefix: str = "",
     ) -> AsyncIterator[bytes]:
         """驱动事件流与交互桥接竞速，直到终态或挂起等待审批。"""
         completed = False
         swallowed = False
+        segment_answer = ""
+        phase_id = f"phase-{uuid.uuid4().hex}"
+        phase_pending = True
+        applied_input_ids: list[str] = []
         prompt_task: asyncio.Task[PendingInteraction] = asyncio.create_task(bridge.next_prompt())
         event_task: asyncio.Task[Any] | None = initial_event_task
         try:
@@ -582,11 +644,38 @@ class ChatService:
                     frame = project_event(event, session_id=ref.session_id)
                     if frame is None:
                         continue
+                    if frame.event_type == "chat.input_received":
+                        applied_input_ids.append(str(frame.payload["input_request_id"]))
+                        phase_id = f"phase-{uuid.uuid4().hex}"
+                        phase_pending = True
+                    else:
+                        if phase_pending:
+                            yield encode(ChatFrame("chat.output_phase", {
+                                "session_id": ref.session_id,
+                                "output_phase_id": phase_id,
+                                "applied_input_ids": applied_input_ids,
+                                "timestamp": int(time.time() * 1000),
+                            }))
+                            phase_pending = False
+                            applied_input_ids = []
+                        frame = ChatFrame(frame.event_type,
+                                          {**frame.payload, "output_phase_id": phase_id},
+                                          is_complete=frame.is_complete)
+                    if frame.event_type == "chat.delta":
+                        segment_answer += str(frame.payload.get("content") or "")
                     if frame.is_complete and frame.event_type == "chat.final":
                         outcome.answer = str(frame.payload.get("content") or "")
                         # 先写历史，再发收尾帧。对方一收到收尾帧就会关连接，写在它后面的
                         # 代码不会执行——历史里助手那一半就永远缺着。
                         await on_answer(outcome.answer)
+                        # 保留原 frame 字段（含 interrupted 等中断标记），只剥离已显示
+                        # 前缀。output_phase_id 已由上面的分支附上。
+                        if displayed_prefix and outcome.answer.startswith(displayed_prefix):
+                            frame = ChatFrame(
+                                frame.event_type,
+                                {**frame.payload, "content": outcome.answer[len(displayed_prefix):]},
+                                is_complete=frame.is_complete,
+                            )
                     if frame.is_complete and self._peek_followup(ref):
                         # 伪插话接棒（claudecode）：这一轮被打断收尾了，但用户已插话要
                         # 另起一轮。吞掉本轮终态帧（不发 is_complete，本流不收尾），
@@ -616,6 +705,7 @@ class ChatService:
                             event_task=event_task,
                             on_answer=on_answer,
                             pending=pending,
+                            displayed_prefix=displayed_prefix + segment_answer,
                         )
                         outcome.suspended = True
                         yield encode(
@@ -647,18 +737,14 @@ class ChatService:
             outcome.finished = True
             if swallowed:
                 # 吞了终态之后接棒队列被并发清空了（如用户按了停止）：这轮的终态
-                # 还得补上，本流必须以 is_complete 收尾。
-                yield encode(
-                    ChatFrame(
-                        "chat.final",
-                        {
-                            "content": outcome.answer,
-                            "interrupted": True,
-                            "reason": None,
-                        },
-                        is_complete=True,
-                    )
-                )
+                # 还得补上，本流必须以 is_complete 收尾。phase_id 与前缀剥离
+                # 与正常终态分支一致。
+                yield encode(_finalize_frame(
+                    outcome.answer,
+                    phase_id=phase_id,
+                    displayed_prefix=displayed_prefix,
+                    interrupted=True,
+                ))
                 return
             # 事件流在终态之前断了（实例被回收）。必须补一个收尾帧。
             yield encode(
@@ -820,6 +906,11 @@ class ChatService:
 
     # ---------- 会话管理 ----------
 
+    def remember_cron_id(self, session_id: str, cron_id: str, *, tenant: Tenant) -> None:
+        """记录 cron 会话的 job_id，供 session_metadata / session_list 回显。"""
+        if cron_id:
+            self._cron_ids[_SessionRef(tenant, session_id)] = cron_id
+
     async def session_metadata(self, session_id: str, *, tenant: Tenant) -> dict[str, Any]:
         """会话元数据。只报确实知道的字段——本运行时不支持的特性不返回假值。"""
         summary = await self._journal.summary(session_id, agent_id=tenant.agent_id)
@@ -838,6 +929,9 @@ class ChatService:
                 title=summary["title"],
                 messages=summary["messages"],
             )
+        cron_id = self._cron_ids.get(_SessionRef(tenant, session_id))
+        if cron_id:
+            data["cron_id"] = cron_id
         return data
 
     async def session_list(
@@ -845,6 +939,10 @@ class ChatService:
     ) -> dict[str, Any]:
         """本租户在这个运行时里的会话。"""
         sessions = await self._journal.sessions(agent_id=tenant.agent_id, limit=limit, offset=offset)
+        for session in sessions:
+            cron_id = self._cron_ids.get(_SessionRef(tenant, session.get("session_id", "")))
+            if cron_id:
+                session["cron_id"] = cron_id
         return {
             "sessions": sessions,
             "total": await self._journal.count(agent_id=tenant.agent_id),
@@ -868,6 +966,7 @@ class ChatService:
         await self._discard_suspended(ref, reason="session_deleted")
         self._bridges.pop(ref, None)
         self._steer_followups.pop(ref, None)
+        self._cron_ids.pop(ref, None)
         await self._registry.release(session_id, scope=tenant)
         await self._journal.clear(session_id, agent_id=tenant.agent_id)
         return {"session_id": session_id, "deleted": True}
@@ -880,6 +979,14 @@ class ChatService:
         def encode(frame: ChatFrame) -> bytes:
             nonlocal sequence
             sequence += 1
+            if frame.event_type.startswith("chat."):
+                frame = ChatFrame(
+                    frame.event_type,
+                    {**frame.payload, "output_order": {
+                        "request_id": ident.request_id, "sequence": sequence,
+                    }},
+                    is_complete=frame.is_complete,
+                )
             return sse_frame(
                 self._mask_frame(frame).to_wire(
                     request_id=ident.request_id,

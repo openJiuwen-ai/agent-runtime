@@ -64,7 +64,8 @@ def create_session_payload(
     if not session_id:
         session_id = uuid.uuid4().hex
 
-    return {
+    cron_id = str(body.get("cron_id") or "").strip()
+    payload = {
         # 两种拼写都要有：消费方各认一种。
         "sessionId": session_id,
         "session_id": session_id,
@@ -72,3 +73,8 @@ def create_session_payload(
         "persist_session": raw_persist,
         "created": True,
     }
+    # cron 会话要带 cron_id：网关 /sessions/{id}/live 靠 data.cron_id 判定
+    # 是否走 cron_live_bus，前端靠它决定是否订阅实时流。
+    if cron_id:
+        payload["cron_id"] = cron_id
+    return payload

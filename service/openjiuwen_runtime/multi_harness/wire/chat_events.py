@@ -141,7 +141,10 @@ def project_event(event: HarnessEvent, *, session_id: str = "") -> ChatFrame | N
     if isinstance(payload, InputEvent):
         return input_received_frame(payload, session_id=session_id, at=event.timestamp)
 
-    if isinstance(payload, ItemEvent) and payload.phase is ItemPhase.STARTED:
+    if isinstance(payload, ItemEvent) and (
+        payload.phase is ItemPhase.STARTED or
+        (payload.item_type == 'provider:dsh-tool-input' and payload.phase is ItemPhase.UPDATED)
+    ):
         return ChatFrame(
             "chat.processing_status",
             {"is_processing": True, "current_task": task_label(payload)},
