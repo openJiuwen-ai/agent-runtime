@@ -30,8 +30,6 @@ import { WorkspaceNote } from '../../components/WorkspaceNote';
 type ExtensionTemplateSortField =
   | 'template_name'
   | 'description'
-  | 'component'
-  | 'hook_type'
   | 'updated_at';
 
 export function ExtensionTemplatesPage() {
@@ -41,8 +39,6 @@ export function ExtensionTemplatesPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const { searchInput, setSearchInput, searchQuery } = useListSearch();
-  const [component, setComponent] = useState('');
-  const [hookType, setHookType] = useState('');
   const [enabledFilter, setEnabledFilter] = useState<string>('');
   const [sortBy, setSortBy] = useState<ExtensionTemplateSortField | ''>('');
   const [sortOrder, setSortOrder] = useState<'asc' | 'desc'>('asc');
@@ -77,13 +73,11 @@ export function ExtensionTemplatesPage() {
         page,
         page_size: pageSize,
         search: searchQuery,
-        component: component || undefined,
-        hook_type: hookType || undefined,
         enabled: enabledFilter === '' ? undefined : enabledFilter === 'true',
         sort_by: sortBy || undefined,
         sort_order: sortBy ? sortOrder : undefined,
       }),
-    [page, pageSize, searchQuery, component, hookType, enabledFilter, sortBy, sortOrder]
+    [page, pageSize, searchQuery, enabledFilter, sortBy, sortOrder]
   );
 
   const [items, setItems] = useState<ExtensionConfigTemplate[]>([]);
@@ -199,60 +193,6 @@ export function ExtensionTemplatesPage() {
                   />
                 </th>
                 <th>
-                  <div className="th-filter">
-                    <span className="th-filter__label">{t('extensionTemplate.component')}</span>
-                    <TableColumnSort
-                      iconOnly
-                      label={t('extensionTemplate.component')}
-                      value={sortBy === 'component' ? sortOrder : ''}
-                      options={sortOptions}
-                      onChange={(value) => handleSortChange('component', value)}
-                    />
-                    <TableColumnFilter
-                      iconOnly
-                      label={t('extensionTemplate.component')}
-                      value={component}
-                      options={[
-                        { value: '', label: t('common.all') },
-                        { value: 'gateway', label: 'gateway' },
-                        { value: 'agent_server', label: 'agent_server' },
-                      ]}
-                      onChange={(value) => {
-                        setComponent(value);
-                        setPage(1);
-                      }}
-                    />
-                  </div>
-                </th>
-                <th>
-                  <div className="th-filter">
-                    <span className="th-filter__label">{t('extensionTemplate.hookType')}</span>
-                    <TableColumnSort
-                      iconOnly
-                      label={t('extensionTemplate.hookType')}
-                      value={sortBy === 'hook_type' ? sortOrder : ''}
-                      options={sortOptions}
-                      onChange={(value) => handleSortChange('hook_type', value)}
-                    />
-                    <TableColumnFilter
-                      iconOnly
-                      label={t('extensionTemplate.hookType')}
-                      value={hookType}
-                      options={[
-                        { value: '', label: t('common.all') },
-                        { value: 'pre_request', label: 'pre_request' },
-                        { value: 'post_request', label: 'post_request' },
-                        { value: 'error', label: 'error' },
-                        { value: 'schedule', label: 'schedule' },
-                      ]}
-                      onChange={(value) => {
-                        setHookType(value);
-                        setPage(1);
-                      }}
-                    />
-                  </div>
-                </th>
-                <th>
                   <TableColumnFilter
                     label={t('common.enabled')}
                     value={enabledFilter}
@@ -282,7 +222,7 @@ export function ExtensionTemplatesPage() {
             <tbody>
               {items.length === 0 ? (
                 <tr>
-                  <td colSpan={8}>
+                  <td colSpan={6}>
                     <Empty text={t('common.empty')} />
                   </td>
                 </tr>
@@ -297,8 +237,6 @@ export function ExtensionTemplatesPage() {
                   <td className="text-[11px] text-muted max-w-[14rem]" title={row.description ?? undefined}>
                     {row.description ? truncate(row.description, 48) : '—'}
                   </td>
-                  <td className="whitespace-nowrap"><span className={`tag ${(row.component ?? '').toLowerCase()}`}>{row.component}</span></td>
-                  <td className="whitespace-nowrap"><span className={`tag ${(row.hook_type ?? '').toLowerCase()}`}>{row.hook_type}</span></td>
                   <td className="whitespace-nowrap">
                     <Switch
                       checked={row.enabled}
