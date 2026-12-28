@@ -15,6 +15,9 @@ files:
   - applications/agent_runtime/src/agent_runtime/logsetup.py
   - applications/agent_runtime/src/agent_runtime/metrics.py
   - applications/agent_runtime/src/agent_runtime/visualization_api.py
+  - deploy/jiuwenswarm-ee/templates/agent-memory.template.yaml
+  - deploy/jiuwenswarm-ee/template_handler.sh
+  - deploy/jiuwenswarm-ee/deploy_handler.sh
 created: 2026-08-24
 author_note: "作者取自本文件在仓库中的首次提交（2026-08-24 18:01）；此后多位贡献者参与修订"
 ---
@@ -228,3 +231,27 @@ SM 侧 ctx,级联管理全部生命周期(框架 App 的 lifespan 只认一个 c
   - 迁移 ns 时先删旧 ns 的 Deployment/Service(含 NodePort 30091 占用)再 apply 新 ns,避免双部署竞争选主与 NodePort 冲突。
   - Pod 内 MySQL 用户须授权 Pod CIDR(`'agent_runtime'@'10.244.%'`)。
   - server 模式硬要求:Redis 开 AOF/RDB;DB 用 MySQL/PostgreSQL。
+
+## 企业版 Memory 受管部署
+
+在 full 模式配置 `AGENT_MEMORY_IMAGE` 并使用受信内网与执行 NetworkPolicy 的 CNI。控制面暂不支持强制 link-mTLS。管理面和产品面都须设置 `AGENT_MEMORY_IMAGE` 后重新部署。`jiuwenswarm-memory-manager` 仅注入 Manager Server 与 Runtime，唯一键 `AGENT_MEMORY_MANAGER_TOKEN`。独立 Secret `jiuwenswarm-memory-control` 只注入 Runtime 和 Memory，唯一键 `AGENT_MEMORY_CONTROL_TOKEN`。管理、对账及业务凭据使用不同随机值。Manager 发起的产品面部署沿用其进程中的管理令牌，已有值不一致时停止部署。手工跨命名空间安装须在两侧预建内容相同的管理 Secret，禁止将令牌写入部署参数或渲染清单。仅 Runtime 可访问 8138，仅 AgentServer 可访问 8137。首次部署后从管理台「记忆配置」发布集群默认配置，Memory 装配完成后 Ready。默认 `AGENT_MEMORY_WORKLOAD=StatefulSet` 使用 PVC，`Deployment` 需已有共享存储镜像，本地卷仅作临时目录。
+
+切换 `AGENT_MEMORY_WORKLOAD` 前先执行 `./deploy.sh down agent-memory -n <namespace>`，确认原工作负载已删除后再部署。在线 `up` 在复用依赖或渲染清单前检查另一种同名工作负载，只有 404 才继续。离线 `--render-only` 不访问集群。未启用控制面时，启动和存活探针改用 HTTP `/healthz`，保留各自的时序，启动探针每 5 秒检查一次，失败阈值为 36。完整卸载时按自动创建标记回收网关和控制面 Secret，即使此时已清空镜像配置。同命名空间中 Manager Server 与 Runtime 均已卸载时回收自动创建的管理 Secret。局部卸载保留各凭据。
+
+OpenShift 的 `apply` 会跳过同名资源。启用受管模式时，在线部署在渲染前检查现有 Memory 工作负载的控制凭据、环境变量（含与本次部署值一致的 `AGENT_MEMORY_VECTOR_INDEX`）、8138 端口和探针，同时检查 Runtime 的两类凭据、Memory 入站 NetworkPolicy 与 Runtime Role。部署 Manager Server 时检查其管理令牌引用。检查失败时停止部署，保留已安装清单。存量接管前备份原 `/tmp/agent-memory-config.yml`，核对存储目录、PVC 和实际向量模型身份，安排维护窗口重建提示中的旧资源。待 8138 可达后在「记忆配置 → 配置管理 → YAML / JSON」导入原配置并预览发布，确认业务端口就绪及历史记忆可检索。
+
+`AGENT_MEMORY_REPLICAS` 指定初始副本数，默认为 1。默认本地存储镜像仅适用于单副本。StatefulSet 和 Deployment 部署多个副本时都必须使用共享业务存储。独立 PVC 和各 Pod 的 NFS 子目录只用于隔离本地数据。新建受管多副本 StatefulSet 使用 `podManagementPolicy=Parallel`，使首次发布前可核对各副本的索引。未开启自动扩缩容，发布配置不会自动触发重启。
+
+StatefulSet 在存储类模式和 OpenShift 下，单副本挂载独立 PVC `agent-memory`，多副本通过 `volumeClaimTemplates` 为每个 Pod 分配独立卷。K8s 直连 NFS 时，单副本挂载组件目录，多副本以 `$(POD_NAME)` 为子目录，隔离本地索引与快照。切换单、多副本布局或从旧版单副本卷升级前，须备份数据、核对原卷和目录、手工迁移并重建工作负载。禁止直接扩容共用单卷的 StatefulSet。Deployment 始终使用 `emptyDir` 存放临时数据。
+
+启用受管 Memory 时，`Role/jiuwenswarm-agent-runtime-pods` 对 apps 组的 `statefulsets` 和 `deployments` 授予 `get`、`patch`，限定 `resourceNames: ["jiuwenswarm-agent-memory"]`。存量集群使用滚动重启前需同步更新 Runtime 的 Role。管理员从「实例与灰度」发起滚动重启后，Runtime 仅更新 Pod 模板的 `kubectl.kubernetes.io/restartedAt` 注解，K8s 按部署期策略执行。滚动中与单 Pod 恢复的边界见[配置面接口 §4](config-plane-api.md#4-企业版-memory-配置下发)。
+
+本地索引由 Memory 探测。对无法本地探测的共享存储，经核实后用 `AGENT_MEMORY_VECTOR_INDEX=true` 标记已有索引，空库用 `false`，默认 `unknown` 阻止盲目接管。冷启时控制端口先接受状态查询。无 PVC 的 Pod 在获得有效快照前保持未就绪，有 PVC 的 Pod 可在控制面不可用 15 秒后使用上次成功装配的快照。Pod 独立上报接受版本、生效版本和待重启字段。优雅删除遵循工作负载的 330 秒终止宽限期。
+
+[配置面](config-plane-api.md) 复用运行中的 Redis 和 K8s 客户端。共享 Redis 的各部署须配置不同的 `REDIS_KEY_PREFIX`。Runtime 通过 `user_key_prefix()` 读取 `OPENJIUWEN_SERVICE_REDIS_KEY_PREFIX`，直接拼接到以下三个键名前，空前缀时保留原键名。
+
+- `{config_plane}:snapshot:agentmemory` 保存加密全量声明，WATCH/MULTI 原子拒绝旧版本。
+- `{config_plane}:status:agentmemory` 以 Pod UID 保存状态，同一 Hash 的 `rejected:<uid>` 字段记录该副本拒绝的发布号。按 K8s 清单清理两类字段。
+- `{config_plane}:schema:agentmemory` 缓存相同哈希和 UID 集合的 Schema，使用前实时核对各副本 8138 控制面。
+
+三个键同槽且均可重建。Manager 每轮 Runtime 探活成功检查版本并补推，Memory 每 30 秒对账。无需新建巡检任务。

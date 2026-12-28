@@ -1,3 +1,10 @@
+interface MemoryReference {
+  cluster_id: string;
+  cluster_name: string;
+  target_type: 'cluster' | 'pod';
+  target_key: string;
+}
+
 export type ModelTypeValue = string[];
 
 export interface ModelTemplate {
@@ -15,8 +22,9 @@ export interface ModelTemplate {
   retry_count: number;
   verify_ssl: boolean;
   enabled: boolean;
-  /** 只读：Agent 模板模型槽位、React 压缩器与推荐配置引用本模板的次数 */
+  /** Total references from agent templates, React compressors, recommendations and Memory configurations. */
   reference_count: number;
+  memory_references?: MemoryReference[];
   data?: Record<string, unknown> | null;
   created_at?: string | null;
   updated_at?: string | null;
@@ -51,8 +59,9 @@ export interface EmbeddingTemplate {
   parameters?: Record<string, unknown> | null;
   client_config?: Record<string, unknown> | null;
   enabled: boolean;
-  /** 只读：在 Agent 配置模板 embedding_model 槽位引用本模板的 Agent 配置模板数 */
+  /** Total references from agent templates and memory configurations. */
   reference_count: number;
+  memory_references?: MemoryReference[];
   data?: Record<string, unknown> | null;
   created_at?: string | null;
   updated_at?: string | null;

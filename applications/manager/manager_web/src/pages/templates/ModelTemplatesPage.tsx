@@ -1,4 +1,4 @@
-import { agentResourceReferencesPath } from '../../utils/agentTemplateNavigation';
+import { ModelReferences } from './ModelReferences';
 import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useAsync } from '../../hooks/useAsync';
@@ -26,7 +26,6 @@ import {
   disableBlockedByReferences,
   templateInUseMessage,
 } from '../../utils/templateInUse';
-import { useRouter } from '../../router';
 import { ResourceExportButton, ResourceImportButton } from '../../components/ResourceImportExport';
 import { WorkspaceNote } from '../../components/WorkspaceNote';
 
@@ -51,7 +50,6 @@ type ModelTemplateSortField =
 
 export function ModelTemplatesPage() {
   const { t, i18n } = useTranslation();
-  const { navigate } = useRouter();
   const zh = i18n.language.startsWith('zh');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -124,7 +122,7 @@ export function ModelTemplatesPage() {
     if (togglingId) return;
     const blocked = disableBlockedByReferences(
       enabled,
-      row.reference_count,
+      row.reference_count - (row.memory_references?.length ?? 0),
       t,
       'templateInUse.modelReferencedDisable',
     );
@@ -147,7 +145,9 @@ export function ModelTemplatesPage() {
       setItems((list) =>
         list.map((item) => (item.template_id === row.template_id ? { ...item, enabled: previous } : item)),
       );
-      const localized = templateInUseMessage(e, t, 'disable');
+      const localized = e instanceof ApiError && e.detail === 'UNSUPPORTED_LLM_TEMPLATE'
+        ? t('memoryService.unsupportedLlm')
+        : templateInUseMessage(e, t, 'disable');
       toast('danger', localized ?? t('errors.saveFailedGeneric'));
     } finally {
       setTogglingId(null);
@@ -158,7 +158,7 @@ export function ModelTemplatesPage() {
     const blocked = deleteBlockedByReferences(
       row.reference_count,
       t,
-      'templateInUse.modelReferencedDelete',
+      row.memory_references?.length ? 'templateInUse.memoryReferencedDelete' : 'templateInUse.modelReferencedDelete',
     );
     if (blocked) {
       toast('warn', blocked);
@@ -406,17 +406,7 @@ export function ModelTemplatesPage() {
                       />
                     </td>
                     <td className="whitespace-nowrap">
-                      {row.reference_count > 0 ? (
-                        <button type="button"
-                          className="tag cursor-pointer"
-                          title={t('modelTemplate.referenceHint')}
-                          onClick={() => navigate(agentResourceReferencesPath('model', row.template_id, row.template_name))}
-                        >
-                          {row.reference_count}
-                        </button>
-                      ) : (
-                        <span className="text-[11px] text-muted">0</span>
-                      )}
+                      <ModelReferences kind="model" row={row} />
                     </td>
                     <td className="mono text-[11px] text-muted whitespace-nowrap">{formatTime(row.updated_at)}</td>
                     <td className="whitespace-nowrap min-w-[12.5rem]">

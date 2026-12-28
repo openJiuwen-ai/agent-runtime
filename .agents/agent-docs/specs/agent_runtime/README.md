@@ -27,7 +27,7 @@ author_note: 由 2026-08-24 文档重组时建立的 spec/README.md 迁入；作
 | 4 | [resource-manager.md](resource-manager.md) | 改 Pod 池 / 扩缩容 / 清理 / 供给模式（K8s、routing、subprocess） |
 | — | [evaluation.md](evaluation.md) | 改自评估 / 趋势 / 报告 |
 | — | [link-mtls.md](link-mtls.md) | 改内部链路认证、证书材料或 Pod 注入 |
-| — | [config-plane-api.md](config-plane-api.md) | 给调用方（Manager / 运维 / 可视化前端）交付接口契约 |
+| — | [config-plane-api.md](config-plane-api.md) | 给调用方（Manager / 运维 / 可视化前端）交付接口契约，含 Memory Pod 的发布、对账与优雅重启 |
 | — | [link-mtls-contract.md](link-mtls-contract.md) | 对接 Gateway、Manager 或 AgentServer 的 mTLS 契约 |
 | — | [e2e-test-cases.md](e2e-test-cases.md) | 写或跑 e2e：每个用例的场景 / 输入 / 预期输出 |
 | — | [load-test.md](load-test.md) | 跑压测 / 浸泡，或给 `scripts/load_test.py` 加场景与判定 |

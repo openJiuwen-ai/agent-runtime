@@ -53,7 +53,7 @@ export interface ManagerWsStatus {
   pid: number;
 }
 
-export type InstanceComponentType = 'gateway' | 'runtime' | 'agentserver';
+export type InstanceComponentType = 'gateway' | 'runtime' | 'agentserver' | 'agentmemory';
 
 export interface InstanceComponentPod {
   name: string;

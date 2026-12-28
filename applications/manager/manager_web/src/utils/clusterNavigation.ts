@@ -1,8 +1,8 @@
 import { templateReturnPath } from './agentFlowContext';
 
 export const clusterSetupSections = ['access', 'agent-resources', 'service-resources', 'status'] as const;
-export type ClusterWorkspaceSection = 'cluster-config' | typeof clusterSetupSections[number] | 'other-settings' | 'config' | 'workspace-quota' | 'team-quota' | 'token-quota' | 'cost' | 'audit';
-export type ClusterNavigationGroup = 'cluster-config' | typeof clusterSetupSections[number] | 'other-settings';
+export type ClusterWorkspaceSection = 'cluster-config' | typeof clusterSetupSections[number] | 'memory-service' | 'other-settings' | 'config' | 'workspace-quota' | 'team-quota' | 'token-quota' | 'cost' | 'audit';
+export type ClusterNavigationGroup = 'cluster-config' | typeof clusterSetupSections[number] | 'memory-service' | 'other-settings';
 export const clusterSettingSections = ['log-masking', 'logging', 'audit-log', 'cron-quota', 'workspace-quota', 'team-quota', 'team-swarmflow', 'content-masking', 'other'] as const;
 export type ClusterSettingSection = typeof clusterSettingSections[number];
 const legacySettingSections: Record<string, ClusterSettingSection> = {
@@ -37,7 +37,7 @@ export function canonicalClusterSection(section: string | undefined, _workspaceE
   if (!section) return 'cluster-config';
   if (section === 'resources') return 'agent-resources';
   if (section === 'config' || section === 'quota' || Object.prototype.hasOwnProperty.call(legacySettingSections, section)) return 'other-settings';
-  const allowed = ['cluster-config', ...clusterSetupSections, 'other-settings', 'setup'];
+  const allowed = ['cluster-config', ...clusterSetupSections, 'memory-service', 'other-settings', 'setup'];
   return allowed.includes(section) ? section as ClusterWorkspaceSection | 'setup' : null;
 }
 

@@ -314,7 +314,7 @@ function RouteView() {
     if (section === 'cluster-config') return <ClusterConfigWorkbenchPage key={clusterRoute.id} instanceId={clusterRoute.id} />;
     const tabs: Record<string, InstancePageTab> = {
       access: 'access', 'service-resources': 'serviceResources', 'agent-resources': 'agentResources',
-      'other-settings': 'otherSettings', status: 'status',
+      'memory-service': 'memoryService', 'other-settings': 'otherSettings', status: 'status',
     };
     return <InstanceDetailPage key={clusterRoute.id + ':' + section} instanceId={clusterRoute.id} tab={tabs[section]} />;
   }

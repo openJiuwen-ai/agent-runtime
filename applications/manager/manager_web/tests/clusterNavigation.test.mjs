@@ -4,8 +4,8 @@ import { createServer } from 'vite';
 const server = await createServer({configFile:false, server:{middlewareMode:true,hmr:false,ws:false},appType:'custom'});
 try {
   const {clusterPagePath,clusterNavigationGroup,canonicalClusterSection,canonicalClusterPath,clusterSetupSections}=await server.ssrLoadModule('/src/utils/clusterNavigation.ts');
-  test('six primary tabs remain independent and related pages select their owner',()=>{
-    for (const tab of ['cluster-config',...clusterSetupSections,'other-settings']) assert.equal(clusterNavigationGroup(tab),tab);
+  test('primary tabs remain independent and related pages select their owner',()=>{
+    for (const tab of ['cluster-config',...clusterSetupSections,'memory-service','other-settings']) assert.equal(clusterNavigationGroup(tab),tab);
     for (const tab of ['config','workspace-quota','team-quota','team-swarmflow','token-quota','cost','audit']) assert.equal(clusterNavigationGroup(tab),'other-settings');
   });
   test('old URLs resolve without changing the intended module or cluster',()=>{
@@ -18,7 +18,7 @@ try {
   });
   test('navigation retains template handoff but drops page-specific modal and filter parameters',()=>{
     const context=new URLSearchParams({template:'agent/a',returnTo:'/agent-templates?search=hello',setup:'1',create:'1',focusTemplate:'old'});
-    for(const section of [...clusterSetupSections,'cluster-config','other-settings','setup']){
+    for(const section of [...clusterSetupSections,'cluster-config','memory-service','other-settings','setup']){
       const url=new URL(clusterPagePath('cluster/a',section,context),'http://localhost');
       assert.equal(url.pathname,'/instances/cluster%2Fa/'+section);
       assert.equal(url.searchParams.get('template'),'agent/a');
