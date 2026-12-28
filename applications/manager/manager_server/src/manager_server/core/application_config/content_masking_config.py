@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
-"""内容脱敏配置业务逻辑：Manager 落库 + 下发 Gateway 热更新。
+"""内容脱敏配置业务逻辑：保存只写 Manager 库；Gateway 同步延后到集群配置下发。
 
 与 jiuwenswarm Gateway 的 ``PUT/DELETE /api/v1/content-masking`` 对齐：
 ``{"enabled": bool, "rules": [{"title": str, "pattern": str}]}``，整段覆盖。
@@ -135,19 +135,6 @@ class ContentMaskingConfigService:
         from manager_server.infrastructure.utils import utc_now
 
         cleaned = _normalize_rules(rules)
-        gateway_body = {"enabled": bool(enabled), "rules": cleaned}
-
-        # 先下发 Gateway，成功后再写 Manager 镜像库（与 logging/audit-log 一致）
-        try:
-            await gateway_request(
-                cluster_id,
-                "PUT",
-                "/api/v1/content-masking",
-                gateway_body,
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
-
         now = utc_now()
         existing = await self._handler.get(
             _CONTENT_MASKING_TABLE,
@@ -192,16 +179,6 @@ class ContentMaskingConfigService:
         )
         if existing is None:
             raise ValueError("content masking config not found")
-
-        try:
-            await gateway_request(
-                cluster_id,
-                "DELETE",
-                "/api/v1/content-masking",
-                {},
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         deleted = await self._handler.delete(
             _CONTENT_MASKING_TABLE,

@@ -23,6 +23,7 @@ import { useGuideAutoOpen } from '../../hooks/useGuideAutoOpen';
 import { bumpGuideRevision, useGuideStore } from '../../stores/guideStore';
 import { WorkspaceNote } from '../../components/WorkspaceNote';
 import { ClusterCard } from './ClusterCard';
+import { ClusterHeaderVersionBadge } from '../../components/HeaderVersionTag';
 import { loadClusterSetupCatalog } from '../../services/clusterSetup';
 
 type ViewMode = 'brief' | 'list';
@@ -171,8 +172,11 @@ function InstanceListTable({
                 items.map((instance) => (
                   <tr key={instance.cluster_id}>
                     <td className="align-top">
-                      <div className="text-text-strong font-medium break-words" title={instance.cluster_name}>
-                        {instance.cluster_name}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="text-text-strong font-medium break-words" title={instance.cluster_name}>
+                          {instance.cluster_name}
+                        </div>
+                        <ClusterHeaderVersionBadge clusterId={instance.cluster_id} />
                       </div>
                       <div className="text-[11px] text-muted mono break-all" title={instance.cluster_id}>
                         {instance.cluster_id}

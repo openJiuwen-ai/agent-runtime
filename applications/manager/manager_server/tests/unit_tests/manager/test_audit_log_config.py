@@ -44,7 +44,7 @@ def _valid_payload(**overrides):
 
 
 @pytest.mark.asyncio
-async def test_upsert_pushes_gateway_before_create():
+async def test_upsert_creates_without_gateway():
     from manager_server.core.application_config.audit_log_config import (
         AuditLogConfigService,
     )
@@ -75,10 +75,6 @@ async def test_upsert_pushes_gateway_before_create():
 
     order: list[str] = []
 
-    async def _gw(*_a, **_k):
-        order.append("gateway")
-        return {"success_flag": True}
-
     async def _create(*_a, **_k):
         order.append("create")
         return created
@@ -88,25 +84,15 @@ async def test_upsert_pushes_gateway_before_create():
     with patch(
         "manager_server.core.application_config.audit_log_config.gateway_request",
         new_callable=AsyncMock,
-        side_effect=_gw,
     ) as gw_mock:
         svc = AuditLogConfigService(handler)
         result = await svc.upsert("jid-1", _valid_payload())
 
-    assert order == ["gateway", "create"]
+    assert order == ["create"]
     assert result["cluster_id"] == "jid-1"
     assert result["revision"] == 1
     assert "service" not in (result.get("body") or {})
-    gw_mock.assert_awaited_once()
-    args = gw_mock.await_args.args
-    assert args[0] == "jid-1"
-    assert args[1] == "PUT"
-    assert args[2] == "/api/v1/audit-log"
-    push_body = args[3]
-    assert push_body["otel_endpoint"] == "http://collector:4317"
-    assert push_body["revision"] == 1
-    assert "body" in push_body
-    assert "service" not in push_body["body"]
+    gw_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -214,11 +200,11 @@ async def test_upsert_increments_revision_on_update():
         result = await svc.upsert("jid-1", _valid_payload())
 
     assert result["revision"] == 4
-    assert gw_mock.await_args.args[3]["revision"] == 4
+    gw_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_delete_gateway_before_mdb():
+async def test_delete_writes_mdb_without_gateway():
     from manager_server.core.application_config.audit_log_config import (
         AuditLogConfigService,
     )
@@ -227,10 +213,6 @@ async def test_delete_gateway_before_mdb():
     handler.get = AsyncMock(return_value=MagicMock())
     handler.delete = AsyncMock(return_value=True)
     order: list[str] = []
-
-    async def _gw(*_a, **_k):
-        order.append("gateway")
-        return {"success_flag": True}
 
     async def _del(*_a, **_k):
         order.append("delete")
@@ -241,13 +223,12 @@ async def test_delete_gateway_before_mdb():
     with patch(
         "manager_server.core.application_config.audit_log_config.gateway_request",
         new_callable=AsyncMock,
-        side_effect=_gw,
     ) as gw_mock:
         svc = AuditLogConfigService(handler)
         await svc.delete("jid-1")
 
-    assert order == ["gateway", "delete"]
-    gw_mock.assert_awaited_once_with("jid-1", "DELETE", "/api/v1/audit-log", {})
+    assert order == ["delete"]
+    gw_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio
@@ -320,7 +301,7 @@ async def test_push_sync_puts_row():
 @pytest.mark.asyncio
 async def test_sync_data_includes_audit_log_push():
     from manager_server.core.instance.instance_data_lifecycle import (
-        sync_data_to_gateway_on_register,
+        sync_data_to_gateway,
     )
 
     handler = AsyncMock()
@@ -396,7 +377,7 @@ async def test_sync_data_includes_audit_log_push():
             new_callable=AsyncMock,
         ),
     ):
-        results = await sync_data_to_gateway_on_register(handler, "jid-app")
+        results = await sync_data_to_gateway(handler, "jid-app")
 
     audit_mock.assert_awaited_once_with(handler, "jid-app")
     assert "audit_log" in results

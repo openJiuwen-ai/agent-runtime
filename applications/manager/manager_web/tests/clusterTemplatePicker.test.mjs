@@ -5,12 +5,15 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createInstance } from 'i18next';
 import { I18nextProvider } from 'react-i18next';
 import { createServer } from 'vite';
+import { readFileSync } from 'node:fs';
+
+const zh = JSON.parse(readFileSync(new URL('../src/i18n/locales/zh.json', import.meta.url), 'utf8'));
 
 const server = await createServer({ configFile: false, esbuild: { jsx: 'automatic' }, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
 try {
   const { ClusterTemplatePicker } = await server.ssrLoadModule('/src/pages/instance/instanceResourcePanel/ClusterTemplatePicker.tsx');
   const i18n = createInstance();
-  await i18n.init({ lng: 'zh', resources: { zh: { translation: {} } } });
+  await i18n.init({ lng: 'zh', resources: { zh: { translation: zh } }, interpolation: { escapeValue: false } });
   const render = props => renderToStaticMarkup(React.createElement(I18nextProvider, { i18n }, React.createElement(ClusterTemplatePicker, {
     kind: 'runtime', candidates: [], value: '', loading: false, error: null, onChange() {}, onReload() {}, onManage() {}, ...props,
   })));

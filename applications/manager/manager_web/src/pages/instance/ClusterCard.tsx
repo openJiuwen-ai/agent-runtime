@@ -8,6 +8,7 @@ import { allComponentsConnected } from '../../utils/overview';
 import { ClusterManagementActions } from '../../components/ClusterManagementActions';
 import { WarnBadge, type WarnBadgeLink } from '../../components/WarnBadge';
 import { ClusterCardStats } from './ClusterCardStats';
+import { ClusterHeaderVersionBadge } from '../../components/HeaderVersionTag';
 
 export function ClusterCard({ instance, catalog, revision, onChanged }: {
   instance: InstanceSummary;
@@ -46,7 +47,7 @@ export function ClusterCard({ instance, catalog, revision, onChanged }: {
     <div className="cluster-card__head">
       <div className="cluster-card__identity min-w-0">
         <div className="cluster-card__identity-icon" aria-hidden="true">⌁</div>
-        <div className="min-w-0"><div className="flex items-center gap-2"><h2 className="truncate text-base font-semibold">{instance.cluster_name}</h2></div><p className="mono mt-1 truncate text-xs text-muted">{id} · {instance.namespace || 'default'}</p></div>
+        <div className="min-w-0"><div className="flex items-center gap-2 min-w-0"><h2 className="truncate text-base font-semibold">{instance.cluster_name}</h2><ClusterHeaderVersionBadge clusterId={id} /></div><p className="mono mt-1 truncate text-xs text-muted">{id} · {instance.namespace || 'default'}</p></div>
       </div>
       <div className="ml-auto flex shrink-0 items-center gap-2">
         {links.length > 0 && <WarnBadge className="opacity-100" links={links} />}

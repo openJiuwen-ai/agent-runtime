@@ -1,4 +1,4 @@
-"""工作区配额策略：选路、写入校验，以及先推 Gateway 再写 Manager。"""
+"""工作区配额策略：选路与写入校验。Gateway 同步延后到集群配置下发。"""
 
 from __future__ import annotations
 
@@ -15,7 +15,6 @@ from manager_server.infrastructure.match_expr import (
     validate_match_expr,
 )
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, utc_now
-from manager_server.manager_config_push import gateway_request
 from manager_server.models.quota_models import WORKSPACE_QUOTA_POLICY_TABLE_DEF
 from manager_server.schemas.common_schemas import QUOTA_MAX_BYTES
 from manager_server.schemas.quota_schemas import WorkspaceQuotaPolicyListQuery
@@ -378,7 +377,6 @@ class WorkspaceQuotaPolicyService:
             "updated_at": now,
             "updated_by": actor_id,
         }
-        await self._push_upsert(row)
         created = await self._handler.create(_TABLE, row)
         if created is None:
             raise ValueError("failed to create workspace quota policy")
@@ -439,7 +437,6 @@ class WorkspaceQuotaPolicyService:
         now = utc_now()
         merged["updated_at"] = now
         merged["updated_by"] = actor_id
-        await self._push_upsert(merged)
         updated = await self._handler.update(
             _TABLE,
             {"policy_id": pid},
@@ -467,8 +464,6 @@ class WorkspaceQuotaPolicyService:
             raise ValueError("workspace quota policy not found")
         if cluster_id is not None and str(_g(existing, "cluster_id") or "") != cluster_id.strip():
             raise ValueError("workspace quota policy not found")
-        cluster_id = str(_g(existing, "cluster_id") or "")
-        await self._push_delete(cluster_id, pid)
         deleted = await self._handler.delete(_TABLE, {"policy_id": pid})
         if not deleted:
             raise ValueError("failed to delete workspace quota policy")
@@ -520,25 +515,3 @@ class WorkspaceQuotaPolicyService:
             if len(batch) < _PAGE:
                 return rows
             offset += _PAGE
-
-    async def _push_upsert(self, row: dict[str, Any]) -> None:
-        try:
-            await gateway_request(
-                row["cluster_id"],
-                "PUT",
-                _GATEWAY_COLLECTION,
-                _gateway_body(row),
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
-
-    async def _push_delete(self, cluster_id: str, policy_id: str) -> None:
-        try:
-            await gateway_request(
-                cluster_id,
-                "DELETE",
-                f"{_GATEWAY_COLLECTION}/{policy_id}",
-                {},
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc

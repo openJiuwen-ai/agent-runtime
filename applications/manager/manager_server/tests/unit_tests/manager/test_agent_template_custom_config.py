@@ -78,6 +78,18 @@ async def test_custom_config_published_and_updated_on_referencing_gateway(
         body for _jid, method, path, body in h.gateway_sim.calls
         if method == "POST" and path == "/api/v1/agent-templates"
     ]
+    assert publications == []
+
+    from manager_server.core.template.push_template_to_gateway import (
+        sync_referenced_templates_to_gateway,
+    )
+
+    h.gateway_sim.calls.clear()
+    await sync_referenced_templates_to_gateway(h.handler, jid)
+    publications = [
+        body for _jid, method, path, body in h.gateway_sim.calls
+        if method == "POST" and path == "/api/v1/agent-templates"
+    ]
     assert publications[-1]["data"]["custom_config"] == _CONFIG
 
     changed = [{"xxx": "updated"}]
@@ -89,4 +101,7 @@ async def test_custom_config_published_and_updated_on_referencing_gateway(
         body for _jid, method, path, body in h.gateway_sim.calls
         if method == "PATCH" and path == f"/api/v1/agent-templates/{template_id}"
     ]
-    assert pushes[-1]["data"]["custom_config"] == changed
+    assert pushes == []
+    assert (await h.http.get(f"/api/v1/agent-templates/{template_id}")).json()["data"]["data"][
+        "custom_config"
+    ] == changed

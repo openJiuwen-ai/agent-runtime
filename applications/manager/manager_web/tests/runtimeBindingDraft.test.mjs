@@ -4,10 +4,17 @@ import { createServer } from 'vite';
 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
 try {
-  const { runtimeBindingDraftKey, readRuntimeBindingDraft, writeRuntimeBindingDraft, applyRuntimeTemplateChoice, consumeRuntimeBindingAction } = await server.ssrLoadModule('/src/utils/runtimeBindingDraft.ts');
+  const { runtimeBindingDraftKey, readRuntimeBindingDraft, writeRuntimeBindingDraft, applyRuntimeTemplateChoice, consumeRuntimeBindingAction, nextRuntimeResourcePriority } = await server.ssrLoadModule('/src/utils/runtimeBindingDraft.ts');
   const { runtimeCatalogPath, runtimeClusterReturnPath } = await server.ssrLoadModule('/src/utils/runtimeResourceNavigation.ts');
   const { collectPages } = await server.ssrLoadModule('/src/utils/overview.ts');
   const draft = { addTemplateId: 'old', addResourceId: '', addResourceName: '客服运行时', addResourceDesc: '范围暂存', addPriority: 7, addMatchExpr: 'user_id == "user-a"', addExpiresAt: '2027-01-01T10:30' };
+
+  test('new runtime resources default to max priority plus one, or zero when empty', () => {
+    assert.equal(nextRuntimeResourcePriority([]), 0);
+    assert.equal(nextRuntimeResourcePriority([{ priority: 0 }]), 1);
+    assert.equal(nextRuntimeResourcePriority([{ priority: 0 }, { priority: 3 }, { priority: 1 }]), 4);
+    assert.equal(nextRuntimeResourcePriority([{ priority: null }, { priority: undefined }]), 0);
+  });
 
   test('runtime binding drafts isolate users, clusters and separator-like identifiers', () => {
     assert.notEqual(runtimeBindingDraftKey('admin', 'cluster-a'), runtimeBindingDraftKey('user', 'cluster-a'));

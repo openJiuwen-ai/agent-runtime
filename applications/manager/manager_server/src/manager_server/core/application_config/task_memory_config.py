@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
-"""task_memory 配置业务逻辑：数据库操作 + Gateway 推送。"""
+"""task_memory 配置业务逻辑：保存只写 Manager 库；Gateway 同步延后到集群配置下发。"""
 
 from __future__ import annotations
 
@@ -97,7 +97,7 @@ async def push_task_memory_config_sync_to_gateway(
 
 
 class TaskMemoryConfigService:
-    """TaskMemory 配置服务类：封装数据库操作和 Gateway 推送逻辑。"""
+    """TaskMemory 配置服务类：保存只写 Manager 库。"""
 
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
@@ -124,51 +124,6 @@ class TaskMemoryConfigService:
         )
 
         now = utc_now()
-        if existing is not None:
-            gateway_body = {
-                "enabled": enabled,
-                "llm_model": llm_model if llm_model != "" else str(getattr(existing, "llm_model", "") or ""),
-                "embedding_model": (
-                    embedding_model
-                    if embedding_model != ""
-                    else str(getattr(existing, "embedding_model", "") or "")
-                ),
-                "api_key": api_key if api_key != "" else str(getattr(existing, "api_key", "") or ""),
-                "api_base": api_base if api_base != "" else str(getattr(existing, "api_base", "") or ""),
-                "retrieval_algo": (
-                    retrieval_algo
-                    if retrieval_algo is not None
-                    else str(getattr(existing, "retrieval_algo", "") or "")
-                ),
-                "summary_algo": (
-                    summary_algo
-                    if summary_algo is not None
-                    else str(getattr(existing, "summary_algo", "") or "")
-                ),
-                "updated_at": _format_ts(now),
-            }
-        else:
-            gateway_body = {
-                "enabled": enabled,
-                "llm_model": llm_model,
-                "embedding_model": embedding_model,
-                "api_key": api_key,
-                "api_base": api_base,
-                "retrieval_algo": retrieval_algo or "",
-                "summary_algo": summary_algo or "",
-                "updated_at": _format_ts(now),
-            }
-
-        try:
-            await gateway_request(
-                cluster_id,
-                "PUT",
-                "/api/v1/task-memory",
-                gateway_body,
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
-
         if existing is not None:
             update_data: dict[str, Any] = {
                 "enabled": enabled,
@@ -234,11 +189,6 @@ class TaskMemoryConfigService:
         )
         if existing is None:
             raise ValueError("task_memory config not found")
-
-        try:
-            await gateway_request(cluster_id, "DELETE", "/api/v1/task-memory", {})
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         deleted = await self._handler.delete(
             _TASK_MEMORY_CONFIG_TABLE,

@@ -22,10 +22,9 @@ import { agentResourceReferencesPath } from '../../utils/agentTemplateNavigation
 import { expertResourceReturnPath } from '../../utils/expertResourceNavigation';
 
 export function ExpertPackageTemplatesPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { navigate, params } = useRouter();
   const returnPath = expertResourceReturnPath(params.get('returnTo'));
-  const zh = i18n.language.startsWith('zh');
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const { searchInput, setSearchInput, searchQuery } = useListSearch();
@@ -100,8 +99,8 @@ export function ExpertPackageTemplatesPage() {
       <div className="flex min-w-0 flex-col gap-4">
         {returnPath && <div><button type="button" className="btn" onClick={() => navigate(returnPath)}>
           {returnPath.startsWith('/instances/')
-            ? (zh ? '← 返回来源集群的 Agent绑定' : '← Back to source cluster Agent bindings')
-            : (zh ? '← 返回 Agent模板' : '← Back to Agent Templates')}
+            ? (t('expertPackageTemplate.backToSourceClusterAgentBindings'))
+            : (t('expertPackageTemplate.backToAgentTemplates'))}
         </button></div>}
         <div className="page-header page-hero w-full min-w-0 flex-wrap items-start gap-y-3">
           <div className="min-w-[7.5rem] max-w-[20rem] shrink-0 sm:max-w-[32rem]">

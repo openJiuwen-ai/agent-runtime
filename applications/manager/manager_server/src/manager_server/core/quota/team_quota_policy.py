@@ -1,4 +1,4 @@
-"""Team 配额策略：先推 Gateway 再写 Manager。"""
+"""Team 配额策略：保存只写 Manager；Gateway 同步延后到集群配置下发。"""
 
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ class TeamQuotaPolicyService:
         if not cid:
             raise ValueError("cluster_id is required")
 
-        # Reject X/Y zero; normalize legacy Z zero before pushing or saving.
+        # Reject X/Y zero; normalize legacy Z zero before saving.
         def parse_limit(name: str, raw: Any) -> int:
             try:
                 return int(raw)
@@ -153,10 +153,6 @@ class TeamQuotaPolicyService:
             "updated_at": now,
             "updated_by": actor_id,
         }
-        try:
-            await gateway_request(cid, "PUT", _GATEWAY, _gateway_body(row))
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
         if existing is None:
             row["created_at"] = now
             row["created_by"] = actor_id
@@ -176,15 +172,6 @@ class TeamQuotaPolicyService:
             raise ValueError("policy not found")
         if str(_g(existing, "cluster_id") or "") != cluster_id.strip():
             raise ValueError("policy not found")
-        try:
-            await gateway_request(
-                cluster_id.strip(),
-                "DELETE",
-                f"{_GATEWAY}/{pid}",
-                {},
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
         await self._handler.delete(_TABLE, {"policy_id": pid})
 
     async def list_usage(self, *, cluster_id: str) -> dict[str, Any]:

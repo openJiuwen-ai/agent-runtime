@@ -4,9 +4,11 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 
+from manager_server.core.config_version.cluster_draft_ops import draft_ops
+from manager_server.core.config_version.draft_scope import require_user_id, wants_config_draft
 from manager_server.core.quota import (
     TeamQuotaPolicyService,
     TeamSwarmflowPolicyService,
@@ -59,11 +61,15 @@ def _actor(user: Any) -> str | None:
 )
 async def list_workspace_quota_policies(
     cluster_id: str,
+    request: Request,
     _user: _ReadQuota,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
     query: Annotated[WorkspaceQuotaPolicyListQuery, Query()],
 ):
     _require_workspace_quota_feature()
+    if wants_config_draft(request):
+        data = await draft_ops(handler, cluster_id, require_user_id(_user)).list_workspace_quota(query)
+        return ResponseModel(code=200, message="success", data=data)
     data = await _workspace_quota_svc(handler).list_policies(
         cluster_id=cluster_id,
         query=query,
@@ -77,11 +83,18 @@ async def list_workspace_quota_policies(
 )
 async def create_workspace_quota_policy(
     cluster_id: str,
+    request: Request,
     user: _WriteQuota,
     body: WorkspaceQuotaPolicyCreateBody,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     _require_workspace_quota_feature()
+    if wants_config_draft(request):
+        payload = body.model_dump()
+        payload["enabled"] = True
+        payload["source"] = "manual"
+        data = await draft_ops(handler, cluster_id, require_user_id(user)).upsert_workspace_quota(payload)
+        return ResponseModel(code=200, message="success", data=data)
     try:
         data = await _workspace_quota_svc(handler).create(
             cluster_id=cluster_id,
@@ -107,6 +120,7 @@ async def create_workspace_quota_policy(
 async def patch_workspace_quota_policy(
     cluster_id: str,
     policy_id: str,
+    request: Request,
     user: _WriteQuota,
     body: WorkspaceQuotaPolicyPatchBody,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
@@ -123,6 +137,14 @@ async def patch_workspace_quota_policy(
         raise HTTPException(status_code=400, detail="soft_percent cannot be null")
     if "hard_percent" in changes and changes["hard_percent"] is None:
         raise HTTPException(status_code=400, detail="hard_percent cannot be null")
+    if wants_config_draft(request):
+        try:
+            data = await draft_ops(handler, cluster_id, require_user_id(user)).upsert_workspace_quota(
+                changes, policy_id=policy_id
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return ResponseModel(code=200, message="success", data=data)
     try:
         data = await _workspace_quota_svc(handler).update(
             policy_id,
@@ -144,10 +166,14 @@ async def patch_workspace_quota_policy(
 async def delete_workspace_quota_policy(
     cluster_id: str,
     policy_id: str,
+    request: Request,
     _user: _WriteQuota,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     _require_workspace_quota_feature()
+    if wants_config_draft(request):
+        await draft_ops(handler, cluster_id, require_user_id(_user)).delete_workspace_quota(policy_id)
+        return ResponseModel(code=200, message="success", data=None)
     try:
         await _workspace_quota_svc(handler).delete(policy_id, cluster_id=cluster_id)
     except ValueError as exc:
@@ -215,9 +241,15 @@ def _team_swarmflow_svc(handler: DBHandler) -> TeamSwarmflowPolicyService:
 )
 async def list_team_quota_policies(
     cluster_id: str,
+    request: Request,
     user: _ReadQuota,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        data = await draft_ops(handler, cluster_id, require_user_id(user)).list_named_policies(
+            "team_quota_policies"
+        )
+        return ResponseModel(code=200, message="success", data=data)
     data = await _team_quota_svc(handler).list_policies(cluster_id=cluster_id)
     return ResponseModel(code=200, message="success", data=data)
 
@@ -228,10 +260,16 @@ async def list_team_quota_policies(
 )
 async def upsert_team_quota_policy(
     cluster_id: str,
+    request: Request,
     body: TeamQuotaPolicyUpsertBody,
     user: _WriteQuota,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        data = await draft_ops(handler, cluster_id, require_user_id(user)).upsert_named_policy(
+            "team_quota_policies", body.model_dump()
+        )
+        return ResponseModel(code=200, message="success", data=data)
     try:
         data = await _team_quota_svc(handler).upsert(
             cluster_id=cluster_id,
@@ -258,9 +296,18 @@ async def upsert_team_quota_policy(
 async def delete_team_quota_policy(
     cluster_id: str,
     policy_id: str,
+    request: Request,
     user: _WriteQuota,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        try:
+            await draft_ops(handler, cluster_id, require_user_id(user)).delete_named_policy(
+                "team_quota_policies", policy_id
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return ResponseModel(code=200, message="success", data={"ok": True})
     try:
         await _team_quota_svc(handler).delete(policy_id, cluster_id=cluster_id)
     except ValueError as exc:
@@ -292,9 +339,15 @@ async def list_team_quota_usage(
 )
 async def list_team_swarmflow_policies(
     cluster_id: str,
+    request: Request,
     user: _ReadQuota,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        data = await draft_ops(handler, cluster_id, require_user_id(user)).list_named_policies(
+            "team_swarmflow_policies"
+        )
+        return ResponseModel(code=200, message="success", data=data)
     data = await _team_swarmflow_svc(handler).list_policies(cluster_id=cluster_id)
     return ResponseModel(code=200, message="success", data=data)
 
@@ -305,10 +358,19 @@ async def list_team_swarmflow_policies(
 )
 async def upsert_team_swarmflow_policy(
     cluster_id: str,
+    request: Request,
     body: TeamSwarmflowPolicyUpsertBody,
     user: _WriteQuota,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        payload = body.model_dump()
+        if body.swarmflow is not None:
+            payload["swarmflow"] = body.swarmflow.model_dump()
+        data = await draft_ops(handler, cluster_id, require_user_id(user)).upsert_named_policy(
+            "team_swarmflow_policies", payload
+        )
+        return ResponseModel(code=200, message="success", data=data)
     try:
         data = await _team_swarmflow_svc(handler).upsert(
             cluster_id=cluster_id,
@@ -333,9 +395,18 @@ async def upsert_team_swarmflow_policy(
 async def delete_team_swarmflow_policy(
     cluster_id: str,
     policy_id: str,
+    request: Request,
     user: _WriteQuota,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        try:
+            await draft_ops(handler, cluster_id, require_user_id(user)).delete_named_policy(
+                "team_swarmflow_policies", policy_id
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return ResponseModel(code=200, message="success", data={"ok": True})
     try:
         await _team_swarmflow_svc(handler).delete(policy_id, cluster_id=cluster_id)
     except ValueError as exc:

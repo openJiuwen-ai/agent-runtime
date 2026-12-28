@@ -15,8 +15,6 @@ from manager_server.core.template.push_template_to_gateway import (
     assert_template_deletable,
     assert_template_not_referenced,
     count_agent_template_reference_counts,
-    delete_template_on_referencing_gateways,
-    update_template_on_referencing_gateways,
 )
 from manager_server.core.template.recommendation_template import (
     count_recommendation_model_reference_counts,
@@ -264,12 +262,6 @@ class ModelTemplateService:
 
         memory = MemoryService(self._handler)
         await memory.preflight("llm_template_id", template_id, updates)
-        await update_template_on_referencing_gateways(
-            self._handler,
-            "model_templates",
-            template_id,
-            updates,
-        )
         try:
             row = await memory.mutate_template("llm_template_id", template_id, updates)
         except IntegrityError as exc:
@@ -295,11 +287,6 @@ class ModelTemplateService:
         )
         memory = MemoryService(self._handler)
         await memory.preflight("llm_template_id", template_id)
-        await delete_template_on_referencing_gateways(
-            self._handler,
-            "model_templates",
-            template_id,
-        )
         return await memory.mutate_template("llm_template_id", template_id, None)
 
     async def test_connection_draft(

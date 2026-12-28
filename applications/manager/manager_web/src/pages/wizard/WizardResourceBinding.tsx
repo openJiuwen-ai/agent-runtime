@@ -14,7 +14,9 @@ import {
 import type { ServiceConfigTemplate } from '../../types';
 import { collectPages } from '../../utils/overview';
 import { initialWizardResource, matchingAttemptResource, runtimePriorityConflict } from '../../utils/wizardResources';
+import { nextRuntimeResourcePriority } from '../../utils/runtimeBindingDraft';
 import { agentResourceUpdateBody, resourceExpiryForUpdate, serviceResourceUpdateBody } from '../../utils/instanceResourceUpdate';
+import { TemplateVersionApi } from '../../services/configVersionApi';
 import { AGENT_RESOURCE_MATCH_FIELDS, matchExprToEditorString, parseMatchExpr, validateMatchExprModel } from '../../utils/matchExpr';
 import { bumpGuideRevision } from '../../stores/guideStore';
 import './WizardResources.css';
@@ -102,8 +104,9 @@ export function WizardResourceBinding({ kind, instanceId, initialTemplateId, act
         ? state.data.catalog.find(row => row.template_id === initialTemplateId)
         : state.data.catalog.find(row => row.enabled && Boolean(row.data?.deployment_default));
       if (preferred) { next.templateId = preferred.template_id; next.name = preferred.template_name; }
-      const priorities = state.data.rows.filter(row => row.enabled && 'priority' in row).map(row => (row as InstanceServiceResource).priority);
-      next.priority = priorities.length ? Math.max(...priorities) + 1 : 0;
+      next.priority = nextRuntimeResourcePriority(
+        state.data.rows.filter((row): row is InstanceServiceResource => 'priority' in row),
+      );
     }
     setBaseline(JSON.stringify(next));
     try {
@@ -180,14 +183,19 @@ export function WizardResourceBinding({ kind, instanceId, initialTemplateId, act
       if (isRuntime && draft.enabled && runtimePriorityConflict(liveRows as InstanceServiceResource[], draft.priority, savedRow?.resource_id)) {
         throw new Error(t('clusterWizard.resource.errorPriorityConflict'));
       }
-      const common = { ref_template_id: draft.templateId, resource_name: draft.name.trim(), resource_desc: draft.description.trim() || null, match_exprs: [draft.scope], enabled: draft.enabled, expires_at: expiresAt };
+      const latestVersion = await TemplateVersionApi.latestVersion(isRuntime ? 'service-config-templates' : 'agent-templates', draft.templateId);
+      const refVersion = savedRow?.ref_template_id === draft.templateId
+        ? (savedRow.ref_version || latestVersion)
+        : latestVersion;
+      const common = { ref_template_id: draft.templateId, resource_name: draft.name.trim(), resource_desc: draft.description.trim() || null, match_exprs: [draft.scope], enabled: draft.enabled, expires_at: expiresAt, ref_version: refVersion };
       attemptStarted.current = true;
       try { window.sessionStorage.setItem(failedAttemptKey, JSON.stringify(attempt)); } catch { /* noop */ }
       const unchanged = savedRow && savedRow.ref_template_id === common.ref_template_id
         && savedRow.resource_name === common.resource_name && (savedRow.resource_desc ?? null) === common.resource_desc
         && savedRow.enabled === common.enabled && (savedRow.expires_at ?? null) === common.expires_at
         && matchExprToEditorString(savedRow.match_expr) === draft.scope
-        && (!isRuntime || ('priority' in savedRow && savedRow.priority === draft.priority));
+        && (!isRuntime || ('priority' in savedRow && savedRow.priority === draft.priority))
+        && (savedRow.ref_version || null) === (refVersion || null);
       if (!unchanged) {
         const preservingScope = savedRow && matchExprToEditorString(savedRow.match_expr) === draft.scope
           ? { ...common, match_exprs: [savedRow.match_expr] } : common;

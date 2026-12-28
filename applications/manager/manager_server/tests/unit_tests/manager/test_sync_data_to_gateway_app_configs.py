@@ -13,7 +13,7 @@ pytestmark = pytest.mark.unit
 @pytest.mark.asyncio
 async def test_sync_data_pushes_application_configs():
     from manager_server.core.instance.instance_data_lifecycle import (
-        sync_data_to_gateway_on_register,
+        sync_data_to_gateway,
     )
 
     handler = AsyncMock()
@@ -89,7 +89,7 @@ async def test_sync_data_pushes_application_configs():
             new_callable=AsyncMock,
         ),
     ):
-        results = await sync_data_to_gateway_on_register(handler, "jid-app")
+        results = await sync_data_to_gateway(handler, "jid-app")
 
     logging_mock.assert_awaited_once_with(handler, "jid-app")
     task_memory_mock.assert_awaited_once_with(handler, "jid-app")
@@ -113,7 +113,7 @@ async def test_sync_data_pushes_application_configs():
 @pytest.mark.asyncio
 async def test_cluster_identity_failure_does_not_stop_later_sync():
     from manager_server.core.instance.instance_data_lifecycle import (
-        sync_data_to_gateway_on_register,
+        sync_data_to_gateway,
     )
 
     handler = AsyncMock()
@@ -189,7 +189,7 @@ async def test_cluster_identity_failure_does_not_stop_later_sync():
             new_callable=AsyncMock,
         ) as rebuild_mock,
     ):
-        results = await sync_data_to_gateway_on_register(handler, "jid-app")
+        results = await sync_data_to_gateway(handler, "jid-app")
 
     logging_mock.assert_awaited_once()
     rebuild_mock.assert_awaited_once()

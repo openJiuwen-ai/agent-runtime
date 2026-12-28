@@ -1,9 +1,9 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""容器模板 / 运行时模板保存顺序（issue #7170）：Runtime 接受目标态后才落库。
+"""容器模板 / 运行时模板保存：只写 Manager，不下发 Runtime。
 
-Manager 先把目标态 config_sync 给 Runtime，全部在线实例接受才写自己的库；
-Runtime 拒绝（如 409 CONFIG_SYNC_BUSY）时接口报错且库零改动——页面不会
-留下一份未生效的配置。
+集群页面配置下发仍走 ``config_sync``。本文件覆盖旧 PATCH
+保存路径不再即时推 Runtime，以及 ``update_service_template_on_referencing_runtimes``
+辅助函数自身的契约。
 """
 
 from __future__ import annotations
@@ -93,66 +93,42 @@ async def _add_online_instance(manager_api, template_id: str, *, name: str, port
     return cluster_id
 
 
-def _rawdata(sim: _RuntimeSim) -> dict[str, Any]:
-    assert len(sim.payloads) == 1
-    assert sim.payloads[0]["type"] == "config_sync"
-    return sim.payloads[0]["rawdata"]
-
-
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reject", [True, False])
-async def test_container_image_saved_only_after_runtime_accepts(
-    manager_api, monkeypatch, reject
-):
+async def test_container_image_saves_without_runtime_sync(manager_api, monkeypatch):
     await _bound_online_cluster(manager_api, monkeypatch)
-    sim = _RuntimeSim(reject=reject)
+    sim = _RuntimeSim(reject=True)
     monkeypatch.setattr(rcs, "runtime_request", sim)
 
     resp = await manager_api.http.patch(
         manager_api.templates_url("/container-templates/c-agentserver"),
         json={"image": "example/agent:v2"},
     )
-    # 下发的是目标态（新镜像），不是库里旧值
-    pushed = {c["container_id"]: c for c in _rawdata(sim)["containers"]}
-    assert pushed["c-agentserver"]["image"] == "example/agent:v2"
+    assert resp.status_code == 200
+    assert sim.payloads == []
 
     stored = await manager_api.handler.get(
         "service_config_container", {"container_id": "c-agentserver"}
     )
-    if reject:
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == _BUSY
-        assert stored.image == container_templates()[0][1]["image"]
-    else:
-        assert resp.status_code == 200
-        assert stored.image == "example/agent:v2"
+    assert stored.image == "example/agent:v2"
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reject", [True, False])
-async def test_service_template_saved_only_after_runtime_accepts(
-    manager_api, monkeypatch, reject
-):
+async def test_service_template_saves_without_runtime_sync(manager_api, monkeypatch):
     template_id = await _bound_online_cluster(manager_api, monkeypatch)
-    sim = _RuntimeSim(reject=reject)
+    sim = _RuntimeSim(reject=True)
     monkeypatch.setattr(rcs, "runtime_request", sim)
 
     resp = await manager_api.http.patch(
         manager_api.templates_url(f"/service-config-templates/{template_id}"),
         json={"min_idle_pods": 7},
     )
-    assert _rawdata(sim)["templates"][0]["min_idle_pods"] == 7
+    assert resp.status_code == 200
+    assert sim.payloads == []
 
     stored = await manager_api.handler.get(
         "service_config_template", {"template_id": template_id}
     )
-    if reject:
-        assert resp.status_code == 400
-        assert resp.json()["detail"] == _BUSY
-        assert stored.min_idle_pods == 2
-    else:
-        assert resp.status_code == 200
-        assert stored.min_idle_pods == 7
+    assert stored.min_idle_pods == 7
 
 
 @pytest.mark.asyncio
@@ -168,9 +144,6 @@ async def test_container_unbound_by_online_instance_skips_runtime(manager_api, m
     )
     assert patched["image"] == "example/agent:v2"
     assert sim.payloads == []
-
-
-# --- 目标模板行必传 / 内联容器延后落库 / 多实例部分生效 ---
 
 
 @pytest.mark.asyncio
@@ -195,13 +168,10 @@ async def test_template_override_is_required(manager_api, monkeypatch):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reject", [True, False])
-async def test_inline_container_wires_saved_only_after_runtime_accepts(
-    manager_api, monkeypatch, reject
-):
-    """模板请求内联携带的容器 wire 同样「接受后才落库」（容器目录不得被提前覆盖）。"""
+async def test_inline_container_wires_saved_without_runtime_sync(manager_api, monkeypatch):
+    """模板请求内联携带的容器 wire 只写 Manager，不推 Runtime。"""
     template_id = await _bound_online_cluster(manager_api, monkeypatch)
-    sim = _RuntimeSim(reject=reject)
+    sim = _RuntimeSim(reject=True)
     monkeypatch.setattr(rcs, "runtime_request", sim)
 
     inline = {
@@ -215,10 +185,8 @@ async def test_inline_container_wires_saved_only_after_runtime_accepts(
         manager_api.templates_url(f"/service-config-templates/{template_id}"),
         json={"data": {"config_sync": {"containers": [inline]}}},
     )
-    # 下发载荷用的是内联目标态，不是库里的旧镜像
-    pushed = {c["container_id"]: c for c in _rawdata(sim)["containers"]}
-    assert pushed["c-agentserver"]["image"] == "example/agent:inline"
-    assert "data" not in pushed["c-agentserver"]  # 内部簿记不出管理面
+    assert resp.status_code == 200
+    assert sim.payloads == []
 
     stored = await manager_api.handler.get(
         "service_config_container", {"container_id": "c-agentserver"}
@@ -226,60 +194,38 @@ async def test_inline_container_wires_saved_only_after_runtime_accepts(
     stored_template = await manager_api.handler.get(
         "service_config_template", {"template_id": template_id}
     )
-    if reject:
-        assert resp.status_code == 400
-        assert stored.image == container_templates()[0][1]["image"]
-        assert stored_template.data == {"demo": "s1"}
-    else:
-        assert resp.status_code == 200
-        assert stored.image == "example/agent:inline"
-        assert stored_template.data is None  # 容器已剥离出 data，与改动前一致
+    assert stored.image == "example/agent:inline"
+    assert stored_template.data is None  # 容器已剥离出 data，与改动前一致
 
 
 @pytest.mark.asyncio
-async def test_partial_apply_names_already_switched_instances(manager_api, monkeypatch):
-    """多实例下第一个接受、第二个拒绝：报错须点名已切换的实例，且仍不落库。"""
+async def test_partial_apply_no_longer_happens_on_template_patch(manager_api, monkeypatch):
+    """多实例引用时 PATCH 仍只写 Manager，不因某个 Runtime 拒绝而回滚。"""
     template_id = await _bound_online_cluster(manager_api, monkeypatch)
-    # 再挂一个引用同模板的在线实例
-    second = await _add_online_instance(
+    await _add_online_instance(
         manager_api, template_id, name="ut-second-instance", port=28080
     )
-    # 推送按 cluster_id 字典序进行：排前面的接受，排后面的被拒
-    accepted, rejected = sorted([manager_api.cluster_id, second])
 
-    class _RejectLast(_RuntimeSim):
-        async def __call__(self, jid, method, path, payload=None, **kwargs):
-            self.payloads.append(dict(payload or {}))
-            if jid != accepted:
-                raise ValueError(_BUSY)
-            return {"ok": True}
-
-    sim = _RejectLast(reject=False)
+    sim = _RuntimeSim(reject=True)
     monkeypatch.setattr(rcs, "runtime_request", sim)
 
     resp = await manager_api.http.patch(
         manager_api.templates_url(f"/service-config-templates/{template_id}"),
         json={"min_idle_pods": 7},
     )
-    assert resp.status_code == 400
-    detail = resp.json()["detail"]
-    assert "pending reclaim" in detail          # 保留 Runtime 原因
-    assert f"({accepted})" in detail            # 按「名称(id)」点名已切换的实例
-    assert rejected not in detail               # 被拒的实例不算已切换
-    assert "已切换到新配置" in detail
+    assert resp.status_code == 200
+    assert sim.payloads == []
     stored = await manager_api.handler.get(
         "service_config_template", {"template_id": template_id}
     )
-    assert stored.min_idle_pods == 2             # 仍不落库
+    assert stored.min_idle_pods == 7
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("reject", [True, False])
-async def test_inline_new_container_bound_in_same_request(manager_api, monkeypatch, reject):
-    """同请求内联新建容器并绑定：新容器必须进下发载荷，否则模板凑不齐容器、
-    scope 会被全量契约整包删掉；落库同样延后到 Runtime 接受之后。"""
+async def test_inline_new_container_bound_in_same_request(manager_api, monkeypatch):
+    """同请求内联新建容器并绑定：容器与模板都只写 Manager，不推 Runtime。"""
     template_id = await _bound_online_cluster(manager_api, monkeypatch)
-    sim = _RuntimeSim(reject=reject)
+    sim = _RuntimeSim(reject=True)
     monkeypatch.setattr(rcs, "runtime_request", sim)
 
     new_sidecar = {
@@ -295,11 +241,8 @@ async def test_inline_new_container_bound_in_same_request(manager_api, monkeypat
             "data": {"config_sync": {"containers": [new_sidecar]}},
         },
     )
-    rawdata = _rawdata(sim)
-    pushed = {c["container_id"]: c for c in rawdata["containers"]}
-    assert pushed["c-side-new"]["image"] == "example/box:1"
-    assert rawdata["templates"][0]["sidecar_container_ids"] == ["c-side-new"]
-    assert len(rawdata["scopes"]) == 1
+    assert resp.status_code == 200
+    assert sim.payloads == []
 
     stored_container = await manager_api.handler.get(
         "service_config_container", {"container_id": "c-side-new"}
@@ -307,11 +250,5 @@ async def test_inline_new_container_bound_in_same_request(manager_api, monkeypat
     stored_template = await manager_api.handler.get(
         "service_config_template", {"template_id": template_id}
     )
-    if reject:
-        assert resp.status_code == 400
-        assert stored_container is None
-        assert stored_template.sidecar_container_ids == []
-    else:
-        assert resp.status_code == 200
-        assert stored_container.image == "example/box:1"
-        assert stored_template.sidecar_container_ids == ["c-side-new"]
+    assert stored_container.image == "example/box:1"
+    assert stored_template.sidecar_container_ids == ["c-side-new"]

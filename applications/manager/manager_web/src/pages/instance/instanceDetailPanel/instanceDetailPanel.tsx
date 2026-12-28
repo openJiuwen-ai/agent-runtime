@@ -5,6 +5,8 @@ import { StatusBadge } from '../../../components/StatusBadge';
 import { LimitedTextInput } from '../../../components/LimitedTextInput';
 import type { InstanceComponentBlock, InstanceComponentStatus, InstanceDetail } from '../../../types';
 import { ClusterContentHeading } from '../ClusterContentHeading';
+import { useClusterVersionView } from '../../../mocks/clusterVersionViewContext';
+import { ClusterStatusHistoryView } from '../../../components/ClusterVersionHistoryPanels';
 import './ResourceMeter.css';
 import './ConnectivityCard.css';
 
@@ -24,11 +26,11 @@ interface Props {
 
 const HOST_MAX = 512;
 
-const COMPONENT_LABELS: Record<string, { zh: string; en: string }> = {
-  gateway: { zh: 'Gateway', en: 'Gateway' },
-  runtime: { zh: 'Runtime', en: 'Runtime' },
-  agentmemory: { zh: 'AgentMemory', en: 'AgentMemory' },
-  agentserver: { zh: 'AgentServer', en: 'AgentServer' },
+const COMPONENT_LABELS: Record<string, string> = {
+  gateway: 'Gateway',
+  runtime: 'Runtime',
+  agentmemory: 'AgentMemory',
+  agentserver: 'AgentServer',
 };
 
 type MeterTone = 'ok' | 'warn' | 'danger' | 'muted';
@@ -111,12 +113,11 @@ const RING_C = 2 * Math.PI * RING_R;
 function ResourceMeter({
   usage,
   quota,
-  zh,
 }: {
   usage?: string | null;
   quota?: string | null;
-  zh: boolean;
 }) {
+  const { t } = useTranslation();
   const u = (usage || '').trim();
   const q = (quota || '').trim();
   const pct = u && q ? usagePercent(u, q) : null;
@@ -133,16 +134,10 @@ function ResourceMeter({
       className="resource-meter"
       title={
         pct != null
-          ? zh
-            ? `占用 ${u} / 配额 ${q}（${formatPctLabel(pct)}）`
-            : `Usage ${u} / quota ${q} (${formatPctLabel(pct)})`
+          ? t('instanceDetail.usageQuota', { u, q, formatPctLabel: formatPctLabel(pct) })
           : q
-            ? zh
-              ? `占用 ${u || '—'} / 配额 ${q}`
-              : `Usage ${u || '—'} / quota ${q}`
-            : zh
-              ? `占用 ${u}（未配置配额）`
-              : `Usage ${u} (quota not configured)`
+            ? t('instanceDetail.usageQuota2', { value: u || '—', q })
+            : t('instanceDetail.usageQuotaNotConfigured', { u })
       }
     >
       <div className="resource-meter__ring" aria-hidden>
@@ -163,9 +158,7 @@ function ResourceMeter({
         <div className="resource-meter__ratio">
           {q
             ? `${u || '—'} / ${q}`
-            : zh
-              ? `${u || '—'} / 未配置配额`
-              : `${u || '—'} / not configured`}
+            : t('instanceDetail.notConfigured', { value: u || '—' })}
         </div>
       </div>
     </div>
@@ -174,12 +167,11 @@ function ResourceMeter({
 
 function ComponentCard({
   block,
-  zh,
 }: {
   block: InstanceComponentBlock;
-  zh: boolean;
 }) {
-  const label = COMPONENT_LABELS[block.type]?.[zh ? 'zh' : 'en'] || block.type;
+  const { t } = useTranslation();
+  const label = COMPONENT_LABELS[block.type] || block.type;
   return (
     <div className="card flex flex-col gap-3">
       <div className="card-header">
@@ -189,7 +181,7 @@ function ComponentCard({
         </div>
         {block.last_alive && (
           <span className="text-xs text-muted" title={relativeTime(block.last_alive)}>
-            {zh ? '最近探活' : 'Last probe'}{' '}
+            {t('instanceDetail.lastProbe')}{' '}
             <span className="mono">{formatTime(block.last_alive)}</span>
           </span>
         )}
@@ -197,13 +189,13 @@ function ComponentCard({
       {(block.pods_error || block.metrics_error) && (
         <p className="text-xs text-muted m-0" role="status">
           {block.pods_error
-            ? (zh ? `Pod 列表：${block.pods_error}` : `Pods: ${block.pods_error}`)
+            ? (t('instanceDetail.pods', { pods_error: block.pods_error }))
             : null}
           {block.pods_error && block.metrics_error ? ' · ' : null}
           {block.metrics_error && !block.pods_error
-            ? (zh ? `用量：${block.metrics_error}` : `Metrics: ${block.metrics_error}`)
+            ? (t('instanceDetail.metrics', { metrics_error: block.metrics_error }))
             : block.metrics_error && block.pods_error
-              ? (zh ? `用量：${block.metrics_error}` : `Metrics: ${block.metrics_error}`)
+              ? (t('instanceDetail.metrics', { metrics_error: block.metrics_error }))
               : null}
         </p>
       )}
@@ -220,13 +212,13 @@ function ComponentCard({
           </colgroup>
           <thead>
             <tr>
-              <th>{zh ? 'Pod 名称' : 'Pod'}</th>
+              <th>{t('instanceDetail.pod')}</th>
               <th>Ready</th>
-              <th>{zh ? 'Pod 状态' : 'Pod status'}</th>
-              <th>{zh ? '启动时间' : 'Started'}</th>
+              <th>{t('instanceDetail.podStatus')}</th>
+              <th>{t('instanceDetail.started')}</th>
               <th>CPU</th>
-              <th>{zh ? '内存' : 'Memory'}</th>
-              <th>{zh ? '重启次数' : 'Restarts'}</th>
+              <th>{t('instanceDetail.memory')}</th>
+              <th>{t('instanceDetail.restarts')}</th>
             </tr>
           </thead>
           <tbody>
@@ -234,8 +226,8 @@ function ComponentCard({
               <tr>
                 <td colSpan={7} className="text-muted text-sm">
                   {block.pods_error
-                    ? (zh ? '无法读取 Pod' : 'Unable to list pods')
-                    : (zh ? '暂无 Pod' : 'No pods')}
+                    ? (t('instanceDetail.unableToListPods'))
+                    : (t('instanceDetail.noPods'))}
                 </td>
               </tr>
             ) : (
@@ -250,10 +242,10 @@ function ComponentCard({
                     {pod.started_at ? formatTime(pod.started_at) : '—'}
                   </td>
                   <td>
-                    <ResourceMeter usage={pod.cpu} quota={pod.cpu_limit} zh={zh} />
+                    <ResourceMeter usage={pod.cpu} quota={pod.cpu_limit} />
                   </td>
                   <td>
-                    <ResourceMeter usage={pod.memory} quota={pod.memory_limit} zh={zh} />
+                    <ResourceMeter usage={pod.memory} quota={pod.memory_limit} />
                   </td>
                   <td className="mono text-xs">{pod.restarts}</td>
                 </tr>
@@ -277,8 +269,38 @@ export function InstanceDetailPanel({
   probing,
   checkResult,
 }: Props) {
-  const { t, i18n } = useTranslation();
-  const zh = i18n.language.startsWith('zh');
+  const viewing = useClusterVersionView();
+  if (viewing) {
+    return <ClusterStatusHistoryView snapshot={viewing.snapshot} />;
+  }
+
+  return (
+    <InstanceDetailPanelLive
+      instance={instance}
+      componentStatus={componentStatus}
+      componentStatusLoading={componentStatusLoading}
+      componentStatusError={componentStatusError}
+      onSaveConnectivity={onSaveConnectivity}
+      savingConnectivity={savingConnectivity}
+      onRefresh={onRefresh}
+      probing={probing}
+      checkResult={checkResult}
+    />
+  );
+}
+
+function InstanceDetailPanelLive({
+  instance,
+  componentStatus,
+  componentStatusLoading,
+  componentStatusError,
+  onSaveConnectivity,
+  savingConnectivity,
+  onRefresh,
+  probing,
+  checkResult,
+}: Props) {
+  const { t } = useTranslation();
   const d = instance.data;
   const components = componentStatus?.components || [];
   const [editingField, setEditingField] = useState<HostField | null>(null);
@@ -322,9 +344,7 @@ export function InstanceDetailPanel({
         <div className="cluster-resource-list__actions">
           <button className="btn sm" disabled={probing} onClick={onRefresh}>
             {probing
-              ? zh
-                ? '刷新中…'
-                : 'Refreshing…'
+              ? t('instanceDetail.refreshing')
               : t('common.refresh')}
           </button>
         </div>
@@ -368,9 +388,7 @@ export function InstanceDetailPanel({
                           onClick={() => void saveEdit()}
                         >
                           {savingConnectivity
-                            ? zh
-                              ? '保存中…'
-                              : 'Saving…'
+                            ? t('clusterWizard.common.savingShort')
                             : t('common.save')}
                         </button>
                       </>
@@ -381,7 +399,7 @@ export function InstanceDetailPanel({
                         disabled={editingField != null && !editing}
                         onClick={() => beginEdit(item.field, item.value)}
                       >
-                        {zh ? '编辑' : 'Edit'}
+                        {t('common.edit')}
                       </button>
                     )}
                   </div>
@@ -420,23 +438,23 @@ export function InstanceDetailPanel({
 
       {componentStatusError && (
         <div className="card text-danger" role="alert">
-          {zh ? `组件状态读取失败：${componentStatusError}` : `Failed to load component status: ${componentStatusError}`}
+          {t('instanceDetail.failedToLoadComponentStatus', { componentStatusError })}
         </div>
       )}
       {componentStatus?.k8s_error && !componentStatusError && (
         <div className="card text-muted text-sm" role="status">
-          {zh ? `K8s 库存降级：${componentStatus.k8s_error}` : `K8s inventory degraded: ${componentStatus.k8s_error}`}
+          {t('instanceDetail.k8sInventoryDegraded', { k8s_error: componentStatus.k8s_error })}
         </div>
       )}
 
       {componentStatusLoading && !components.length ? (
         <div className="card" role="status">
-          {zh ? '正在读取组件与 Pod…' : 'Loading components and pods…'}
+          {t('instanceDetail.loadingComponentsAndPods')}
         </div>
       ) : (
         <div className="grid grid-cols-1 gap-4">
           {components.map((block) => (
-            <ComponentCard key={block.type} block={block} zh={zh} />
+            <ComponentCard key={block.type} block={block} />
           ))}
         </div>
       )}

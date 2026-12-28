@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, ModelResponseLanguageDefaultApi, UserPreferenceDefaultApi } from '../../../services/api';
 import type { ModelResponseLanguage, PreferredLanguage } from '../../../types/applicationConfig';
 import { toast } from '../../../stores/uiStore';
+import { bumpGuideRevision } from '../../../stores/guideStore';
 import { formatTime } from '../../../utils/format';
 
 interface Props {
@@ -115,6 +116,7 @@ export function OtherConfigTab({ instanceId }: Props) {
       );
       if (failures.length === 0) {
         toast('success', t('success.saved'));
+        bumpGuideRevision();
         return;
       }
       for (const failure of failures) {

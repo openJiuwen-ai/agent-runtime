@@ -3,8 +3,10 @@
 
 Used by ``./deploy.sh up`` when ``MANAGER_RUNTIME_DEFAULTS_ENABLED=true``.
 Content-addressed IDs, scopes skipped, idempotent
-insert by container_id / template_id. Stdlib only; SQL runs via an external
-mysql/psql command provided by the deploy shell wrapper.
+insert by container_id / template_id. After the live rows exist, each imported
+runtime template that still has no published version receives an initial
+``1.0.0`` snapshot. Stdlib only; SQL runs via an external mysql/psql command
+provided by the deploy shell wrapper.
 """
 
 from __future__ import annotations
@@ -71,6 +73,26 @@ _TEMPLATE_COLUMNS = (
     "periodic_refresh_enabled", "periodic_refresh_times", "periodic_refresh_timezone",
     "enabled", "data", "created_at", "updated_at", "reserve1", "reserve2", "reserve3",
     "reserve4", "reserve5",
+)
+_VERSION_COLUMNS = (
+    "template_type", "template_id", "version", "description", "ref_snapshot", "snapshot",
+    "snapshot_version", "snapshot_hash", "data", "created_at", "created_by", "updated_at",
+    "updated_by", "reserve1", "reserve2", "reserve3", "reserve4", "reserve5",
+)
+_INITIAL_CONFIG_VERSION = "1.0.0"
+_TEMPLATE_TYPE_SERVICE = "service_config_template"
+_VERSION_ACTOR = "deploy"
+_VERSION_DESCRIPTION = "部署默认配置初始版本"
+_SECRET_KEYS = frozenset(
+    {
+        "api_key",
+        "secret",
+        "password",
+        "token",
+        "private_key",
+        "access_key",
+        "secret_key",
+    }
 )
 
 
@@ -350,6 +372,169 @@ def _col_list(columns: tuple[str, ...]) -> str:
     return ", ".join(columns)
 
 
+def _json_safe(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value.astimezone(timezone.utc).isoformat()
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_json_safe(item) for item in value]
+    return value
+
+
+def _canonical_hash(*parts: Any) -> str:
+    payload = json.dumps(
+        [_json_safe(part) for part in parts],
+        ensure_ascii=False,
+        sort_keys=True,
+        separators=(",", ":"),
+        default=str,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def _strip_secrets(value: Any) -> Any:
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for key, item in value.items():
+            if str(key).lower() in _SECRET_KEYS:
+                continue
+            out[str(key)] = _strip_secrets(item)
+        return out
+    if isinstance(value, list):
+        return [_strip_secrets(item) for item in value]
+    return _json_safe(value)
+
+
+def _strip_wire_containers_if_any(data: Any) -> dict[str, Any] | None:
+    if not isinstance(data, dict):
+        return data if isinstance(data, dict) else None
+    sync = data.get("config_sync")
+    if not isinstance(sync, dict) or "containers" not in sync:
+        return data
+    out = dict(data)
+    sync_out = {k: v for k, v in sync.items() if k != "containers"}
+    if sync_out:
+        out["config_sync"] = sync_out
+    else:
+        out.pop("config_sync", None)
+    return out or None
+
+
+def _container_row_to_wire(row: dict[str, Any]) -> dict[str, Any]:
+    wire: dict[str, Any] = {
+        "container_id": str(row.get("container_id") or ""),
+        "name": str(row.get("name") or "agent"),
+        "image": str(row.get("image") or ""),
+        "imagePullPolicy": str(row.get("image_pull_policy") or "IfNotPresent"),
+    }
+    for db_key, wire_key in _JSON_WIRE_KEYS:
+        value = row.get(db_key)
+        if value is not None:
+            wire[wire_key] = value
+    return wire
+
+
+def _service_ref_snapshot(row: dict[str, Any]) -> dict[str, Any]:
+    """Match Manager capture_template_ref_snapshot for a runtime template."""
+    init_ids = row.get("reserve5")
+    if init_ids is not None and not isinstance(init_ids, list):
+        init_ids = None
+    sidecar_ids = row.get("sidecar_container_ids")
+    if sidecar_ids is not None and not isinstance(sidecar_ids, list):
+        sidecar_ids = None
+    snapshot = {
+        "template_id": str(row.get("template_id") or ""),
+        "template_name": row.get("template_name"),
+        "description": row.get("description"),
+        "namespace": str(row.get("namespace") or "default"),
+        "node_name": row.get("node_name"),
+        "fs_group": row.get("fs_group"),
+        "pod_name": str(row.get("pod_name") or "agentserver"),
+        "sse_path": str(row.get("sse_path") or "/sse"),
+        "kubeconfig": row.get("kubeconfig"),
+        "ready_timeout": int(row["ready_timeout"]) if row.get("ready_timeout") is not None else 300,
+        "ready_poll_interval": int(row["ready_poll_interval"]) if row.get("ready_poll_interval") is not None else 2,
+        "main_container_id": row.get("main_container_id"),
+        "sidecar_container_ids": sidecar_ids,
+        "init_sidecar_container_ids": init_ids,
+        "volumes": row.get("volumes") if isinstance(row.get("volumes"), list) else None,
+        "pod_labels": dict(row.get("pod_labels") or {}) if isinstance(row.get("pod_labels"), dict) else {},
+        "min_idle_pods": int(row["min_idle_pods"]) if row.get("min_idle_pods") is not None else 0,
+        "pod_concurrency": int(row["pod_concurrency"]) if row.get("pod_concurrency") is not None else 2,
+        "pod_ttl": int(row["pod_ttl"]) if row.get("pod_ttl") is not None else 300,
+        "message_timeout": int(row["message_timeout"]) if row.get("message_timeout") is not None else 600,
+        "scope_concurrency": int(row["scope_concurrency"]) if row.get("scope_concurrency") is not None else 3,
+        "session_ttl": int(row["session_ttl"]) if row.get("session_ttl") is not None else 60,
+        "periodic_refresh_enabled": bool(row.get("periodic_refresh_enabled", False)),
+        "periodic_refresh_times": (
+            list(row.get("periodic_refresh_times") or [])
+            if isinstance(row.get("periodic_refresh_times"), list)
+            else []
+        ),
+        "periodic_refresh_timezone": str(row.get("periodic_refresh_timezone") or "Asia/Shanghai"),
+        "enabled": bool(row.get("enabled", True)),
+        "data": _strip_wire_containers_if_any(row.get("data")),
+    }
+    return _json_safe(snapshot)
+
+
+def _expand_service_snapshot(
+    ref_snapshot: dict[str, Any],
+    containers_by_id: dict[str, dict[str, Any]],
+) -> dict[str, Any] | None:
+    wanted: list[str] = []
+    main_id = str(ref_snapshot.get("main_container_id") or "").strip()
+    if main_id:
+        wanted.append(main_id)
+    sidecar_ids = ref_snapshot.get("sidecar_container_ids") or []
+    init_ids = ref_snapshot.get("init_sidecar_container_ids") or []
+    if isinstance(sidecar_ids, list):
+        wanted.extend(str(item) for item in sidecar_ids if str(item).strip())
+    if isinstance(init_ids, list):
+        wanted.extend(str(item) for item in init_ids if str(item).strip())
+    containers: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for container_id in wanted:
+        if container_id in seen:
+            continue
+        seen.add(container_id)
+        row = containers_by_id.get(container_id)
+        if row is None:
+            continue
+        containers.append(_strip_secrets(_container_row_to_wire(row)))
+    return {"containers": containers} if containers else None
+
+
+def _initial_version_row(
+    template: dict[str, Any],
+    containers_by_id: dict[str, dict[str, Any]],
+    now: datetime,
+) -> dict[str, Any]:
+    ref_snapshot = _service_ref_snapshot(template)
+    snapshot = _expand_service_snapshot(ref_snapshot, containers_by_id)
+    return {
+        "template_type": _TEMPLATE_TYPE_SERVICE,
+        "template_id": template["template_id"],
+        "version": _INITIAL_CONFIG_VERSION,
+        "description": _VERSION_DESCRIPTION,
+        "ref_snapshot": ref_snapshot,
+        "snapshot": snapshot,
+        "snapshot_version": "1",
+        "snapshot_hash": _canonical_hash(ref_snapshot, snapshot),
+        "data": None,
+        "created_at": now,
+        "created_by": _VERSION_ACTOR,
+        "updated_at": now,
+        "updated_by": _VERSION_ACTOR,
+        "reserve1": None,
+        "reserve2": None,
+        "reserve3": None,
+        "reserve4": None,
+        "reserve5": None,
+    }
+
+
 def build_probe_sql(dialect: str, *, schema: str = "") -> str:
     lines: list[str] = []
     if dialect == "postgresql":
@@ -359,6 +544,7 @@ def build_probe_sql(dialect: str, *, schema: str = "") -> str:
         lines.append(
             "SELECT CASE WHEN to_regclass('service_config_container') IS NOT NULL "
             "AND to_regclass('service_config_template') IS NOT NULL "
+            "AND to_regclass('resource_template_version') IS NOT NULL "
             "THEN 'IMPORT_DEFAULTS_TABLES_OK' ELSE 'IMPORT_DEFAULTS_TABLES_MISSING' END;"
         )
     else:
@@ -366,8 +552,10 @@ def build_probe_sql(dialect: str, *, schema: str = "") -> str:
             "SELECT IF(("
             "SELECT COUNT(*) FROM information_schema.tables "
             "WHERE table_schema = DATABASE() "
-            "AND table_name IN ('service_config_container','service_config_template')"
-            ") >= 2, 'IMPORT_DEFAULTS_TABLES_OK', 'IMPORT_DEFAULTS_TABLES_MISSING');"
+            "AND table_name IN ("
+            "'service_config_container','service_config_template','resource_template_version'"
+            ")"
+            ") >= 3, 'IMPORT_DEFAULTS_TABLES_OK', 'IMPORT_DEFAULTS_TABLES_MISSING');"
         )
     return "\n".join(lines) + "\n"
 
@@ -446,6 +634,34 @@ def build_sql(plan: dict[str, Any], dialect: str, *, schema: str = "") -> str:
                 f"SELECT 1 FROM service_config_template WHERE template_id = {tid});"
             )
 
+    containers_by_id = {row["container_id"]: row for row in plan["containers"]}
+    version_now = plan["templates"][0]["created_at"] if plan["templates"] else _utc_now()
+    for template in plan["templates"]:
+        version_row = _initial_version_row(template, containers_by_id, version_now)
+        cols = _col_list(_VERSION_COLUMNS)
+        vals = _row_values(version_row, _VERSION_COLUMNS, dialect)
+        tid = _sql_quote(template["template_id"], dialect)
+        kind = _sql_quote(_TEMPLATE_TYPE_SERVICE, dialect)
+        exists_template = (
+            f"SELECT 1 FROM service_config_template WHERE template_id = {tid}"
+        )
+        exists_version = (
+            "SELECT 1 FROM resource_template_version "
+            f"WHERE template_type = {kind} AND template_id = {tid}"
+        )
+        if dialect == "postgresql":
+            lines.append(
+                f"INSERT INTO resource_template_version ({cols}) "
+                f"SELECT {vals} WHERE EXISTS ({exists_template}) "
+                f"AND NOT EXISTS ({exists_version});"
+            )
+        else:
+            lines.append(
+                f"INSERT INTO resource_template_version ({cols}) "
+                f"SELECT {vals} FROM DUAL WHERE EXISTS ({exists_template}) "
+                f"AND NOT EXISTS ({exists_version});"
+            )
+
     if dialect == "postgresql":
         lines.append(
             "SELECT 'IMPORT_DEFAULTS_RESULT' AS tag, "
@@ -456,7 +672,10 @@ def build_sql(plan: dict[str, Any], dialect: str, *, schema: str = "") -> str:
             "GREATEST(("
             f"SELECT COUNT(*) FROM service_config_template WHERE template_id IN ({tid_list})"
             ") - (SELECT COUNT(*) FROM _import_defaults_before WHERE kind = 'template'), 0) AS created_t, "
-            "(SELECT COUNT(*) FROM _import_defaults_before WHERE kind = 'template') AS skipped_t;"
+            "(SELECT COUNT(*) FROM _import_defaults_before WHERE kind = 'template') AS skipped_t, "
+            "(SELECT COUNT(*) FROM resource_template_version "
+            f"WHERE template_type = 'service_config_template' AND template_id IN ({tid_list})"
+            ") AS published_v;"
         )
     else:
         # MySQL/MariaDB: a TEMPORARY table cannot be opened more than once in the
@@ -478,7 +697,10 @@ def build_sql(plan: dict[str, Any], dialect: str, *, schema: str = "") -> str:
             "GREATEST(("
             f"SELECT COUNT(*) FROM service_config_template WHERE template_id IN ({tid_list})"
             ") - @import_defaults_before_t, 0) AS created_t, "
-            "@import_defaults_before_t AS skipped_t;"
+            "@import_defaults_before_t AS skipped_t, "
+            "(SELECT COUNT(*) FROM resource_template_version "
+            f"WHERE template_type = 'service_config_template' AND template_id IN ({tid_list})"
+            ") AS published_v;"
         )
     # Container IDs include the deployment fingerprint. Inspect saved template
     # references, not just the newly imported row or the wire ID.
@@ -503,8 +725,9 @@ def _preview(plan: dict[str, Any]) -> None:
     _log.info("source=%s", plan["source"])
     _log.info("fingerprint=%s", plan["fingerprint"])
     _log.info(
-        "containers=%s templates=%s",
+        "containers=%s templates=%s initial_versions=%s",
         len(plan["containers"]),
+        len(plan["templates"]),
         len(plan["templates"]),
     )
     for row in plan["containers"]:
@@ -574,12 +797,22 @@ def _parse_result(output: str) -> dict[str, int]:
         # mysql --batch: tab/space separated; psql -t -A: pipe-separated (no spaces).
         parts = re.split(r"[|\s]+", line.strip())
         nums = [p for p in parts if re.fullmatch(r"\d+", p)]
+        if len(nums) >= 5:
+            result = {
+                "created_c": int(nums[-5]),
+                "skipped_c": int(nums[-4]),
+                "created_t": int(nums[-3]),
+                "skipped_t": int(nums[-2]),
+                "published_v": int(nums[-1]),
+            }
+            break
         if len(nums) >= 4:
             result = {
                 "created_c": int(nums[-4]),
                 "skipped_c": int(nums[-3]),
                 "created_t": int(nums[-2]),
                 "skipped_t": int(nums[-1]),
+                "published_v": 0,
             }
             break
     if result is None:
@@ -594,6 +827,7 @@ def _parse_result(output: str) -> dict[str, int]:
             "skipped_c": 0,
             "created_t": 0,
             "skipped_t": 0,
+            "published_v": 0,
         }
     return result
 
@@ -663,12 +897,14 @@ def main() -> None:
                      "Check active Manager template bindings and sync configuration before rollout.")
     stats = _parse_result(output)
     _log.info(
-        "fingerprint=%s containers created=%s skipped=%s templates created=%s skipped=%s",
+        "fingerprint=%s containers created=%s skipped=%s templates created=%s skipped=%s "
+        "initial_versions=%s",
         plan["fingerprint"],
         stats["created_c"],
         stats["skipped_c"],
         stats["created_t"],
         stats["skipped_t"],
+        stats["published_v"],
     )
 
 

@@ -1,7 +1,6 @@
 import { canonicalAgentPath } from './utils/agentTemplateNavigation';
 import { AgentDetailPage } from './pages/AgentDetailPage';
 import { AgentWorkspacePage } from './pages/AgentWorkspacePage';
-import { AgentConnectPage } from './pages/AgentConnectPage';
 import { ConfigurationWizardPage } from './pages/ConfigurationWizardPage';
 import { Component, ReactNode } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
@@ -32,6 +31,7 @@ import { SourceConfigTemplatesPage } from './pages/templates/SourceConfigTemplat
 import { SkillsPage } from './pages/templates/SkillsPage';
 import { ContainerTemplatesPage } from './pages/templates/ContainerTemplatesPage';
 import { ServiceConfigTemplatesPage } from './pages/templates/ServiceConfigTemplatesPage';
+import { ServiceConfigDetailPage } from './pages/ServiceConfigDetailPage';
 import { SafetyGuardrailsPage } from './pages/templates/SafetyGuardrailsPage';
 import { ExecutionGuardrailsPage } from './pages/templates/ExecutionGuardrailsPage';
 import { AdvancedConfigPage } from './pages/templates/AdvancedConfigPage';
@@ -148,8 +148,6 @@ function RouteView() {
   if (legacyAgentPath) return <Navigate to={`/manager${legacyAgentPath}${params.size ? `?${params}` : ''}`} replace />;
   if (path === '/agent-templates') return <AgentWorkspacePage />;
   if (path === '/configuration-wizard') return <ConfigurationWizardPage />;
-  const connect = matchRoute('/agent-templates/:id/connect', path);
-  if (connect) return <AgentConnectPage key={connect.id} id={connect.id} />;
   const agentDetail = matchRoute('/agent-templates/:id', path);
   if (agentDetail) return <AgentDetailPage key={agentDetail.id} id={agentDetail.id} />;
   if (path === '/overview' || path === '/') {
@@ -228,13 +226,17 @@ function RouteView() {
     return <ServiceConfigTemplatesPage />;
   }
   if (path === '/service-config-templates/new') {
-    // 新建已改为列表页内弹窗；保留 /new URL 兼容引导页等跳转入口
+    // 新建仍为列表页内弹窗；保留 /new URL 兼容引导页等跳转入口
     return <ServiceConfigTemplatesPage autoNew />;
   }
-  const serviceConfigEdit = matchRoute('/service-config-templates/:templateId', path);
-  if (serviceConfigEdit) {
-    // 编辑已改为列表页内弹窗；保留 /:templateId URL 兼容历史链接
-    return <ServiceConfigTemplatesPage autoEditId={serviceConfigEdit.templateId} />;
+  const serviceConfigDetail = matchRoute('/service-config-templates/:templateId', path);
+  if (serviceConfigDetail) {
+    return (
+      <ServiceConfigDetailPage
+        key={serviceConfigDetail.templateId}
+        id={serviceConfigDetail.templateId}
+      />
+    );
   }
   if (path === '/users') {
     return <UsersPage />;

@@ -40,6 +40,7 @@ try {
       if (path.endsWith('/orgs')) return reply({ items: [] });
       if (path.endsWith('/agent-resources')) return reply(page(items.agents));
       if (path.endsWith('/service-resources')) return reply(page(items.runtimes));
+      if (path.endsWith('/config/versions/head')) return reply({ latest_version: null, effective_version: null, draft: null, versions: [] });
       throw new Error('Unexpected request: ' + path);
     };
   }

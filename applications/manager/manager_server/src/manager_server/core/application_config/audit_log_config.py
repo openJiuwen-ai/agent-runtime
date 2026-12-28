@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
-"""audit-log 配置：MDB 落盘 + Gateway 推送（对标 logging/memory：先 Gateway 再写库）。"""
+"""audit-log 配置：保存只写 Manager 库；Gateway 同步延后到集群配置下发/注册。"""
 
 from __future__ import annotations
 
@@ -166,21 +166,6 @@ def _row_to_gateway_body(obj: Any) -> dict[str, Any]:
     }
 
 
-def _gateway_body_from_parts(
-    *,
-    flat: Mapping[str, Any],
-    body: Mapping[str, Any],
-    source: str,
-    revision: int,
-) -> dict[str, Any]:
-    return {
-        **dict(flat),
-        "body": dict(body),
-        "source": source,
-        "revision": revision,
-    }
-
-
 async def push_audit_log_config_sync_to_gateway(
     handler: DBHandler,
     cluster_id: str,
@@ -206,7 +191,7 @@ async def push_audit_log_config_sync_to_gateway(
 
 
 class AuditLogConfigService:
-    """Audit-log 配置服务：预检 → 先推 Gateway → 再写 MDB。"""
+    """Audit-log 配置服务：预检后只写 Manager 库。"""
 
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
@@ -241,22 +226,6 @@ class AuditLogConfigService:
             revision = int(getattr(existing, "revision", 1) or 1) + 1
         else:
             revision = 1
-
-        gateway_body = _gateway_body_from_parts(
-            flat=flat,
-            body=body,
-            source=source,
-            revision=revision,
-        )
-        try:
-            await gateway_request(
-                cluster_id,
-                "PUT",
-                _GATEWAY_PATH,
-                gateway_body,
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         if existing is not None:
             update_data: dict[str, Any] = {
@@ -296,11 +265,6 @@ class AuditLogConfigService:
         )
         if existing is None:
             raise ValueError("audit log config not found")
-
-        try:
-            await gateway_request(cluster_id, "DELETE", _GATEWAY_PATH, {})
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         deleted = await self._handler.delete(
             _AUDIT_LOG_CONFIG_TABLE,

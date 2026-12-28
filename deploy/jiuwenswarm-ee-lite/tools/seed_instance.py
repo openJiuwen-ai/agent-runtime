@@ -1,6 +1,8 @@
 # coding: utf-8
 """创建可聊天的实例链:实例+容器模板+服务模板+服务资源+模型模板+Agent模板+Agent资源。
 
+模板先保存草稿并发布版本,集群绑定记下版本号;再保存集群草稿、发布并下发,
+Gateway / Runtime 才会拿到生效配置并创建 scope。
 等价 jiuwenswarm-ee-lite 仓 e2e 的 chat_setup 夹具,用 argparse 便于 shell 调用。
 用法:
   python seed_instance.py --manager http://127.0.0.1:8765 --identity http://127.0.0.1:8770 \
@@ -11,6 +13,7 @@
 
 import argparse
 import sys
+import time
 import uuid
 
 import httpx
@@ -22,6 +25,107 @@ for _stream in (sys.stdout, sys.stderr):
         _stream.reconfigure(encoding="utf-8")
     except Exception:  # noqa: BLE001 - 非 TTY/已重配置场景忽略
         pass
+
+
+def _require_ok(resp: httpx.Response, action: str) -> dict:
+    assert resp.status_code == 200, f"{action} 失败: {resp.status_code} {resp.text}"
+    body = resp.json()
+    assert isinstance(body, dict), f"{action} 响应不是 JSON 对象: {resp.text}"
+    return body
+
+
+def publish_template(
+    client: httpx.Client,
+    base: str,
+    headers: dict[str, str],
+    path_kind: str,
+    template_id: str,
+) -> str:
+    """保存模板草稿并发布,返回版本号(首次为 1.0.0)。"""
+    draft = client.put(
+        f"{base}/api/v1/{path_kind}/{template_id}/draft",
+        headers=headers,
+        json={},
+    )
+    _require_ok(draft, f"保存{path_kind}草稿 {template_id}")
+    published = client.post(
+        f"{base}/api/v1/{path_kind}/{template_id}/versions",
+        headers=headers,
+        json={"description": "ee-lite seed"},
+    )
+    data = _require_ok(published, f"发布{path_kind} {template_id}").get("data") or {}
+    version = str(data.get("version") or "").strip()
+    assert version, f"发布{path_kind}未返回 version: {published.text}"
+    print(f"[seed] {path_kind} {template_id} 已发布 {version}")
+    return version
+
+
+def publish_and_deploy_cluster(
+    client: httpx.Client,
+    base: str,
+    headers: dict[str, str],
+    cluster_id: str,
+) -> str:
+    """从当前现表采集集群草稿,发布后下发,返回版本号。"""
+    draft = client.put(
+        f"{base}/api/v1/instances/{cluster_id}/config/draft",
+        headers=headers,
+        json={},
+    )
+    _require_ok(draft, f"保存集群草稿 {cluster_id}")
+    published = client.post(
+        f"{base}/api/v1/instances/{cluster_id}/config/versions",
+        headers=headers,
+        json={"description": "ee-lite seed"},
+    )
+    data = _require_ok(published, f"发布集群 {cluster_id}").get("data") or {}
+    version = str(data.get("version") or "").strip()
+    assert version, f"发布集群未返回 version: {published.text}"
+    deployed = client.post(
+        f"{base}/api/v1/instances/{cluster_id}/config/versions/{version}/deploy",
+        headers=headers,
+        timeout=180.0,
+    )
+    deployed_data = _require_ok(deployed, f"下发集群 {cluster_id}@{version}").get("data") or {}
+    assert deployed_data.get("is_effective") is True, deployed.text
+    print(f"[seed] 集群 {cluster_id} 已下发 {version}")
+    return version
+
+
+def wait_runtime_scope(
+    client: httpx.Client,
+    runtime: str,
+    pod_concurrency: int,
+    scope_concurrency: int,
+    timeout_s: float = 90.0,
+) -> None:
+    """下发后 Runtime 才建 scope;等到 seed 并发参数出现。"""
+    url = f"{runtime.rstrip('/')}/visualization/scopes"
+    deadline = time.time() + timeout_s
+    last = "尚未请求"
+    while time.time() < deadline:
+        try:
+            resp = client.get(url, timeout=5.0)
+            last = f"{resp.status_code} {resp.text[:300]}"
+            if resp.status_code == 200:
+                scopes = (resp.json() or {}).get("scopes") or []
+                hit = []
+                for scope in scopes:
+                    if scope.get("pod_concurrency") != pod_concurrency:
+                        continue
+                    if scope.get("scope_concurrency") != scope_concurrency:
+                        continue
+                    hit.append(scope)
+                if hit:
+                    print(
+                        f"[seed] runtime scope 已就绪 "
+                        f"pod={pod_concurrency} scope={scope_concurrency}"
+                    )
+                    return
+        except Exception as exc:  # noqa: BLE001 - 轮询阶段网络抖动继续等
+            last = str(exc)
+        time.sleep(1)
+    raise AssertionError(f"下发后 Runtime 未出现 seed scope: {last}")
 
 
 def main() -> None:
@@ -45,7 +149,7 @@ def main() -> None:
     base = args.manager.rstrip("/")
     POD_CONCURRENCY, SCOPE_CONCURRENCY = 20, 400
     idp = args.identity.rstrip("/")
-    c = httpx.Client(timeout=30)
+    c = httpx.Client(timeout=60)
 
     # 1) admin 登录
     r = c.post(f"{idp}/v1/auth/token", data={
@@ -78,6 +182,7 @@ def main() -> None:
         "username": args.user, "password": args.user_password})
     r.raise_for_status()
     user1 = r.json()["access_token"]
+    print(f"[seed] {args.user} 登录 OK")
 
     # 3) 建实例(用户面 HTTP 上游登记到用户面后端)
     name = f"cluster-{uuid.uuid4().hex[:8]}"
@@ -158,7 +263,7 @@ def main() -> None:
     model_tid = r.json()["data"]["template_id"]
     print(f"[seed] 模型模板 {model_tid} OK")
 
-    # 5) Agent 模板(default_model 槽位引用模型模板)
+    # 5) Agent 模板(default_model 槽位引用模型模板);先发布再绑定
     r = c.post(f"{base}/api/v1/agent-templates/", headers=h, json={
         "template_name": f"agent-template-{suffix}",
         "template_ref": {"default_model": [model_tid]},
@@ -166,12 +271,14 @@ def main() -> None:
     })
     assert r.status_code == 200, r.text
     agent_tid = r.json()["data"]["template_id"]
+    agent_ver = publish_template(c, base, h, "agent-templates", agent_tid)
 
     # 6) Agent 资源(实例绑定;match_expr 空 = 无条件匹配所有用户,即"全员可用"
     #    ——实例准入由步骤 9 显式授权,match_expr 置空后上游 auto_bind 不再补写)
     r = c.post(f"{base}/api/v1/instances/{jid}/agent-resources", headers=h, json={
         "resource_name": f"agent-{suffix}",
         "ref_template_id": agent_tid,
+        "ref_version": agent_ver,
         "match_exprs": [""],
     })
     assert r.status_code == 200, r.text
@@ -186,9 +293,11 @@ def main() -> None:
     })
     assert r.status_code == 200, r.text
     agent_tid2 = r.json()["data"]["template_id"]
+    agent_ver2 = publish_template(c, base, h, "agent-templates", agent_tid2)
     r = c.post(f"{base}/api/v1/instances/{jid}/agent-resources", headers=h, json={
         "resource_name": f"agent-{suffix2}",
         "ref_template_id": agent_tid2,
+        "ref_version": agent_ver2,
         "match_exprs": [""],
     })
     assert r.status_code == 200, r.text
@@ -218,8 +327,8 @@ def main() -> None:
     container_id = r.json()["data"]["container_id"]
 
     # 8) 服务模板 + 服务资源(ready_timeout 放宽应对冷启动;
-    #    并发显式声明:单 pod 20、scope 200——不传则落运行时模板默认 2/3。
-    #    max_pods=⌈scope/pod⌉=10,由 autoscaler 维护)
+    #    并发显式声明:单 pod 20、scope 400——不传则落运行时模板默认 2/3。
+    #    max_pods=⌈scope/pod⌉=20,由 autoscaler 维护)
     r = c.post(f"{base}/api/v1/service-config-templates", headers=h, json={
         "template_name": f"service-{suffix}",
         "main_container_id": container_id,
@@ -230,27 +339,41 @@ def main() -> None:
     })
     assert r.status_code == 200, r.text
     service_tid = r.json()["data"]["template_id"]
+    service_ver = publish_template(
+        c, base, h, "service-config-templates", service_tid
+    )
     r = c.post(f"{base}/api/v1/instances/{jid}/service-resources", headers=h, json={
         "resource_name": f"service-resource-{suffix}",
         "ref_template_id": service_tid,
+        "ref_version": service_ver,
         "match_exprs": [""],
     })
     assert r.status_code == 200, r.text
     svc_rid = r.json()["data"]["items"][0]["resource_id"]
 
     # 9) 授权本实例的全部测试用户(match_expr 已置空,上游 auto_bind 不再
-#    自动补写 instance_grant,准入必须显式授权;上游已下线 agent_definition
-#    实体——agent_name 直接取实例 Agent 资源的 resource_name)
+    #    自动补写 instance_grant,准入必须显式授权;上游已下线 agent_definition
+    #    实体——agent_name 直接取实例 Agent 资源的 resource_name)
     r = c.post(f"{base}/api/v1/instances/{jid}/users", headers=h, json={
         "ids": [args.user, "user2"],
     })
     assert r.status_code == 200, r.text
     print(f"[seed] 已授权 {args.user}/user2 使用实例")
 
-    # 9.5) cluster_identity(用户面准入的实例身份):gateway tip 的
-    #     user_plane_auth 需要 gateway 库 cluster_identity 唯一行才知道自己
-    #     属于哪个实例,而 manager 的推送尚未实现该类型(agent-runtime 全仓
-    #     无引用)——seed 直接写行,上游补齐推送后本段可删。
+    # 9.2) 集群默认语言写入 Manager,随下发同步到 Gateway __default__
+    r = c.put(
+        f"{base}/api/v1/instances/{jid}/user-preference-default",
+        headers=h,
+        json={"preferred_language": "zh"},
+    )
+    _require_ok(r, "写入集群默认语言")
+
+    # 9.3) 发布并下发集群配置:Gateway 模板/资源/准入与 Runtime scope 都在这一步生效
+    publish_and_deploy_cluster(c, base, h, jid)
+    wait_runtime_scope(c, args.runtime, POD_CONCURRENCY, SCOPE_CONCURRENCY)
+
+    # 9.5) cluster_identity 兜底:下发已会推 Gateway,这里再写成唯一行,
+    #     避免旧库残留多行触发 user_plane_auth 的 MultipleResultsFound。
     import sqlite3
     from datetime import datetime, timezone
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
@@ -265,9 +388,7 @@ def main() -> None:
         "VALUES (?, ?, 'default', 1, NULL, ?, ?)",
         (jid, name, now, now),
     )
-    # 9.6) preferred_language 默认中文:上游解析链 用户行 → __default__ 行 →
-    #     yaml → "en"——首登无任何行时前端会被切英文。只写 __default__ 兜底行
-    #     (覆盖所有用户);用户自己的行由登录/偏好保存流程自动创建。
+    # 9.6) preferred_language 默认中文兜底:下发后仍保证 __default__ 行为 zh。
     gconn.execute("DELETE FROM user_preference WHERE user_id = '__default__'")
     gconn.execute(
         "INSERT INTO user_preference (user_id, preferred_language, revision, "

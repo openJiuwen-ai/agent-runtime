@@ -47,7 +47,7 @@ async def test_bootstrap_skips_seed_when_already_seeded():
         await bootstrap_gateway_log_masking(handler, "sp-abc")
 
     seed_mock.assert_not_awaited()
-    sync_mock.assert_awaited_once_with(handler, "sp-abc")
+    sync_mock.assert_not_awaited()
     merge_mock.assert_not_awaited()
 
 
@@ -66,7 +66,7 @@ async def test_bootstrap_seeds_once_and_sets_flag():
             "manager_server.core.application_config.log_masking_rule.push_log_masking_rules_sync_to_gateway",
             new_callable=AsyncMock,
             return_value={"success_flag": True},
-        ),
+        ) as sync_mock,
         patch(
             "manager_server.core.instance.instance_service.merge_instance_data",
             new_callable=AsyncMock,
@@ -75,6 +75,7 @@ async def test_bootstrap_seeds_once_and_sets_flag():
         await bootstrap_gateway_log_masking(handler, "sp-new")
 
     seed_mock.assert_awaited_once_with(handler, "sp-new")
+    sync_mock.assert_not_awaited()
     merge_mock.assert_awaited_once_with(
         handler, "sp-new", {"log_masking_seeded": True}
     )

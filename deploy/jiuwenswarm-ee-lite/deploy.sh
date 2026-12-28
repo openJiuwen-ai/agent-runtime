@@ -24,7 +24,7 @@ usage() {
   ./deploy.sh down           运行面停止
   ./deploy.sh manager up     管理面+用户面拉起(identity/manager/manager_web/user_backend/user_web)
   ./deploy.sh manager down   管理面+用户面停止
-  ./deploy.sh bind           配置绑定:播种实例链(实例/模型/Agent 模板/运行时模板/授权/cluster_identity)
+  ./deploy.sh bind           配置绑定:播种实例链(实例/模板发布/资源绑定/集群下发/授权/cluster_identity)
   ./deploy.sh verify         端到端校验:七项断言(存活/落库/并发/准入/握手/聊天/pod)
   ./deploy.sh status         全部进程状态一览
   ./deploy.sh status --watch 状态持续监视(-w 缩写;每秒刷新,Ctrl+C 退出)
@@ -92,7 +92,7 @@ case "$plane" in
   bind)
     # 配置绑定(init 的播种段):需要两平面已在线。幂等——每次播种清掉
     # 上一轮实例并重建整条实例链(新 scope 承载最新模板参数)。
-    step "配置绑定:播种实例链(实例/模型模板/Agent 模板/运行时模板/Agent 定义/授权/cluster_identity)"
+    step "配置绑定:播种实例链(实例/模板发布/资源绑定/集群发布下发/授权/cluster_identity)"
     [[ -f "$PID_DIR/venvs.env" ]] || { fail "缺 $PID_DIR/venvs.env——先执行 up 与 manager up(首次会克隆三仓+建 venv)"; exit 1; }
     bash "$ROOT/60-seed.sh" || exit 1
     jid="$(grep '^SEED_JID=' "$PID_DIR/seed.env" | cut -d= -f2)"

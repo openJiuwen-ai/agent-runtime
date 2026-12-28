@@ -32,6 +32,7 @@ class CreateInstanceAgentResourceBody(BaseModel):
     enabled: bool = True
     expires_at: datetime | None = None
     data: dict[str, Any] | None = None
+    ref_version: str | None = Field(default=None, max_length=32)
 
 
 class UpdateInstanceAgentResourceBody(BaseModel):
@@ -45,6 +46,7 @@ class UpdateInstanceAgentResourceBody(BaseModel):
     enabled: bool = True
     expires_at: datetime | None = None
     data: dict[str, Any] | None = None
+    ref_version: str | None = Field(default=None, max_length=32)
 
 
 class ListInstanceAgentResourcesQuery(BaseModel):
@@ -74,6 +76,7 @@ class CreateInstanceServiceResourceBody(BaseModel):
     enabled: bool = True
     expires_at: datetime | None = None
     data: dict[str, Any] | None = None
+    ref_version: str | None = Field(default=None, max_length=32)
 
 
 class UpdateInstanceServiceResourceBody(BaseModel):
@@ -88,6 +91,7 @@ class UpdateInstanceServiceResourceBody(BaseModel):
     enabled: bool = True
     expires_at: datetime | None = None
     data: dict[str, Any] | None = None
+    ref_version: str | None = Field(default=None, max_length=32)
 
 
 class ListInstanceServiceResourcesQuery(BaseModel):

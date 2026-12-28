@@ -21,6 +21,7 @@ import {
 import { ListSearchInput } from '../../../components/ListSearchInput';
 import { HintTooltip } from '../../../components/HintTooltip';
 import { toast } from '../../../stores/uiStore';
+import { bumpGuideRevision } from '../../../stores/guideStore';
 import { formatTime, truncate } from '../../../utils/format';
 import { INT32_MAX, QUOTA_MAX_BYTES, isNonNegInt32, isQuotaBytes } from '../../../utils/intBounds';
 import { matchExprToEditorString } from '../../../utils/matchExpr';
@@ -380,6 +381,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
         });
       }
       toast('success', t('success.saved'));
+      bumpGuideRevision();
       setModalOpen(false);
       setLowerOpen(false);
       await reload();
@@ -410,6 +412,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
     try {
       await WorkspaceQuotaApi.update(instanceId, row.policy_id, { enabled });
       toast('success', t('success.saved'));
+      bumpGuideRevision();
       await reload();
       onChange?.();
     } catch (e) {
@@ -424,6 +427,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
     try {
       await WorkspaceQuotaApi.remove(instanceId, row.policy_id);
       toast('success', t('success.deleted'));
+      bumpGuideRevision();
       await reload();
       onChange?.();
     } catch (e) {

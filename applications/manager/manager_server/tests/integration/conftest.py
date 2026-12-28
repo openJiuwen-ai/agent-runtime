@@ -178,7 +178,24 @@ async def log_masking_harness(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         _ = cluster_id
         m = method.upper()
         body = dict(business or {})
-        if m == "POST" and path == "/api/v1/log-masking-rules":
+        if m == "PUT" and path == "/api/v1/log-masking-rules":
+            rules = [dict(item) for item in (body.get("rules") or []) if isinstance(item, dict)]
+            incoming_ids = {str(rule.get("rule_id") or "") for rule in rules}
+            existing_rows = await gateway_handler.list_records(
+                gateway_models_mod.LOG_MASKING_RULE_TABLE_DEF.table_name,
+                {"cluster_id": jid},
+            )
+            for row in existing_rows:
+                rid = str(getattr(row, "rule_id", "") or "")
+                if rid and rid not in incoming_ids:
+                    await gateway_rule_mod.apply_log_masking_rule(
+                        {"op": "delete", "rule_id": rid}
+                    )
+            for rule in rules:
+                await gateway_rule_mod.apply_log_masking_rule(
+                    {"op": "create", "rule": rule}
+                )
+        elif m == "POST" and path == "/api/v1/log-masking-rules":
             await gateway_rule_mod.apply_log_masking_rule(
                 {"op": "create", "rule": body}
             )

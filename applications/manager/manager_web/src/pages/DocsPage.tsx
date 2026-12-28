@@ -405,6 +405,7 @@ function PageHeadingTree({
   onToggle: (anchor: string) => void;
   onSelect: (anchor: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <>
       {nodes.map((node) => {
@@ -435,7 +436,7 @@ function PageHeadingTree({
                 <button
                   type="button"
                   className={`docs-heading-toggle ${isOpen ? 'expanded' : ''}`}
-                  aria-label={isOpen ? '收起' : '展开'}
+                  aria-label={isOpen ? t('docs.collapse') : t('docs.expand')}
                   aria-expanded={isOpen}
                   onClick={(e) => {
                     e.stopPropagation();
@@ -657,7 +658,7 @@ export function DocsPage() {
                 }}
               />
             ) : (
-              <p className="text-[var(--muted)]">{lang === 'zh' ? '未找到文档内容。' : 'Document not found.'}</p>
+              <p className="text-[var(--muted)]">{t('docs.notFound')}</p>
             )}
           </article>
 

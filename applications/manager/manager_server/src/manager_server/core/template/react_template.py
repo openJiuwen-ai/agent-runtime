@@ -13,14 +13,11 @@ from manager_server.core.template.push_template_to_gateway import (
     assert_template_deletable,
     assert_template_not_referenced,
     count_agent_template_reference_counts,
-    delete_template_on_referencing_gateways,
-    update_template_on_referencing_gateways,
 )
 from manager_server.core.template.compressor_model_resolver import (
     strip_react_body_compressor_models,
 )
 from manager_server.infrastructure.common import resolve_order_by
-from manager_server.infrastructure.logger import get_logger
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, utc_now
 from manager_server.models.template_models import REACT_TEMPLATE_TABLE_DEF
 from manager_server.schemas.template_schemas import (
@@ -32,7 +29,6 @@ from manager_server.schemas.template_schemas import (
 from manager_server.schemas.template_slot_schemas import REACT_SLOT
 
 _TABLE = REACT_TEMPLATE_TABLE_DEF.table_name
-logger = get_logger(__name__)
 _LIST_ALL_CAP = 10_000
 _ALLOWED_SORT_FIELDS = frozenset({
     "template_name",
@@ -212,8 +208,6 @@ class ReactTemplateService:
             # 压缩器模型不可配：更新路径同样剥离（#9059）。
             updates["body"] = strip_react_body_compressor_models(updates["body"])
 
-        # 先落库再推网关：DB 是配置源头，写库失败时网关未变（一致）；
-        # 推送失败仅记录告警不回滚——DB 已是新配置，重试更新或全量同步可收敛。
         mdb_updates = dict(updates)
         body_value = mdb_updates.pop("body", None)
         if body_value is not None:
@@ -224,19 +218,6 @@ class ReactTemplateService:
         )
         if row is None:
             return None
-        try:
-            await update_template_on_referencing_gateways(
-                self._handler,
-                "react_templates",
-                template_id,
-                updates,
-            )
-        except Exception as exc:
-            logger.warning(
-                "[react_template] push to referencing gateways failed template_id=%s: %s",
-                template_id,
-                exc,
-            )
         counts = await self._reference_counts()
         return row_to_out(row, reference_count=counts.get(str(getattr(row, "template_id", "")), 0))
 
@@ -246,10 +227,5 @@ class ReactTemplateService:
             return False
         await assert_template_deletable(
             self._handler, template_id, "react_templates"
-        )
-        await delete_template_on_referencing_gateways(
-            self._handler,
-            "react_templates",
-            template_id,
         )
         return await self._handler.delete(_TABLE, {"template_id": template_id})

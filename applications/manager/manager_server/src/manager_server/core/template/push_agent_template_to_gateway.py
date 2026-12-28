@@ -93,6 +93,7 @@ async def _build_agent_resource_payload(
         enabled=bool(_g(primary, "enabled", True)),
         expires_at=iso_datetime(_g(primary, "expires_at")),
         data=_g(primary, "data"),
+        ref_version=_g(primary, "reserve1"),
     )
 
 
@@ -107,6 +108,7 @@ def build_agent_resource_gateway_payload(
     enabled: bool = True,
     expires_at: Any = None,
     data: Any = None,
+    ref_version: Any = None,
 ) -> dict[str, Any]:
     """构造下发 Gateway 的 agent resource payload（无 cluster_id / 时间戳）。
 
@@ -122,6 +124,7 @@ def build_agent_resource_gateway_payload(
         "enabled": bool(enabled),
         "expires_at": expires_at,
         "data": data,
+        "ref_version": ref_version,
     }
 
 

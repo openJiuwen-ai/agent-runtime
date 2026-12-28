@@ -8,6 +8,7 @@ globalThis.localStorage = { getItem: () => null, setItem: () => {}, removeItem: 
 const server = await createServer({ configFile: false, server: { middlewareMode: true, hmr: false, ws: false }, appType: 'custom' });
 try {
   const api = await server.ssrLoadModule('/src/services/api.ts');
+  const versionApi = await server.ssrLoadModule('/src/services/configVersionApi.ts');
   const { loadAgentReferences, loadAgentBindings, loadAgentExpertPackages } = await server.ssrLoadModule('/src/services/agentWorkspace.ts');
   const { agentCapabilityTags, agentOptionalCapabilityTags } = await server.ssrLoadModule('/src/utils/agentCapabilityTags.ts');
   await test('capability summary includes optional capabilities only when configured', () => {
@@ -143,9 +144,15 @@ try {
       if (id === 'b') throw new Error('Unavailable');
       return { items: [{ ref_template_id: page === 1 ? 'other' : 'target' }], total: 2, page_size: 1 };
     };
+    versionApi.ClusterConfigVersionApi.head = async (id) => {
+      if (id === 'a') return { effective_version: '1.0.2' };
+      throw new Error('version unavailable');
+    };
     const result = await loadAgentBindings('target');
     assert.equal(result[0].resources.length, 1);
     assert.equal(result[0].resources[0].ref_template_id, 'target');
+    assert.equal(result[0].clusterVersion, '1.0.2');
     assert.equal(result[1].error, 'Unavailable');
+    assert.equal(result[1].clusterVersion, null);
   });
 } finally { await server.close(); }

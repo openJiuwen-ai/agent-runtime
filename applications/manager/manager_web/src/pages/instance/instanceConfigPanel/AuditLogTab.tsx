@@ -3,6 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { ApiError, AuditLogApi } from '../../../services/api';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { toast } from '../../../stores/uiStore';
+import { bumpGuideRevision } from '../../../stores/guideStore';
 import { formatTime } from '../../../utils/format';
 import {
   CONTENT_FIELD_CANDIDATES,
@@ -128,6 +129,7 @@ export function AuditLogTab({ instanceId }: Props) {
       setUpdatedAt(data.updated_at);
       applyForm(mapFromGet(data));
       toast('success', t('success.saved'));
+      bumpGuideRevision();
     } catch (e) {
       toast(
         'danger',
@@ -145,6 +147,7 @@ export function AuditLogTab({ instanceId }: Props) {
       setHasRemoteConfig(false);
       setUpdatedAt(undefined);
       toast('success', t('instanceConfig.auditLog.deleted'));
+      bumpGuideRevision();
     } catch (e) {
       toast(
         'danger',

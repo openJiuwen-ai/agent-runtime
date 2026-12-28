@@ -13,6 +13,7 @@ import { InstanceServiceResourceTab } from './instanceResourcePanel/InstanceServ
 import { WorkspaceNote } from '../../components/WorkspaceNote';
 import { ClusterWorkspaceNavigation, type ClusterWorkspaceSection } from '../../components/ClusterWorkspaceNavigation';
 import { MemoryServicePanel } from './MemoryServicePanel';
+import { ClusterVersionShell } from '../../components/ClusterVersionControls';
 import { ClusterOtherSettingsPanel } from './ClusterOtherSettingsPanel';
 import './instanceDetailPanel/ConnectivityCard.css';
 
@@ -27,6 +28,7 @@ const HOST_MAX = 512;
 
 export function InstanceDetailPage({ instanceId, tab = 'access' }: Props) {
   const { t, i18n } = useTranslation();
+  const zh = i18n.language.startsWith('zh');
   const instance = useAsync(() => InstanceApi.get(instanceId), [instanceId]);
   const componentStatus = useAsync(
     () => (tab === 'status' ? InstanceApi.componentStatus(instanceId) : Promise.resolve(null)),
@@ -37,31 +39,30 @@ export function InstanceDetailPage({ instanceId, tab = 'access' }: Props) {
   const [checkResult, setCheckResult] = useState('');
   const [savingHosts, setSavingHosts] = useState(false);
 
-  const zh = i18n.language.startsWith('zh');
   const tabContext: Record<string, { title: string; body: string }> = {
     access: {
-      title: zh ? '先决定谁能进入这个集群' : 'Start with who can enter this cluster',
-      body: zh ? '选择可以进入当前集群的用户或组织，两者至少配置一种。保存后先配置 Agent资源，再配置运行资源；已保存配置可随时重新查看和修改。' : 'Allow users or organizations into this cluster, then configure Agent resources and runtime resources. Saved settings can be reviewed at any time.',
+      title: t('instanceDetail.startWithWhoCanEnterThis'),
+      body: t('instanceDetail.allowUsersOrOrganizationsIntoThis'),
     },
     status: {
-      title: zh ? '确认连接状态，再验证配置是否可用' : 'Confirm connectivity before validating configuration',
-      body: zh ? '探活只代表管理面能访问组件；Agent 是否能运行，还要同时满足准入、Agent 授权和运行资源条件。' : 'Health checks show management connectivity. Agent execution also requires admission, Agent access and runtime resources.',
+      title: t('instanceDetail.confirmConnectivityBeforeValidatingConfiguration'),
+      body: t('instanceDetail.healthChecksShowManagementConnectivityAgent'),
     },
     agentResources: {
-      title: zh ? '为集群选择可用的 Agent 资源' : 'Choose the Agent resources for this cluster',
-      body: zh ? 'Agent 是可复用定义；只有在当前集群绑定并设置授权范围后，用户面才会向目标用户提供。' : 'Agents are reusable definitions and only become available to users after being bound and authorized for this cluster.',
+      title: t('instanceDetail.chooseTheAgentResourcesForThis'),
+      body: t('instanceDetail.agentsAreReusableDefinitionsAndOnly'),
     },
     serviceResources: {
-      title: zh ? '为 Agent 选择实际运行资源' : 'Choose the runtime resources for Agents',
-      body: zh ? '运行规格是可复用定义；只有在当前集群启用后，运行时才会参与调度。' : 'Runtime profiles are reusable definitions and only participate in scheduling after being enabled for this cluster.',
+      title: t('instanceDetail.chooseTheRuntimeResourcesForAgents'),
+      body: t('instanceDetail.runtimeProfilesAreReusableDefinitionsAnd'),
     },
     memoryService: {
       title: zh ? '配置生效范围' : 'Configuration scope',
       body: zh ? '单 Pod 覆盖优先于集群默认值。Deployment 临时覆盖随 Pod 销毁而结束。' : 'Pod overrides take precedence. Deployment overrides expire with the original Pod.',
     },
     otherSettings: {
-      title: zh ? '集中管理当前集群的运行策略' : 'Manage cluster policies in one place',
-      body: zh ? '通过目录定位日志配置和配额管理，每项独立保存。目录跳转保留本页未保存的填写内容。' : 'Use the directory to find logging and quota settings. Save each section independently. Moving between sections retains unsaved edits.',
+      title: t('instanceDetail.manageClusterPoliciesInOnePlace'),
+      body: t('instanceDetail.useTheDirectoryToFindLogging'),
     },
   };
   const context = tabContext[tab] ?? tabContext.access;
@@ -89,7 +90,7 @@ export function InstanceDetailPage({ instanceId, tab = 'access' }: Props) {
       }
     }
     if (gateway.length > HOST_MAX || runtime.length > HOST_MAX) {
-      toast('warn', zh ? '地址过长' : 'Host too long');
+      toast('warn', t('instanceDetail.hostTooLong'));
       return false;
     }
     setSavingHosts(true);
@@ -117,12 +118,10 @@ export function InstanceDetailPage({ instanceId, tab = 'access' }: Props) {
     try {
       const result = await InstanceApi.probeHealth();
       setCheckResult(
-        zh
-          ? `刷新完成：已探活 ${result.probed} 个地址（跳过 ${result.skipped}），并更新组件与 Pod 状态。`
-          : `Refreshed: probed ${result.probed} endpoints (skipped ${result.skipped}) and updated component/pod status.`,
+        t('instanceDetail.refreshedProbedEndpointsSkippedAndUpdated', { probed: result.probed, skipped: result.skipped }),
       );
     } catch (cause) {
-      toast('danger', zh ? `连接检查失败：${cause instanceof ApiError ? cause.detail : (cause as Error).message}` : `Connectivity check failed: ${(cause as Error).message}`);
+      toast('danger', t('instanceDetail.connectivityCheckFailed', { detail: cause instanceof ApiError ? cause.detail : (cause as Error).message, message: (cause as Error).message }));
     } finally {
       // 探活失败也要刷新本地实例/组件数据（刷新语义，不因 probe 失败卡住旧状态）
       try {
@@ -153,47 +152,62 @@ export function InstanceDetailPage({ instanceId, tab = 'access' }: Props) {
           {t('common.refresh')}
         </button>
         <button className="btn ml-2" onClick={() => navigate('/instances')}>
-          {zh ? '返回集群管理' : 'Return to clusters'}
+          {t('clusterWizard.common.returnToClusters')}
         </button>
       </div>
     );
   }
 
+  const clusterName = instance.data?.cluster_name ?? instanceId;
+  const clusterDescription = instance.data?.description ?? '';
+
   return (
-    <div className={`cluster-detail-page cluster-detail-page--${tab} flex min-w-0 flex-col gap-4`}>
-      <ClusterWorkspaceNavigation
-        instanceId={instanceId}
-        name={instance.data?.cluster_name ?? instanceId}
-        section={section}
-      />
-      <div className="cluster-detail-body w-full min-w-0">
-        {tab === 'otherSettings' ? (
-          <ClusterOtherSettingsPanel instanceId={instanceId} />
-        ) : (
-          <>
-            {tab === 'memoryService' && <MemoryServicePanel key={instanceId} id={instanceId} />}
-            {tab === 'access' && <InstanceAccessPanel instanceId={instanceId} />}
-            {tab === 'agentResources' && <InstanceAgentResourceTab instanceId={instanceId} />}
-            {tab === 'serviceResources' && <InstanceServiceResourceTab instanceId={instanceId} />}
-            {tab === 'status' && (
-              <InstanceDetailPanel
-                instance={instance}
-                componentStatus={componentStatus.data}
-                componentStatusLoading={componentStatus.loading}
-                componentStatusError={componentStatus.error}
-                onSaveConnectivity={saveConnectivity}
-                savingConnectivity={savingHosts}
-                onRefresh={() => void checkConnectivity()}
-                probing={probing}
-                checkResult={checkResult}
-              />
-            )}
-          </>
-        )}
+    <ClusterVersionShell
+      instanceId={instanceId}
+      clusterName={clusterName}
+      header={({ actions, effectiveVersion, draftDirty }) => (
+        <ClusterWorkspaceNavigation
+          instanceId={instanceId}
+          name={clusterName}
+          description={clusterDescription}
+          section={section}
+          onMetaSaved={() => void instance.reload()}
+          effectiveVersion={effectiveVersion}
+          draftDirty={draftDirty}
+          extraActions={actions}
+        />
+      )}
+    >
+      <div className={`cluster-detail-page cluster-detail-page--${tab} flex min-w-0 flex-col gap-4`}>
+        <div className="cluster-detail-body w-full min-w-0">
+          {tab === 'otherSettings' ? (
+            <ClusterOtherSettingsPanel instanceId={instanceId} />
+          ) : (
+            <>
+              {tab === 'memoryService' && <MemoryServicePanel key={instanceId} id={instanceId} />}
+              {tab === 'access' && <InstanceAccessPanel instanceId={instanceId} />}
+              {tab === 'agentResources' && <InstanceAgentResourceTab instanceId={instanceId} />}
+              {tab === 'serviceResources' && <InstanceServiceResourceTab instanceId={instanceId} />}
+              {tab === 'status' && (
+                <InstanceDetailPanel
+                  instance={instance}
+                  componentStatus={componentStatus.data}
+                  componentStatusLoading={componentStatus.loading}
+                  componentStatusError={componentStatus.error}
+                  onSaveConnectivity={saveConnectivity}
+                  savingConnectivity={savingHosts}
+                  onRefresh={() => void checkConnectivity()}
+                  probing={probing}
+                  checkResult={checkResult}
+                />
+              )}
+            </>
+          )}
+        </div>
+        <footer className="cluster-detail-footer">
+          <WorkspaceNote title={context.title}>{context.body}</WorkspaceNote>
+        </footer>
       </div>
-      <footer className="cluster-detail-footer">
-        <WorkspaceNote title={context.title}>{context.body}</WorkspaceNote>
-      </footer>
-    </div>
+    </ClusterVersionShell>
   );
 }

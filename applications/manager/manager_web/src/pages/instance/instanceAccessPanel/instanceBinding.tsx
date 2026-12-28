@@ -38,10 +38,9 @@ export function AddToInstanceModal({
   manageLink?: { page: string; to: string; onPrepare?: (draft: AdmissionDraft) => void };
   initialDraft?: AdmissionDraft;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { navigate } = useRouter();
-  const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
-  const subject = subjectKind === 'orgs' ? tr('组织', 'organizations') : tr('用户', 'users');
+  const subject = subjectKind === 'orgs' ? t('instanceBinding.organizations') : t('instanceBinding.users');
   const { markClean, isDirty } = useFormDirty(true);
   const [sel, setSel] = useState<Set<string>>(() => new Set(initialDraft.ids));
   const [q, setQ] = useState('');
@@ -110,16 +109,16 @@ export function AddToInstanceModal({
         </>
       }
     >
-      {loading ? <div className="admission-picker-empty" role="status">{tr('正在读取可添加的', 'Loading available ')}{subject}…</div>
-        : error ? <div className="admission-picker-empty" role="alert"><strong>{tr('无法读取', 'Could not load ')}{subject}</strong><p>{error}</p><button className="btn" onClick={onReload}>{tr('重试', 'Retry')}</button></div>
+      {loading ? <div className="admission-picker-empty" role="status">{t('instanceBinding.loadingAvailable')}{subject}…</div>
+        : error ? <div className="admission-picker-empty" role="alert"><strong>{t('instanceBinding.couldNotLoad')}{subject}</strong><p>{error}</p><button className="btn" onClick={onReload}>{t('clusterWizard.common.retry')}</button></div>
         : candidates.length === 0 ? <div className="admission-picker-empty">
           <span className="admission-picker-empty__icon" aria-hidden="true">＋</span>
-          <h3>{directoryCount === 0 ? tr(`还没有${subject}，先到管理页创建`, `Create ${subject} to get started`) : tr(`所有${subject}都已添加到此集群`, `All ${subject} are already added`)}</h3>
-          <p>{directoryCount === 0 ? tr(`创建${subject}后，点击管理页的“返回集群准入”即可继续添加。`, 'Create an entry, then use “Return to cluster admission” to continue.') : tr(`可关闭弹窗调整已有准入规则，或前往管理页创建新的${subject}。`, 'Close this dialog to edit existing rules, or create another entry in the directory.')}</p>
-          {manageLink && <button className="btn primary" onClick={openDirectory}>{tr(`前往${manageLink.page}`, `Open ${manageLink.page}`)} →</button>}
+          <h3>{directoryCount === 0 ? t('instanceBinding.createToGetStarted', { subject }) : t('instanceBinding.allAreAlreadyAdded', { subject })}</h3>
+          <p>{directoryCount === 0 ? t('instanceBinding.createAnEntryThenUseReturn', { subject }) : t('instanceBinding.closeThisDialogToEditExisting', { subject })}</p>
+          {manageLink && <button className="btn primary" onClick={openDirectory}>{t('instanceBinding.open', { page: manageLink.page })} →</button>}
         </div> : <>
-        <div className="admission-picker-toolbar"><div><strong>{tr(`选择要添加的${subject}`, `Select ${subject}`)}</strong><p>{tr(`找不到${subject}？可先到管理页创建，再返回继续。`, 'Missing an entry? Create it in the directory, then return here.')}</p></div>{manageLink && <button className="btn" onClick={openDirectory}>{tr(`前往${manageLink.page}`, `Open ${manageLink.page}`)} →</button>}</div>
-        <input className="input w-full mb-2" aria-label={tr(`搜索${subject}`, `Search ${subject}`)} placeholder={tr(`搜索${subject}名称或 ID`, `Search ${subject} by name or ID`)} value={q} onChange={(e) => setQ(e.target.value)} />
+        <div className="admission-picker-toolbar"><div><strong>{t('instanceBinding.select', { subject })}</strong><p>{t('instanceBinding.missingAnEntryCreateItIn', { subject })}</p></div>{manageLink && <button className="btn" onClick={openDirectory}>{t('instanceBinding.open', { page: manageLink.page })} →</button>}</div>
+        <input className="input w-full mb-2" aria-label={t('instanceBinding.search', { subject })} placeholder={t('instanceBinding.searchByNameOrId', { subject })} value={q} onChange={(e) => setQ(e.target.value)} />
         <div className="admission-picker-list">
         {filtered.map((c) => (
           <label key={c.id}>
@@ -128,10 +127,10 @@ export function AddToInstanceModal({
           </label>
         ))}
         {filtered.length === 0 && (
-          <div className="admission-picker-empty"><p>{tr(`没有匹配“${q}”的${subject}`, `No ${subject} match “${q}”`)}</p><button className="btn sm" onClick={() => setQ('')}>{tr('清空搜索', 'Clear search')}</button></div>
+          <div className="admission-picker-empty"><p>{t('instanceBinding.noMatch', { q, subject })}</p><button className="btn sm" onClick={() => setQ('')}>{t('instanceBinding.clearSearch')}</button></div>
         )}
       </div>
-      <p className="text-xs text-muted mt-2">{tr(`已选择 ${selectedIds.length} 项 · 前往管理页时保留当前选择和登录设置`, `${selectedIds.length} selected · Your selection and login settings are kept while you visit the directory`)}</p>
+      <p className="text-xs text-muted mt-2">{t('instanceBinding.selectedYourSelectionAndLoginSettings', { length: selectedIds.length })}</p>
       </>}
       {showExpiresAt && canSelect ? (
         <>

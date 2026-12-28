@@ -44,9 +44,7 @@ function MetricIcon({ tone }: { tone: 'api' | 'instances' | 'healthy' | 'attenti
 }
 
 export function OverviewPage() {
-  const { t, i18n } = useTranslation();
-  const zh = i18n.language.startsWith('zh');
-  const tr = (cn: string, en: string) => zh ? cn : en;
+  const { t } = useTranslation();
   const { navigate } = useRouter();
   const instances = useAsync(loadOverviewInstances, []);
   const health = useAsync(() => SystemApi.health(), []);
@@ -57,10 +55,10 @@ export function OverviewPage() {
   const apiStatus = health.loading
     ? '…'
     : health.error
-      ? tr('连接失败', 'Unavailable')
+      ? t('overview.unavailable')
       : health.data?.status === 'ok'
-        ? tr('连接正常', 'Connected')
-        : tr('状态未知', 'Unknown');
+        ? t('overview.connected')
+        : t('overview.unknown');
   const apiTone = health.error ? 'attention' : health.data?.status === 'ok' ? 'healthy' : 'api';
 
   return (
@@ -69,12 +67,12 @@ export function OverviewPage() {
         <div className="overview-hero__glow" aria-hidden="true" />
         <div className="overview-hero__grid" aria-hidden="true" />
         <div className="overview-hero__copy">
-          <p className="overview-hero__eyebrow">{tr('统一管理平台', 'Unified management')}</p>
+          <p className="overview-hero__eyebrow">{t('overview.unifiedManagement')}</p>
           <h1 id="overview-hero-title" className="page-title overview-hero__title">
-            {tr('管理总览', 'Management overview')}
+            {t('overview.managementOverview')}
           </h1>
           <p className="page-subtitle overview-hero__subtitle">
-            {tr('从服务连接到 Agent 使用，掌握配置与运行环境。', 'Manage service connectivity, Agent configuration and environments.')}
+            {t('overview.manageServiceConnectivityAgentConfigurationAnd')}
           </p>
         </div>
         <button
@@ -82,30 +80,30 @@ export function OverviewPage() {
           disabled={instances.loading || health.loading}
           onClick={() => { void instances.reload(); void health.reload(); }}
         >
-          {tr('刷新状态', 'Refresh')}
+          {t('overview.refresh')}
         </button>
       </section>
 
       <div className="overview-metrics">
         <div className={`card overview-metric overview-metric--${apiTone}`}>
           <div className="overview-metric__head">
-            <span className="text-muted">{tr('管理 API', 'Management API')}</span>
+            <span className="text-muted">{t('overview.managementApi')}</span>
             <MetricIcon tone="api" />
           </div>
           <strong>{apiStatus}</strong>
-          <small>{health.error || tr('表示管理服务是否可访问', 'Indicates whether the management service is accessible')}</small>
+          <small>{health.error || t('overview.indicatesWhetherTheManagementServiceIs')}</small>
         </div>
         <div className="card overview-metric overview-metric--instances">
           <div className="overview-metric__head">
-            <span className="text-muted">{tr('服务实例', 'Service instances')}</span>
+            <span className="text-muted">{t('iam.authorizationInstancesTitle')}</span>
             <MetricIcon tone="instances" />
           </div>
           <strong>{instances.data ? rows.length : '—'}</strong>
-          <small>{tr('已接入管理的服务环境', 'Registered service environments')}</small>
+          <small>{t('overview.registeredServiceEnvironments')}</small>
         </div>
         <div className="card overview-metric overview-metric--healthy">
           <div className="overview-metric__head">
-            <span className="text-muted">{tr('组件连接正常', 'Components connected')}</span>
+            <span className="text-muted">{t('overview.componentsConnected')}</span>
             <MetricIcon tone="healthy" />
           </div>
           <strong>{instances.data ? healthy.length : '—'}</strong>
@@ -113,11 +111,11 @@ export function OverviewPage() {
         </div>
         <div className="card overview-metric overview-metric--attention">
           <div className="overview-metric__head">
-            <span className="text-muted">{tr('待检查实例', 'Instances to inspect')}</span>
+            <span className="text-muted">{t('overview.instancesToInspect')}</span>
             <MetricIcon tone="attention" />
           </div>
           <strong>{instances.data ? attention.length : '—'}</strong>
-          <small>{tr('存在离线或未知组件', 'Offline or unknown components')}</small>
+          <small>{t('overview.offlineOrUnknownComponents')}</small>
         </div>
       </div>
 
@@ -126,12 +124,9 @@ export function OverviewPage() {
           <span className="overview-cluster-entry__badge">+</span>
         </div>
         <div className="overview-cluster-entry__copy">
-          <h2 id="overview-cluster-entry-title">{tr('接入服务环境', 'Connect a service environment')}</h2>
+          <h2 id="overview-cluster-entry-title">{t('overview.connectAServiceEnvironment')}</h2>
           <p>
-            {tr(
-              '通过向导将服务接入 Manager，配置集群准入、运行资源和 Agent。',
-              'Use the wizard to connect services to Manager and configure cluster access, runtime resources, and Agents.',
-            )}
+            {t('overview.useTheWizardToConnectServices')}
           </p>
         </div>
         <button
@@ -145,35 +140,35 @@ export function OverviewPage() {
 
       {instances.error && (
         <div className="card text-danger overview-alert" role="alert">
-          {tr('无法读取实例：', 'Unable to load instances: ')}{instances.error}
+          {t('overview.unableToLoadInstances')}{instances.error}
         </div>
       )}
 
       <section className="card overview-environments" aria-labelledby="overview-environments-title">
         <div className="card-header overview-environments__header">
           <div>
-            <h2 id="overview-environments-title">{tr('服务环境', 'Service environments')}</h2>
+            <h2 id="overview-environments-title">{t('overview.serviceEnvironments')}</h2>
             <p className="overview-environments__hint">
-              {tr('优先展示需要关注的实例，便于快速巡检。', 'Instances needing attention appear first for quick inspection.')}
+              {t('overview.instancesNeedingAttentionAppearFirstFor')}
             </p>
           </div>
           <button className="btn overview-environments__link" onClick={() => navigate('/instances')}>
-            {tr('管理集群实例', 'Manage cluster instances')} →
+            {t('overview.manageClusterInstances')} →
           </button>
         </div>
         {instances.loading ? (
-          <p role="status" className="overview-empty">{tr('正在读取服务状态…', 'Loading service status…')}</p>
+          <p role="status" className="overview-empty">{t('overview.loadingServiceStatus')}</p>
         ) : instances.data && !rows.length ? (
-          <p className="overview-empty text-muted">{tr('还没有接入服务实例', 'No service instances connected')}</p>
+          <p className="overview-empty text-muted">{t('overview.noServiceInstancesConnected')}</p>
         ) : instances.data ? (
           <div className="table-wrap overview-environments__table">
             <table className="table">
               <thead>
                 <tr>
-                  <th>{tr('名称', 'Name')}</th>
+                  <th>{t('iam.name')}</th>
                   <th>Gateway</th>
                   <th>Runtime</th>
-                  <th>{tr('操作', 'Actions')}</th>
+                  <th>{t('common.actions')}</th>
                 </tr>
               </thead>
               <tbody>
@@ -187,7 +182,7 @@ export function OverviewPage() {
                     <td><StatusBadge status={r.runtime_status} /></td>
                     <td>
                       <button className="btn ghost sm" onClick={() => navigate(`/instances/${r.cluster_id}/status`)}>
-                        {tr('检查', 'Inspect')} →
+                        {t('overview.inspect')} →
                       </button>
                     </td>
                   </tr>
@@ -200,12 +195,9 @@ export function OverviewPage() {
 
       <WorkspaceNote
         className="overview-note"
-        title={tr('从资源准备到集群配置', 'From resource preparation to cluster setup')}
+        title={t('overview.fromResourcePreparationToClusterSetup')}
       >
-        {tr(
-          'Agent 资源准备可复用定义，Agent 负责组合能力，集群管理负责将准入、运行资源和 Agent 绑定到实际环境。',
-          'Agent resources prepare reusable definitions, Agents compose capabilities, and cluster management binds admission, runtime and Agents to a real environment.',
-        )}
+        {t('overview.agentResourcesPrepareReusableDefinitionsAgents')}
       </WorkspaceNote>
     </div>
   );

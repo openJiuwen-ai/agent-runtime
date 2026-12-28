@@ -173,16 +173,11 @@ async def test_manager_disable_is_pushed_without_removing_projection(
     await rebuild_jid_template_ref_for_gateway(manager_api.handler, "gateway-m5")
 
     manager_api.gateway_sim.calls.clear()
-    await manager_api.patch_json(
+    disabled = await manager_api.patch_json(
         f"/a2a-outbound-templates/{outbound['template_id']}", {"enabled": False}
     )
-    calls = manager_api.gateway_sim.calls
-    patch = next(call for call in calls if call[1] == "PATCH")
-    assert patch[3]["enabled"] is False
-    assert patch[3]["credential"] == {"operation": "keep"}
-    assert "user_enabled" not in patch[3]
-    assert "history" not in patch[3]
-    assert not any(call[1] == "DELETE" for call in calls)
+    assert disabled["enabled"] is False
+    assert manager_api.gateway_sim.calls == []
 
 
 def test_manager_exposes_no_enterprise_a2a_ingress_routes(manager_api: ManagerApiHarness):

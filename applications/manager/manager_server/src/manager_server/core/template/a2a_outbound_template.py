@@ -20,10 +20,7 @@ from manager_server.core.template.a2a_discovery import (
 )
 from manager_server.core.template.a2a_discovery_settings import A2ADiscoverySettingsService
 from manager_server.core.template.push_template_to_gateway import (
-    delete_template_on_referencing_gateways,
     slot_template_pairs_from_template_ref,
-    sync_new_a2a_outbound_to_gateways,
-    update_template_on_referencing_gateways,
 )
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.template_ref import read_template_ref_from_row
@@ -235,7 +232,6 @@ class A2AOutboundTemplateService:
                 "AGENT_ALREADY_REGISTERED", "A2A Agent is already registered"
             ) from exc
         await delete_candidate(self._handler, body.discovery_id)
-        await sync_new_a2a_outbound_to_gateways(self._handler, str(created.template_id))
         return row_to_out(created)
 
     async def refresh(self, template_id: str) -> A2AOutboundTemplateOut | None:
@@ -295,10 +291,6 @@ class A2AOutboundTemplateService:
                 }
             )
         row = await self._handler.update(_TABLE, {"template_id": template_id}, updates)
-        if row is not None and "agent_card" in updates:
-            await update_template_on_referencing_gateways(
-                self._handler, "a2a_outbound_templates", template_id, _row_to_update_sync(row)
-            )
         if row is None:
             return None
         counts = await self._effective_reference_counts()
@@ -346,19 +338,6 @@ class A2AOutboundTemplateService:
             if len(rows) < _REFERENCE_SCAN_PAGE_SIZE:
                 break
             offset += len(rows)
-        sync_errors: list[Exception] = []
-        for row in disabled_rows:
-            try:
-                await update_template_on_referencing_gateways(
-                    self._handler,
-                    "a2a_outbound_templates",
-                    str(row.template_id),
-                    _row_to_update_sync(row),
-                )
-            except Exception as exc:  # keep disabling the remaining affected Agents
-                sync_errors.append(exc)
-        if sync_errors:
-            raise sync_errors[0]
         return len(disabled_rows)
 
     async def confirm_revision(
@@ -383,10 +362,6 @@ class A2AOutboundTemplateService:
                 }
             )
         row = await self._handler.update(_TABLE, {"template_id": template_id}, updates)
-        if accept and row is not None:
-            await update_template_on_referencing_gateways(
-                self._handler, "a2a_outbound_templates", template_id, _row_to_update_sync(row)
-            )
         if row is None:
             return None
         counts = await self._effective_reference_counts()
@@ -451,27 +426,17 @@ class A2AOutboundTemplateService:
             return None
         updates = body.model_dump(exclude_unset=True)
         clear_credential = updates.pop("clear_credential", False)
-        credential_operation = "keep"
         if "credential" in updates:
             credential = (updates.pop("credential") or "").strip()
             if credential:
                 updates["credential"] = credential
-                credential_operation = "replace"
         if clear_credential:
             updates["credential"] = None
-            credential_operation = "clear"
         if not updates:
             counts = await self._effective_reference_counts()
             return row_to_out(existing, reference_count=counts.get(str(existing.template_id), 0))
         updates["updated_at"] = utc_now()
         row = await self._handler.update(_TABLE, {"template_id": template_id}, updates)
-        if row is not None:
-            await update_template_on_referencing_gateways(
-                self._handler,
-                "a2a_outbound_templates",
-                template_id,
-                _row_to_update_sync(row, credential_operation=credential_operation),
-            )
         if row is None:
             return None
         counts = await self._effective_reference_counts()
@@ -495,7 +460,4 @@ class A2AOutboundTemplateService:
             if len(policies) < _REFERENCE_SCAN_PAGE_SIZE:
                 break
             offset += len(policies)
-        await delete_template_on_referencing_gateways(
-            self._handler, "a2a_outbound_templates", template_id
-        )
         return await self._handler.delete(_TABLE, {"template_id": template_id})

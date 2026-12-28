@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
-"""集群默认语言：Manager 库镜像 + 下发 Gateway ``user_preference.__default__``。
+"""集群默认语言：保存只写 Manager 库镜像；Gateway 同步延后到集群配置下发。
 
 无 DELETE：设计 C14，Manager 不提供删除默认行；生命周期仅在有镜像时 push。
 """
@@ -132,14 +132,6 @@ class UserPreferenceDefaultService:
         extras_provided = extras is not _UNSET
         extras_value = _normalize_extras(extras) if extras_provided else None
         now = utc_now()
-        gateway_body: dict[str, Any] = {"preferred_language": lang}
-        if extras_provided:
-            gateway_body["extras"] = extras_value
-        try:
-            await gateway_request(cluster_id, "PUT", _GATEWAY_PATH, gateway_body)
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
-
         existing = await self._handler.get(
             _TABLE,
             {"cluster_id": cluster_id},

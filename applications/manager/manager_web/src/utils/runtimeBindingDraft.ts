@@ -13,6 +13,16 @@ export const emptyRuntimeBindingDraft: RuntimeBindingDraft = {
   addPriority: 0, addMatchExpr: '', addExpiresAt: '',
 };
 
+/** First runtime resource defaults to 0; later ones use current max priority + 1. */
+export function nextRuntimeResourcePriority(
+  rows: Array<{ priority?: number | null }>,
+): number {
+  const values = rows
+    .map((row) => row.priority)
+    .filter((value): value is number => typeof value === 'number' && Number.isFinite(value));
+  return values.length ? Math.max(...values) + 1 : 0;
+}
+
 /** Session-only handoffs are isolated by both signed-in user and cluster. */
 export function runtimeBindingDraftKey(userId: string, clusterId: string): string {
   return `manager:runtime-binding-handoff:${JSON.stringify([userId, clusterId])}`;

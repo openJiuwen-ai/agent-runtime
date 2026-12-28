@@ -28,6 +28,7 @@ import {
 } from '../../utils/templateInUse';
 import { ResourceExportButton, ResourceImportButton } from '../../components/ResourceImportExport';
 import { WorkspaceNote } from '../../components/WorkspaceNote';
+import { MockPublishedVersionBadge } from '../../components/MockResourceVersionPanel';
 
 const MODEL_TYPE_OPTIONS = ['default', 'video', 'audio', 'vision', 'image_gen'] as const;
 const MODEL_PROVIDER_OPTIONS = [
@@ -49,8 +50,7 @@ type ModelTemplateSortField =
   | 'updated_at';
 
 export function ModelTemplatesPage() {
-  const { t, i18n } = useTranslation();
-  const zh = i18n.language.startsWith('zh');
+  const { t } = useTranslation();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
   const { searchInput, setSearchInput, searchQuery } = useListSearch();
@@ -372,7 +372,10 @@ export function ModelTemplatesPage() {
                 return (
                   <tr key={row.template_id}>
                     <td className="align-top">
-                      <div className="text-text-strong font-medium break-words">{row.template_name}</div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="text-text-strong font-medium break-words">{row.template_name}</div>
+                        <MockPublishedVersionBadge resourceKind="model_template" resourceId={row.template_id} />
+                      </div>
                       <div className="text-[11px] text-muted mono break-all" title={row.template_id}>
                         {row.template_id}
                       </div>
@@ -457,10 +460,8 @@ export function ModelTemplatesPage() {
       )}
       <WorkspaceNote title={t('modelTemplate.title')}>
         {t('modelTemplate.subtitle')}
-        {zh ? '。' : '. '}
-        {zh
-          ? '保存后，在 Agent 或集群配置中引用；修改已被引用的资源前，请先查看关联模板和集群。'
-          : 'Reference saved resources from an Agent or cluster configuration. Review linked templates and clusters before changing a referenced resource.'}
+        {t('common.sentenceEnd')}
+        {t('common.referenceSavedResourcesFromAnAgent')}
       </WorkspaceNote>
       </div>
       </div>

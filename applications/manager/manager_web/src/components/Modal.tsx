@@ -57,6 +57,8 @@ interface ModalProps {
   size?: 'md' | 'lg';
   /** 有未保存编辑时，关闭前弹出确认 */
   dirty?: boolean;
+  /** 内嵌详情页：隐藏卡片顶部标题栏，标题改由页面区块展示 */
+  hideHeader?: boolean;
 }
 
 export function Modal({
@@ -67,6 +69,7 @@ export function Modal({
   footer,
   size = 'md',
   dirty = false,
+  hideHeader = false,
 }: ModalProps) {
   const { t } = useTranslation();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -122,10 +125,16 @@ export function Modal({
     if (!inline.target) return null;
     return createPortal(<ModalRequestCloseContext.Provider value={requestClose}><ReadOnlyEditorActionsContext.Provider value={readOnlyActionsTarget}>
       <section className="inline-editor-panel" hidden={!active} aria-label={title}>
-        <div className="modal-header">
-          <div className="modal-title">{title}</div>
-          <button type="button" className="btn ghost sm" onClick={requestClose}>{t('common.back', { defaultValue: '返回上一级' })}</button>
-        </div>
+        {hideHeader ? null : (
+          <div className="modal-header">
+            <div className="modal-title">{title}</div>
+            {!presentation.embedded ? (
+              <button type="button" className="btn ghost sm" onClick={requestClose}>
+                {t('common.back')}
+              </button>
+            ) : null}
+          </div>
+        )}
         <div className="modal-body">
           <fieldset className="inline-editor-fields" disabled={presentation.readOnly}>{children}</fieldset>
           {presentation.readOnly && <div ref={setReadOnlyActionsTarget} className="inline-editor-readonly-actions" />}
@@ -136,7 +145,7 @@ export function Modal({
             <button type="button" className="btn" onClick={() => setConfirmOpen(false)}>{t('common.cancel')}</button>
             <button type="button" className="btn danger" onClick={confirmDiscard}>{t('common.unsavedDiscard')}</button>
           </div>
-        </div> : <div className="modal-footer">{presentation.footer ?? (presentation.readOnly ? <ModalCancelButton>{t('common.back', { defaultValue: '返回上一级' })}</ModalCancelButton> : footer)}</div>}
+        </div> : <div className="modal-footer">{presentation.footer ?? (presentation.readOnly ? <ModalCancelButton>{t('common.back')}</ModalCancelButton> : footer)}</div>}
       </section>
     </ReadOnlyEditorActionsContext.Provider></ModalRequestCloseContext.Provider>, inline.target);
   }

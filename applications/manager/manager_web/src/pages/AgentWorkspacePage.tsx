@@ -10,6 +10,7 @@ import { useRouter } from '../router';
 import { AgentTemplateModal } from './templates/AgentTemplateModal';
 import { Pagination } from '../components/Pagination';
 import { Modal } from '../components/Modal';
+import { CapabilityOverflowPopover } from '../components/CapabilityOverflowPopover';
 import { ConfigRefreshCostHint } from '../components/ConfigRefreshCostHint';
 import { Empty } from '../components/Empty';
 import { Switch } from '../components/Switch';
@@ -21,6 +22,7 @@ import {
 import { ListSearchInput } from '../components/ListSearchInput';
 import { ResourceImportButton, ResourceExportButton } from '../components/ResourceImportExport';
 import { WorkspaceNote } from '../components/WorkspaceNote';
+import { MockPublishedVersionBadge } from '../components/MockResourceVersionPanel';
 import { formatTime, truncate } from '../utils/format';
 import { toast } from '../stores/uiStore';
 import { bumpGuideRevision } from '../stores/guideStore';
@@ -36,8 +38,7 @@ const positive = (value: string | null, fallback: number) => {
 };
 
 export function AgentWorkspacePage() {
-  const { t, i18n } = useTranslation();
-  const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
+  const { t } = useTranslation();
   const { navigate, params } = useRouter();
   const search = params.get('search') || '';
   const status = params.get('status') || '';
@@ -100,7 +101,7 @@ export function AgentWorkspacePage() {
   }, [params, navigate]);
 
   const result = useAsync(async () => {
-    if (invalidReference) throw new Error(tr('资源筛选参数无效，请清除筛选后重试。', 'Invalid resource filter. Clear it and retry.'));
+    if (invalidReference) throw new Error(t('agentWorkspace.invalidResourceFilterClearItAnd'));
     const activeSort = ['template_name', 'description', 'template_id', 'updated_at'].includes(sortField)
       ? sortField as AgentTemplateSortField
       : undefined;
@@ -125,7 +126,6 @@ export function AgentWorkspacePage() {
 
   const templateContext = new URLSearchParams({ returnTo: currentPath, ...(cluster ? { cluster } : {}), ...(params.get('setup') === '1' ? { setup: '1' } : {}) });
   const detailPath = (id: string) => `${catalogPath}/${encodeURIComponent(id)}?${templateContext}`;
-  const bindPath = (id: string) => `${catalogPath}/${encodeURIComponent(id)}/connect?${templateContext}`;
   const returnToCluster = (id?: string) => {
     const target = agentClusterReturnPath(params, id);
     if (target) navigate(target);
@@ -196,22 +196,22 @@ export function AgentWorkspacePage() {
             className="basis-full sm:basis-auto"
           />
           <button className="btn sm" type="button" disabled={result.loading} onClick={() => void result.reload()}>{t('common.refresh')}</button>
-          {filtered && <button className="btn sm ghost" type="button" onClick={clearFilters}>{tr('清除筛选', 'Clear filters')}</button>}
+          {filtered && <button className="btn sm ghost" type="button" onClick={clearFilters}>{t('agentWorkspace.clearFilters')}</button>}
           <ResourceImportButton resourceType="agent-template" onImported={() => { bumpGuideRevision(); void result.reload(); }} />
           <button className="btn primary sm" type="button" onClick={create}>+ {t('agentTemplate.new')}</button>
         </div>
       </div>
 
-      {cluster && <div className="template-context" role="status"><div><strong>{tr('正在为集群准备模板', 'Preparing a template for a cluster')}{context.data ? ` · ${context.data.cluster_name}` : ''}</strong><p>{context.error ? tr('集群信息读取失败。可继续管理模板，返回集群后重试。', 'Could not load cluster information. You can manage templates and retry in the cluster.') : tr('新建后返回此集群继续绑定，也可以直接选择下方已有模板。', 'Create a template and return to bind it, or select an existing template below.')}</p></div><button className="btn sm" onClick={() => returnToCluster()}>{tr('返回集群配置', 'Return to cluster')}</button></div>}
-      {saved && <div className="template-context template-saved" role="status"><div><strong>{tr('模板已保存', 'Template saved')} · {saved.template_name}</strong><p>{tr('接下来将模板绑定到集群，并在集群内检查准入和运行资源。', 'Next, bind it to a cluster and check admission and runtime resources there.')}</p></div><div className="flex flex-wrap gap-2"><button className="btn primary sm" onClick={() => navigate(bindPath(saved.template_id))}>{tr('绑定已有集群', 'Bind to a cluster')}</button><button className="btn sm" onClick={() => navigate(`/configuration-wizard?${new URLSearchParams({ template: saved.template_id, returnTo: currentPath })}`)}>{tr('注册集群并配置', 'Register and configure cluster')}</button><button className="btn ghost sm" onClick={() => setSaved(null)}>{tr('稍后配置', 'Later')}</button></div></div>}
-      {(refType || refId) && <div className="template-filter-note flex justify-between items-center gap-2"><span>{tr('正在查看引用此资源的模板：', 'Templates referencing: ')}<strong>{params.get('refName') || refId || refType}</strong></span>{resourceCatalog && <button className="btn ghost sm" onClick={() => navigate(resourceCatalog)}>{tr('返回资源目录', 'Return to resource catalog')}</button>}</div>}
+      {cluster && <div className="template-context" role="status"><div><strong>{t('agentWorkspace.preparingATemplateForACluster')}{context.data ? ` · ${context.data.cluster_name}` : ''}</strong><p>{context.error ? t('agentWorkspace.couldNotLoadClusterInformationYou') : t('agentWorkspace.createATemplateAndReturnTo')}</p></div><button className="btn sm" onClick={() => returnToCluster()}>{t('agentWorkspace.returnToCluster')}</button></div>}
+      {saved && <div className="template-context template-saved" role="status"><div><strong>{t('agentWorkspace.templateSaved')} · {saved.template_name}</strong><p>{t('agentWorkspace.continueInTheClusterWorkspaceTo')}</p></div><div className="flex flex-wrap gap-2"><button className="btn sm" onClick={() => navigate(`/configuration-wizard?${new URLSearchParams({ template: saved.template_id, returnTo: currentPath })}`)}>{t('agentWorkspace.registerAndConfigureCluster')}</button><button className="btn ghost sm" onClick={() => setSaved(null)}>{t('agentWorkspace.later')}</button></div></div>}
+      {(refType || refId) && <div className="template-filter-note flex justify-between items-center gap-2"><span>{t('agentWorkspace.templatesReferencing')}<strong>{params.get('refName') || refId || refType}</strong></span>{resourceCatalog && <button className="btn ghost sm" onClick={() => navigate(resourceCatalog)}>{t('agentWorkspace.returnToResourceCatalog')}</button>}</div>}
 
       <div className="flex w-full min-w-0 shrink-0 flex-col gap-4">
         <div className="card !p-0" aria-label={t('agentTemplate.title')}>
           {result.error ? (
             <div className="p-4 text-sm text-danger" role="alert">
               {result.error}
-              <button className="btn sm mt-3" onClick={() => void result.reload()}>{tr('重试', 'Retry')}</button>
+              <button className="btn sm mt-3" onClick={() => void result.reload()}>{t('clusterWizard.common.retry')}</button>
             </div>
           ) : result.loading ? (
             <div className="p-4 text-sm text-muted" role="status">{t('common.loading')}</div>
@@ -236,7 +236,7 @@ export function AgentWorkspacePage() {
                         onChange={(value) => handleSortChange('description', value)}
                       />
                     </th>
-                    <th>{tr('能力配置', 'Capabilities')}</th>
+                    <th>{t('agentWorkspace.capabilities')}</th>
                     <th>
                       <TableColumnFilter
                         label={t('common.enabled')}
@@ -276,7 +276,7 @@ export function AgentWorkspacePage() {
                   ) : items.map((agent) => {
                     const capabilities = agentCapabilityTags(
                       agent,
-                      (slot, count) => `${slot === 'source_config' ? tr('源配置', 'Source configs') : t(`policies.templateRef.slots.${slot}`, { defaultValue: slot })}${count > 1 ? ` · ${count}` : ''}`,
+                      (slot, count) => `${slot === 'source_config' ? t('sourceConfigTemplate.title') : t(`policies.templateRef.slots.${slot}`, { defaultValue: slot })}${count > 1 ? ` · ${count}` : ''}`,
                       {
                         uploadLocalSkill: t('agentTemplate.uploadLocalSkill'),
                         allowSkillPublish: t('agentTemplate.allowSkillPublish'),
@@ -287,9 +287,12 @@ export function AgentWorkspacePage() {
                     return (
                       <tr key={agent.template_id}>
                         <td className="align-top">
-                          <button className="agent-name-link text-text-strong font-medium break-words" onClick={() => navigate(detailPath(agent.template_id))}>
-                            {agent.template_name}
-                          </button>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button className="agent-name-link text-text-strong font-medium break-words" onClick={() => navigate(detailPath(agent.template_id))}>
+                              {agent.template_name}
+                            </button>
+                            <MockPublishedVersionBadge resourceKind="agent_template" resourceId={agent.template_id} />
+                          </div>
                           <div className="text-[11px] text-muted mono break-all" title={agent.template_id}>
                             {agent.template_id}
                           </div>
@@ -302,8 +305,15 @@ export function AgentWorkspacePage() {
                             {capabilities.slice(0, 3).map((capability) => (
                               <span className="tag" key={capability.key}>{capability.text}</span>
                             ))}
-                            {capabilities.length > 3 && <button className="btn ghost sm" onClick={() => navigate(detailPath(agent.template_id))}>+{capabilities.length - 3}</button>}
-                            {!capabilities.length && <span className="text-muted">{tr('待配置资源', 'No resources configured')}</span>}
+                            {capabilities.length > 3 && (
+                              <CapabilityOverflowPopover
+                                capabilities={capabilities}
+                                overflowCount={capabilities.length - 3}
+                                label={t('agentWorkspace.allCapabilities')}
+                                onClick={() => navigate(detailPath(agent.template_id))}
+                              />
+                            )}
+                            {!capabilities.length && <span className="text-muted">{t('agentWorkspace.noResourcesConfigured')}</span>}
                           </div>
                         </td>
                         <td className="whitespace-nowrap">
@@ -328,7 +338,7 @@ export function AgentWorkspacePage() {
                           <div className="flex items-center gap-1">
                             <button
                               className="btn sm ghost"
-                              onClick={() => { setEditing(agent); setOpen(true); }}
+                              onClick={() => navigate(detailPath(agent.template_id))}
                             >
                               {t('common.edit')}
                             </button>
@@ -358,8 +368,8 @@ export function AgentWorkspacePage() {
           />
         )}
 
-        <WorkspaceNote title={tr('模板定义能力，集群决定使用方式', 'Templates define capabilities; clusters define their use')}>
-          {tr('这里管理 Agent模板，定义模型、技能与工具等能力。准备运行时模板后，请到「其他 → Agent ID」手动创建二者的组合。Agent模板可绑定到多个集群，集群内分别配置准入、运行资源和使用范围。完成绑定后请到集群配置工作台验证。', 'Manage Agent templates that define models, skills and tools. After preparing a runtime template, create their combination under Other → Agent ID. Reuse Agent templates across clusters and configure admission, runtime resources and usage scope in each cluster, then verify in the cluster workspace.')}
+        <WorkspaceNote title={t('agentWorkspace.templatesDefineCapabilitiesClustersDefineTheir')}>
+          {t('agentWorkspace.manageAgentTemplatesThatDefineModels')}
         </WorkspaceNote>
       </div>
     </div>
@@ -369,7 +379,7 @@ export function AgentWorkspacePage() {
       if (!editing && cluster) returnToCluster(agent.template_id);
       else if (!editing) setSaved(agent);
     }} />
-    <Modal open={!!confirm} title={tr('确认删除模板', 'Confirm delete template')} onClose={() => { if (!busy) setConfirm(null); }} footer={<><button className="btn" disabled={busy} onClick={() => setConfirm(null)}>{tr('取消', 'Cancel')}</button><button className="btn danger" disabled={busy} onClick={() => { if (confirm) void mutate(confirm); }}>{busy ? tr('正在删除…', 'Deleting…') : tr('确认删除', 'Delete')}</button></>}>
+    <Modal open={!!confirm} title={t('agentWorkspace.confirmDeleteTemplate')} onClose={() => { if (!busy) setConfirm(null); }} footer={<><button className="btn" disabled={busy} onClick={() => setConfirm(null)}>{t('deployments.actions.cancel')}</button><button className="btn danger" disabled={busy} onClick={() => { if (confirm) void mutate(confirm); }}>{busy ? t('agentWorkspace.deleting') : t('agentWorkspace.delete')}</button></>}>
       <p className="text-sm">{confirm ? t('agentTemplate.deleteConfirm', { name: confirm.template_name }) : null}</p><ConfigRefreshCostHint scope="template" />
     </Modal>
   </div>;

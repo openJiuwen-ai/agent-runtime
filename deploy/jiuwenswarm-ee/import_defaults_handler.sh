@@ -243,7 +243,7 @@ prepare_manager_defaults_db_vars() {
     || DEPLOY_VARS["MANAGER_DB_PASSWORD"]="${DEPLOY_VARS["DB_ROOT_PASSWORD"]}"
 }
 
-# 产品面 up 成功后调用：按开关导入默认容器/运行时模板（幂等）
+# 产品面 up 成功后调用：按开关导入默认容器/运行时模板（幂等），并为尚无发布版本的运行时模板写入初始版本 1.0.0
 # manager up 不导入——源文件与运行面绑定，管理面只提供落库表
 # 仅当本次 TARGETS 含 runtime（本次确实渲染了 agentserver.json）才导入，
 # 避免 up mariadb / off 模式等误用 conf/ 中上次残留的 agentserver.json

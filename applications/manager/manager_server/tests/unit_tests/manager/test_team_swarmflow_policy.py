@@ -1,15 +1,13 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved.
-"""团队 swarmflow 策略：先推 Gateway 再写 Manager。"""
+"""团队 swarmflow 策略：保存只写 Manager。"""
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
 pytestmark = pytest.mark.unit
-
-_GW = "manager_server.core.quota.team_swarmflow_policy.gateway_request"
 
 _SWARMFLOW = {
     "allowed": False,
@@ -22,7 +20,7 @@ _SWARMFLOW = {
 
 
 @pytest.mark.asyncio
-async def test_upsert_pushes_gateway_before_manager_write():
+async def test_upsert_writes_manager_without_gateway():
     from manager_server.core.quota.team_swarmflow_policy import TeamSwarmflowPolicyService
 
     handler = AsyncMock()
@@ -36,32 +34,20 @@ async def test_upsert_pushes_gateway_before_manager_write():
 
     handler.create = AsyncMock(side_effect=_create)
 
-    async def _gw(*_args, **_kwargs):
-        order.append("gateway")
-        return {"success_flag": True}
+    result = await TeamSwarmflowPolicyService(handler).upsert(
+        cluster_id="cluster_01",
+        policy_name="集群默认放开",
+        policy_desc="测试描述",
+        match_expr="group_id == 'g_sales'",
+        priority=10,
+        swarmflow=dict(_SWARMFLOW),
+    )
 
-    with patch(_GW, new_callable=AsyncMock, side_effect=_gw) as gw_mock:
-        result = await TeamSwarmflowPolicyService(handler).upsert(
-            cluster_id="cluster_01",
-            policy_name="集群默认放开",
-            policy_desc="测试描述",
-            match_expr="group_id == 'g_sales'",
-            priority=10,
-            swarmflow=dict(_SWARMFLOW),
-        )
-
-    assert order == ["gateway", "create"]
+    assert order == ["create"]
     assert result["cluster_id"] == "cluster_01"
     assert result["swarmflow"] == _SWARMFLOW
     assert result["enabled"] is True
-    args = gw_mock.await_args.args
-    assert args[0] == "cluster_01"
-    assert args[1] == "PUT"
-    assert args[2] == "/api/v1/team-swarmflow/policies"
-    # 推送体不含 cluster_id（网关即集群边界），swarmflow 整体 JSON 下发
-    assert "cluster_id" not in args[3]
-    assert args[3]["swarmflow"] == _SWARMFLOW
-    assert args[3]["priority"] == 10
+    assert result["priority"] == 10
 
 
 @pytest.mark.asyncio
@@ -73,13 +59,12 @@ async def test_upsert_allows_none_swarmflow_payload():
     handler.get = AsyncMock(return_value=None)
     handler.create = AsyncMock(side_effect=lambda _t, row: row)
 
-    with patch(_GW, new_callable=AsyncMock, return_value={"success_flag": True}):
-        result = await TeamSwarmflowPolicyService(handler).upsert(
-            cluster_id="cluster_01",
-            match_expr=None,
-            priority=0,
-            swarmflow=None,
-        )
+    result = await TeamSwarmflowPolicyService(handler).upsert(
+        cluster_id="cluster_01",
+        match_expr=None,
+        priority=0,
+        swarmflow=None,
+    )
 
     assert result["swarmflow"] is None
 
@@ -91,32 +76,29 @@ async def test_upsert_rejects_invalid_match_expr():
     handler = AsyncMock()
     handler.list_records = AsyncMock(return_value=[])
 
-    with patch(_GW, new_callable=AsyncMock) as gw_mock:
-        with pytest.raises(ValueError):
-            await TeamSwarmflowPolicyService(handler).upsert(
-                cluster_id="cluster_01",
-                match_expr="service_id == 'x'",
-                swarmflow=dict(_SWARMFLOW),
-            )
-    gw_mock.assert_not_awaited()
+    with pytest.raises(ValueError):
+        await TeamSwarmflowPolicyService(handler).upsert(
+            cluster_id="cluster_01",
+            match_expr="service_id == 'x'",
+            swarmflow=dict(_SWARMFLOW),
+        )
 
 
 @pytest.mark.asyncio
-async def test_upsert_does_not_write_manager_when_gateway_fails():
+async def test_upsert_writes_manager_when_gateway_is_down():
     from manager_server.core.quota.team_swarmflow_policy import TeamSwarmflowPolicyService
 
     handler = AsyncMock()
     handler.list_records = AsyncMock(return_value=[])
     handler.get = AsyncMock(return_value=None)
+    handler.create = AsyncMock(side_effect=lambda _table, row: row)
 
-    with patch(_GW, new_callable=AsyncMock, side_effect=RuntimeError("down")):
-        with pytest.raises(ValueError, match="failed to sync to gateway"):
-            await TeamSwarmflowPolicyService(handler).upsert(
-                cluster_id="cluster_01",
-                swarmflow=dict(_SWARMFLOW),
-            )
-    handler.create.assert_not_awaited()
-    handler.update.assert_not_awaited()
+    result = await TeamSwarmflowPolicyService(handler).upsert(
+        cluster_id="cluster_01",
+        swarmflow=dict(_SWARMFLOW),
+    )
+    handler.create.assert_awaited_once()
+    assert result["swarmflow"] == _SWARMFLOW
 
 
 @pytest.mark.asyncio
@@ -128,21 +110,18 @@ async def test_upsert_rejects_cross_cluster_policy_id():
     handler.list_records = AsyncMock(return_value=[])
     handler.get = AsyncMock(return_value=existing)
 
-    with patch(_GW, new_callable=AsyncMock, return_value={"success_flag": True}) as gw_mock:
-        with pytest.raises(ValueError, match="does not belong"):
-            await TeamSwarmflowPolicyService(handler).upsert(
-                cluster_id="cluster_01",
-                policy_id="p1",
-                swarmflow=dict(_SWARMFLOW),
-            )
-    # 归属校验先于 Gateway 推送，避免在错误集群的 Gateway 上残留策略
-    gw_mock.assert_not_awaited()
+    with pytest.raises(ValueError, match="does not belong"):
+        await TeamSwarmflowPolicyService(handler).upsert(
+            cluster_id="cluster_01",
+            policy_id="p1",
+            swarmflow=dict(_SWARMFLOW),
+        )
     handler.create.assert_not_awaited()
     handler.update.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_delete_pushes_gateway_before_manager_delete():
+async def test_delete_writes_manager_without_gateway():
     from manager_server.core.quota.team_swarmflow_policy import TeamSwarmflowPolicyService
 
     existing = {"cluster_id": "cluster_01", "policy_id": "p1"}
@@ -156,17 +135,9 @@ async def test_delete_pushes_gateway_before_manager_delete():
 
     handler.delete = AsyncMock(side_effect=_delete)
 
-    async def _gw(*_args, **_kwargs):
-        order.append("gateway")
-        return {"success_flag": True}
+    await TeamSwarmflowPolicyService(handler).delete("p1", cluster_id="cluster_01")
 
-    with patch(_GW, new_callable=AsyncMock, side_effect=_gw) as gw_mock:
-        await TeamSwarmflowPolicyService(handler).delete("p1", cluster_id="cluster_01")
-
-    assert order == ["gateway", "delete"]
-    args = gw_mock.await_args.args
-    assert args[1] == "DELETE"
-    assert args[2] == "/api/v1/team-swarmflow/policies/p1"
+    assert order == ["delete"]
 
 
 # --- 请求体 schema：Agent 两项上限必填（缺键 8/32 兜底），仅 Token 预算可留空 ---
@@ -245,25 +216,23 @@ def test_upsert_body_accepts_independent_bounds(agents_per_run, max_agents_total
 
 @pytest.mark.asyncio
 async def test_upsert_rejects_new_policy_exceeding_total():
-    """新建策略即超出关系（64 > 32）时拒绝，Gateway 与落库均不发生。"""
+    """新建策略即超出关系（64 > 32）时拒绝，落库不发生。"""
     from manager_server.core.quota.team_swarmflow_policy import TeamSwarmflowPolicyService
 
     handler = AsyncMock()
     handler.get = AsyncMock(return_value=None)
 
-    with patch(_GW, new_callable=AsyncMock) as gw_mock:
-        with pytest.raises(ValueError, match="must not exceed"):
-            await TeamSwarmflowPolicyService(handler).upsert(
-                cluster_id="cluster_01",
-                swarmflow={
-                    "allowed": True,
-                    "default_enabled": False,
-                    "max_workflows": 16,
-                    "agents_per_run": 64,
-                    "max_agents_total": 32,
-                },
-            )
-    gw_mock.assert_not_awaited()
+    with pytest.raises(ValueError, match="must not exceed"):
+        await TeamSwarmflowPolicyService(handler).upsert(
+            cluster_id="cluster_01",
+            swarmflow={
+                "allowed": True,
+                "default_enabled": False,
+                "max_workflows": 16,
+                "agents_per_run": 64,
+                "max_agents_total": 32,
+            },
+        )
     handler.create.assert_not_awaited()
     handler.update.assert_not_awaited()
 
@@ -286,12 +255,11 @@ async def test_upsert_allows_legacy_violating_pair_when_unchanged():
     )
     handler.update = AsyncMock(side_effect=lambda _t, _f, row: {**dict(row)})
 
-    with patch(_GW, new_callable=AsyncMock, return_value={"success_flag": True}):
-        result = await TeamSwarmflowPolicyService(handler).upsert(
-            cluster_id="cluster_01",
-            policy_id="p1",
-            swarmflow=dict(legacy),
-        )
+    result = await TeamSwarmflowPolicyService(handler).upsert(
+        cluster_id="cluster_01",
+        policy_id="p1",
+        swarmflow=dict(legacy),
+    )
 
     assert result["swarmflow"]["agents_per_run"] == 64
     assert result["swarmflow"]["max_agents_total"] == 32
@@ -299,7 +267,7 @@ async def test_upsert_allows_legacy_violating_pair_when_unchanged():
 
 @pytest.mark.asyncio
 async def test_upsert_rejects_changed_pair_exceeding_total():
-    """存量越界行本次改动了这两项且仍越界：拒绝且不推 Gateway。"""
+    """存量越界行本次改动了这两项且仍越界：拒绝且不落库。"""
     from manager_server.core.quota.team_swarmflow_policy import TeamSwarmflowPolicyService
 
     handler = AsyncMock()
@@ -317,20 +285,18 @@ async def test_upsert_rejects_changed_pair_exceeding_total():
         }
     )
 
-    with patch(_GW, new_callable=AsyncMock) as gw_mock:
-        with pytest.raises(ValueError, match="must not exceed"):
-            await TeamSwarmflowPolicyService(handler).upsert(
-                cluster_id="cluster_01",
-                policy_id="p1",
-                swarmflow={
-                    "allowed": True,
-                    "default_enabled": False,
-                    "max_workflows": 16,
-                    "agents_per_run": 100,
-                    "max_agents_total": 32,
-                },
-            )
-    gw_mock.assert_not_awaited()
+    with pytest.raises(ValueError, match="must not exceed"):
+        await TeamSwarmflowPolicyService(handler).upsert(
+            cluster_id="cluster_01",
+            policy_id="p1",
+            swarmflow={
+                "allowed": True,
+                "default_enabled": False,
+                "max_workflows": 16,
+                "agents_per_run": 100,
+                "max_agents_total": 32,
+            },
+        )
 
 
 @pytest.mark.asyncio
@@ -355,19 +321,18 @@ async def test_upsert_allows_legacy_null_row_toggle():
     )
     handler.update = AsyncMock(side_effect=lambda _t, _f, row: {**dict(row)})
 
-    with patch(_GW, new_callable=AsyncMock, return_value={"success_flag": True}):
-        result = await TeamSwarmflowPolicyService(handler).upsert(
-            cluster_id="cluster_01",
-            policy_id="p1",
-            swarmflow={
-                "allowed": True,
-                "default_enabled": False,
-                "max_workflows": 16,
-                "agents_per_run": 8,
-                "max_agents_total": 32,
-                "swarmflow_budget": None,
-            },
-        )
+    result = await TeamSwarmflowPolicyService(handler).upsert(
+        cluster_id="cluster_01",
+        policy_id="p1",
+        swarmflow={
+            "allowed": True,
+            "default_enabled": False,
+            "max_workflows": 16,
+            "agents_per_run": 8,
+            "max_agents_total": 32,
+            "swarmflow_budget": None,
+        },
+    )
 
     assert result["swarmflow"]["agents_per_run"] == 8
     assert result["swarmflow"]["max_agents_total"] == 32
@@ -394,18 +359,17 @@ async def test_upsert_allows_legacy_half_null_row_toggle():
     )
     handler.update = AsyncMock(side_effect=lambda _t, _f, row: {**dict(row)})
 
-    with patch(_GW, new_callable=AsyncMock, return_value={"success_flag": True}):
-        result = await TeamSwarmflowPolicyService(handler).upsert(
-            cluster_id="cluster_01",
-            policy_id="p1",
-            swarmflow={
-                "allowed": True,
-                "default_enabled": False,
-                "max_workflows": 16,
-                "agents_per_run": 64,
-                "max_agents_total": 32,
-            },
-        )
+    result = await TeamSwarmflowPolicyService(handler).upsert(
+        cluster_id="cluster_01",
+        policy_id="p1",
+        swarmflow={
+            "allowed": True,
+            "default_enabled": False,
+            "max_workflows": 16,
+            "agents_per_run": 64,
+            "max_agents_total": 32,
+        },
+    )
 
     assert result["swarmflow"]["agents_per_run"] == 64
     assert result["swarmflow"]["max_agents_total"] == 32

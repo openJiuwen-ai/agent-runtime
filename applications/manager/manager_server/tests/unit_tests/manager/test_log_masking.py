@@ -76,6 +76,26 @@ async def test_seed_builtin_log_masking_rules_is_idempotent():
     assert "builtin_kv_sensitive" not in created_rule_ids
 
 
+def test_assert_unique_enabled_log_masking_priorities():
+    from manager_server.core.application_config.log_masking_rule import (
+        assert_unique_enabled_log_masking_priorities,
+    )
+
+    assert_unique_enabled_log_masking_priorities(
+        [
+            {"rule_id": "a", "priority": 10, "enabled": True},
+            {"rule_id": "b", "priority": 10, "enabled": False},
+        ]
+    )
+    with pytest.raises(ValueError, match="priority already used"):
+        assert_unique_enabled_log_masking_priorities(
+            [
+                {"rule_id": "a", "priority": 10, "enabled": True},
+                {"rule_id": "b", "priority": 10, "enabled": True},
+            ]
+        )
+
+
 @pytest.mark.asyncio
 async def test_push_log_masking_rules_sync_to_gateway():
     from manager_server.core.application_config.log_masking_rule import (
@@ -111,9 +131,12 @@ async def test_push_log_masking_rules_sync_to_gateway():
     push_mock.assert_awaited_once()
     args, kwargs = push_mock.await_args
     assert args[0] == "sp-sync"
-    assert args[1] == "POST"
+    assert args[1] == "PUT"
     assert args[2] == "/api/v1/log-masking-rules"
-    rule = args[3] if len(args) > 3 else kwargs.get("business")
+    payload = args[3] if len(args) > 3 else kwargs.get("business")
+    rules = payload["rules"]
+    assert len(rules) == 1
+    rule = rules[0]
     assert rule["rule_id"] == "builtin_email"
     assert "id" not in rule
     assert "cluster_id" not in rule
@@ -455,12 +478,7 @@ async def test_rest_update_ignores_source_field():
     ) as push_mock:
         await svc.update("sp-rest", "custom-rule-1", body)
 
-    push_mock.assert_awaited_once()
-    args, kwargs = push_mock.await_args
-    assert args[1] == "PATCH"
-    assert args[2] == "/api/v1/log-masking-rules/custom-rule-1"
-    updates = args[3] if len(args) > 3 else kwargs.get("business")
-    assert "source" not in updates
+    push_mock.assert_not_awaited()
     db_updates = handler.update.await_args.args[2]
     assert "source" not in db_updates
 

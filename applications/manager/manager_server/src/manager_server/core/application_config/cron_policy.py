@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
-"""定时任务面板个数上限：Manager 库 + 下发 Gateway。"""
+"""定时任务面板个数上限：保存只写 Manager 库；Gateway 同步延后到集群配置下发。"""
 
 from __future__ import annotations
 
@@ -91,12 +91,6 @@ class CronPolicyService:
 
         limit = _require_limit(max_jobs_per_user)
         now = utc_now()
-        gateway_body = {"max_jobs_per_user": limit}
-        try:
-            await gateway_request(cluster_id, "PUT", _GATEWAY_PATH, gateway_body)
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
-
         existing = await self._handler.get(
             _CRON_POLICY_TABLE,
             {"cluster_id": cluster_id},
@@ -131,10 +125,6 @@ class CronPolicyService:
         )
         if existing is None:
             raise ValueError("cron policy not found")
-        try:
-            await gateway_request(cluster_id, "DELETE", _GATEWAY_PATH, {})
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
         deleted = await self._handler.delete(
             _CRON_POLICY_TABLE,
             {"cluster_id": cluster_id},

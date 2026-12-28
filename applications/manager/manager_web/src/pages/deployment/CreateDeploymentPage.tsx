@@ -5,16 +5,14 @@ import '../ConfigurationWizardPage.css';
 
 /** 发起任务后进入详情页跟进执行进度。 */
 export function CreateDeploymentPage() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { navigate } = useRouter();
-  const zh = i18n.language.startsWith('zh');
-  const tr = (cn: string, en: string) => zh ? cn : en;
   const leave = () => void navigate('/deployments');
 
   const flow = [
-    [tr('提交任务', 'Submit task'), tr('确认目标命名空间和任务参数', 'Confirm the namespace and task parameters')],
-    [tr('后台执行', 'Run in background'), tr('在任务详情查看执行进度和日志', 'Track progress and logs in the task details')],
-    [tr('查看结果', 'Review result'), tr('查看任务状态和执行结果', 'Review the task status and outcome')],
+    [t('deployments.submitTask'), t('deployments.confirmTheNamespaceAndTaskParameters')],
+    [t('deployments.runInBackground'), t('deployments.trackProgressAndLogsInThe')],
+    [t('deployments.reviewResult'), t('deployments.reviewTheTaskStatusAndOutcome')],
   ];
 
   return <DeploymentTaskForm
@@ -35,12 +33,12 @@ export function CreateDeploymentPage() {
               >
                 ←
               </button>
-              <h1 className="page-title min-w-0">{tr('新建部署任务', 'New deployment task')}</h1>
+              <h1 className="page-title min-w-0">{t('deployments.newDeploymentTask')}</h1>
             </div>
-            <p className="page-subtitle pl-3">{tr('在目标命名空间部署或卸载服务，提交后可在任务详情中查看进度。', 'Deploy or remove services in a namespace, then track progress in the task details.')}</p>
+            <p className="page-subtitle pl-3">{t('deployments.deployOrRemoveServicesInA')}</p>
           </div>
           <div className="cluster-create-header-actions">
-            <span className="tag">{tr('第 1 步 · 提交任务', 'Step 1 · Submit task')}</span>
+            <span className="tag">{t('deployments.step1SubmitTask')}</span>
           </div>
         </div>
 
@@ -48,11 +46,11 @@ export function CreateDeploymentPage() {
 
         <div className="wizard-layout">
           <aside className="card wizard-steps">
-            <h2 className="text-sm font-semibold">{tr('任务流程', 'Task flow')}</h2>
-            <ol className="mt-3 flex flex-col gap-1" aria-label={tr('任务流程', 'Task flow')}>
+            <h2 className="text-sm font-semibold">{t('deployments.taskFlow')}</h2>
+            <ol className="mt-3 flex flex-col gap-1" aria-label={t('deployments.taskFlow')}>
               {flow.map(([title, description], index) => <li key={title} className={'wizard-step ' + (index === 0 ? 'current' : '')} aria-current={index === 0 ? 'step' : undefined}><span className="wizard-step__num">{index + 1}</span><span><strong>{title}</strong><small>{description}</small></span></li>)}
             </ol>
-            {toolVersion && <p className="mt-4 text-xs text-muted">{tr('部署工具版本', 'Deploy tool version')} · <span className="mono">{toolVersion}</span></p>}
+            {toolVersion && <p className="mt-4 text-xs text-muted">{t('deployments.deployToolVersion')} · <span className="mono">{toolVersion}</span></p>}
           </aside>
           <main className="wizard-main">
             {form}
