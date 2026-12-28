@@ -18,10 +18,12 @@ import random
 import re
 import string
 import time
+from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
 from typing import Any
 
 import httpx
+from aiohttp import ClientError
 from openjiuwen_runtime.foundation.security import link_material_sync
 
 from ..containers import (
@@ -55,6 +57,42 @@ WAIT_READY_PROGRESS_SEC = 30    # _wait_ready 进度行间隔（最长 300s 不�
 # （两处各持字面量,改默认须同步）；env
 # AGENT_RUNTIME_HEALTH_PROBE_TIMEOUT 经 RealK8sPodClient 构造注入覆盖。
 HEALTH_PROBE_TIMEOUT = 3.0
+MEMORY_WORKLOAD = "jiuwenswarm-agent-memory"
+
+
+class MemoryWorkloadNotFound(LookupError):
+    """Neither supported Memory workload exists in the Runtime namespace."""
+
+
+class MemoryPodNotFound(LookupError):
+    """The Pod disappeared after the inventory read."""
+
+
+class MemoryPodChanged(RuntimeError):
+    """The Pod no longer matches the UID checked for idleness."""
+
+
+class RolloutInProgress(RuntimeError):
+    """The Memory workload has not converged yet."""
+
+
+def _expected_replicas(workload: Any) -> int:
+    replicas = workload.spec.replicas
+    return 1 if replicas is None else replicas
+
+
+def _rollout_in_progress(kind: str, workload: Any) -> bool:
+    status = workload.status
+    replicas = _expected_replicas(workload)
+    if status is None or status.observed_generation != workload.metadata.generation:
+        return True
+    updated = status.updated_replicas or 0
+    if updated < replicas:
+        return True
+    if kind == "Deployment":
+        return ((status.replicas or 0) > updated or (status.available_replicas or 0) < replicas
+                or (status.unavailable_replicas or 0) > 0)
+    return status.current_revision != status.update_revision or (status.ready_replicas or 0) < replicas
 
 
 def _random_suffix(length: int = 5) -> str:
@@ -1021,6 +1059,100 @@ class RealK8sPodClient(K8sPodClient):
                      namespace, label_selector, len(pods),
                      (time.monotonic() - t0) * 1000)
         return pods
+
+    async def _memory_workload(self):
+        await self.start()
+        client = self._client
+        if client is None:
+            raise DeployFailed("k8s client closed")
+        apps = client.AppsV1Api(self._api_client)
+        for kind, read in (("StatefulSet", apps.read_namespaced_stateful_set),
+                           ("Deployment", apps.read_namespaced_deployment)):
+            try:
+                workload = await read(MEMORY_WORKLOAD, self.default_namespace, _request_timeout=LIST_TIMEOUT)
+                return apps, kind, workload
+            except (client.exceptions.ApiException, ClientError, OSError, RuntimeError) as exc:
+                if getattr(exc, "status", None) != 404:
+                    raise DeployFailed("Cannot read Memory workload") from exc
+        raise MemoryWorkloadNotFound(MEMORY_WORKLOAD)
+
+    async def memory_pods(self):
+        """Include unready Pods for bootstrap, but never push to a terminating UID."""
+        _, kind, workload = await self._memory_workload()
+        core, client = self._core, self._client
+        if core is None or client is None:
+            raise DeployFailed("k8s client closed")
+        try:
+            items = await core.list_namespaced_pod(
+                namespace=self.default_namespace,
+                label_selector=f"app={MEMORY_WORKLOAD}",
+                _request_timeout=LIST_TIMEOUT,
+            )
+        except (client.exceptions.ApiException, ClientError, OSError, RuntimeError) as exc:
+            raise DeployFailed("Cannot list Memory Pods") from exc
+        pods = []
+        for item in items.items:
+            status = item.status
+            phase = status.phase if status else None
+            if item.metadata.deletion_timestamp or phase in {"Succeeded", "Failed"}:
+                continue
+            pods.append({
+                "pod_name": item.metadata.name, "pod_uid": item.metadata.uid,
+                "ip": status.pod_ip if status else None, "ephemeral": kind == "Deployment", "phase": phase,
+                "restarts": sum(c.restart_count for c in (status.container_statuses if status else None) or []),
+                "started_at": status.start_time.isoformat() if status and status.start_time else None,
+                "ready": any(
+                    c.type == "Ready" and c.status == "True"
+                    for c in (status.conditions if status else None) or []
+                ),
+            })
+        return pods, _expected_replicas(workload), _rollout_in_progress(kind, workload)
+
+    async def rollout_restart_memory(self):
+        """Change only the Pod template annotation and leave rollout policy to Kubernetes."""
+        apps, kind, workload = await self._memory_workload()
+        client = self._client
+        if client is None:
+            raise DeployFailed("k8s client closed")
+        version = getattr(workload.metadata, "resource_version", None)
+        if not version:
+            raise DeployFailed("Missing Memory workload resourceVersion")
+        if _rollout_in_progress(kind, workload):
+            raise RolloutInProgress(MEMORY_WORKLOAD)
+        restarted_at = datetime.now(UTC).isoformat().replace("+00:00", "Z")
+        annotations = {"kubectl.kubernetes.io/restartedAt": restarted_at}
+        patch = (apps.patch_namespaced_stateful_set if kind == "StatefulSet"
+                 else apps.patch_namespaced_deployment)
+        try:
+            await patch(MEMORY_WORKLOAD, self.default_namespace,
+                        body={"metadata": {"resourceVersion": version},
+                              "spec": {"template": {"metadata": {"annotations": annotations}}}},
+                        _content_type="application/merge-patch+json", _request_timeout=READ_TIMEOUT)
+        except (client.exceptions.ApiException, ClientError, OSError, RuntimeError) as exc:
+            if getattr(exc, "status", None) == 404:
+                raise MemoryWorkloadNotFound(MEMORY_WORKLOAD) from exc
+            if getattr(exc, "status", None) == 409:
+                raise RolloutInProgress(MEMORY_WORKLOAD) from exc
+            raise DeployFailed("Cannot restart Memory workload") from exc
+        return {"workload_kind": kind, "restarted_at": restarted_at, "restarting": True}
+
+    async def restart_memory_pod(self, name, uid):
+        # Keep the workload grace period. The ordinary AgentServer delete is immediate.
+        core, c = self._core, self._client
+        if core is None or c is None:
+            raise DeployFailed("k8s client closed")
+        body = c.V1DeleteOptions(preconditions=c.V1Preconditions(uid=uid))
+        try:
+            await core.delete_namespaced_pod(
+                name=name, namespace=self.default_namespace, body=body, _request_timeout=DELETE_TIMEOUT,
+            )
+        except (c.exceptions.ApiException, ClientError, OSError, RuntimeError) as exc:
+            status = getattr(exc, "status", None)
+            if status == 404:
+                raise MemoryPodNotFound(name) from exc
+            if status in (409, 412):
+                raise MemoryPodChanged(name) from exc
+            raise DeployFailed("Cannot restart Memory Pod") from exc
 
     async def delete(self, pod_id: str, namespace: str) -> str:
         if not self._loaded:
