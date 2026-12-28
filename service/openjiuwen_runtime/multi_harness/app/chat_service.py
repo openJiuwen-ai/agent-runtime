@@ -73,6 +73,32 @@ logger = logging.getLogger(__name__)
 #: 推送通道里多久没数据就发一条保活注释。
 KEEPALIVE_SECONDS = 15.0
 
+
+def _finalize_frame(
+    answer: str | None,
+    *,
+    phase_id: str,
+    displayed_prefix: str = "",
+    interrupted: bool | None = None,
+) -> ChatFrame:
+    """构建带 output_phase_id 的 chat.final，并剥离已显示前缀。
+
+    三处产出 chat.final 的路径共用——正常终态、接棒队列被清空、事件流早断——
+    保证边界路径与新契约一致：带 phase_id 归属，前缀不重发。``interrupted``
+    为 None 时不写该字段（正常终态），非 None 时写出（中断补发）。
+    """
+    content = str(answer or "")
+    if displayed_prefix and content.startswith(displayed_prefix):
+        content = content[len(displayed_prefix):]
+    payload: dict[str, Any] = {
+        "content": content,
+        "output_phase_id": phase_id,
+        "reason": None,
+    }
+    if interrupted is not None:
+        payload["interrupted"] = interrupted
+    return ChatFrame("chat.final", payload, is_complete=True)
+
 #: 一次最多回放多少条历史。
 HISTORY_LIMIT = 200
 
@@ -361,7 +387,7 @@ class ChatService:
                     ):
                         yield chunk
                     async for chunk in self._chain_followups(
-                        ref, entry.harness, bridge, encode, on_answer, outcome
+                        ref, entry.harness, bridge, encode, on_answer, outcome,
                     ):
                         yield chunk
                 except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
@@ -407,6 +433,8 @@ class ChatService:
         encode: Callable[[ChatFrame], bytes],
         on_answer: Callable[[str], Awaitable[None]],
         outcome: _TurnOutcome,
+        *,
+        displayed_prefix: str = "",
     ) -> AsyncIterator[bytes]:
         """跑一轮并投影事件，直到终态或因交互审批挂起。
 
@@ -430,7 +458,8 @@ class ChatService:
 
         stream = harness.turn_events(receipt.turn_id)
         async for chunk in self._drive_turn(
-            ref, receipt.turn_id, stream, bridge, encode, on_answer, outcome
+            ref, receipt.turn_id, stream, bridge, encode, on_answer, outcome,
+            displayed_prefix=displayed_prefix,
         ):
             yield chunk
 
@@ -485,7 +514,8 @@ class ChatService:
         # 挂起的轮次收尾后，同样要接棒待回落插话（与 chat_stream 的链式回落一致）：
         # 插话可能在恢复驱动的期间登记进来，其回答继续出在本请求这条流上。
         async for chunk in self._chain_followups(
-            ref, harness, bridge, encode, suspended.on_answer, outcome
+            ref, harness, bridge, encode, suspended.on_answer, outcome,
+            displayed_prefix=suspended.displayed_prefix,
         ):
             yield chunk
 
@@ -516,24 +546,29 @@ class ChatService:
         encode: Callable[[ChatFrame], bytes],
         on_answer: Callable[[str], Awaitable[None]],
         outcome: _TurnOutcome,
+        *,
+        displayed_prefix: str = "",
     ) -> AsyncIterator[bytes]:
         """接棒提交待回落插话，直到队列空或再次挂起。
 
         前一轮的终态帧已被 :meth:`_drive_turn` 吞掉（见其中的 ``swallowed`` 分支），
         这里把插话逐条提交成新轮，回复继续出在**调用方那条流**上。最后以最后一轮
         的终态帧收尾；队列被并发清空（如用户按了停止）时补一帧"已中断"收尾。
+
+        每轮各自持有 phase_id 与 displayed_prefix：接棒的新轮回复归到新阶段，
+        已显示前缀不重发。被并发清空时用累积前缀剥离后补发终态帧。
         """
+        prefix = displayed_prefix
         while not outcome.finished and not outcome.suspended:
             followup = await self._take_followup(ref)
             if followup is None:
                 outcome.finished = True
-                yield encode(
-                    ChatFrame(
-                        "chat.final",
-                        {"content": outcome.answer, "interrupted": True, "reason": None},
-                        is_complete=True,
-                    )
-                )
+                yield encode(_finalize_frame(
+                    outcome.answer,
+                    phase_id=f"phase-{uuid.uuid4().hex}",
+                    displayed_prefix=prefix,
+                    interrupted=True,
+                ))
                 return
             await self._record(ref, user_record(self._mask(followup)))
             entry = self._registry.get(ref.session_id, scope=ref.tenant)
@@ -541,7 +576,8 @@ class ChatService:
                 entry.touch()
             try:
                 async for chunk in self._run_turn(
-                    ref, harness, followup, bridge, encode, on_answer, outcome
+                    ref, harness, followup, bridge, encode, on_answer, outcome,
+                    displayed_prefix=prefix,
                 ):
                     yield chunk
             except Exception as exc:  # noqa: BLE001 - 边界必须收敛，流必须收尾
@@ -549,6 +585,9 @@ class ChatService:
                 outcome.finished = True
                 yield encode(error_frame(message=self._error(exc), category="provider_crash"))
                 return
+            # 下一轮接棒时把本轮完整回答累积进前缀，避免重发。
+            if outcome.answer:
+                prefix = prefix + outcome.answer
 
     async def _drive_turn(
         self,
@@ -620,8 +659,8 @@ class ChatService:
                         # 先写历史，再发收尾帧。对方一收到收尾帧就会关连接，写在它后面的
                         # 代码不会执行——历史里助手那一半就永远缺着。
                         await on_answer(outcome.answer)
-                        # Approval ends one HTTP stream; its text remains in the UI.
-                        # Keep full history, but finalize only this continuation.
+                        # 保留原 frame 字段（含 interrupted 等中断标记），只剥离已显示
+                        # 前缀。output_phase_id 已由上面的分支附上。
                         if displayed_prefix and outcome.answer.startswith(displayed_prefix):
                             frame = ChatFrame(
                                 frame.event_type,
@@ -689,18 +728,14 @@ class ChatService:
             outcome.finished = True
             if swallowed:
                 # 吞了终态之后接棒队列被并发清空了（如用户按了停止）：这轮的终态
-                # 还得补上，本流必须以 is_complete 收尾。
-                yield encode(
-                    ChatFrame(
-                        "chat.final",
-                        {
-                            "content": outcome.answer,
-                            "interrupted": True,
-                            "reason": None,
-                        },
-                        is_complete=True,
-                    )
-                )
+                # 还得补上，本流必须以 is_complete 收尾。phase_id 与前缀剥离
+                # 与正常终态分支一致。
+                yield encode(_finalize_frame(
+                    outcome.answer,
+                    phase_id=phase_id,
+                    displayed_prefix=displayed_prefix,
+                    interrupted=True,
+                ))
                 return
             # 事件流在终态之前断了（实例被回收）。必须补一个收尾帧。
             yield encode(

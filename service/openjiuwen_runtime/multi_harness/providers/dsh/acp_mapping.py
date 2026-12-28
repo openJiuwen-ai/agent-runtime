@@ -11,11 +11,17 @@ def apply_update(update: Mapping[str, Any], acc: TurnAccumulator) -> list[Any]:
     kind = update.get('sessionUpdate')
     if kind == 'multi_harness/tool_input_progress':
         name = str(update.get('name') or 'tool')
-        size = int(update.get('bytes') or 0)
+        try:
+            size = int(update.get('bytes') or 0)
+        except (TypeError, ValueError):
+            size = 0
         label = (f'工具参数已生成，等待执行：{name}（{size} 字节）'
                  if update.get('complete') else
                  f'正在生成工具参数：{name}（已接收 {size} 字节）')
-        return [ItemEvent(item_id=str(update['itemId']),
+        item_id = str(update.get('itemId') or '')
+        if not item_id:
+            return []
+        return [ItemEvent(item_id=item_id,
                           item_type='provider:dsh-tool-input', phase=ItemPhase.UPDATED,
                           data={'name': label})]
     if kind in ('agent_message_chunk', 'agent_thought_chunk'):

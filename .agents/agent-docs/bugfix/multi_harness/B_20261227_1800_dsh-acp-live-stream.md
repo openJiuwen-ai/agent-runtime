@@ -219,13 +219,6 @@ agentserver（agent-core 原生实现）的 session metadata 带 `cron_id`，所
 5. 前端检查 `session.cron_id` → 无 → 也不订阅
 
 修复后：步骤 2-5 全部打通，`cron_id` 从 create 到 metadata 到 live 端点全链路回显。
-DOC
-echo "文档已更新"
-echo ""
-echo "=== git diff 统计 ==="
-cd /root/lyl/code/agent-runtime-dsh-submit
-git diff --stat
-
 ## 2026-12-28 15:40 — cron 输出不可见根因定位与修复（0.0.21-cron-id）
 
 ### 根因
