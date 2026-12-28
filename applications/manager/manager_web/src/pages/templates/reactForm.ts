@@ -73,8 +73,6 @@ export interface DialogueCompressorFormState {
   triggerContextRatio: number | null;
   /** 必填（清空保存拦截），默认 0.1（config.yaml::react 出厂值） */
   minTargetContextRatio: number | null;
-  /** 引用模型模板的 template_id；空 = 继承主 Agent 模型 */
-  modelTemplateId: string;
   extraJson: string;
 }
 
@@ -85,8 +83,6 @@ export interface RoundCompressorFormState {
   minTargetContextRatio: number | null;
   /** 必填（清空保存拦截），默认 current_round 4 / round_level 0（config.yaml::react 出厂值） */
   keepRecentMessages: number | null;
-  /** 引用模型模板的 template_id；空 = 继承主 Agent 模型 */
-  modelTemplateId: string;
   extraJson: string;
 }
 
@@ -372,21 +368,18 @@ function defaultContextEngine(): ContextEngineFormState {
     dialogueCompressor: {
       triggerContextRatio: RUNTIME_DEFAULTS.compressorTriggerRatio,
       minTargetContextRatio: RUNTIME_DEFAULTS.compressorMinTargetRatio,
-      modelTemplateId: '',
       extraJson: '',
     },
     currentRoundCompressor: {
       triggerContextRatio: RUNTIME_DEFAULTS.compressorTriggerRatio,
       minTargetContextRatio: RUNTIME_DEFAULTS.compressorMinTargetRatio,
       keepRecentMessages: RUNTIME_DEFAULTS.currentRoundKeepRecentMessages,
-      modelTemplateId: '',
       extraJson: '',
     },
     roundLevelCompressor: {
       triggerContextRatio: RUNTIME_DEFAULTS.compressorTriggerRatio,
       minTargetContextRatio: RUNTIME_DEFAULTS.compressorMinTargetRatio,
       keepRecentMessages: RUNTIME_DEFAULTS.roundLevelKeepRecentMessages,
-      modelTemplateId: '',
       extraJson: '',
     },
     extraJson: '',
@@ -589,12 +582,12 @@ function dialogueCompressorBodyToForm(value: unknown): DialogueCompressorFormSta
   const { known, rest } = splitKnown(v, DIALOGUE_FLAT_KEYS);
   preserveNonConforming(rest, known, 'trigger_context_ratio', (x) => asNumberOrNull(x) !== null);
   preserveNonConforming(rest, known, 'min_target_context_ratio', (x) => asNumberOrNull(x) !== null);
-  preserveNonConforming(rest, known, 'model_template_id', (x) => typeof x === 'string');
+  // model_template_id 已下线（压缩器模型不可配，#9059）：保留在 FLAT_KEYS 中
+  // 是为了从历史 body 里提取并丢弃，避免经 extraJson 原样回写。
   return {
     triggerContextRatio: asNumberOrNull(known.trigger_context_ratio) ?? RUNTIME_DEFAULTS.compressorTriggerRatio,
     minTargetContextRatio:
       asNumberOrNull(known.min_target_context_ratio) ?? RUNTIME_DEFAULTS.compressorMinTargetRatio,
-    modelTemplateId: asString(known.model_template_id, ''),
     extraJson: stringifyOrEmpty(rest),
   };
 }
@@ -605,7 +598,6 @@ function dialogueCompressorFormToBody(form: DialogueCompressorFormState): Record
   // extraJson 已保留非数字历史值时不覆盖。
   writeIfAbsent(out, 'trigger_context_ratio', form.triggerContextRatio ?? RUNTIME_DEFAULTS.compressorTriggerRatio);
   writeIfAbsent(out, 'min_target_context_ratio', form.minTargetContextRatio ?? RUNTIME_DEFAULTS.compressorMinTargetRatio);
-  if (form.modelTemplateId.trim()) out.model_template_id = form.modelTemplateId.trim();
   return nonEmptyOrNull(out);
 }
 
@@ -622,14 +614,13 @@ function roundCompressorBodyToForm(value: unknown, keepRecentDefault: number): R
   preserveNonConforming(rest, known, 'trigger_context_ratio', (x) => asNumberOrNull(x) !== null);
   preserveNonConforming(rest, known, 'min_target_context_ratio', (x) => asNumberOrNull(x) !== null);
   preserveNonConforming(rest, known, 'keep_recent_messages', (x) => asNumberOrNull(x) !== null);
-  preserveNonConforming(rest, known, 'model_template_id', (x) => typeof x === 'string');
+  // model_template_id 已下线（压缩器模型不可配，#9059）：同 dialogue，提取并丢弃。
   return {
     triggerContextRatio: asNumberOrNull(known.trigger_context_ratio) ?? RUNTIME_DEFAULTS.compressorTriggerRatio,
     minTargetContextRatio:
       asNumberOrNull(known.min_target_context_ratio) ?? RUNTIME_DEFAULTS.compressorMinTargetRatio,
     // current_round 与 round_level 的出厂默认不同（4 / 0），由调用方传入。
     keepRecentMessages: asNumberOrNull(known.keep_recent_messages) ?? keepRecentDefault,
-    modelTemplateId: asString(known.model_template_id, ''),
     extraJson: stringifyOrEmpty(rest),
   };
 }
@@ -645,7 +636,6 @@ function roundCompressorFormToBody(
   writeIfAbsent(out, 'min_target_context_ratio', form.minTargetContextRatio ?? RUNTIME_DEFAULTS.compressorMinTargetRatio);
   // current_round 与 round_level 的出厂默认不同（4 / 0），由调用方传入。
   writeIfAbsent(out, 'keep_recent_messages', form.keepRecentMessages ?? keepRecentDefault);
-  if (form.modelTemplateId.trim()) out.model_template_id = form.modelTemplateId.trim();
   return nonEmptyOrNull(out);
 }
 

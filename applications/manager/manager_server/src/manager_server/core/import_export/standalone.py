@@ -19,9 +19,6 @@ from sqlalchemy import insert
 from manager_server.core.template.push_template_to_gateway import (
     slot_template_pairs_from_template_ref,
 )
-from manager_server.core.template.compressor_model_resolver import (
-    extract_react_model_template_ids,
-)
 from manager_server.infrastructure.logger import get_logger
 
 from .cluster import (
@@ -467,18 +464,10 @@ class AgentTemplateAdapter(CatalogAdapter):
                 values.append(_row_dict(row, DEF_BY_TABLE[table]))
             rows[table] = values
 
-        # react / recommendation 会再引用 model_template；补收这些二层模型行。
+        # recommendation 会再引用 model_template；补收这些二层模型行。
+        # react 压缩器的 model_template_id 已随压缩器模型下线而不可配（#9059），
+        # 不再作为模型依赖收集（存量残留字段无运行时语义，导入后会被推送剥离）。
         extra_model_ids: set[str] = set()
-        for react_row in rows.get("react_template", []):
-            data = react_row.get("data")
-            if not isinstance(data, dict):
-                # data 非 dict（异常数据）时无法提取模型引用，记日志避免静默漏收集模型行。
-                logger.warning(
-                    "[export] react template %s data is not a dict; skip model collection",
-                    react_row.get("template_id"),
-                )
-                continue
-            extra_model_ids.update(extract_react_model_template_ids(data))
         for rec_row in rows.get("recommendation_template", []):
             model_id = str(rec_row.get("model") or "").strip()
             if model_id:
@@ -946,17 +935,9 @@ class ReactTemplateAdapter(CatalogAdapter):
     ) -> WorkbookData:
         react_rows = await _rows_by_ids(context.handler, "react_template", resource_ids)
         rows: dict[str, list[dict[str, Any]]] = {"react_template": react_rows}
+        # react 模板历史 body 中可能残留压缩器 model_template_id（已下线不可配，
+        # #9059）：导出不依赖、导入不校验，残留字段由推送路径统一剥离。
         model_ids: set[str] = set()
-        for react_row in react_rows:
-            data = react_row.get("data")
-            if not isinstance(data, dict):
-                # data 非 dict（异常数据）时无法提取模型引用，记日志避免静默漏收集模型行。
-                logger.warning(
-                    "[export] react template %s data is not a dict; skip model collection",
-                    react_row.get("template_id"),
-                )
-                continue
-            model_ids.update(extract_react_model_template_ids(data))
         if model_ids:
             values: list[dict[str, Any]] = []
             for model_id in sorted(model_ids):

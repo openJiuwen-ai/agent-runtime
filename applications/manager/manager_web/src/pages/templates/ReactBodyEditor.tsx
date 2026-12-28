@@ -1,7 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 import { JsonField } from '../../components/JsonField';
-import { ModelTemplateSelect } from '../../components/ModelTemplateSelect';
 import { Switch } from '../../components/Switch';
 import {
   numberOrEmpty,
@@ -508,11 +507,6 @@ export function ReactBodyEditor({ form, onChange }: Props) {
               onChange={(v) => updateDialogueCompressor({ minTargetContextRatio: v })}
               placeholder={String(RUNTIME_DEFAULTS.compressorMinTargetRatio)}
             />
-            <ModelTemplateSelect
-              label={t('reactTemplates.compressorModel')}
-              value={ce.dialogueCompressor.modelTemplateId}
-              onChange={(v) => updateDialogueCompressor({ modelTemplateId: v })}
-            />
             <SectionExtraJson
               label={t('reactTemplates.extraKeys')}
               hint={t('reactTemplates.dialogueExtraHint')}
@@ -542,11 +536,6 @@ export function ReactBodyEditor({ form, onChange }: Props) {
               onChange={(v) => updateCurrentRoundCompressor({ keepRecentMessages: v })}
               placeholder={String(RUNTIME_DEFAULTS.currentRoundKeepRecentMessages)}
             />
-            <ModelTemplateSelect
-              label={t('reactTemplates.compressorModel')}
-              value={ce.currentRoundCompressor.modelTemplateId}
-              onChange={(v) => updateCurrentRoundCompressor({ modelTemplateId: v })}
-            />
             <SectionExtraJson
               label={t('reactTemplates.extraKeys')}
               hint={t('reactTemplates.currentRoundExtraHint')}
@@ -575,11 +564,6 @@ export function ReactBodyEditor({ form, onChange }: Props) {
               integer
               onChange={(v) => updateRoundLevelCompressor({ keepRecentMessages: v })}
               placeholder={String(RUNTIME_DEFAULTS.roundLevelKeepRecentMessages)}
-            />
-            <ModelTemplateSelect
-              label={t('reactTemplates.compressorModel')}
-              value={ce.roundLevelCompressor.modelTemplateId}
-              onChange={(v) => updateRoundLevelCompressor({ modelTemplateId: v })}
             />
             <SectionExtraJson
               label={t('reactTemplates.extraKeys')}
