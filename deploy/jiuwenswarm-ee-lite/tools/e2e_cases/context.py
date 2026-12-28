@@ -85,20 +85,34 @@ class E2EContext:
     # ---- 全链聊天 ----
     def run_chat(self, session_id: str, content: str, timeout: float = 600.0) -> str:
         """走 user_web 隧道的全链聊天;返回 chat.final 内容,失败抛异常。"""
+        return self.run_chat_as(self.user_token, "user1", self.bot, self.org,
+                                session_id, content, timeout)
+
+    def run_chat_as(self, user_token: str, user_id: str, bot_id: str, group_id: str,
+                    session_id: str, content: str, timeout: float = 600.0) -> str:
+        """多租形态:任意 (user, agent, org) 组合的全链聊天。
+
+        租户三元组经 WS 查询参数 + token 声明,gateway 企业模式以准入后的
+        可信三元组路由——三元组任一变化即独立租户实例。
+        """
         import asyncio
         import websockets
 
         url = (f"ws://127.0.0.1:{self.args.user_web_port}/ws"
-               f"?user_id=user1&bot_id={self.bot}&group_id={self.org}")
+               f"?user_id={user_id}&bot_id={bot_id}&group_id={group_id}")
+        headers = {"Authorization": f"Bearer {user_token}",
+                   "Cookie": f"cluster_id={self.jid}; jiuwenclaw_id={self.jid}"}
 
         async def _run() -> str:
             req_id = f"e2e-{session_id}"
             async with websockets.connect(url, open_timeout=30,
-                                          additional_headers=self.ws_headers()) as ws:
+                                          additional_headers=headers) as ws:
+                # chat.send 契约已随上游演化为顶层 content 字符串(与前端
+                # useWebSocket.ts 对齐);旧 messages 数组形态会被 pod 判为
+                # 无可读内容,LLM 收不到用户消息(空转通过)。
                 await ws.send(json.dumps({
                     "type": "req", "id": req_id, "method": "chat.send",
-                    "params": {"session_id": session_id,
-                               "messages": [{"role": "user", "content": content}]},
+                    "params": {"session_id": session_id, "content": content},
                 }, ensure_ascii=False))
                 deadline = asyncio.get_event_loop().time() + timeout
                 while True:

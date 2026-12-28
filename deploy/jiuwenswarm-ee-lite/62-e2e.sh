@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
-# 端到端校验:七项断言(服务存活/绑定落库/scope 参数/用户面准入/WS 握手/全链聊天/pod 拉起)
+# 端到端校验执行器。suite 参数:$1 = full(默认)|basic
+#   full  —— 全部用例(deploy.sh smoke 使用)
+#   basic —— 仅基础 chat 链路用例(准入握手/全链聊天/pod 拉起;verify 等快速校验使用)
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 source "$ROOT/lib/process.sh"
 source "$PID_DIR/venvs.env" 2>/dev/null || true
+
+SUITE="${1:-full}"
 
 [[ -n "${VENV_JIUWENCLAW_PY:-}" && -f "$PID_DIR/seed.env" ]] || {
   fail "需要已同步的 venv 与 seed.env —— 先跑 init/bind(60-seed)"
@@ -11,6 +15,7 @@ source "$PID_DIR/venvs.env" 2>/dev/null || true
 }
 
 "$VENV_JIUWENCLAW_PY" "$ROOT/tools/e2e_check.py" \
+  --suite "$SUITE" \
   --manager "http://127.0.0.1:$PORT_MANAGER" \
   --identity "http://127.0.0.1:$PORT_IDENTITY" \
   --gateway "http://127.0.0.1:$PORT_GATEWAY_WEB" \

@@ -46,7 +46,8 @@ def check_my_case(ctx):
 | `ctx.get_json(url, token)` | GET + JSON 解析 |
 | `ctx.manager_db() / ctx.gateway_db()` | sqlite 连接(直查落库状态) |
 | `ctx.ws_headers() / ctx.ws_url(port)` | WS 准入头部(token+新旧 cookie)与地址 |
-| `ctx.run_chat(session_id, content, timeout)` | 全链聊天,返回 chat.final 文本 |
+| `ctx.run_chat(session_id, content, timeout)` | 全链聊天(user1+seed 默认 bot/org),返回 chat.final 文本 |
+| `ctx.run_chat_as(user_token, user_id, bot_id, group_id, session_id, content)` | 多租形态:任意 (user, agent, org) 组合的全链聊天 |
 
 ## 编写约定
 
@@ -59,4 +60,11 @@ def check_my_case(ctx):
 4. **涉及 LLM 回复的断言**用 `config/mock_llm_replies.json` 的映射规则
    (match→reply,支持 `re:` 正则;每次请求热读,改完即生效),不要在用例里
    硬编码期望回复——用例发"触发串",mock 按映射回固定台词
-5. 用例内**禁止**改库/改状态(verify 是只读体检;改状态是 seed/bind 的职责)
+5. **涉及 LLM 请求内容(如系统提示词/工作空间路径)的断言**用规则里的
+   `asserts` 数组:每项 `{name, field, regex, group}`,field 取
+   `system` / `last_user` / `all_text`;命中的规则每次请求评估一次,
+   结果经 `GET {mock}/assertions` 读取、`POST {mock}/assertions/reset`
+   清空(用例开始前重置,结束后取走,组间天然不混淆)。调试时
+   `GET {mock}/requests/last` 可看最近一次请求全文
+6. 用例内**禁止**改库/改状态(verify 是只读体检;改状态是 seed/bind 的职责;
+   mock LLM 的 /assertions/reset 除外——它是测试自有的观测状态)
