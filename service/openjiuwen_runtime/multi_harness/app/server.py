@@ -351,16 +351,22 @@ def build_app() -> Any:
         data = await service.history_data(session_id, tenant=tenant)
         return JSONResponse(ok_body(request_id_of(request), data))
 
-    async def session_create(request: Request, _tenant: Tenant) -> Mapping[str, Any]:
+    async def session_create(request: Request, tenant: Tenant) -> Mapping[str, Any]:
         """gateway 在第一次对话之前会先调这个，不是可选项。"""
         body = await json_body(request)
         work_mode = body.get("work_mode") or body.get("workMode") or "work"
         try:
-            return create_session_payload(
+            payload = create_session_payload(
                 body, headers=dict(request.headers), work_mode=str(work_mode)
             )
         except SessionCreateError as exc:
             raise ApiError("BAD_REQUEST", str(exc)) from exc
+        # 存 cron_id：网关 /sessions/{id}/live 和前端都靠 session.get_metadata
+        # 回显的 cron_id 判定是否走 cron 实时流。
+        cron_id = str(body.get("cron_id") or "").strip()
+        if cron_id:
+            service.remember_cron_id(payload["session_id"], cron_id, tenant=tenant)
+        return payload
 
     async def session_list(request: Request, tenant: Tenant) -> Mapping[str, Any]:
         query = request.query_params

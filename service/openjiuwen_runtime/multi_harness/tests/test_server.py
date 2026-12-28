@@ -533,6 +533,40 @@ async def test_session_list_metadata_switch_and_delete(make_app: Any) -> None:
     assert history.json()["data"]["messages"] == []
 
 
+@pytest.mark.asyncio
+async def test_cron_id_echoed_in_create_metadata_and_list(make_app: Any) -> None:
+    """cron_id 必须在 session.create / get_metadata / session.list 三处回显。
+
+    网关 ``/sessions/{id}/live`` 靠 ``data.cron_id`` 判定是否走 cron_live_bus；
+    前端靠 ``session.cron_id`` 决定是否订阅实时流。任何一处缺失 → 看不到实时输出。
+    """
+    app = make_app("t-plain")
+    created = await request(
+        app, "POST", "/api/v1/sessions",
+        headers={"X-Request-Id": "r-cron", "X-Session-Id": "web_cron1"},
+        json_body={"cron_id": "job-cron-test"},
+    )
+    assert created.json()["data"]["cron_id"] == "job-cron-test"
+
+    # 发一条消息让 journal 有记录（session.list 只列有消息的会话）
+    await request(app, "POST", "/api/v1/chat/completions", **chat("web_cron1", "搜索AI资讯"))
+
+    meta = await request(app, "GET", "/api/v1/sessions/web_cron1")
+    assert meta.json()["data"]["cron_id"] == "job-cron-test"
+
+    listed = await request(app, "GET", "/api/v1/sessions?limit=10")
+    cron_sessions = [
+        s for s in listed.json()["data"]["sessions"]
+        if s["session_id"] == "web_cron1"
+    ]
+    assert cron_sessions and cron_sessions[0]["cron_id"] == "job-cron-test"
+
+    # 删除后 cron_id 也清掉
+    await request(app, "DELETE", "/api/v1/sessions/web_cron1")
+    meta_after = await request(app, "GET", "/api/v1/sessions/web_cron1")
+    assert "cron_id" not in (meta_after.json().get("data") or {})
+
+
 # --------------------------------------------------------------------------
 # 脱敏
 # --------------------------------------------------------------------------

@@ -185,6 +185,10 @@ class ChatService:
         #: **正在跑那一轮的请求**（父请求）在自己那条流上接棒提交。正文必须出在父流
         #: ——前端只渲染父流，插话请求自己的流它不画（线上缺陷实测）。
         self._steer_followups: dict[_SessionRef, asyncio.Queue[str]] = {}
+        #: cron 会话的 job_id。session.create 时存入，session_metadata /
+        #: session_list 回显——网关 /sessions/{id}/live 靠 data.cron_id
+        #: 判定是否走 cron_live_bus，前端靠它决定是否订阅实时流。
+        self._cron_ids: dict[_SessionRef, str] = {}
 
     @property
     def journal(self) -> Journal:
@@ -858,6 +862,11 @@ class ChatService:
 
     # ---------- 会话管理 ----------
 
+    def remember_cron_id(self, session_id: str, cron_id: str, *, tenant: Tenant) -> None:
+        """记录 cron 会话的 job_id，供 session_metadata / session_list 回显。"""
+        if cron_id:
+            self._cron_ids[_SessionRef(tenant, session_id)] = cron_id
+
     async def session_metadata(self, session_id: str, *, tenant: Tenant) -> dict[str, Any]:
         """会话元数据。只报确实知道的字段——本运行时不支持的特性不返回假值。"""
         summary = await self._journal.summary(session_id, agent_id=tenant.agent_id)
@@ -876,6 +885,9 @@ class ChatService:
                 title=summary["title"],
                 messages=summary["messages"],
             )
+        cron_id = self._cron_ids.get(_SessionRef(tenant, session_id))
+        if cron_id:
+            data["cron_id"] = cron_id
         return data
 
     async def session_list(
@@ -883,6 +895,10 @@ class ChatService:
     ) -> dict[str, Any]:
         """本租户在这个运行时里的会话。"""
         sessions = await self._journal.sessions(agent_id=tenant.agent_id, limit=limit, offset=offset)
+        for session in sessions:
+            cron_id = self._cron_ids.get(_SessionRef(tenant, session.get("session_id", "")))
+            if cron_id:
+                session["cron_id"] = cron_id
         return {
             "sessions": sessions,
             "total": await self._journal.count(agent_id=tenant.agent_id),
@@ -906,6 +922,7 @@ class ChatService:
         await self._discard_suspended(ref, reason="session_deleted")
         self._bridges.pop(ref, None)
         self._steer_followups.pop(ref, None)
+        self._cron_ids.pop(ref, None)
         await self._registry.release(session_id, scope=tenant)
         await self._journal.clear(session_id, agent_id=tenant.agent_id)
         return {"session_id": session_id, "deleted": True}

@@ -65,3 +65,19 @@ def test_unsupported_product_fields_are_not_faked() -> None:
     payload = create_session_payload({})
     for absent in ("moa_enabled", "prewarm_hit", "prewarm_status", "session_equipment"):
         assert absent not in payload
+
+
+def test_cron_id_is_echoed_back() -> None:
+    """cron 会话的 ``cron_id`` 必须原样回显。
+
+    网关 ``/sessions/{id}/live`` 靠 ``data.cron_id`` 判定是否走 cron_live_bus；
+    前端靠 ``session.cron_id`` 决定是否订阅实时流。不回显 → 404 → 看不到输出。
+    """
+    payload = create_session_payload({"cron_id": "job-abc-123"})
+    assert payload["cron_id"] == "job-abc-123"
+
+
+def test_no_cron_id_means_no_field() -> None:
+    """普通会话不带 ``cron_id``：不返回假值（如 ``cron_id: null``）。"""
+    payload = create_session_payload({})
+    assert "cron_id" not in payload
