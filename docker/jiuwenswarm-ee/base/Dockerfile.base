@@ -21,13 +21,22 @@ RUN dnf install -y --allowerasing \
     && dnf clean all \
     && rm -rf /var/cache/dnf
 
-# 统一指向 python3.11
+# 统一指向 python3.11；并打开 /opt/app-root venv 的 include-system-site-packages。
+# 基础镜像的 BASH_ENV=/opt/app-root/bin/activate 会在每个非交互 bash（start.sh、
+# kubectl exec bash）激活 venv 并前置 PATH，venv 基解释器与 uv pip install --system
+# 的目标是同一个 /usr/bin/python3.11：打开开关后裸 python/python3 无论命中 venv
+# 还是 /usr/local/bin 都能导入系统 site-packages 的业务依赖，skills 无需改调用方式。
+# 基础镜像用浮动 latest 标签，venv 内部布局不受本仓控制：删旧行后追加、并断言
+# 最终状态，布局漂移时构建期 fail fast，而不是把问题静默烘进镜像。
 RUN ln -sf /usr/bin/python3.11 /usr/local/bin/python3 \
     && ln -sf /usr/bin/python3.11 /usr/local/bin/python \
     && ln -sf /usr/bin/pip3.11 /usr/local/bin/pip3 \
-    && ln -sf /usr/bin/pip3.11 /usr/local/bin/pip
+    && ln -sf /usr/bin/pip3.11 /usr/local/bin/pip \
+    && sed -i '/^include-system-site-packages/d' /opt/app-root/pyvenv.cfg \
+    && echo 'include-system-site-packages = true' >> /opt/app-root/pyvenv.cfg \
+    && grep -qx 'include-system-site-packages = true' /opt/app-root/pyvenv.cfg
 
-# /opt/app-root 为 venv（不含系统 site-packages），前置 /usr/local/bin 使 python 命中系统环境
+# /opt/app-root 为 venv（已共享系统 site-packages），前置 /usr/local/bin 使 python 优先命中系统环境
 ENV PATH=/usr/local/bin:$PATH
 
 # yq（mikefarah Go 版）
