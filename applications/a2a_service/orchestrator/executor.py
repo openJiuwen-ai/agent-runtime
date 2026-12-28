@@ -242,6 +242,22 @@ class Executor(AgentExecutor):
             except ImportError:
                 pass
 
+        try:
+            await self._execute_request(context, event_queue, upstream_session_id)
+        finally:
+            # detach OTel context，防泄漏（异常路径也执行）
+            if _otel_token is not None:
+                try:
+                    from opentelemetry.context import detach
+
+                    detach(_otel_token)
+                except ImportError:
+                    pass
+
+    async def _execute_request(
+        self, context: RequestContext, event_queue: EventQueue, upstream_session_id: str,
+    ) -> None:
+        """在已绑定的请求上下文内完成初始化、分发和心跳清理。"""
         await self._init_session_context_if_needed(context)
 
         conv_id = context.context_id or ""
@@ -325,14 +341,6 @@ class Executor(AgentExecutor):
                     task_id=task_id,
                     call_context=call_context,
                 )
-            # detach OTel context，防泄漏（异常路径也执行）
-            if _otel_token is not None:
-                try:
-                    from opentelemetry.context import detach
-
-                    detach(_otel_token)
-                except ImportError:
-                    pass
 
     async def cancel(self, context: RequestContext, event_queue: EventQueue) -> None:
         task_id = context.task_id or ""
