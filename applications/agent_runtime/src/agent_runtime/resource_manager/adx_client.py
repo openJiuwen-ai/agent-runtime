@@ -87,7 +87,7 @@ from ..containers import (
     normalize_pod_spec,
 )
 from ..errors import DeployFailed
-from ..spec_fields import with_agent_rpc_secret
+from ..spec_fields import agent_rpc_secret_name, is_stock_agentserver, with_agent_rpc_secret
 from .models import PodDeployInfo, PodInfo
 
 logger = logging.getLogger("agent_runtime.resource_manager.adx")
@@ -103,7 +103,7 @@ DEFAULT_READY_POLL_INTERVAL = 1.0
 # deploy 总预算 = ready_timeout - 注册预留（给上层 REGISTER 留余量；follower 等待
 # 上界是 ready_timeout + 10s，预留 5s 足够覆盖一次 Redis REGISTER）。
 REGISTER_RESERVE_SECONDS = 5.0
-_MIN_DEPLOY_BUDGET = 0.5
+_RPC_DIGEST_ENV = "JIUWENSWARM_AGENT_RPC_TOKEN_SHA256"
 _CREATE_MIN_ATTEMPTS_BUDGET = 0.5
 
 API_BASE_PATH = "/api/environment/v1"
@@ -447,6 +447,7 @@ class _DeployPlan:
     pvc_mounts: tuple[_PvcMount, ...]
     ready_timeout: float
     poll_interval: float
+    verifier_secret: str = ""
     env_from: tuple[_EnvFromRef, ...] = ()
     ephemeral_cwd: str | None = None
 
@@ -1007,6 +1008,7 @@ def _translate_pod_spec(pod_spec: Any) -> _DeployPlan:
         pvc_mounts=pvc_mounts,
         ready_timeout=ready_timeout,
         poll_interval=poll_interval,
+        verifier_secret=agent_rpc_secret_name() if is_stock_agentserver(main) else "",
         env_from=env_from,
         ephemeral_cwd=ephemeral_cwd,
     )
@@ -1419,6 +1421,23 @@ class AdxPodClient:
             )
         return resolved
 
+    def _resolve_deploy_env(self, plan: _DeployPlan) -> dict[str, str]:
+        """Only the final, explicitly configured Secret may supply the RPC verifier."""
+        if not plan.verifier_secret:
+            return {**self._resolve_env_from(plan.env_from), **plan.env}
+        # with_agent_rpc_secret appends the dedicated, unprefixed Secret last.
+        expected = _EnvFromRef("secret", plan.verifier_secret, None, False)
+        if not plan.env_from or plan.env_from[-1] != expected:
+            raise DeployFailed("adx deploy: required RPC verifier source missing")
+        other = self._resolve_env_from(plan.env_from[:-1])
+        verifier = self._resolve_env_from(plan.env_from[-1:])
+        digest = verifier.get(_RPC_DIGEST_ENV, "")
+        if not re.fullmatch(r"[0-9a-fA-F]{64}", digest):
+            raise DeployFailed("adx deploy: invalid or missing RPC verifier digest")
+        if _RPC_DIGEST_ENV in plan.env or _RPC_DIGEST_ENV in other:
+            raise DeployFailed("adx deploy: conflicting RPC verifier source")
+        return {**other, **verifier, **plan.env}
+
     async def deploy(self, pod_spec: dict[str, Any]) -> PodDeployInfo:
         plan = _translate_pod_spec(pod_spec)
         # cwd creates directories but does not hide existing image contents.
@@ -1432,8 +1451,7 @@ class AdxPodClient:
                     "AGENT_RUNTIME_ADX_VOLUME_MAP entry; refusing to guess a directory"
                 )
         # env_from 从可信本地目录解析（值不落模板/日志）；显式 env 覆盖 envFrom
-        env_values = self._resolve_env_from(plan.env_from)
-        env_values.update(plan.env)
+        env_values = self._resolve_deploy_env(plan)
         if _AGENT_RPC_BEARER_ENV in env_values:
             raise DeployFailed(
                 "adx deploy: env var JIUWENSWARM_AGENT_RPC_TOKEN (Gateway bearer "
@@ -1443,10 +1461,14 @@ class AdxPodClient:
 
         started = time.monotonic()
         reserve = min(REGISTER_RESERVE_SECONDS, plan.ready_timeout * 0.2)
-        budget = max(_MIN_DEPLOY_BUDGET, plan.ready_timeout - reserve)
+        budget = plan.ready_timeout - reserve
         deadline = started + budget
 
-        mounts = await self._ensure_volumes(plan.pvc_mounts)
+        try:
+            async with asyncio.timeout(budget):
+                mounts = await self._ensure_volumes(plan.pvc_mounts, deadline)
+        except TimeoutError as exc:
+            raise DeployFailed("adx deploy: volume ensure exceeded deployment budget") from exc
 
         name = self._new_environment_name()
         request_id = f"create-{uuid.uuid4()}"
@@ -1718,7 +1740,9 @@ class AdxPodClient:
             return f"create result status is not running ({status!r})"
         return ""
 
-    async def _ensure_volumes(self, pvc_mounts: tuple[_PvcMount, ...]) -> list[dict[str, Any]]:
+    async def _ensure_volumes(
+        self, pvc_mounts: tuple[_PvcMount, ...], deadline: float,
+    ) -> list[dict[str, Any]]:
         """确保被引用目录卷定义存在且一致，返回带卷 UID 的挂载引用列表。"""
         ensured: dict[str, str] = {}
         mounts: list[dict[str, Any]] = []
@@ -1726,7 +1750,10 @@ class AdxPodClient:
             mapping = self._volume_map[pvc.claim_name]
             uid = ensured.get(mapping.volume_id)
             if uid is None:
-                uid = await self._ensure_volume(mapping)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    raise TimeoutError
+                uid = await self._ensure_volume(mapping, min(self.request_timeout, remaining))
                 ensured[mapping.volume_id] = uid
             mounts.append({
                 "type": "bind",
@@ -1737,11 +1764,11 @@ class AdxPodClient:
             })
         return mounts
 
-    async def _ensure_volume(self, mapping: AdxVolumeMapping) -> str:
+    async def _ensure_volume(self, mapping: AdxVolumeMapping, timeout: float) -> str:
         url = self._api_url_for("/volumes")
         headers = {"X-Auth": self._api_key, "Accept": "application/json"}
         try:
-            async with self._http_client(self.request_timeout) as client:
+            async with self._http_client(timeout) as client:
                 resp = await client.post(url, headers=headers, json=mapping.ensure_body())
         except httpx.HTTPError as exc:
             raise DeployFailed(
@@ -1822,16 +1849,11 @@ class AdxPodClient:
     # -------------------------------------------------------------- delete
 
     async def delete(self, pod_id: str, namespace: str) -> str:
-        """删除 Environment（幂等，结构化/HTTP 404 视为成功）；绝不删除卷定义。"""
+        """Only acknowledge confirmed deletion or absence. Never delete volumes."""
         if not isinstance(pod_id, str) or not pod_id:
-            return str(pod_id)
+            raise DeployFailed("adx delete: missing environment ID")
         if namespace and namespace != self.namespace:
-            logger.warning(
-                "adx delete skipped (namespace mismatch): env=%s namespace=%s "
-                "provider_namespace=%s",
-                pod_id, namespace, self.namespace,
-            )
-            return pod_id
+            raise DeployFailed("adx delete: namespace mismatch")
         url = self._api_url_for(f"/environments/{quote(pod_id, safe='')}")
         request_id = f"delete-{uuid.uuid4()}"
         headers = {
@@ -1847,13 +1869,10 @@ class AdxPodClient:
                 f"adx delete environment failed: env={pod_id} "
                 f"request_id={request_id} error={type(exc).__name__}: {exc}"
             ) from exc
-        if resp.status_code == 404:
-            logger.info(
-                "adx delete environment: env=%s already absent (HTTP 404)", pod_id
-            )
-            return pod_id
-        if resp.status_code >= 400:
+        if resp.status_code != 200:
             detail = _parse_error_detail(resp)
+            if _confirmed_not_found(detail) and detail["environmentId"] == pod_id:
+                return pod_id
             raise DeployFailed(
                 f"adx delete environment failed: env={pod_id} "
                 f"request_id={request_id} {_format_error(detail)}"
@@ -1862,13 +1881,15 @@ class AdxPodClient:
             payload = resp.json()
         except ValueError:
             payload = None
-        if isinstance(payload, dict):
-            code = payload.get("code")
-            if isinstance(code, int) and code >= 400 and code != 404:
-                raise DeployFailed(
-                    f"adx delete environment failed: env={pod_id} "
-                    f"request_id={request_id} envelope_code={code}"
-                )
+        # DELETE without termination options returns a 200 envelope with null data.
+        result = payload if isinstance(payload, dict) else {}
+        code = result.get("code")
+        valid_code = type(code) is int and code == 200
+        if not valid_code or result.get("data", False) is not None or "error" in result:
+            raise DeployFailed(
+                f"adx delete environment failed: env={pod_id} request_id={request_id} "
+                f"envelope_code={code if type(code) is int else 'invalid'}"
+            )
         logger.info("adx delete environment ok: env=%s request_id=%s", pod_id, request_id)
         return pod_id
 

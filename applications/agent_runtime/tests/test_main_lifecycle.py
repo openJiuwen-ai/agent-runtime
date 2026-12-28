@@ -20,9 +20,9 @@ from agent_runtime.main import OrchestratorSystemContext
 from agent_runtime.resource_manager.k8s import FakeK8sPodClient
 
 
-async def _make_ctx(tmp_path):
+async def _make_ctx(tmp_path, deploy_mode="full"):
     settings = ServiceConfig.from_env()
-    arc = AgentRuntimeConfig(mode="local")
+    arc = AgentRuntimeConfig(mode="local", deploy_mode=deploy_mode)
     redis_client = FakeRedis()
     db = SQLiteHandler(str(tmp_path / "lifecycle.db"))
     k8s = FakeK8sPodClient()
@@ -33,8 +33,9 @@ async def _make_ctx(tmp_path):
     return ctx, redis_client, db
 
 
-async def test_rpc_pool_startup_failure_closes_resources(tmp_path, monkeypatch):
-    ctx, _, db = await _make_ctx(tmp_path)
+@pytest.mark.parametrize("deploy_mode", ["full", "adx"])
+async def test_rpc_pool_startup_failure_closes_resources(tmp_path, monkeypatch, deploy_mode):
+    ctx, _, db = await _make_ctx(tmp_path, deploy_mode)
     monkeypatch.setenv("AGENT_RUNTIME_AGENT_RPC_SECRET", "jiuwenswarm-agent-rpc-verifier")
 
     close = AsyncMock(wraps=db.disconnect)

@@ -148,7 +148,7 @@ path、access_mode、create_if_missing、create_options）；任何不一致按�
 
 - `ready_timeout` 总预算：`budget = ready_timeout - min(5, 0.2*ready_timeout)`；
   ensure 卷、创建（含最多一次相同身份重试）与创建后 Ingress 就绪确认共享该预算，
-  为上层 REGISTER 预留时间。`ready_poll_interval` 控制入口就绪轮询间隔
+  每个卷请求的超时取单次请求上限与剩余时间中的较小值。整个 Ensure 阶段到期即取消，停止后续卷请求和创建，释放部署占位。`ready_poll_interval` 控制入口就绪轮询间隔
   （钳制 0.1–5s，默认 1s）。
 - 每次逻辑创建生成唯一 Environment 名（`{NAME_PREFIX}-{uuid4().hex[:12]}`）与
   `X-Request-Id: create-<uuid4>`；创建请求头为 `X-Auth`/`X-Request-Id`/`Accept`。
@@ -179,10 +179,10 @@ path、access_mode、create_if_missing、create_options）；任何不一致按�
 ## `delete(pod_id, namespace)`
 
 - 只 `DELETE /api/environment/v1/environments/{env_id}`（`X-Auth` +
-  `X-Request-Id: delete-<uuid>`）。HTTP 200/202/204 或 HTTP 404 视为成功（幂等）；
-  信封 `code>=400`（非 404）、其他 HTTP 错误、传输失败抛 `DeployFailed`（sweeper
-  下拍重试）。不删除 Volume/目录。
-- `namespace` 非空且不等于配置 namespace：记 WARNING 并直接返回 `pod_id`（不动远端）。
+  `X-Request-Id: delete-<uuid>`）。无终止参数的 DELETE 仅接受 HTTP 200 且 JSON 信封中整数
+  `code=200`、`data=null`、无错误字段，或 HTTP 404 且 `error.code=NOT_FOUND`、
+  `error.environmentId` 与请求实例一致。重定向、其他状态、响应畸形及命名空间不符均抛
+  `DeployFailed`。巡检保留 Redis 归属，下轮重试。成功后也不删除卷和平台目录。
 
 ## `get_pod(pod_id, namespace)`
 
@@ -246,6 +246,11 @@ local/server 显式选择 adx 时加载真实 Provider，入口只接受 HTTPS o
 ADX 模式下，旧默认健康路径 /health 映射为 /api/v1/health，适用于创建 readiness、注册、入口就绪及存量记录巡检。其他显式健康路径保留，非 ADX 模式不变。
 
 ### agent RPC verifier / bearer 边界
+
+启动时按部署指纹对齐已提交的标准模板和资源池，软摘除旧候选。新会话只能分配到当前版本，已绑定会话按原排空策略处理。对齐失败时启动失败。原地轮换同名 Secret 的内容不会改变部署指纹，需显式刷新。
+
+启用校验时，指定 Secret 必须提供 64 位十六进制的 `JIUWENSWARM_AGENT_RPC_TOKEN_SHA256`。缺键、格式错误或其他来源重复定义均在卷操作前拒绝。
+
 
 - 对 stock 模板（`main.name == "jiuwenswarm-agentserver"` 且 `env_from` 含
   `config_map_ref.name == "jiuwenswarm-agentserver-env"`），Provider 在模板转换时

@@ -1044,7 +1044,8 @@ async def test_delete_transport_or_5xx_error_raises_for_retry():
 
 async def test_delete_and_get_skip_network_on_namespace_mismatch():
     client, fake = make_client()
-    assert await client.delete("default-agentserver-x", "other-ns") == "default-agentserver-x"
+    with pytest.raises(DeployFailed, match="namespace mismatch"):
+        await client.delete("default-agentserver-x", "other-ns")
     assert await client.get_pod("default-agentserver-x", "other-ns") is None
     assert fake.api_requests == []
 
@@ -2108,3 +2109,107 @@ async def test_adx_rejects_bearer_token_env_before_network(tmp_path, caplog):
     assert _RPC_BEARER_SENTINEL not in str(ei2.value)
     assert _RPC_BEARER_SENTINEL not in caplog.text
     assert fake2.api_requests == []
+
+
+@pytest.mark.parametrize("response", [
+    httpx.Response(307, headers={"location": "/login"}),
+    httpx.Response(200, text="not ADX"),
+    httpx.Response(200, json={"code": 200}),
+    httpx.Response(200, json={"code": 200, "data": None, "error": {}}),
+    httpx.Response(404, text="route not found"),
+    httpx.Response(404, json={"error": {"code": "NOT_FOUND"}}),
+    httpx.Response(404, json={"error": {"code": "NOT_FOUND", "environmentId": "different"}}),
+    httpx.Response(202),
+    httpx.Response(204),
+])
+async def test_sweeper_retains_unconfirmed_delete_until_retry(response):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from agent_runtime.resource_manager.sweeper import ResourceSweeper
+
+    client, fake = make_client()
+    pod = "default-agentserver-test"
+    fake.delete_handler = lambda *_: response
+    state = AsyncMock()
+    state.pod_info.return_value = {"namespace": "default"}
+    sweep = SimpleNamespace(state=state, k8s=client, sm=AsyncMock())
+    await ResourceSweeper._purge_and_notify(sweep, pod)
+    state.purge.assert_not_awaited()
+    sweep.sm.notify_pod_dead.assert_not_awaited()
+    fake.delete_handler = None
+    await ResourceSweeper._purge_and_notify(sweep, pod)
+    assert fake.delete_paths == [pod, pod]
+    state.purge.assert_awaited_once_with(pod)
+    sweep.sm.notify_pod_dead.assert_awaited_once_with(pod)
+
+
+@pytest.mark.parametrize("case", ["missing", "malformed", "short", "override", "configmap"])
+async def test_rpc_digest_must_come_from_configured_projection(tmp_path, monkeypatch, caplog, case):
+    from agent_runtime.resource_manager.orchestrator import _stored_spec_json
+
+    secret = "jiuwenswarm-agent-rpc-verifier"
+    monkeypatch.setenv("AGENT_RUNTIME_AGENT_RPC_SECRET", secret)
+    key = "JIUWENSWARM_AGENT_RPC_TOKEN_SHA256"
+    spec = _stock_rpc_spec(tmp_path)
+    digest = {"short": "a" * 63, "malformed": "z" * 64}.get(case, _RPC_DIGEST_VALUE)
+    _write_env_source(tmp_path, "secret", secret, {"OTHER" if case == "missing" else key: digest})
+    if case == "override":
+        spec["main_container"]["env"][key] = "b" * 64
+    if case == "configmap":
+        (tmp_path / "configmap" / "jiuwenswarm-agentserver-env" / key).write_text("b" * 64)
+    client, fake = make_client(env_sources_dir=str(tmp_path))
+    for source in (spec, json.loads(_stored_spec_json(spec))):
+        with pytest.raises(DeployFailed, match="RPC verifier") as error:
+            await client.deploy(source)
+        assert digest not in str(error.value) + caplog.text
+        assert "b" * 64 not in str(error.value) + caplog.text
+    assert not fake.api_requests
+
+
+@pytest.mark.parametrize("cancel", [False, True])
+async def test_multi_volume_ensure_shares_deadline_and_propagates_cancel(cancel):
+    import asyncio
+
+    fake = FakeAdx()
+    second = asyncio.Event()
+    timeouts = []
+
+    async def handle(req):
+        timeouts.append(req.extensions["timeout"]["read"])
+        if len(timeouts) == 1:
+            await asyncio.sleep(0.01)
+            return fake.handle(req)
+        second.set()
+        await asyncio.sleep(2)
+        return fake.handle(req)
+
+    keys = ("one", "two", "three")
+    client, _ = make_client(
+        fake, transport=httpx.MockTransport(handle),
+        volume_map={k: AdxVolumeMapping(k, k, "sfs", "tmp/" + k) for k in keys},
+    )
+    spec = make_pod_spec(ready_timeout=1)
+    spec["main_container"]["pvc_mounts"] = [
+        dict(claim_name=k, mount_path="/" + k, read_only=False) for k in keys
+    ]
+    from unittest.mock import AsyncMock
+
+    from agent_runtime.resource_manager.orchestrator import ResourceOrchestrator
+
+    state = AsyncMock()
+    rm = ResourceOrchestrator(state, client, deploy_mode="adx")
+    task = asyncio.create_task(rm._deploy_and_register("scope", spec, "v1", "token", idle_flag=False))
+    if cancel:
+        await asyncio.wait_for(second.wait(), 2)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+    else:
+        with pytest.raises(DeployFailed, match="volume ensure exceeded"):
+            await task
+    state.clear_deploy_token.assert_awaited_once_with("scope", "token")
+    state.register_pod.assert_not_awaited()
+    assert len(timeouts) == 2
+    assert 0 < timeouts[1] < timeouts[0] <= 0.8
+    assert not fake.create_bodies
