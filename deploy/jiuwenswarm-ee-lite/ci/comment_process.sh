@@ -40,7 +40,7 @@ _body="${COMMENT:-}"
 if [[ -z "$_body" ]]; then
   echo "[comment] 环境变量 COMMENT 为空——未解析到重跑参数,其余两仓使用默认组合"
 fi
-echo _body
+echo $_body
 
 # ---- 两段式状态机:找 ci-pipeline → 找 <!-- 块 → 收集 KEY=VALUE ----
 _state=0
