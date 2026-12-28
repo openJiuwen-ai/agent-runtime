@@ -34,7 +34,36 @@ def main() -> int:
     ap.add_argument("--user-password", required=True)
     ap.add_argument("--admin-password", required=True)
     ap.add_argument("--list", action="store_true", help="只列出已注册用例,不执行")
+    ap.add_argument("--suite", default="full", choices=("full", "basic"),
+                    help="用例套件:full=全部(smoke 用);basic=仅基础 chat 链路"
+                         "(握手/聊天/pod,verify 等快速校验用)")
+    ap.add_argument("--case", action="append", metavar="ID",
+                    help="只执行指定 id 的用例(可重复传入;优先于 --suite)")
     a = ap.parse_args()
+
+    if a.list:
+        for c in CASES:
+            print(f"{c.phase:8} {c.id:36} owner={c.owner} {c.title}")
+        return 0
+
+    # 用例选择:--case 精确指定优先;其次 --suite;默认 full
+    if a.case:
+        unknown = set(a.case) - {c.id for c in CASES}
+        if unknown:
+            print(f"未知用例 id: {sorted(unknown)}(--list 查看全部)")
+            return 1
+        cases = [c for c in CASES if c.id in set(a.case)]
+    elif a.suite == "basic":
+        _BASIC_IDS = ("e2e/gateway-ws-handshake", "e2e/chat-final", "e2e/pod-spawned")
+        cases = [c for c in CASES if c.id in _BASIC_IDS]
+        missing = set(_BASIC_IDS) - {c.id for c in cases}
+        if missing:
+            print(f"basic 套件缺少用例: {sorted(missing)}")
+            return 1
+        print(f"[suite=basic] 仅执行基础 chat 用例 ×{len(cases)}"
+              f"(全套用例由 smoke 执行)")
+    else:
+        cases = None
 
     if a.list:
         for c in CASES:
@@ -52,7 +81,9 @@ def main() -> int:
         print(f"user1 token 签发失败: {exc}")
         return 1
 
-    fail_count = run_cases(ctx)
+    # 套件过滤逻辑已上移(--case 优先于 --suite)
+
+    fail_count = run_cases(ctx, cases)
     return 1 if fail_count else 0
 
 
