@@ -74,6 +74,7 @@ generated: true
 
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
+| [adx-provider](agent_runtime/adx-provider.md) | S | ADX Provider（resource_manager/adx_client.py）契约 | neatline | — |
 | [config-plane-api](agent_runtime/config-plane-api.md) | S | agent-runtime 配置面接口文档 | wangmingqi | — |
 | [resource-manager](agent_runtime/resource-manager.md) | S | resource_manager(RM)规格 | wangmingqi | — |
 

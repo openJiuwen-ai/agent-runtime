@@ -335,18 +335,27 @@ class ResourceOrchestrator:
         info: PodDeployInfo | None = None
         try:
             info = await self.k8s.deploy(pod_spec)
+            if self.deploy_mode == "adx" and (
+                info.newly_created is not True or not info.pod_sse_url
+            ):
+                raise DeployFailed("ADX registration requires new ownership and ingress URL")
             norm = normalize_pod_spec(pod_spec)
             main = norm.get("main_container")
             # subprocess 部署的 Pod 端口动态分配（本机多进程不可共用模板声明口），
             # deploy 回传实际发布口 published_port；K8s 模式恒 0 → 回退模板声明口。
             sse_port = getattr(info, "published_port", 0) or main_sse_port(main)
-            sse_url = self.link_mtls.agentserver_url(
+            sse_url = getattr(info, "pod_sse_url", "") or self.link_mtls.agentserver_url(
                 pod_id=info.pod_id,
                 namespace=info.namespace,
                 port=sse_port,
                 path=str(pod_spec.get("sse_path") or "/sse"),
                 pod_ip=info.pod_ip,
             )
+            health_path = main_health_path(main)
+            if self.deploy_mode == "adx":
+                from .adx_client import adx_health_path
+
+                health_path = adx_health_path(health_path)
             await self.state.register_pod(
                 pod_id=info.pod_id,
                 scope_id=scope_id,
@@ -358,7 +367,7 @@ class ResourceOrchestrator:
                 idle_flag=idle_flag,
                 now=now_ts(),
                 sse_port=sse_port,
-                health_path=main_health_path(main),
+                health_path=health_path,
             )
         except BaseException as exc:   # noqa: BLE001 - 占位清理红线含取消路径
             try:
@@ -371,6 +380,16 @@ class ResourceOrchestrator:
             orphan = getattr(exc, "pod_id", "") or (info.pod_id if info else "")
             orphan_ns = (getattr(exc, "namespace", "")
                          or (info.namespace if info else "") or "default")
+            if self.deploy_mode == "adx" and info is not None:
+                # REGISTER 可能已提交但丢失响应。只在确认未登记时补偿本次新建实例。
+                orphan = ""
+                if info.newly_created is True:
+                    try:
+                        if not await self.state.pod_info(info.pod_id):
+                            orphan, orphan_ns = info.pod_id, info.namespace
+                    except Exception:
+                        logger.exception("ADX registration uncertain; retain for reconciliation: %s",
+                                         info.pod_id)
             if orphan:
                 try:
                     await self.k8s.delete(orphan, orphan_ns)
@@ -512,6 +531,8 @@ class ResourceOrchestrator:
         """运维批删（灾难恢复 / 重部署 / 清孤儿）。不操作 Redis 编排态；
         被删 Pod 由 watch/reconcile 兜底发现（NotFound → PURGE + notify_pod_dead），
         清完后 autoscale 重建 min_idle_pods。"""
+        if self.deploy_mode == "adx":
+            raise InvalidParams("cleanup is disabled in adx deploy mode")
         if self.deploy_mode == "routing":
             # routing 模式下 Pod 是客户资产且 SA 无 delete 权限——按 label 批删
             # 既不可达也绝不该发生;显式拒绝优于让 list_pods 撞 403

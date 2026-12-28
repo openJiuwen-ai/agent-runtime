@@ -203,6 +203,8 @@ generated: true
 | [2026-11-scope-index-no-scan](features/2026-11-scope-index-no-scan.md) | F | RM scope 枚举去全库 SCAN(索引集合)+ tick 租约/开火判据修正 | wangmingqi | 无独立 D：现网事故修复；方案记录在本文，无独立设计 |
 | [2026-11-subprocess-deploy-mode](features/2026-11-subprocess-deploy-mode.md) | F | deploy_mode=subprocess:本机进程级拉起 AgentServer(轻量单机形态) | cyz95 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
 | [2026-12-runtime-template-init-container](features/2026-12-runtime-template-init-container.md) | F | 运行时模板 initContainer 装配模式 + 容器模板 restartPolicy | taoliankuan123 | 无独立 D：依据外部 spiffe 方案 v2（非本仓 D 资产）；两级分工、指纹兼容与被否方案记录在本文，无独立设计 |
+| [F_20261228_1724_adx-provider-runtime](features/F_20261228_1724_adx-provider-runtime.md) | F | Runtime ADX Provider（AdxPodClient） | neatline | 无独立 D：沿用资源管理器的 K8sPodClient 契约，具体行为见 adx-provider 规格。 |
+| [adx-provider](specs/agent_runtime/adx-provider.md) | S | ADX Provider（resource_manager/adx_client.py）契约 | neatline | — |
 | [config-plane-api](specs/agent_runtime/config-plane-api.md) | S | agent-runtime 配置面接口文档 | wangmingqi | — |
 | [resource-manager](specs/agent_runtime/resource-manager.md) | S | resource_manager(RM)规格 | wangmingqi | — |
 

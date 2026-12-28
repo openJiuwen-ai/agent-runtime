@@ -34,6 +34,12 @@ class PodDeployInfo:
     # 实际对外发布的 SSE 端口（deploy_mode=subprocess 时本机多进程端口动态分配，
     # ≠ 模板声明的 containerPort；K8s 模式恒 0=未提供，上层回退 main_sse_port）。
     published_port: int = 0
+    # 完整 SSE URL（deploy_mode=adx 时由 Provider 产出完整的可信 Ingress 地址
+    # ``https://{ingress}/{environment_id}/{port}{sse_path}``；非空时上层优先采用，
+    # 空串回退 link_mtls 组装，旧模式行为不变）。
+    pod_sse_url: str = ""
+    # 本次 deploy 是否明确新建并确认归属（仅 adx Provider 判断，其余模式恒 False）。
+    newly_created: bool = False
 
 
 @dataclass(frozen=True)
