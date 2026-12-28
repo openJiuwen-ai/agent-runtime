@@ -65,8 +65,7 @@ from manager_server.schemas.template_slot_schemas import (
     SKILL_PREBUILT_SLOT,
 )
 from manager_server.core.template.compressor_model_resolver import (
-    find_react_templates_referencing_model,
-    resolve_react_body_models,
+    strip_react_body_compressor_models,
 )
 
 logger = get_logger(__name__)
@@ -801,17 +800,9 @@ async def _build_sync_payloads(
                         "react data is null or not a dict"
                     )
                     continue
-                try:
-                    payload["body"] = await resolve_react_body_models(handler, payload["body"])
-                except ValueError as exc:
-                    # 单条 react 模板的模型引用解析失败不中止整批同步，但需让调用方可观测。
-                    logger.warning(
-                        "[push_template] skip react template %s: %s",
-                        payload.get("template_id"),
-                        exc,
-                    )
-                    skipped[str(payload.get("template_id") or template_id)] = str(exc)
-                    continue
+                # 压缩器模型不可配：推送副本统一剥离模型字段（覆盖存量数据，
+                # 保证 gateway 上不存在内联 model/model_client 残留，#9059）。
+                payload["body"] = strip_react_body_compressor_models(payload["body"])
             if _normalize_kind(kind) == AGENT_TEMPLATES_KIND:
                 # Agent 模板下发前校验其 template_ref 引用的 react 模板可解析：
                 # 任一 react 引用悬空都会让 Agent 运行期失败，跳过并让调用方可观测，
@@ -869,7 +860,12 @@ async def sync_referenced_templates_to_gateway(
 async def _validate_react_templates_resolvable(
     handler: DBHandler, react_ids: set[str], owner: str
 ) -> None:
-    """校验引用的 react 模板可解析，避免 Agent 模板带着悬空 template_ref 下发网关。"""
+    """校验引用的 react 模板存在且 data 可用，避免 Agent 模板带着悬空
+    template_ref 下发网关。
+
+    历史上此处还会校验压缩器 ``model_template_id`` 引用可解析；压缩器模型
+    已下线为不可配（统一继承主 agent 模型，#9059），仅需校验模板存在。
+    """
     for item_id in sorted(react_ids):
         react_row = await handler.get(
             REACT_TEMPLATE_TABLE_DEF.table_name, {"template_id": item_id}
@@ -879,12 +875,6 @@ async def _validate_react_templates_resolvable(
         data = getattr(react_row, "data", None)
         if not isinstance(data, dict):
             raise ValueError(f"react template {item_id} data is null or not a dict")
-        try:
-            await resolve_react_body_models(handler, data)
-        except ValueError as exc:
-            raise ValueError(
-                f"react template {item_id} referenced by {owner} unresolvable: {exc}"
-            ) from exc
 
 
 async def update_template_on_referencing_gateways(
@@ -910,22 +900,11 @@ async def update_template_on_referencing_gateways(
             updates = {**updates, "data": getattr(row, "data", None)}
         updates = await _with_a2a_network_policy(handler, updates, network_policy)
 
-    # react 模板下发用「已解析模型」的 body；此处不原地改 updates，保证调用方落库仍存
-    # model_template_id（引用），仅在本次推送里内联 model/model_client。
+    # react 模板下发的 body 与落库内容一致：压缩器模型不可配，推送副本统一
+    # 剥离模型字段（覆盖存量数据残留，#9059）；strip 纯本地操作不会失败。
     push_updates = updates
     if normalized == "react_templates" and isinstance(updates.get("body"), dict):
-        try:
-            resolved_body = await resolve_react_body_models(handler, updates["body"])
-        except ValueError as exc:
-            # 解析失败（如 model_template_id 指向已删除的模型模板）时遵循 continue_on_error：
-            # 仅记日志并跳过本次推送（resync 场景），否则向上抛出让调用方感知，不绕过该开关。
-            if continue_on_error:
-                logger.warning(
-                    "[push_template] react body resolve failed template_id=%s: %s", tid, exc
-                )
-                return
-            raise
-        push_updates = {**updates, "body": resolved_body}
+        push_updates = {**updates, "body": strip_react_body_compressor_models(updates["body"])}
 
     reachable = set(await _referencing_reachable_jids(handler, normalized, tid))
     all_refs = await collect_referenced_cluster_ids_for_template(handler, tid, normalized)
@@ -1531,49 +1510,6 @@ async def assert_template_not_referenced(
         )
 
 
-async def resync_react_templates_referencing_model(
-    handler: DBHandler,
-    model_template_id: str,
-) -> None:
-    """模型模板更新后，重推引用了它的 react 模板（解析出最新 model/model_client 内联推送）。
-
-    失败只记日志，不阻断模型模板本身的更新。
-    """
-    tid = str(model_template_id or "").strip()
-    if not tid:
-        return
-    try:
-        react_ids = await find_react_templates_referencing_model(handler, tid)
-        for react_id in sorted(react_ids):
-            row = await handler.get(
-                REACT_TEMPLATE_TABLE_DEF.table_name, {"template_id": react_id}
-            )
-            if row is None:
-                continue
-            data = getattr(row, "data", None)
-            if not isinstance(data, dict):
-                # data 为 NULL/非 dict 时跳过：用空 body PATCH 会清空网关侧 react 配置。
-                continue
-            try:
-                await update_template_on_referencing_gateways(
-                    handler,
-                    "react_templates",
-                    react_id,
-                    {"body": data},
-                    continue_on_error=True,
-                )
-            except Exception as exc:
-                logger.warning(
-                    "[react_resync] react template %s resync after model %s update failed: %s",
-                    react_id,
-                    tid,
-                    exc,
-                )
-    except Exception as exc:
-        # resync 为 best-effort：扫描/取行任何异常都不应把已成功的模型更新升级为失败。
-        logger.warning("[react_resync] model %s resync scan failed: %s", tid, exc)
-
-
 async def assert_template_deletable(
     handler: DBHandler,
     template_id: str,
@@ -1643,7 +1579,6 @@ __all__ = (
     "ensure_referenced_templates_on_gateway",
     "rebuild_jid_template_ref_for_gateway",
     "reconcile_a2a_projection_on_referencing_gateways",
-    "resync_react_templates_referencing_model",
     "slot_template_pairs_from_template_ref",
     "sync_gateway_templates_after_template_ref_change",
     "sync_new_a2a_outbound_to_gateways",

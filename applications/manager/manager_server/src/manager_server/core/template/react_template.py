@@ -17,7 +17,7 @@ from manager_server.core.template.push_template_to_gateway import (
     update_template_on_referencing_gateways,
 )
 from manager_server.core.template.compressor_model_resolver import (
-    validate_react_model_refs,
+    strip_react_body_compressor_models,
 )
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.logger import get_logger
@@ -88,11 +88,16 @@ class ReactTemplateService:
             "template_name": body.template_name,
             "description": body.description,
             "enabled": body.enabled,
-            "data": body.body if isinstance(body.body, dict) else {},
+            # 压缩器模型不可配：剥离 model/model_client/model_template_id，
+            # 压缩器统一继承主 agent 模型（#9059）。
+            "data": (
+                strip_react_body_compressor_models(body.body)
+                if isinstance(body.body, dict)
+                else {}
+            ),
         }
 
     async def create(self, body: ReactTemplateCreateBody) -> ReactTemplateOut:
-        await validate_react_model_refs(self._handler, body.body)
         template_uuid = new_uuid4()
         row = self._build_row_for_create(body, template_id=template_uuid)
         now = utc_now()
@@ -204,7 +209,8 @@ class ReactTemplateService:
                 self._handler, template_id, "react_templates", action="disable"
             )
         if "body" in updates and isinstance(updates["body"], dict):
-            await validate_react_model_refs(self._handler, updates["body"])
+            # 压缩器模型不可配：更新路径同样剥离（#9059）。
+            updates["body"] = strip_react_body_compressor_models(updates["body"])
 
         # 先落库再推网关：DB 是配置源头，写库失败时网关未变（一致）；
         # 推送失败仅记录告警不回滚——DB 已是新配置，重试更新或全量同步可收敛。
