@@ -58,7 +58,7 @@ def test_dsh_home_is_a_per_tenant_subdirectory_of_the_tenant_working_directory(
     home = harness._create_dsh_home(make_context(cwd=str(tenant_dir)))
 
     assert home == str(dsh_home(tenant_dir))
-    assert (dsh_home(tenant_dir) / "profiles" / "headless" / "cordis.patch.yml").is_file()
+    assert dsh_home(tenant_dir).is_dir()
 
 
 def test_two_sessions_of_the_same_tenant_share_the_same_dsh_home(tmp_path: Path) -> None:
@@ -102,15 +102,17 @@ def test_an_existing_dsh_home_is_reused_and_its_patch_refreshed(tmp_path: Path) 
 
     assert created == str(home)
     assert sentinel.is_file()
-    assert (home / "profiles" / "headless" / "cordis.patch.yml").is_file()
+    assert home.is_dir()
 
 
 def test_without_a_working_directory_dsh_home_stays_a_local_temp_directory() -> None:
-    home = endpoint_harness()._create_dsh_home(make_context(cwd=None))
+    harness = endpoint_harness()
+    home = harness._create_dsh_home(make_context(cwd=None))
 
     assert os.path.basename(home).startswith(_DSH_HOME_PREFIX)
     assert os.path.basename(os.path.dirname(home)) == os.path.basename(tempfile.gettempdir())
-    assert (Path(home) / "profiles" / "headless" / "cordis.patch.yml").is_file()
+    assert Path(home).is_dir()
+    harness._temporary_home.cleanup()
 
 
 def test_the_subprocess_is_told_where_dsh_home_is(tmp_path: Path) -> None:
@@ -133,10 +135,9 @@ async def test_closing_the_session_keeps_the_dsh_home_in_the_working_directory(
     harness = endpoint_harness()
     harness._dsh_home = harness._create_dsh_home(make_context(cwd=str(tenant_dir)))
 
-    await harness._cleanup_dsh_home()
+    await harness._close_session()
 
-    assert harness._dsh_home is None
-    assert (dsh_home(tenant_dir) / "profiles" / "headless" / "cordis.patch.yml").is_file()
+    assert dsh_home(tenant_dir).is_dir()
 
 
 @pytest.mark.asyncio
@@ -146,12 +147,12 @@ async def test_closing_the_session_removes_the_local_temp_directory() -> None:
     created = harness._dsh_home
     assert created is not None and os.path.isdir(created)
 
-    await harness._cleanup_dsh_home()
+    await harness._close_session()
 
-    assert harness._dsh_home is None
+    assert harness._temporary_home is None
     assert not os.path.exists(created)
 
 
 @pytest.mark.asyncio
 async def test_closing_a_session_that_never_created_a_dsh_home_is_a_no_op() -> None:
-    await endpoint_harness()._cleanup_dsh_home()
+    await endpoint_harness()._close_session()

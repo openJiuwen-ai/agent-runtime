@@ -30,6 +30,11 @@ postgres = [
     "asyncpg>=0.29",
 ]
 
+dsh = [
+    "deepseek-harness-sdk==0.3.0rc2",
+    "deepseek-harness-runtime-bin==0.3.0rc2",
+]
+
 [project.scripts]
 multi-harness-server = "openjiuwen_runtime.multi_harness.app.server:main"
 
@@ -41,6 +46,9 @@ include = ["openjiuwen_runtime.multi_harness*"]
 # 测试不进生产镜像。
 exclude = ["openjiuwen_runtime.multi_harness.tests*"]
 namespaces = true
+
+[tool.setuptools.package-data]
+"openjiuwen_runtime.multi_harness.providers.dsh" = ["*.cjs"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"

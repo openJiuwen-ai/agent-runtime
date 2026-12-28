@@ -12,7 +12,7 @@
 # --provider 选厂商 CLI（默认 claudecode）：用 ARG 默认值控制装哪个 CLI，不用分 Dockerfile。
 #   claudecode （@anthropic-ai/claude-code，上 2.1.332，CLI 二进制名 claude）
 #   codex      （@openai/codex，上 0.175.0，CLI 二进制名 codex）
-#   dsh        （@deepseek-ai/dsh，上 0.2.2-rc.5，CLI 二进制名 dsh，需 Node ≥ 24）
+#   dsh        （固定版本 bundled runtime wheel，自带运行环境）
 # 想覆盖 CLI 版本等用 --build-arg K=V 透传（优先级高于 --provider 的默认值）。
 #
 # --offline 对应 Dockerfile 的 CLI_VENDOR_DIR：包目录要放在仓库里，这里给相对仓库根的路径。
@@ -70,15 +70,19 @@ case "${PROVIDER}" in
         NODE_MAJOR_DEFAULT="22"
         ;;
     dsh)
-        CLI_PACKAGE_DEFAULT="@deepseek-ai/dsh"
-        CLI_VERSION_DEFAULT="0.2.2-rc.5"
-        CLI_BIN_DEFAULT="dsh"
-        # dsh 要求 Node >= 24.9.0；claudecode / codex 只要 22。
-        NODE_MAJOR_DEFAULT="24"
+        # ACP 长驻版：dsh 二进制来自 runtime-bin wheel，不走 npm
+        CLI_PACKAGE_DEFAULT=""
+        CLI_VERSION_DEFAULT=""
+        CLI_BIN_DEFAULT=""
+        NODE_MAJOR_DEFAULT="22"
         ;;
     *) echo "unknown provider: ${PROVIDER} (use 'claudecode', 'codex' or 'dsh')" >&2; exit 2 ;;
 esac
 
+if [[ "${PROVIDER}" == "dsh" && -n "${CLI_VENDOR_DIR}" ]]; then
+    echo "--offline supplies npm packages; DSH uses runtime wheels (configure pip via --build-arg PIP_EXTRA_ARGS=...)" >&2
+    exit 2
+fi
 command -v docker >/dev/null || { echo "docker not found" >&2; exit 2; }
 if [[ ! -f "${SCRIPT_DIR}/${DOCKERFILE}" ]]; then
     echo "Dockerfile not found: ${SCRIPT_DIR}/${DOCKERFILE}" >&2
@@ -90,6 +94,7 @@ if [[ -n "${CLI_VENDOR_DIR}" && ! -d "${REPO_ROOT}/${CLI_VENDOR_DIR}" ]]; then
 fi
 
 build_args=(--build-arg "BASE_IMAGE=${BASE_IMAGE}" -t "${TAG}")
+build_args+=(--build-arg "HARNESS_PROVIDER=${PROVIDER}")
 # provider 默认值放前面，用户的 --build-arg 放后面可以覆盖
 build_args+=(--build-arg "CLI_PACKAGE=${CLI_PACKAGE_DEFAULT}")
 build_args+=(--build-arg "CLI_VERSION=${CLI_VERSION_DEFAULT}")
