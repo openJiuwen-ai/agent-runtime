@@ -299,6 +299,16 @@ class ChatService:
             return
         ref = _SessionRef(tenant, ident.session_id)
 
+        text = _extract_text(body)
+        is_answer = _is_permission_answer(body, text)
+        wants_steer = _wants_steer(body)
+        # 预写用户消息：harness 初始化要几秒，前端在那之前就拉了 history，
+        # 拿不到用户消息 → 用户输入气泡不显示。不是审批答复、也不是插话的消息，
+        # 在 acquire 之前先落盘。
+        prewritten_user_record = not is_answer and not wants_steer
+        if prewritten_user_record:
+            await self._record(ref, user_record(self._mask(text)))
+
         try:
             entry = await self._registry.acquire(ref.session_id, scope=ref.tenant)
         except SessionCapacityError as exc:
@@ -310,15 +320,12 @@ class ChatService:
             yield encode(error_frame(message=self._error(exc), category="provider_crash"))
             return
 
-        text = _extract_text(body)
-        is_answer = _is_permission_answer(body, text)
-
         # 明确要求插话、harness 又支持：并进正在执行的那一轮，不排队。其余情形
         # （会话空闲、这一轮刚好结束、harness 不支持）都按普通新消息走下面的路，
         # 与 agentserver 一致：排到下一轮，照常得到回答。审批答复永远不算插话。
         # 一轮挂起等待审批时会话锁是放开的，这时的插话请求同样走下面的路：按上游的
         # 规则，新消息取代挂起的那一轮。
-        if not is_answer and _wants_steer(body) and entry.harness.card.supports(Capability.STEER):
+        if not is_answer and wants_steer and entry.harness.card.supports(Capability.STEER):
             steered = False
             merged = True
             if entry.lock.locked():
@@ -376,7 +383,9 @@ class ChatService:
                     await self._discard_suspended(ref, reason="superseded by new query")
                     await self._abort_quietly(entry.harness)
                 # 先记用户的话：这一轮哪怕崩了，历史上也看得到当时问了什么。
-                await self._record(ref, user_record(self._mask(text)))
+                # （非插话、非审批的消息已在 acquire 之前预写，这里不重复。）
+                if not prewritten_user_record:
+                    await self._record(ref, user_record(self._mask(text)))
                 try:
                     # 链式回落：伪插话把话登记进待回落队列（见上面的 steer 分支）。
                     # 每一轮跑到终态时若队列里还有插话，_drive_turn 会吞掉这一轮的
