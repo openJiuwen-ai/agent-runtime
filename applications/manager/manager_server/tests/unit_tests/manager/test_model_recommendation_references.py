@@ -48,6 +48,9 @@ class _TableHandler:
         rows = list(self.tables.get(table, []))
         return rows[offset:offset + limit]
 
+    async def count_records(self, table: str, filters: dict) -> int:
+        return len(await self.list_records(table, filters))
+
     async def update(self, table: str, filters: dict, payload: dict) -> SimpleNamespace | None:
         self.updated.append((table, filters, payload))
         row = await self.get(table, filters)
@@ -168,3 +171,71 @@ async def test_model_disable_blocked_by_recommendation(
         )
     assert exc.value.code == "model_referenced"
     assert handler.updated == []
+
+
+def _legacy_react_row(*, template_id: str, model_template_id: str) -> SimpleNamespace:
+    """升级前配置过压缩器模型的 react 模板行（残留已下线的 model_template_id）。"""
+    return SimpleNamespace(
+        id=1,
+        template_id=template_id,
+        template_name="历史 react 模板",
+        description=None,
+        enabled=True,
+        data={
+            "context_engine_config": {
+                "dialogue_compressor_config": {
+                    "trigger_context_ratio": 0.85,
+                    "model_template_id": model_template_id,
+                },
+                "round_level_compressor_config": {
+                    "model_template_id": model_template_id,
+                    "model": {"model": "MiniMax-M4"},
+                    "model_client": {"api_key": "sk-legacy"},
+                },
+            }
+        },
+        created_at=None,
+        updated_at=None,
+    )
+
+
+@pytest.mark.asyncio
+async def test_model_delete_not_blocked_by_legacy_react_refs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """存量 react 模板残留的压缩器 model_template_id 不阻塞模型模板删除（#9059 检视意见）。
+
+    字段已下线且界面上不可见/不可编辑，参与拦截会形成无显式出口的阻塞；
+    残留内容在 react 模板推送时被剥离。
+    """
+    async def _noop(*_args, **_kwargs) -> None:
+        return None
+
+    monkeypatch.setattr(model_mod, "delete_template_on_referencing_gateways", _noop)
+    handler = _TableHandler()
+    handler.tables["model_template"] = [_model_row()]
+    handler.tables["react_template"] = [
+        _legacy_react_row(template_id="rt-1", model_template_id="model-1"),
+    ]
+    # 历史 react 残留引用存在，但删除不抛 TemplateInUseError
+    assert await ModelTemplateService(handler).delete("model-1") is True
+    assert handler.deleted == [("model_template", {"template_id": "model-1"})]
+
+
+@pytest.mark.asyncio
+async def test_model_reference_count_excludes_legacy_react_refs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def _counts(*_args, **_kwargs) -> dict[str, int]:
+        return {}
+
+    monkeypatch.setattr(model_mod, "count_agent_template_reference_counts", _counts)
+    handler = _TableHandler()
+    handler.tables["model_template"] = [_model_row()]
+    handler.tables["react_template"] = [
+        _legacy_react_row(template_id="rt-1", model_template_id="model-1"),
+    ]
+    out = await ModelTemplateService(handler).get("model-1")
+    assert out is not None
+    # 残留引用不计入被引用数
+    assert out.reference_count == 0
