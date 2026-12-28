@@ -9,7 +9,6 @@ import { ExtensionTemplateApi, ApiError } from '../../services/api';
 import { toast } from '../../stores/uiStore';
 import { safeStringify } from '../../utils/format';
 import { findUnsafeTextField } from '../../utils/safeText';
-import { isValidHookSchedule } from '../../utils/schedule';
 import type {
   ExtensionConfigTemplate,
   ExtensionConfigTemplateCreateBody,
@@ -49,8 +48,15 @@ function clipField(value: string, max: number): string {
   return value.slice(0, max);
 }
 
+/** 接口仍要求这些字段；页面不再展示，新建时写入兼容默认值。 */
+const HIDDEN_FIELD_DEFAULTS = {
+  component: 'agent_server',
+  hook_type: 'pre_request',
+  hook_handler: 'custom.rail',
+} as const;
+
 const emptyHookFields = {
-  hook_handler: '',
+  hook_handler: HIDDEN_FIELD_DEFAULTS.hook_handler,
   hook_params: '',
   hook_schedule: '',
   hook_data: '',
@@ -59,8 +65,8 @@ const emptyHookFields = {
 const empty: FormState = {
   template_name: '',
   description: '',
-  component: 'gateway',
-  hook_type: 'pre_request',
+  component: HIDDEN_FIELD_DEFAULTS.component,
+  hook_type: HIDDEN_FIELD_DEFAULTS.hook_type,
   ...emptyHookFields,
   custom_config: '',
 };
@@ -77,7 +83,8 @@ function FieldLabel({ children, required }: { children: ReactNode; required?: bo
 function hookConfigToForm(hookConfig: HookConfig | undefined) {
   const hc = hookConfig ?? { handler: '' };
   return {
-    hook_handler: hc.handler ?? '',
+    // 页面不再编辑 handler；存量值即使含危险片段也不能挡住保存。
+    hook_handler: HIDDEN_FIELD_DEFAULTS.hook_handler,
     hook_params:
       hc.params != null && typeof hc.params === 'object' ? safeStringify(hc.params, 2) : '',
     hook_schedule: hc.schedule ?? '',
@@ -115,8 +122,14 @@ export function ExtensionTemplateModal({ open, template, copyFrom, onClose, onSa
       ? {
           template_name: clipField(sourceTemplate.template_name, FIELD_MAX_LENGTH.template_name),
           description: clipField(sourceTemplate.description ?? '', FIELD_MAX_LENGTH.description),
-          component: clipField(sourceTemplate.component, FIELD_MAX_LENGTH.component),
-          hook_type: clipField(sourceTemplate.hook_type, FIELD_MAX_LENGTH.hook_type),
+          component: clipField(
+            sourceTemplate.component || HIDDEN_FIELD_DEFAULTS.component,
+            FIELD_MAX_LENGTH.component,
+          ),
+          hook_type: clipField(
+            sourceTemplate.hook_type || HIDDEN_FIELD_DEFAULTS.hook_type,
+            FIELD_MAX_LENGTH.hook_type,
+          ),
           ...hookConfigToForm(sourceTemplate.hook_config),
           custom_config: safeStringify(sourceTemplate.custom_config ?? {}, 2),
         }
@@ -132,29 +145,15 @@ export function ExtensionTemplateModal({ open, template, copyFrom, onClose, onSa
   const submit = async () => {
     const requiredChecks: { label: string; invalid: boolean }[] = [
       { label: t('extensionTemplate.templateName'), invalid: !form.template_name.trim() },
-      { label: t('extensionTemplate.component'), invalid: !form.component.trim() },
-      { label: t('extensionTemplate.hookType'), invalid: !form.hook_type.trim() },
-      { label: t('extensionTemplate.hookHandler'), invalid: !form.hook_handler.trim() },
     ];
-    if (form.hook_type === 'schedule') {
-      requiredChecks.push({
-        label: t('extensionTemplate.hookSchedule'),
-        invalid: !form.hook_schedule.trim(),
-      });
-    }
     const missing = requiredChecks.find((item) => item.invalid);
     if (missing) {
       toast('warn', t('extensionTemplate.fieldRequired', { field: missing.label }));
       return;
     }
-    if (form.hook_schedule.trim() && !isValidHookSchedule(form.hook_schedule)) {
-      toast('warn', t('extensionTemplate.hookScheduleInvalid'));
-      return;
-    }
     const unsafeField = findUnsafeTextField([
       { label: t('extensionTemplate.templateName'), value: form.template_name },
       { label: t('extensionTemplate.templateDescription'), value: form.description },
-      { label: t('extensionTemplate.hookHandler'), value: form.hook_handler },
     ]);
     if (unsafeField) {
       toast('warn', t('extensionTemplate.unsafeText', { field: unsafeField }));
@@ -179,11 +178,14 @@ export function ExtensionTemplateModal({ open, template, copyFrom, onClose, onSa
     const body: ExtensionConfigTemplateCreateBody | ExtensionConfigTemplateUpdateBody = {
       template_name: form.template_name.trim(),
       description: form.description.trim() || null,
-      component: form.component.trim(),
-      hook_type: form.hook_type.trim(),
+      component: form.component.trim() || HIDDEN_FIELD_DEFAULTS.component,
+      hook_type: form.hook_type.trim() || HIDDEN_FIELD_DEFAULTS.hook_type,
       hook_config: {
         ...(!template && copyFrom ? Object.fromEntries(Object.entries(copyFrom.hook_config).filter(([key]) => !['handler', 'params', 'schedule', 'data'].includes(key))) : {}),
-        ...buildHookConfig(form),
+        ...buildHookConfig({
+          ...form,
+          hook_handler: HIDDEN_FIELD_DEFAULTS.hook_handler,
+        }),
       },
       custom_config: form.custom_config.trim()
         ? (tryParseJson(form.custom_config, {}) as Record<string, unknown>)
@@ -237,36 +239,9 @@ export function ExtensionTemplateModal({ open, template, copyFrom, onClose, onSa
             onChange={(v) => update('description', v)}
           />
         </div>
-        <div>
-          <FieldLabel required>{t('extensionTemplate.component')}</FieldLabel>
-          <select className="select" value={form.component} onChange={(e) => update('component', e.target.value)}>
-            <option value="gateway">gateway</option>
-            <option value="agent_server">agent_server</option>
-          </select>
-        </div>
-        <div>
-          <FieldLabel required>{t('extensionTemplate.hookType')}</FieldLabel>
-          <select className="select" value={form.hook_type} onChange={(e) => update('hook_type', e.target.value)}>
-            <option value="pre_request">pre_request</option>
-            <option value="post_request">post_request</option>
-            <option value="error">error</option>
-            <option value="schedule">schedule</option>
-          </select>
-        </div>
-
         <div className="md:col-span-2 pt-1">
-          <FieldLabel required>{t('extensionTemplate.hookConfig')}</FieldLabel>
+          <FieldLabel>{t('extensionTemplate.hookConfig')}</FieldLabel>
           <div className="grid grid-cols-1 gap-3 rounded-lg border border-border bg-bg-accent/30 p-3">
-            <div>
-              <FieldLabel required>{t('extensionTemplate.hookHandler')}</FieldLabel>
-              <input
-                className="input"
-                placeholder="hooks.auth.pre_request"
-                value={form.hook_handler}
-                onChange={(e) => update('hook_handler', e.target.value)}
-              />
-              <div className="text-[11px] text-muted mt-1">{t('extensionTemplate.hookHandlerHint')}</div>
-            </div>
             <JsonField
               label={t('extensionTemplate.hookParams')}
               hint={t('extensionTemplate.hookParamsHint')}
@@ -275,16 +250,6 @@ export function ExtensionTemplateModal({ open, template, copyFrom, onClose, onSa
               placeholder='{"log_level": "info"}'
               rows={4}
             />
-            <div>
-              <FieldLabel required={form.hook_type === 'schedule'}>{t('extensionTemplate.hookSchedule')}</FieldLabel>
-              <input
-                className="input"
-                placeholder="0 */5 * * *"
-                value={form.hook_schedule}
-                onChange={(e) => update('hook_schedule', e.target.value)}
-              />
-              <div className="text-[11px] text-muted mt-1">{t('extensionTemplate.hookScheduleHint')}</div>
-            </div>
             <JsonField
               label={t('extensionTemplate.hookData')}
               hint={t('extensionTemplate.hookDataHint')}

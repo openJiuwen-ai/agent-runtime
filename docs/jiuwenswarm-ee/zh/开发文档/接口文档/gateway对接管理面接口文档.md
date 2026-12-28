@@ -380,7 +380,7 @@ Manager REST 写
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `handler` | string | 是 | 处理器名 |
+| `handler` | string | 是 | 兼容字段。接口仍要求非空字符串，Gateway 不会调用它。 |
 | `params` | object | 否 | — |
 | `schedule` | string | 条件 | `hook_type=schedule` 时必填；合法 cron（5/6/7 段） |
 | `data` | object | 否 | — |
