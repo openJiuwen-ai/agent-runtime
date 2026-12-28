@@ -161,8 +161,76 @@ apply_agentserver_env_extras() {
 }
 
 # The gateway Secret is only referenced by the main AgentServer container.
+memory_control_enabled() {
+  [ -n "${DEPLOY_VARS[AGENT_MEMORY_IMAGE]}" ] &&
+    [ "${DEPLOY_VARS[AGENT_RUNTIME_DEPLOY_MODE]}" = full ] &&
+    [ "${DEPLOY_VARS[JIUWENSWARM_LINK_MTLS_MODE]}" != enforce ]
+}
+
 apply_agent_memory_extras() {
   [ -n "${DEPLOY_VARS[AGENT_MEMORY_IMAGE]}" ] || return 0
+  if memory_control_enabled && in_array manager-server.yaml "$@"; then
+    yq -i '
+      (select(.kind == "Deployment").spec.template.spec.containers[] |
+        select(.name == "manager").envFrom) += [{"secretRef":{"name":"jiuwenswarm-memory-manager"}}]
+    ' "$CONF_DIR/manager-server.yaml" || error "Manager Memory credential injection failed"
+  fi
+  if memory_control_enabled && in_array runtime.yaml "$@"; then
+    yq -i '
+      (select(.kind == "Role").rules) += [{"apiGroups":["apps"],"resources":["statefulsets","deployments"],
+        "resourceNames":["jiuwenswarm-agent-memory"],"verbs":["get","patch"]}] |
+      (select(.kind == "Deployment").spec.template.spec.containers[] |
+        select(.name == "agent-runtime").envFrom) += [
+          {"secretRef":{"name":"jiuwenswarm-memory-control"}},{"secretRef":{"name":"jiuwenswarm-memory-manager"}}]
+    ' "$CONF_DIR/runtime.yaml" || error "Runtime Memory 控制面注入失败"
+  fi
+  if in_array agent-memory.yaml "$@"; then
+    local manifest="$CONF_DIR/agent-memory.yaml"
+    if ! memory_control_enabled; then
+      yq -i '
+        (select(.kind == "StatefulSet").spec.template.spec.containers[0]) |=
+          (.envFrom = [.envFrom[0]] | .env = [.env[] | select(.name == "JIUWEN_MEMORY_EE_INTERNAL" or .name == "POD_NAME")] |
+           .ports = [.ports[0]] |
+           del(.startupProbe.tcpSocket, .livenessProbe.tcpSocket) |
+           .startupProbe.httpGet = .readinessProbe.httpGet | .livenessProbe.httpGet = .readinessProbe.httpGet |
+           .volumeMounts += [{"name":"agent-memory-config","mountPath":"/tmp/agent-memory-config.yml","readOnly":true}]) |
+        (select(.kind == "StatefulSet").spec.template.spec.volumes) += [
+          {"name":"agent-memory-config","hostPath":{"path":"/tmp/agent-memory-config.yml","type":"FileOrCreate"}}] |
+        (select(.kind == "NetworkPolicy").spec.ingress) |= [.[0]]
+      ' "$manifest" || error "Memory 独立模式渲染失败"
+    fi
+    if [ "${DEPLOY_VARS[AGENT_MEMORY_WORKLOAD]}" = Deployment ]; then
+      yq -i '
+        select(.kind != "PersistentVolumeClaim") |
+        select(.kind == "StatefulSet") |=
+          (.kind = "Deployment" | del(.spec.serviceName) |
+           (.spec.template.spec.volumes[] | select(.name == "agent-memory-data")) = {"name":"agent-memory-data","emptyDir":{}} |
+           (.spec.template.spec.containers[0].env[] | select(.name == "AGENT_MEMORY_PVC").value) = "false")
+      ' "$manifest" || error "Memory Deployment 渲染失败"
+    elif [ "${DEPLOY_VARS[AGENT_MEMORY_REPLICAS]}" -gt 1 ]; then
+      # Replicas must never share local indexes or their last known good snapshots.
+      local claim_spec
+      claim_spec=$(yq -o=json 'select(.kind == "PersistentVolumeClaim").spec' "$manifest") \
+        || error "Cannot read Memory storage settings"
+      if [ -n "$claim_spec" ]; then
+        CLAIM_SPEC="$claim_spec" yq -i '
+          select(.kind != "PersistentVolumeClaim") |
+          (select(.kind == "StatefulSet").spec) |= (
+            del(.template.spec.volumes[] | select(.name == "agent-memory-data")) |
+            .volumeClaimTemplates = [{"metadata":{"name":"agent-memory-data"},"spec":(strenv(CLAIM_SPEC) | from_json)}])
+        ' "$manifest" || error "Cannot render per-replica Memory claims"
+      else
+        yq -i '(select(.kind == "StatefulSet").spec.template.spec.containers[0].volumeMounts[] |
+          select(.name == "agent-memory-data")).subPathExpr = "$(POD_NAME)"' "$manifest" \
+          || error "Cannot isolate Memory NFS directories"
+      fi
+      # First adoption must inspect every replica before any of them becomes Ready.
+      if memory_control_enabled; then
+        yq -i '(select(.kind == "StatefulSet").spec.podManagementPolicy) = "Parallel"' \
+          "$manifest" || error "Cannot render parallel Memory startup"
+      fi
+    fi
+  fi
   if in_array agentserver-env.configmap.yaml "$@"; then
     yq -i '
       .data.JIUWEN_MEMORY_EXTERNAL_ENABLED = "true" |

@@ -33,6 +33,7 @@ from manager_server.schemas.template_schemas import (
 from manager_server.schemas.template_slot_schemas import MODEL_TEMPLATE_SLOTS
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, utc_now
+from manager_server.core.application_config.memory_service import MemoryService, template_references
 from manager_server.models.template_models import MODEL_TEMPLATE_TABLE_DEF
 
 _MODEL_TEMPLATE_TABLE = MODEL_TEMPLATE_TABLE_DEF.table_name
@@ -69,7 +70,7 @@ def _matches_search(row: Any, query: str) -> bool:
     return any(needle in field.lower() for field in fields)
 
 
-def row_to_out(row: Any, *, reference_count: int = 0) -> ModelTemplateOut:
+def row_to_out(row: Any, *, reference_count: int = 0, memory_refs=()) -> ModelTemplateOut:
     return ModelTemplateOut(
         id=row.id,
         template_id=str(row.template_id),
@@ -85,7 +86,8 @@ def row_to_out(row: Any, *, reference_count: int = 0) -> ModelTemplateOut:
         retry_count=row.retry_count,
         verify_ssl=row.verify_ssl,
         enabled=row.enabled,
-        reference_count=reference_count,
+        reference_count=reference_count + len(memory_refs),
+        memory_references=list(memory_refs),
         data=row.data,
         created_at=iso_datetime(row.created_at),
         updated_at=iso_datetime(row.updated_at),
@@ -96,13 +98,8 @@ class ModelTemplateService:
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
 
-    async def _reference_counts(self) -> dict[str, int]:
-        """被引用数：Agent 模板模型槽位 + 推荐配置（与删除保护同源）。
-
-        react 压缩器的 model_template_id 已随压缩器模型下线而不可配（#9059），
-        存量残留字段不计入引用数——字段无运行时语义且界面上不可见/不可编辑，
-        参与拦截会形成无显式出口的删除阻塞；残留内容在 react 模板推送时剥离。
-        """
+    async def _reference_counts(self) -> dict[str, dict[str, Any]]:
+        """Combine agent template and recommendation counts with Memory references."""
         counts = await count_agent_template_reference_counts(
             self._handler, slot_keys=MODEL_TEMPLATE_SLOTS
         )
@@ -110,7 +107,7 @@ class ModelTemplateService:
             await count_recommendation_model_reference_counts(self._handler)
         ).items():
             counts[model_id] = counts.get(model_id, 0) + num
-        return counts
+        return await template_references(self._handler, "llm_template_id", counts)
 
     async def _assert_extra_model_refs(self, template_id: str, *, action: str) -> None:
         """推荐配置引用不走 Agent 模板槽位，需单独拦截。
@@ -169,7 +166,7 @@ class ModelTemplateService:
         if row is None:
             return None
         counts = await self._reference_counts()
-        return row_to_out(row, reference_count=counts.get(str(row.template_id), 0))
+        return row_to_out(row, **counts.get(str(row.template_id), {}))
 
     async def list_templates(self, query: ModelTemplateListQuery) -> dict[str, Any]:
         page = max(query.page, 1)
@@ -203,7 +200,7 @@ class ModelTemplateService:
                     continue
                 items.append(
                     row_to_out(
-                        row, reference_count=reference_counts.get(str(row.template_id), 0)
+                        row, **reference_counts.get(str(row.template_id), {})
                     ).model_dump(mode="json")
                 )
             total = len(items)
@@ -228,7 +225,7 @@ class ModelTemplateService:
         return {
             "items": [
                 row_to_out(
-                    row, reference_count=reference_counts.get(str(row.template_id), 0)
+                    row, **reference_counts.get(str(row.template_id), {})
                 ).model_dump(mode="json")
                 for row in rows
             ],
@@ -251,7 +248,7 @@ class ModelTemplateService:
             if row is None:
                 return None
             counts = await self._reference_counts()
-            return row_to_out(row, reference_count=counts.get(str(row.template_id), 0))
+            return row_to_out(row, **counts.get(str(row.template_id), {}))
 
         existing = await self._handler.get(
             _MODEL_TEMPLATE_TABLE, {"template_id": template_id}
@@ -265,28 +262,26 @@ class ModelTemplateService:
                 self._handler, template_id, "model_templates", action="disable"
             )
 
+        memory = MemoryService(self._handler)
+        await memory.preflight("llm_template_id", template_id, updates)
         await update_template_on_referencing_gateways(
             self._handler,
             "model_templates",
             template_id,
             updates,
         )
-        payload = dict(updates)
-        payload["updated_at"] = utc_now()
         try:
-            row = await self._handler.update(
-                _MODEL_TEMPLATE_TABLE, {"template_id": template_id}, payload
-            )
+            row = await memory.mutate_template("llm_template_id", template_id, updates)
         except IntegrityError as exc:
             raise ModelTemplateNameDuplicated(
-                str(payload.get("template_name") or "")
+                str(updates.get("template_name") or "")
             ) from exc
         if row is None:
             return None
         # 压缩器模型已下线不可配（#9059）：模型模板更新不再触发引用它的
         # react 模板重推（历史上用于刷新推送时内联的 model/model_client）。
         counts = await self._reference_counts()
-        return row_to_out(row, reference_count=counts.get(str(row.template_id), 0))
+        return row_to_out(row, **counts.get(str(row.template_id), {}))
 
     async def delete(self, template_id: str) -> bool:
         row = await self._handler.get(
@@ -298,14 +293,14 @@ class ModelTemplateService:
         await assert_template_deletable(
             self._handler, template_id, "model_templates"
         )
+        memory = MemoryService(self._handler)
+        await memory.preflight("llm_template_id", template_id)
         await delete_template_on_referencing_gateways(
             self._handler,
             "model_templates",
             template_id,
         )
-        return await self._handler.delete(
-            _MODEL_TEMPLATE_TABLE, {"template_id": template_id}
-        )
+        return await memory.mutate_template("llm_template_id", template_id, None)
 
     async def test_connection_draft(
         self, body: ModelTemplateConnectionTestBody

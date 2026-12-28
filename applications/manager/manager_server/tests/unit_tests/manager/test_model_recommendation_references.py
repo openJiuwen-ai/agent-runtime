@@ -120,7 +120,13 @@ async def test_model_reference_count_includes_recommendation(
     async def _counts(*_args, **_kwargs) -> dict[str, int]:
         return {}
 
+    async def _with_memory(_handler, key, counts):
+        assert key == "llm_template_id"
+        assert counts == {"model-1": 1}
+        return {"model-1": {"reference_count": counts["model-1"], "memory_refs": [{"cluster_id": "c"}]}}
+
     monkeypatch.setattr(model_mod, "count_agent_template_reference_counts", _counts)
+    monkeypatch.setattr(model_mod, "template_references", _with_memory)
     handler = _TableHandler()
     handler.tables["model_template"] = [_model_row()]
     handler.tables["recommendation_template"] = [
@@ -128,7 +134,8 @@ async def test_model_reference_count_includes_recommendation(
     ]
     out = await ModelTemplateService(handler).get("model-1")
     assert out is not None
-    assert out.reference_count == 1
+    assert out.reference_count == 2
+    assert out.memory_references == [{"cluster_id": "c"}]
 
 
 @pytest.mark.asyncio
@@ -211,7 +218,20 @@ async def test_model_delete_not_blocked_by_legacy_react_refs(
     async def _noop(*_args, **_kwargs) -> None:
         return None
 
+    class _FakeMemoryService:
+        def __init__(self, db) -> None:
+            self._db = db
+
+        @staticmethod
+        async def preflight(key: str, template_id: str) -> None:
+            assert key == "llm_template_id" and template_id == "model-1"
+
+        async def mutate_template(self, key: str, template_id: str, updates) -> bool:
+            assert key == "llm_template_id" and updates is None
+            return await self._db.delete("model_template", {"template_id": template_id})
+
     monkeypatch.setattr(model_mod, "delete_template_on_referencing_gateways", _noop)
+    monkeypatch.setattr(model_mod, "MemoryService", _FakeMemoryService)
     handler = _TableHandler()
     handler.tables["model_template"] = [_model_row()]
     handler.tables["react_template"] = [
@@ -229,7 +249,12 @@ async def test_model_reference_count_excludes_legacy_react_refs(
     async def _counts(*_args, **_kwargs) -> dict[str, int]:
         return {}
 
+    async def _no_memory(_handler, key: str, counts: dict[str, int]) -> dict[str, dict]:
+        assert key == "llm_template_id"
+        return {tid: {"reference_count": num, "memory_refs": ()} for tid, num in counts.items()}
+
     monkeypatch.setattr(model_mod, "count_agent_template_reference_counts", _counts)
+    monkeypatch.setattr(model_mod, "template_references", _no_memory)
     handler = _TableHandler()
     handler.tables["model_template"] = [_model_row()]
     handler.tables["react_template"] = [

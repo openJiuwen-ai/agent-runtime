@@ -253,6 +253,8 @@ resolve_agent_memory_target() {
     fi
     return 0
   fi
+  [[ "${DEPLOY_VARS[AGENT_MEMORY_WORKLOAD]}" =~ ^(StatefulSet|Deployment)$ ]] || error "AGENT_MEMORY_WORKLOAD 非法"
+  [[ "${DEPLOY_VARS[AGENT_MEMORY_VECTOR_INDEX]}" =~ ^(unknown|true|false)$ ]] || error "AGENT_MEMORY_VECTOR_INDEX 非法"
   [[ "$image" =~ ^[A-Za-z0-9._:@/-]+$ ]] || error "AGENT_MEMORY_IMAGE 含非法字符"
   [[ "${DEPLOY_VARS[AGENT_MEMORY_STORAGE_SIZE]}" =~ ^[1-9][0-9]*(Mi|Gi|Ti)$ ]] \
     || error "AGENT_MEMORY_STORAGE_SIZE 非法（如 4Gi）"
@@ -264,7 +266,9 @@ resolve_agent_memory_target() {
 # A partial up can reuse an existing service only with its ingress policy and gateway Secret.
 agent_memory_installed() {
   local probe path code
-  for probe in "$(component_probe agent-memory)" "Service/jiuwenswarm-agent-memory" \
+  local -a control=()
+  if memory_control_enabled; then control+=("Secret/jiuwenswarm-memory-control"); fi
+  for probe in "${control[@]}" "$(component_probe agent-memory)" "Service/jiuwenswarm-agent-memory" \
       "NetworkPolicy/jiuwenswarm-agent-memory" "Secret/jiuwenswarm-memory-gateway"; do
     path=$(kctl_kind_path "${probe%%/*}" "$KCTL_NS") || error "无法解析 $probe"
     code=$(kctl_http GET "$path/${probe#*/}" /dev/null)
@@ -277,10 +281,76 @@ agent_memory_installed() {
   return 0
 }
 
+# Check before rendering so down can still use the last installed manifest.
+check_agent_memory_workload() {
+  local other=StatefulSet path code
+  [ "${DEPLOY_VARS[AGENT_MEMORY_WORKLOAD]}" = StatefulSet ] && other=Deployment
+  path=$(kctl_kind_path "$other" "$KCTL_NS") || error "Cannot resolve $other in $KCTL_NS"
+  code=$(kctl_http GET "$path/jiuwenswarm-agent-memory" /dev/null)
+  case "$code" in
+    404) return 0;;
+    200) error "$other/jiuwenswarm-agent-memory still exists in $KCTL_NS. Run ./deploy.sh down agent-memory -n $KCTL_NS before switching workload types.";;
+    *) error "Cannot check $KCTL_NS/$other/jiuwenswarm-agent-memory (HTTP $code)";;
+  esac
+}
+
+# OpenShift skips existing resources on apply. Check before reusing or rendering them.
+check_openshift_memory_control() {
+  local probe path code live hint
+  live="$(kctl_tmpdir)/memory-control-live.json"
+  local -a probes=()
+  if in_array manager-server "${TARGETS[@]}"; then probes+=("$(component_probe manager-server)"); fi
+  if in_array agent-memory "${TARGETS[@]}" || in_array runtime "${TARGETS[@]}" || in_array agentserver "${TARGETS[@]}"; then
+    probes+=("$(component_probe agent-memory)" "NetworkPolicy/jiuwenswarm-agent-memory"
+             "$(component_probe runtime)" "Role/jiuwenswarm-agent-runtime-pods")
+  fi
+  for probe in "${probes[@]}"; do
+    path=$(kctl_kind_path "${probe%%/*}" "$KCTL_NS") || error "Cannot resolve $probe"
+    code=$(kctl_http GET "$path/${probe#*/}" "$live")
+    [ "$code" = 404 ] && continue
+    [ "$code" = 200 ] || error "Cannot check $KCTL_NS/$probe (HTTP $code)"
+    hint=""
+    case "$probe" in
+      NetworkPolicy/*)
+        jq -e 'any(.spec.ingress[]?;
+          any(.from[]?; .podSelector.matchLabels.app == "jiuwenswarm-agent-runtime") and
+          any(.ports[]?; .port == 8138 and (.protocol // "TCP") == "TCP"))' "$live" >/dev/null;;
+      Role/*)
+        jq -e 'any(.rules[]?; .resourceNames == ["jiuwenswarm-agent-memory"] and
+          (.apiGroups | index("apps")) and (.resources | contains(["deployments", "statefulsets"])) and
+          (.verbs | contains(["get", "patch"])))' "$live" >/dev/null;;
+      */jiuwenswarm-manager-server)
+        jq -e 'any(.spec.template.spec.containers[]?; .name == "manager" and
+          any(.envFrom[]?; .secretRef.name == "jiuwenswarm-memory-manager"))' "$live" >/dev/null;;
+      */jiuwenswarm-agent-runtime)
+        jq -e 'any(.spec.template.spec.containers[]?; .name == "agent-runtime" and
+          any(.envFrom[]?; .secretRef.name == "jiuwenswarm-memory-control") and
+          any(.envFrom[]?; .secretRef.name == "jiuwenswarm-memory-manager"))' "$live" >/dev/null;;
+      *)
+        if [[ "$probe" == StatefulSet/* ]] && [ "${DEPLOY_VARS[AGENT_MEMORY_REPLICAS]}" -gt 1 ]; then
+          jq -e 'any(.spec.volumeClaimTemplates[]?; .metadata.name == "agent-memory-data")' "$live" >/dev/null \
+            || error "OpenShift $KCTL_NS/$probe cannot share one PVC across replicas. Back up data and recreate with per-replica claims."
+        fi
+        hint=" Expected AGENT_MEMORY_VECTOR_INDEX=${DEPLOY_VARS[AGENT_MEMORY_VECTOR_INDEX]}."
+        jq -e --arg vector_index "${DEPLOY_VARS[AGENT_MEMORY_VECTOR_INDEX]}" '
+          any(.spec.template.spec.containers[]?; .name == "agent-memory" and
+          any(.envFrom[]?; .secretRef.name == "jiuwenswarm-memory-control") and
+          ([.env[]?.name] | contains(["POD_NAME", "POD_UID", "AGENT_RUNTIME_URL", "AGENT_MEMORY_PVC"])) and
+          any(.env[]?; .name == "AGENT_MEMORY_VECTOR_INDEX" and .value == $vector_index) and
+          any(.ports[]?; .name == "control" and .containerPort == 8138) and
+          .startupProbe.tcpSocket.port == "control" and .livenessProbe.tcpSocket.port == "control")' "$live" >/dev/null;;
+    esac || error "OpenShift $KCTL_NS/$probe does not match the managed Memory configuration.$hint Follow the existing-cluster takeover procedure: back up agent-memory-config.yml, preserve storage and vector identity, then recreate the affected resources before retrying."
+  done
+}
+
 resolve_agent_memory_dependency() {
   [ -n "${DEPLOY_VARS[AGENT_MEMORY_IMAGE]}" ] || return 0
+  if [ "${DEPLOY_VARS[RENDER_ONLY]}" != true ] && ! is_k8s_cluster && memory_control_enabled; then
+    check_openshift_memory_control
+  fi
+  in_array agent-memory "${TARGETS[@]}" || in_array runtime "${TARGETS[@]}" || in_array agentserver "${TARGETS[@]}" || return 0
+  if [ "${DEPLOY_VARS[RENDER_ONLY]}" != true ]; then check_agent_memory_workload; fi
   in_array agent-memory "${TARGETS[@]}" && return 0
-  in_array runtime "${TARGETS[@]}" || in_array agentserver "${TARGETS[@]}" || return 0
   if [ "${DEPLOY_VARS[RENDER_ONLY]}" != true ] && agent_memory_installed; then
     info "复用 $KCTL_NS 中已有的 agent-memory"
     return 0
@@ -781,18 +851,26 @@ check_skill_publish_secret() {
 }
 
 # Both container templates reference this one-key Secret. Never render the key into conf/.
-prepare_memory_gateway() {
-  local name=jiuwenswarm-memory-gateway value resp code
-  value=$(python3 -c 'import base64, secrets; print(base64.b64encode(secrets.token_hex(32).encode()).decode())') \
+prepare_memory_secret() {
+  local name="$1" key="$2" value resp code supplied=""
+  # Programmatic product deployments inherit the Manager credential across namespaces.
+  if [ "$key" = AGENT_MEMORY_MANAGER_TOKEN ]; then
+    supplied="${AGENT_MEMORY_MANAGER_TOKEN:-}"
+  fi
+  value=$(TOKEN="$supplied" python3 -c 'import base64, os, secrets; print(base64.b64encode((os.environ["TOKEN"] or secrets.token_hex(32)).encode()).decode())') \
     || error "生成记忆服务凭证失败"
-  if _ensure_deploy_secret_via_kctl "$KCTL_NS" "$name" JIUWEN_MEMORY_API_KEY "$value"; then
+  if _ensure_deploy_secret_via_kctl "$KCTL_NS" "$name" "$key" "$value"; then
     return 0
   fi
   # A concurrent installer or an operator may own the existing Secret.
-  resp="$(kctl_tmpdir)/memory-gateway"
+  resp="$(kctl_tmpdir)/memory-secret"
   code=$(kctl_http GET "/api/v1/namespaces/$KCTL_NS/secrets/$name" "$resp")
-  [ "$code" = 200 ] && yq -e '(.data | length) == 1 and (.data.JIUWEN_MEMORY_API_KEY | length) > 0' \
+  [ "$code" = 200 ] && KEY="$key" yq -e '(.data | length) == 1 and (.data[strenv(KEY)] | length) > 0' \
     "$resp" >/dev/null || error "记忆服务凭证 $name 不可用"
+  if [ -n "$supplied" ]; then
+    [ "$(KEY="$key" yq -r '.data[strenv(KEY)]' "$resp")" = "$value" ] \
+      || error "Memory Manager credential mismatch in $KCTL_NS/$name"
+  fi
 }
 
 # A fresh install needs its backend first. An existing HTTP deployment needs
@@ -1000,10 +1078,18 @@ component_prepare() { # $1=组件
     gateway|runtime|agentserver) prepare_agent_rpc_secret || exit 1;;
   esac
   case "$1" in
-    agent-memory) prepare_memory_gateway;;
+    agent-memory)
+      prepare_memory_secret jiuwenswarm-memory-gateway JIUWEN_MEMORY_API_KEY
+      if memory_control_enabled; then
+        prepare_memory_secret jiuwenswarm-memory-control AGENT_MEMORY_CONTROL_TOKEN
+      fi;;
     gateway) link_mtls_prepare; gateway_user_plane_env_snapshot;;
-    runtime|web-server) link_mtls_prepare;;
-    manager-server) link_mtls_prepare;;
+    runtime|manager-server)
+      link_mtls_prepare
+      if memory_control_enabled; then
+        prepare_memory_secret jiuwenswarm-memory-manager AGENT_MEMORY_MANAGER_TOKEN
+      fi;;
+    web-server) link_mtls_prepare;;
     web) if [ "${DEPLOY_VARS[WEB_TLS_VERIFY]}" = true ]; then prepare_web_tls; fi;;
     nfs)  local p="${DEPLOY_VARS["NFS_HOST_PATH"]}"
           mkdir -p "$p" || error "NFS 导出根目录创建失败: $p（检查部署节点本地权限）"
@@ -1042,7 +1128,11 @@ deploy_component() { # $1=组件 $2=序号 $3=总数
     manager-server) sync_manager_server_sa_pull_secrets;;
   esac
   ensure_workload "${paths[@]}"
-  wait_ready "$comp"
+  if [ "$comp" = agent-memory ] && memory_control_enabled; then
+    info "Memory 等待 Runtime 及管理台首次发布配置，生效状态请在记忆配置中查看"
+  else
+    wait_ready "$comp"
+  fi
   if [ "$comp" = gateway ] && [ -n "${RPC_UPGRADE_BACKEND:-}" ]; then
     wait_gateway_rpc_upgrade
   fi
@@ -1232,11 +1322,19 @@ component_teardown() { # $1=组件
   case "$1" in
     agent-memory)
       # A partial down/up must not change the key of a running AgentServer.
-      if [ "$TARGETS_EXPLICIT" = 0 ]; then teardown_deploy_secret jiuwenswarm-memory-gateway; fi;;
+      if [ "$TARGETS_EXPLICIT" = 0 ]; then
+        teardown_deploy_secret jiuwenswarm-memory-gateway
+        teardown_deploy_secret jiuwenswarm-memory-control
+      fi;;
     web)            teardown_web_tls;;
     gateway)        teardown_link_mtls "$1";;
-    runtime)        teardown_link_mtls "$1";;
-    manager-server) teardown_manager_server; teardown_link_mtls "$1";;
+    runtime|manager-server)
+      local peer=manager-server
+      if [ "$1" = manager-server ]; then teardown_manager_server; peer=runtime; fi
+      if [ "$TARGETS_EXPLICIT" = 0 ] && [ "$(component_probe_code "$peer")" = 404 ]; then
+        teardown_deploy_secret jiuwenswarm-memory-manager
+      fi
+      teardown_link_mtls "$1";;
     web-server)     teardown_link_mtls "$1";;
   esac
 }

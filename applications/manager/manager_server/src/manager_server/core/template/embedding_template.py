@@ -15,6 +15,7 @@ from manager_server.core.template.push_template_to_gateway import (
 )
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, utc_now
+from manager_server.core.application_config.memory_service import MemoryService, template_references
 from manager_server.models.template_models import EMBEDDING_TEMPLATE_TABLE_DEF
 from manager_server.schemas.template_schemas import (
     EmbeddingTemplateCreateBody,
@@ -50,7 +51,7 @@ def _matches_search(row: Any, query: str) -> bool:
     return any(needle in str(field).lower() for field in fields)
 
 
-def row_to_out(row: Any, *, reference_count: int = 0) -> EmbeddingTemplateOut:
+def row_to_out(row: Any, *, reference_count: int = 0, memory_refs=()) -> EmbeddingTemplateOut:
     return EmbeddingTemplateOut(
         id=row.id,
         template_id=str(row.template_id),
@@ -63,7 +64,8 @@ def row_to_out(row: Any, *, reference_count: int = 0) -> EmbeddingTemplateOut:
         parameters=row.parameters,
         client_config=row.client_config,
         enabled=row.enabled,
-        reference_count=reference_count,
+        reference_count=reference_count + len(memory_refs),
+        memory_references=list(memory_refs),
         data=row.data,
         created_at=iso_datetime(row.created_at),
         updated_at=iso_datetime(row.updated_at),
@@ -74,11 +76,12 @@ class EmbeddingTemplateService:
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
 
-    async def _reference_counts(self) -> dict[str, int]:
+    async def _reference_counts(self):
         """被引用数：在 Agent 模板 embedding_model 槽位引用本类模板的 Agent 模板数。"""
-        return await count_agent_template_reference_counts(
+        counts = await count_agent_template_reference_counts(
             self._handler, slot_keys=frozenset({EMBEDDING_MODEL_SLOT})
         )
+        return await template_references(self._handler, "embedder_template_id", counts)
 
     async def create(
         self,
@@ -101,7 +104,7 @@ class EmbeddingTemplateService:
         if row is None:
             return None
         counts = await self._reference_counts()
-        return row_to_out(row, reference_count=counts.get(str(row.template_id), 0))
+        return row_to_out(row, **counts.get(str(row.template_id), {}))
 
     async def list_templates(
         self,
@@ -132,7 +135,7 @@ class EmbeddingTemplateService:
             )
             items = [
                 row_to_out(
-                    row, reference_count=reference_counts.get(str(row.template_id), 0)
+                    row, **reference_counts.get(str(row.template_id), {})
                 ).model_dump(mode="json")
                 for row in rows
                 if _matches_search(row, search_query)
@@ -159,7 +162,7 @@ class EmbeddingTemplateService:
         )
         items = [
             row_to_out(
-                row, reference_count=reference_counts.get(str(row.template_id), 0)
+                row, **reference_counts.get(str(row.template_id), {})
             ).model_dump(mode="json")
             for row in rows
         ]
@@ -183,26 +186,24 @@ class EmbeddingTemplateService:
             return None
         if not updates:
             counts = await self._reference_counts()
-            return row_to_out(existing, reference_count=counts.get(str(existing.template_id), 0))
+            return row_to_out(existing, **counts.get(str(existing.template_id), {}))
         if updates.get("enabled") is False and bool(getattr(existing, "enabled", True)):
             await assert_template_not_referenced(
                 self._handler, template_id, "embedding_templates", action="disable"
             )
+        memory = MemoryService(self._handler)
+        await memory.preflight("embedder_template_id", template_id, updates)
         await update_template_on_referencing_gateways(
             self._handler,
             "embedding_templates",
             template_id,
             updates,
         )
-        row = await self._handler.update(
-            _EMBEDDING_TEMPLATE_TABLE,
-            {"template_id": template_id},
-            {**updates, "updated_at": utc_now()},
-        )
+        row = await memory.mutate_template("embedder_template_id", template_id, updates)
         if row is None:
             return None
         counts = await self._reference_counts()
-        return row_to_out(row, reference_count=counts.get(str(row.template_id), 0))
+        return row_to_out(row, **counts.get(str(row.template_id), {}))
 
     async def delete(self, template_id: str) -> bool:
         row = await self._handler.get(
@@ -213,11 +214,11 @@ class EmbeddingTemplateService:
         await assert_template_deletable(
             self._handler, template_id, "embedding_templates"
         )
+        memory = MemoryService(self._handler)
+        await memory.preflight("embedder_template_id", template_id)
         await delete_template_on_referencing_gateways(
             self._handler,
             "embedding_templates",
             template_id,
         )
-        return await self._handler.delete(
-            _EMBEDDING_TEMPLATE_TABLE, {"template_id": template_id}
-        )
+        return await memory.mutate_template("embedder_template_id", template_id, None)

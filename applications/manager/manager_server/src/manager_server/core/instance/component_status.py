@@ -10,13 +10,14 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 from manager_server.core.instance.config_host_probe import runtime_probe_enabled
 from manager_server.core.instance.instance_service import get_instance_row
 from manager_server.infrastructure.k8s.inventory import (
+    COMPONENT_LABEL_SELECTORS,
     ComponentType,
     list_component_inventory,
 )
 from manager_server.infrastructure.utils import iso_datetime
 
 
-def _aggregate_agentserver_status(pods: list[dict[str, Any]], *, pods_error: str | None) -> str:
+def _aggregate_pod_status(pods: list[dict[str, Any]], *, pods_error: str | None) -> str:
     if pods_error:
         return "unknown"
     if not pods:
@@ -60,8 +61,8 @@ async def build_component_status(
     by_type = {item.type: item for item in inventory.components}
 
     components: list[dict[str, Any]] = []
-    for ctype in ("gateway", "runtime", "agentserver"):
-        inv = by_type.get(ctype)  # type: ignore[arg-type]
+    for ctype in COMPONENT_LABEL_SELECTORS:
+        inv = by_type.get(ctype)
         pods = []
         pods_error = inventory.k8s_error
         metrics_error = inventory.k8s_error
@@ -83,9 +84,9 @@ async def build_component_status(
                 for pod in inv.pods
             ]
 
-        status, last_alive = _component_status_from_instance(row, ctype)  # type: ignore[arg-type]
-        if ctype == "agentserver":
-            status = _aggregate_agentserver_status(pods, pods_error=pods_error)
+        status, last_alive = _component_status_from_instance(row, ctype)
+        if ctype in ("agentserver", "agentmemory"):
+            status = _aggregate_pod_status(pods, pods_error=pods_error)
             last_alive = None
 
         components.append(

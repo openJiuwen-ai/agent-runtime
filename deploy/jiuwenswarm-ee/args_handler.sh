@@ -87,10 +87,14 @@ usage() {
                     配置 AGENT_MEMORY_IMAGE 后，默认 up 在 runtime/agentserver 前启动 agent-memory。
                     单独部署 runtime 或 agentserver 时复用已有的 agent-memory，缺失时自动部署。
                     可单独执行 ./deploy.sh up agent-memory 和 ./deploy.sh down agent-memory，卸载保留数据卷。
-                    升级：数据卷已由 volumeClaimTemplates 迁移为独立 PVC 文档（agent-memory），
-                     旧形态集群需 down/up 重建一次（卷名变更，旧 PVC
-                     agent-memory-data-jiuwenswarm-agent-memory-0 数据需手工迁移）；
-                     MOUNT_TYPE=nfs 时旧数据在 NFS 目录，同样不自动迁移。
+                    单副本 StatefulSet 使用独立 PVC（agent-memory），旧版卷
+                     agent-memory-data-jiuwenswarm-agent-memory-0 的数据需手工迁移。
+                    多副本 StatefulSet 通过 volumeClaimTemplates 为每个 Pod 分配独立卷。
+                     K8s 直连 NFS 时单副本挂载组件目录，多副本使用 Pod 名子目录。
+                     单、多副本切换前请先备份，按新布局手工迁移并 down/up 重建。
+                    Deployment 使用临时卷，业务数据由镜像配置的共享存储承载。
+                    默认本地存储镜像仅适用于单副本。多副本 StatefulSet 和 Deployment
+                     都必须配置共享业务存储，独立 PVC 或 NFS 子目录不共享记忆数据。
                     若 MANAGER_RUNTIME_DEFAULTS_ENABLED=true（默认）且本次目标含runtime，将本次渲染的
                      conf/agentserver.json中的运行时模板写入管理面 DB
   manager up        拉起管理套件与用户面: web-server → web → identity → manager-server → manager-web

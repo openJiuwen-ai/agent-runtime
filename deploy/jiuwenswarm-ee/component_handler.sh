@@ -128,7 +128,9 @@ component_deps() {
     postgresql)     echo "secret $(component_nfs_dep)";;
     minio)          echo "secret $(component_nfs_dep)";;
     agentserver)    echo "secret ${DEPLOY_VARS["DB_TYPE"]} minio $(component_nfs_dep)";;
-    agent-memory)   echo "$(component_nfs_dep)";;
+    agent-memory)   if [ "${DEPLOY_VARS[AGENT_MEMORY_WORKLOAD]}" = StatefulSet ]; then
+                      echo "$(component_nfs_dep)"
+                    fi;;
     gateway)        if [ "${DEPLOY_VARS["AGENT_RUNTIME_DEPLOY_MODE"]}" = full ]; then
                       echo "secret ${DEPLOY_VARS["DB_TYPE"]} redis minio $(component_nfs_dep)"
                     else
@@ -217,7 +219,7 @@ component_probe() {
     mysql)          echo "StatefulSet/mysql";;
     postgresql)     echo "StatefulSet/postgresql";;
     minio)          echo "StatefulSet/minio";;
-    agent-memory)   echo "StatefulSet/jiuwenswarm-agent-memory";;
+    agent-memory)   echo "${DEPLOY_VARS[AGENT_MEMORY_WORKLOAD]}/jiuwenswarm-agent-memory";;
     redis)          echo "Deployment/jiuwenswarm-redis";;
     loki)           echo "StatefulSet/${DEPLOY_VARS["LOKI_NAME"]}";;
     otel)           echo "DaemonSet/${DEPLOY_VARS["OTEL_NAME"]}";;

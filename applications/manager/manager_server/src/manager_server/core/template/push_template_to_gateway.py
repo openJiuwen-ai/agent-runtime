@@ -753,7 +753,7 @@ def _row_to_sync_payload(row: Any, *, row_to_out: RowToOutFn) -> dict[str, Any]:
         data = out.model_dump(mode="json")
     else:
         data = dict(out)
-    for key in ("id", "created_at", "updated_at", "reference_count"):
+    for key in ("id", "created_at", "updated_at", "reference_count", "memory_references"):
         data.pop(key, None)
     return data
 
