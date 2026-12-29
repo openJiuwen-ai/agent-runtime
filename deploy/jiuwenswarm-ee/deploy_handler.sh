@@ -679,7 +679,7 @@ prepare_web_tls() {
 }
 
 # Existing OpenShift resources are skipped by kctl_run apply. Merge only Web's
-# listener, certificate, probe and rollout fields, preserving external resources.
+# listener, certificate, request timeout, probe and rollout fields, preserving external resources.
 reconcile_web_tls() {
   local file="$CONF_DIR/web.yaml" resp resource patch code
   resp="$(kctl_tmpdir)/web-tls-response"
@@ -696,7 +696,9 @@ reconcile_web_tls() {
         containers: [$web | {
           name, image, readinessProbe,
           ports: [.ports[] | select(.containerPort == 5173)],
-          env: [.env[] | select(.name == "WEB_TLS_VERIFY" or .name == "USER_WEB_EDGE_TLS")],
+          env: [.env[] |
+            select(.name == "WEB_TLS_VERIFY" or .name == "USER_WEB_EDGE_TLS" or .name == "WEB_REQUEST_TIMEOUT_SECONDS") |
+            {name, value: (.value // "")}],
           volumeMounts: [$mount // {mountPath:"/etc/nginx/web-tls", "$patch":"delete"}]
         }]
       }
