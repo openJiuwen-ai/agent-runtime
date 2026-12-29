@@ -34,7 +34,7 @@ Go to **Agent Resources → Agent Templates**, click **+ New Agent Template**, f
 | **Template Name** | Required. Display name in Manager and when selecting an Agent template in cluster configuration. Up to 128 characters. |
 | **Description** | Optional. Purpose notes, up to 512 characters. |
 | **Default model** | Required. Models available for Agent conversation and reasoning. Multi-select. Users can switch among these models in the user console; the first item is the startup default. The dropdown lists only enabled resources from the **Models** page. If no options appear, use **Go to Models** to create or enable models. |
-| **Optional capabilities** | Add video / audio / vision / image-generation models, prebuilt skills, skill sources, preset connectors, tool safety policies, embedding models, expert packages, extension config, and other slots as needed. Each dropdown lists only enabled resources from the corresponding resource page. If no options appear, use **Go to …** next to the slot to create or enable resources. |
+| **Optional capabilities** | Add video / audio / vision / image-generation models, prebuilt skills, skill sources, preset connectors, tool safety policies, execution guardrails, advanced configuration, A2UI configuration, recommendation configuration, React configuration, embedding models, expert packages, extension config, and other slots as needed. Each dropdown lists only enabled resources from the corresponding resource page. If no options appear, use **Go to …** next to the slot to create or enable resources. |
 | **Custom configuration** | Optional. A JSON object array read by AgentServer and shared by Agents that reference this template. See [Custom configuration](#custom-configuration). |
 
 

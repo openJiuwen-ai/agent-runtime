@@ -17,7 +17,6 @@
       - [Advanced Configuration](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Advanced%20Configuration.md)
       - [Vector Models](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Vector%20Models.md)
       - [Expert Packs](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Expert%20Packs.md)
-      - [Extension Configuration](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Extension%20Configuration.md)
     - Runtime Resources
       - [Runtime Templates](Core%20Features/Unified%20Management%20Platform/Runtime%20Resources/Runtime%20Templates.md)
       - [Container Templates](Core%20Features/Unified%20Management%20Platform/Runtime%20Resources/Container%20Templates.md)
@@ -54,6 +53,7 @@
   - [Resource Elasticity](Core%20Features/Resource%20Elasticity.md)
   - [End-to-End Security](Core%20Features/End-to-End%20Security.md)
 - Developer Guide
+  - [Extension Configuration and Custom Rails](Developer%20Guide/Extension%20Configuration%20and%20Custom%20Rails.md)
   - API Reference
     - [Enterprise Authentication Service Integration](Developer%20Guide/API%20Reference/Enterprise%20Authentication%20Service%20Integration.md)
     - [Enterprise Self-Hosted SkillHub Integration](Developer%20Guide/API%20Reference/Enterprise%20Self-Hosted%20SkillHub%20Integration.md)
