@@ -9,6 +9,7 @@
 ``GET  /sessions/{id}/history[/stream]``   历史，JSON 或 SSE（``history.message``）
 ``POST /sessions``                         建会话；gateway 在第一次对话之前先调它
 ``GET  /sessions``、``GET|DELETE /sessions/{id}``、``POST …/actions/switch``
+``GET  /projects``、``GET /projects/{id}/sessions`` 任务列表用的项目/会话列表
 ``GET  /events/stream``                    推送通道，首帧 ``gateway.push_ready``
 =========================================  ====================================================
 
@@ -38,6 +39,7 @@ import logging
 import time
 import uuid
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, AsyncIterator, Awaitable, Callable, Mapping, NamedTuple
 
 from ..contract.card import Capability
@@ -101,6 +103,12 @@ def _finalize_frame(
 
 #: 一次最多回放多少条历史。
 HISTORY_LIMIT = 200
+
+#: 前端任务列表认的虚拟默认项目：不需要登记，所有会话都归到它名下。
+DEFAULT_PROJECT_ID = "default"
+DEFAULT_CODE_PROJECT_ID = "default_code"
+DEFAULT_PROJECT_IDS = frozenset({DEFAULT_PROJECT_ID, DEFAULT_CODE_PROJECT_ID})
+SUPPORTED_WORK_MODES = frozenset({"work", "code", "design"})
 
 #: 错误信息的长度上限。
 _ERROR_CHARS = 600
@@ -177,6 +185,97 @@ class _SuspendedTurn:
     pending: PendingInteraction
     #: Answer deltas already displayed on earlier approval-delimited streams.
     displayed_prefix: str = ""
+
+
+def _epoch_seconds(value: Any) -> float | None:
+    """ISO 8601 时间字符串 → Unix 秒；拿不到合法时间返回 ``None``。"""
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return float(value)
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.timestamp()
+
+
+def _default_git_payload() -> dict[str, Any]:
+    return {
+        "enabled": False,
+        "repo_root": "",
+        "initialized_by_jiuwenswarm": False,
+        "detected_at": 0,
+        "status": "disabled",
+        "branch": "",
+        "error": "",
+        "error_code": "",
+        "hint": "",
+        "is_dirty": False,
+    }
+
+
+def _default_project_payload(
+    project_id: str, stats: Mapping[str, Any] | None = None
+) -> dict[str, Any]:
+    """默认项目信息，字段对齐 agentserver 的 ``project_info_payload``。"""
+    stats = stats or {}
+    return {
+        "project_id": project_id,
+        "name": "默认项目",
+        "project_dir": "",
+        "directories": [],
+        "pinned": False,
+        "pin_order": 0,
+        "is_default": True,
+        "hidden": False,
+        "lifecycle_operation": None,
+        "execution_blocked": False,
+        "stop_pending": False,
+        "work_mode": "code" if project_id == DEFAULT_CODE_PROJECT_ID else "work",
+        "git": _default_git_payload(),
+        "session_count": int(stats.get("session_count") or 0),
+        "last_message_at": stats.get("last_message_at"),
+        "last_user_message_at": stats.get("last_user_message_at"),
+        "created_at": 0,
+        "updated_at": 0,
+    }
+
+
+def _project_session_info(
+    summary: Mapping[str, Any], *, cron_id: str = ""
+) -> dict[str, Any]:
+    """journal 会话摘要 → 前端任务列表认的 Session 字段（对齐 agentserver）。"""
+    updated_at = _epoch_seconds(summary.get("updated_at"))
+    return {
+        "session_id": str(summary.get("session_id") or ""),
+        "title": str(summary.get("title") or ""),
+        "created_at": summary.get("created_at") or "",
+        "updated_at": summary.get("updated_at") or "",
+        "last_message_at": updated_at,
+        "last_user_message_at": updated_at,
+        "message_count": int(summary.get("messages") or 0),
+        "mode": "agent",
+        "type": "chat",
+        "team_name": "",
+        "agent_group_name": "",
+        "pinned": False,
+        "pin_order": 0,
+        "project_dir": "",
+        "project_id": DEFAULT_PROJECT_ID,
+        "cron_id": cron_id,
+        "model": "",
+        "model_selection": None,
+        "work_mode": "work",
+        "history_path": "",
+        "lifecycle_operation": None,
+        "execution_blocked": False,
+        "stop_pending": False,
+        "last_turn_error": None,
+        "metadata_corrupted": False,
+    }
 
 
 class ChatService:
@@ -948,6 +1047,153 @@ class ChatService:
             "total": await self._journal.count(agent_id=tenant.agent_id),
             "limit": limit,
             "offset": offset,
+        }
+
+    async def _all_session_summaries(self, tenant: Tenant) -> list[dict[str, Any]]:
+        """本租户的全部会话摘要，最近有记录的在最前。分页拉取，避免一次取太多。"""
+        summaries: list[dict[str, Any]] = []
+        page_size = 200
+        offset = 0
+        while True:
+            batch = await self._journal.sessions(
+                agent_id=tenant.agent_id, limit=page_size, offset=offset
+            )
+            if not batch:
+                break
+            summaries.extend(batch)
+            if len(batch) < page_size:
+                break
+            offset += len(batch)
+        return summaries
+
+    async def project_list(
+        self,
+        *,
+        filter_value: str = "all",
+        work_mode: str | None = None,
+        tenant: Tenant,
+    ) -> dict[str, Any]:
+        """前端任务列表用的项目列表。
+
+        本运行时没有用户自建项目，只返回按 ``work_mode`` 生成的虚拟默认项目
+        （``work`` -> ``default``，``code`` -> ``default_code``）；字段形状与
+        agentserver 的 ``project.list`` 保持一致，前端不用区分运行时。
+        """
+        if filter_value == "pinned":
+            return {"projects": []}
+
+        summaries = await self._all_session_summaries(tenant)
+        stats: dict[str, Any] = {
+            "session_count": 0,
+            "last_message_at": None,
+            "last_user_message_at": None,
+        }
+        for summary in summaries:
+            session_id = str(summary.get("session_id") or "")
+            if self._cron_ids.get(_SessionRef(tenant, session_id)):
+                continue
+            stats["session_count"] += 1
+            updated_at = _epoch_seconds(summary.get("updated_at"))
+            if updated_at is not None:
+                for key in ("last_message_at", "last_user_message_at"):
+                    previous = stats[key]
+                    if previous is None or updated_at > previous:
+                        stats[key] = updated_at
+
+        default_ids: list[str] = []
+        if work_mode in (None, "work", "design"):
+            default_ids.append(DEFAULT_PROJECT_ID)
+        if work_mode in (None, "code"):
+            default_ids.append(DEFAULT_CODE_PROJECT_ID)
+        return {
+            "projects": [
+                _default_project_payload(
+                    project_id, stats if project_id == DEFAULT_PROJECT_ID else None
+                )
+                for project_id in default_ids
+            ]
+        }
+
+    async def project_sessions(
+        self,
+        *,
+        project_id: str,
+        limit: int | None = None,
+        offset: int = 0,
+        work_mode: str | None = None,
+        tenant: Tenant,
+    ) -> dict[str, Any]:
+        """默认项目下的普通会话（不含 cron 会话），最近更新的在前。"""
+        if project_id != DEFAULT_PROJECT_ID:
+            # 本运行时所有会话都按工作模式默认项目归类，code 默认项目下没有会话。
+            return {"sessions": [], "total": 0}
+        if work_mode in SUPPORTED_WORK_MODES and work_mode != "work":
+            return {"sessions": [], "total": 0}
+
+        summaries = await self._all_session_summaries(tenant)
+        matched = [
+            summary
+            for summary in summaries
+            if not self._cron_ids.get(
+                _SessionRef(tenant, str(summary.get("session_id") or ""))
+            )
+        ]
+        matched.sort(
+            key=lambda item: (
+                _epoch_seconds(item.get("updated_at")) or 0.0,
+                str(item.get("session_id") or ""),
+            ),
+            reverse=True,
+        )
+        total = len(matched)
+        page = matched[offset: offset + limit] if limit is not None else matched[offset:]
+        return {
+            "sessions": [_project_session_info(summary) for summary in page],
+            "total": total,
+        }
+
+    def pinned_sessions(self) -> dict[str, Any]:
+        """本运行时不支持会话置顶，置顶区返回空列表。"""
+        return {"sessions": []}
+
+    async def project_cron_sessions(
+        self,
+        *,
+        project_id: str,
+        cron_id: str = "",
+        limit: int | None = None,
+        offset: int = 0,
+        tenant: Tenant,
+    ) -> dict[str, Any]:
+        """某个定时任务触发过的会话；按 session.create 时记下的 cron_id 归属。"""
+        matched: list[tuple[dict[str, Any], str]] = []
+        if cron_id or project_id == DEFAULT_PROJECT_ID:
+            for ref, remembered in self._cron_ids.items():
+                if ref.tenant != tenant:
+                    continue
+                if cron_id and remembered != cron_id:
+                    continue
+                summary = await self._journal.summary(
+                    ref.session_id, agent_id=tenant.agent_id
+                )
+                if summary is None:
+                    continue
+                matched.append((summary, remembered))
+        matched.sort(
+            key=lambda item: (
+                _epoch_seconds(item[0].get("updated_at")) or 0.0,
+                str(item[0].get("session_id") or ""),
+            ),
+            reverse=True,
+        )
+        total = len(matched)
+        page = matched[offset: offset + limit] if limit is not None else matched[offset:]
+        return {
+            "sessions": [
+                _project_session_info(summary, cron_id=remembered)
+                for summary, remembered in page
+            ],
+            "total": total,
         }
 
     @staticmethod
