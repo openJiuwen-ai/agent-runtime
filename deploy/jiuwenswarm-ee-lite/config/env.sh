@@ -15,7 +15,7 @@
 # 均落在各自仓内;dev 模式(.env.custom)可把整仓定向到宿主机检出。
 # identity/manager/manager_web 与 runtime 同属 agent-runtime 仓,一并走 clone。
 : "${REPO_GATEWAY:=$RUN_DIR/repos/agent-gateway}"
-: "${REPO_JIUWENCLAW:=$RUN_DIR/repos/jiuwenswarm}"
+: "${REPO_JIUWENSWARM:=$RUN_DIR/repos/jiuwenswarm}"
 : "${REPO_RUNTIME:=$RUN_DIR/repos/agent-runtime}"
 
 # ---- 运行配置(默认值层) ----
@@ -41,7 +41,7 @@ case "$(printf '%s' "${MODE:-product}" | tr '[:upper:]' '[:lower:]')" in
      echo "[config] .env.custom 的 MODE='${MODE:-}' 无法识别(支持 dev/product),按 product 处理" >&2 ;;
 esac
 
-REPO_DEV_RUNTIME=0 REPO_DEV_GATEWAY=0 REPO_DEV_JIUWENCLAW=0
+REPO_DEV_RUNTIME=0 REPO_DEV_GATEWAY=0 REPO_DEV_JIUWENSWARM=0
 if (( _DEV_MODE )); then
   if [[ -n "${RUNTIME_CODE_PATH:-}" ]]; then
     REPO_RUNTIME="$RUNTIME_CODE_PATH";  REPO_DEV_RUNTIME=1
@@ -50,7 +50,7 @@ if (( _DEV_MODE )); then
     REPO_GATEWAY="$GATEWAY_CODE_PATH";  REPO_DEV_GATEWAY=1
   fi
   if [[ -n "${SWARM_CODE_PATH:-}" ]]; then
-    REPO_JIUWENCLAW="$SWARM_CODE_PATH"; REPO_DEV_JIUWENCLAW=1
+    REPO_JIUWENSWARM="$SWARM_CODE_PATH"; REPO_DEV_JIUWENSWARM=1
   fi
 fi
 unset _DEV_MODE ENV_CUSTOM_FILE
@@ -71,7 +71,7 @@ _lite_abs_dir() {
 }
 REPO_RUNTIME=$(_lite_abs_dir "$REPO_RUNTIME")
 REPO_GATEWAY=$(_lite_abs_dir "$REPO_GATEWAY")
-REPO_JIUWENCLAW=$(_lite_abs_dir "$REPO_JIUWENCLAW")
+REPO_JIUWENSWARM=$(_lite_abs_dir "$REPO_JIUWENSWARM")
 unset -f _lite_abs_dir
 
 # dev 检出有效性校验(目录+git 仓;不通过立即报错,避免半路莫名其妙)
@@ -85,7 +85,7 @@ _check_dev_checkout() {
 }
 _check_dev_checkout runtime     "$REPO_RUNTIME"    "$REPO_DEV_RUNTIME"
 _check_dev_checkout gateway     "$REPO_GATEWAY"    "$REPO_DEV_GATEWAY"
-_check_dev_checkout jiuwenswarm "$REPO_JIUWENCLAW" "$REPO_DEV_JIUWENCLAW"
+_check_dev_checkout jiuwenswarm "$REPO_JIUWENSWARM" "$REPO_DEV_JIUWENSWARM"
 unset -f _check_dev_checkout
 
 # uv 包源(所有 uv 操作统一走它;默认值兜底,通常由 .env.custom 提供)
@@ -130,14 +130,14 @@ USER_BACKEND_SQLITE_PATH="$MANAGER_DB_FILE"
 
 # ---- git 分支(克隆/更新用) ----
 : "${GATEWAY_BRANCH:=develop}"
-: "${JIUWENCLAW_BRANCH:=develop}"
+: "${JIUWENSWARM_BRANCH:=develop}"
 : "${RUNTIME_BRANCH:=develop}"
 : "${GATEWAY_URL:=https://gitcode.com/openJiuwen/agent-gateway.git}"
-: "${JIUWENCLAW_URL:=https://gitcode.com/openJiuwen/jiuwenswarm.git}"
+: "${JIUWENSWARM_URL:=https://gitcode.com/openJiuwen/jiuwenswarm.git}"
 : "${RUNTIME_URL:=https://gitcode.com/openJiuwen/agent-runtime.git}"
 
 # ---- 用户面前端(在 jiuwenswarm 仓内) ----
-USER_WEB_FRONTEND_DIR="$REPO_JIUWENCLAW/jiuwenswarm/channels/web/frontend"
+USER_WEB_FRONTEND_DIR="$REPO_JIUWENSWARM/jiuwenswarm/channels/web/frontend"
 USER_WEB_DIST="$USER_WEB_FRONTEND_DIR/dist"
 
 # ---- 管理面(identity/manager/manager_web)—— 与 runtime 同属 agent-runtime 仓 ----

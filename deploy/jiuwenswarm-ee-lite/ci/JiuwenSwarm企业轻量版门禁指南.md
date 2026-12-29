@@ -148,8 +148,8 @@ cd deploy/jiuwenswarm-ee-lite
 | RUNTIME_BRANCH    | agent-serving 分支     | develop                                          |
 | GATEWAY_URL       | agent-gateway 仓库地址 | https://gitcode.com/openJiuwen/agent-gateway.git |
 | GATEWAY_BRANCH    | agent-gateway 分支     | develop                                          |
-| JIUWENCLAW_URL    | jiuwenswarm 仓库地址   | https://gitcode.com/openJiuwen/jiuwenswarm.git   |
-| JIUWENCLAW_BRANCH | jiuwenswarm 分支       | develop                                          |
+| JIUWENSWARM_URL    | jiuwenswarm 仓库地址   | https://gitcode.com/openJiuwen/jiuwenswarm.git   |
+| JIUWENSWARM_BRANCH | jiuwenswarm 分支       | develop                                          |
 
 示例：验证 gateway 仓库代码：
 
@@ -183,8 +183,8 @@ RUNTIME_URL=
 RUNTIME_BRANCH=
 GATEWAY_URL=
 GATEWAY_BRANCH=
-JIUWENCLAW_URL=
-JIUWENCLAW_BRANCH=
+JIUWENSWARM_URL=
+JIUWENSWARM_BRANCH=
 -->
 ```
 
@@ -198,8 +198,8 @@ JIUWENCLAW_BRANCH=
 | RUNTIME_BRANCH | agent-serving 分支 | develop |
 | GATEWAY_URL | agent-gateway 仓库地址 | https://gitcode.com/openJiuwen/agent-gateway.git |
 | GATEWAY_BRANCH | agent-gateway 分支 | develop |
-| JIUWENCLAW_URL | jiuwenswarm 仓库地址 | https://gitcode.com/openJiuwen/jiuwenswarm.git |
-| JIUWENCLAW_BRANCH | jiuwenswarm 分支 | develop |
+| JIUWENSWARM_URL | jiuwenswarm 仓库地址 | https://gitcode.com/openJiuwen/jiuwenswarm.git |
+| JIUWENSWARM_BRANCH | jiuwenswarm 分支 | develop |
 
 参数规则：
 
@@ -212,8 +212,8 @@ JIUWENCLAW_BRANCH=
 # 在gateway仓库PR下评论，将 jiuwenswarm 指向个人分支
 ci-pipeline
 <!--
-JIUWENCLAW_URL=xxx
-JIUWENCLAW_BRANCH=xxx
+JIUWENSWARM_URL=xxx
+JIUWENSWARM_BRANCH=xxx
 -->
 ```
 

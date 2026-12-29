@@ -9,12 +9,12 @@ source "$PID_DIR/venvs.env" 2>/dev/null || true
 
 SUITE="${1:-full}"
 
-[[ -n "${VENV_JIUWENCLAW_PY:-}" && -f "$PID_DIR/seed.env" ]] || {
+[[ -n "${VENV_JIUWENSWARM_PY:-}" && -f "$PID_DIR/seed.env" ]] || {
   fail "需要已同步的 venv 与 seed.env —— 先跑 init/bind(60-seed)"
   exit 1
 }
 
-"$VENV_JIUWENCLAW_PY" "$ROOT/tools/e2e_check.py" \
+"$VENV_JIUWENSWARM_PY" "$ROOT/tools/e2e_check.py" \
   --suite "$SUITE" \
   --manager "http://127.0.0.1:$PORT_MANAGER" \
   --identity "http://127.0.0.1:$PORT_IDENTITY" \

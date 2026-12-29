@@ -27,7 +27,7 @@ init_service_paths() {
 # ---------- mock LLM(假端点,播种的模型模板 api_base 指向这里) ----------
 start_mock_llm() {
   spawn mock_llm "$PID_DIR/mock_llm.pid" "$LOG_DIR/mock_llm.log" bash -c "
-    exec env PORT_MOCK_LLM='$PORT_MOCK_LLM' PORT_MOCK_HOST='$BIND_HOST' '$VENV_JIUWENCLAW_PY' '$ROOT/tools/mock_llm.py'"
+    exec env PORT_MOCK_LLM='$PORT_MOCK_LLM' PORT_MOCK_HOST='$BIND_HOST' '$VENV_JIUWENSWARM_PY' '$ROOT/tools/mock_llm.py'"
 }
 
 wait_mock_llm() {
@@ -72,7 +72,7 @@ start_runtime_and_gateway() {
 
 start_runtime() {
   spawn runtime "$PID_DIR/runtime.pid" "$LOG_DIR/runtime.log" bash -c "
-    cd '$REPO_RUNTIME/applications/agent_runtime' && exec env   AGENT_RUNTIME_MODE=local   AGENT_RUNTIME_SQLITE_PATH='$DATA_DIR/agent_runtime.db'   AGENT_RUNTIME_DEPLOY_MODE=subprocess   AGENT_RUNTIME_SUBPROCESS_DATA_ROOT='$DATA_DIR/agentserver_pods'   AGENT_RUNTIME_SUBPROCESS_PYTHON='$VENV_JIUWENCLAW_PY'   AGENT_RUNTIME_SUBPROCESS_MODULE=jiuwenswarm.server.app_agentserver   AGENT_RUNTIME_SUBPROCESS_READY_TIMEOUT=600   GATEWAY_SQLITE_PATH='$GATEWAY_DB_FILE'   LITE_POD_COMPAT_PATH='$POD_SHIM_DIR'   OPENJIUWEN_SERVICE_HOST='$BIND_HOST' OPENJIUWEN_SERVICE_PORT='$PORT_RUNTIME'   '$VENV_RUNTIME_PY' -m agent_runtime.cli --mode local --port '$PORT_RUNTIME'"
+    cd '$REPO_RUNTIME/applications/agent_runtime' && exec env   AGENT_RUNTIME_MODE=local   AGENT_RUNTIME_SQLITE_PATH='$DATA_DIR/agent_runtime.db'   AGENT_RUNTIME_DEPLOY_MODE=subprocess   AGENT_RUNTIME_SUBPROCESS_DATA_ROOT='$DATA_DIR/agentserver_pods'   AGENT_RUNTIME_SUBPROCESS_PYTHON='$VENV_JIUWENSWARM_PY'   AGENT_RUNTIME_SUBPROCESS_MODULE=jiuwenswarm.server.app_agentserver   AGENT_RUNTIME_SUBPROCESS_READY_TIMEOUT=600   GATEWAY_SQLITE_PATH='$GATEWAY_DB_FILE'   LITE_POD_COMPAT_PATH='$POD_SHIM_DIR'   OPENJIUWEN_SERVICE_HOST='$BIND_HOST' OPENJIUWEN_SERVICE_PORT='$PORT_RUNTIME'   '$VENV_RUNTIME_PY' -m agent_runtime.cli --mode local --port '$PORT_RUNTIME'"
 }
 
 start_gateway() {
@@ -87,12 +87,12 @@ start_gateway() {
 # 逐视图 LIMIT 0 的 schema 漂移检查。
 start_user_backend() {
   spawn user_backend "$PID_DIR/user_backend.pid" "$LOG_DIR/user_backend.log" bash -c "
-    cd '$DATA_DIR/user_backend_workspace' && exec env   JIUWENSWARM_EDITION=enterprise   USER_BACKEND_DB_TYPE=sqlite   USER_BACKEND_SQLITE_PATH='$USER_BACKEND_SQLITE_PATH'   USER_BACKEND_IDENTITY_URL='$IDENTITY_URL'   USER_BACKEND_MANAGER_URL='$MANAGER_URL'   USER_BACKEND_DEFAULT_GATEWAY_HTTP='$GATEWAY_URL'   USER_BACKEND_DEFAULT_GATEWAY_WS='ws://127.0.0.1:$PORT_GATEWAY_WEB'   '$VENV_JIUWENCLAW_PY' -m uvicorn jiuwenswarm.channels.web.enterprise_web_server.enterprise_backend:create_app --factory --host '$BIND_HOST' --port '$PORT_USER_BACKEND'"
+    cd '$DATA_DIR/user_backend_workspace' && exec env   JIUWENSWARM_EDITION=enterprise   USER_BACKEND_DB_TYPE=sqlite   USER_BACKEND_SQLITE_PATH='$USER_BACKEND_SQLITE_PATH'   USER_BACKEND_IDENTITY_URL='$IDENTITY_URL'   USER_BACKEND_MANAGER_URL='$MANAGER_URL'   USER_BACKEND_DEFAULT_GATEWAY_HTTP='$GATEWAY_URL'   USER_BACKEND_DEFAULT_GATEWAY_WS='ws://127.0.0.1:$PORT_GATEWAY_WEB'   '$VENV_JIUWENSWARM_PY' -m uvicorn jiuwenswarm.channels.web.enterprise_web_server.enterprise_backend:create_app --factory --host '$BIND_HOST' --port '$PORT_USER_BACKEND'"
 }
 
 start_user_web() {
   spawn user_web "$PID_DIR/user_web.pid" "$LOG_DIR/user_web.log" bash -c "
-    mkdir -p '$USER_WEB_DIST' && cd '$DATA_DIR/user_web_workspace' && exec env   JIUWENSWARM_EDITION=enterprise WEB_TRANSPORT=http LOGIN_AUTH_SIMULATE=false   USER_WEB_BACKEND_TARGET='http://127.0.0.1:$PORT_USER_BACKEND'   USER_WEB_MANAGER_TARGET='$MANAGER_URL' USER_WEB_IDP_TARGET='$IDENTITY_URL'   JIUWENSWARM_DATA_DIR='$DATA_DIR/user_web_workspace'   '$VENV_JIUWENCLAW_PY' -m jiuwenswarm.channels.web.app_web --host '$BIND_HOST' --port '$PORT_USER_WEB' --dist '$USER_WEB_DIST' --proxy-target '$GATEWAY_URL'"
+    mkdir -p '$USER_WEB_DIST' && cd '$DATA_DIR/user_web_workspace' && exec env   JIUWENSWARM_EDITION=enterprise WEB_TRANSPORT=http LOGIN_AUTH_SIMULATE=false   USER_WEB_BACKEND_TARGET='http://127.0.0.1:$PORT_USER_BACKEND'   USER_WEB_MANAGER_TARGET='$MANAGER_URL' USER_WEB_IDP_TARGET='$IDENTITY_URL'   JIUWENSWARM_DATA_DIR='$DATA_DIR/user_web_workspace'   '$VENV_JIUWENSWARM_PY' -m jiuwenswarm.channels.web.app_web --host '$BIND_HOST' --port '$PORT_USER_WEB' --dist '$USER_WEB_DIST' --proxy-target '$GATEWAY_URL'"
 }
 
 start_manager_web() {
@@ -166,7 +166,7 @@ EOF
 # agentserver pod 状态(runtime /visualization/* 诊断接口,按 scope 池聚合;
 # pod 是动态子进程——聊天时拉起、空闲被 sweeper 回收,不在固定服务表里)
 render_pods() {
-  local py="${VENV_JIUWENCLAW_PY:-}"
+  local py="${VENV_JIUWENSWARM_PY:-}"
   if [[ -z "$py" || ! -f "$py" ]]; then
     echo "(pod 状态不可用:venv 未同步,先跑 10-sync.sh)"
     return 0
@@ -221,7 +221,7 @@ render_status() {
 
   # 原生 PID(psutil 按 cmdline 签名匹配,跨平台)+ pod 段,单次采集
   local data_file="$tmp/data.txt"
-  local py="${VENV_JIUWENCLAW_PY:-}"
+  local py="${VENV_JIUWENSWARM_PY:-}"
   if [[ -n "$py" && -f "$py" && -f "$ROOT/tools/status_data.py" ]]; then
     "$py" "$ROOT/tools/status_data.py" "$PORT_RUNTIME" >"$data_file" 2>/dev/null || : >"$data_file"
   else

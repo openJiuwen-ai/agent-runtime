@@ -63,7 +63,7 @@ sync_repo gateway    "$REPO_GATEWAY"      "--extra enterprise --extra a2a"
 #   a2a-sdk[http-server]==1.0.0(manager_config 挂载链需要,缺了会静默
 #   跳过 /api/health 挂载,manager 建实例探活即 404)。
 
-sync_repo workswarm  "$REPO_JIUWENCLAW"
+sync_repo workswarm  "$REPO_JIUWENSWARM"
 
 par_wait || true
 # 设计原则:各仓只用自己 pyproject/uv.lock 定义的依赖,部署工具不做任何
@@ -79,14 +79,14 @@ VENV_IDENTITY_PY="$(venv_python "$VENV_IDENTITY_DIR/.venv")"
 VENV_MANAGER_PY="$(venv_python "$VENV_MANAGER_DIR/.venv")"
 VENV_RUNTIME_PY="$(venv_python "$VENV_RUNTIME_DIR/.venv")"
 VENV_GATEWAY_PY="$(venv_python "$REPO_GATEWAY/.venv")"
-VENV_JIUWENCLAW_PY="$(venv_python "$REPO_JIUWENCLAW/.venv")"
+VENV_JIUWENSWARM_PY="$(venv_python "$REPO_JIUWENSWARM/.venv")"
 
 cat > "$PID_DIR/venvs.env" <<EOF
 VENV_IDENTITY_PY="$VENV_IDENTITY_PY"
 VENV_MANAGER_PY="$VENV_MANAGER_PY"
 VENV_RUNTIME_PY="$VENV_RUNTIME_PY"
 VENV_GATEWAY_PY="$VENV_GATEWAY_PY"
-VENV_JIUWENCLAW_PY="$VENV_JIUWENCLAW_PY"
+VENV_JIUWENSWARM_PY="$VENV_JIUWENSWARM_PY"
 EOF
 
 # venv python 存在性终检——uv sync 声称成功但 .venv 布局异常时,在这里
@@ -94,7 +94,7 @@ EOF
 _miss=0
 for _pair in "identity:$VENV_IDENTITY_PY" "manager:$VENV_MANAGER_PY" \
              "runtime:$VENV_RUNTIME_PY" "gateway:$VENV_GATEWAY_PY" \
-             "workswarm:$VENV_JIUWENCLAW_PY"; do
+             "workswarm:$VENV_JIUWENSWARM_PY"; do
   _n="${_pair%%:*}"; _p="${_pair#*:}"
   if [[ -f "$_p" ]]; then
     info "[venv-check] $_n python 就绪: $_p"

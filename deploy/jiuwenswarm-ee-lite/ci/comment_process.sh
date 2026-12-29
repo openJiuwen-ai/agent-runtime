@@ -6,8 +6,8 @@
 #   ① 纯文本:
 #      ci-pipeline
 #      <!--
-#      JIUWENCLAW_URL=https://gitcode.com/cyz95/jiuwenclaw.git
-#      JIUWENCLAW_BRANCH=develop
+#      JIUWENSWARM_URL=https://gitcode.com/cyz95/jiuwenswarm.git
+#      JIUWENSWARM_BRANCH=develop
 #      -->
 #   ② GitCode webhook JSON(CI 原样注入):自动提取
 #      object_attributes.note(缺失回落 merge_request.description)——
@@ -16,7 +16,7 @@
 # 解析规则:
 #   - 取【最后一个】ci-pipeline 出现位置,解析其后的六个变量
 #     (RUNTIME_URL/RUNTIME_BRANCH/GATEWAY_URL/GATEWAY_BRANCH/
-#      JIUWENCLAW_URL/JIUWENCLAW_BRANCH)
+#      JIUWENSWARM_URL/JIUWENSWARM_BRANCH)
 #   - 后续内容可被 <!-- --> 包裹(取块内);无包裹则解析剩余全文
 #   - 只认上述六个键,其他行忽略;键缺失或值为空 → 该变量不设置
 #   - 没有 ci-pipeline 段 → 不设置任何变量,正常退出(默认组合)
@@ -30,7 +30,7 @@
 # shell 选项会随 source 泄漏进调用方,未设置变量的引用会把 CI 步骤炸掉。
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-_KEYS=(RUNTIME_URL RUNTIME_BRANCH GATEWAY_URL GATEWAY_BRANCH JIUWENCLAW_URL JIUWENCLAW_BRANCH)
+_KEYS=(RUNTIME_URL RUNTIME_BRANCH GATEWAY_URL GATEWAY_BRANCH JIUWENSWARM_URL JIUWENSWARM_BRANCH)
 _parsed=0
 
 _trim() {

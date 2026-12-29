@@ -118,9 +118,9 @@ wait_http() {
 # 第 3 参数 = 该服务的命令行签名(见 tools/status_data.py SIGS 表)。
 kill_pidfile() {
   local name="$1" pidfile="$2" sig="$3"
-  if [[ -n "${sig:-}" && -n "${VENV_JIUWENCLAW_PY:-}" && -f "${VENV_JIUWENCLAW_PY}" \
+  if [[ -n "${sig:-}" && -n "${VENV_JIUWENSWARM_PY:-}" && -f "${VENV_JIUWENSWARM_PY}" \
         && -f "$ROOT/tools/kill_tree.py" ]]; then
-    "$VENV_JIUWENCLAW_PY" "$ROOT/tools/kill_tree.py" "$sig" \
+    "$VENV_JIUWENSWARM_PY" "$ROOT/tools/kill_tree.py" "$sig" \
       | while IFS= read -r line; do info "[$name] $line"; done
   else
     warn "[$name] psutil 树杀不可用(venv 未同步),仅清 pidfile——如有原生残留请手动处理"
