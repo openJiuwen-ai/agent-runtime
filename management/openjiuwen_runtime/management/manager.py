@@ -398,9 +398,22 @@ class DeploymentManager:
         if mode is None:
             mode = await self._detect_deploy_mode(deployment_id)
 
-        await self.stop_deployment(
-            deployment_id, mode, user_id=user_id, space_id=space_id,
-        )
+        if mode is None:
+            # Without a mode there is nothing to stop: dropping the record is all we can do.
+            logger.warning(
+                "Cannot detect deploy mode, deleting record only: deployment_id=%s",
+                deployment_id,
+            )
+        else:
+            stopped = await self.stop_deployment(
+                deployment_id, mode, user_id=user_id, space_id=space_id,
+            )
+            if not stopped:
+                logger.error(
+                    "Deployment stop failed, keep record: deployment_id=%s",
+                    deployment_id,
+                )
+                return False
 
         if mode:
             strategy = self.get_strategy(mode)

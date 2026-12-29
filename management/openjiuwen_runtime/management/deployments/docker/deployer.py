@@ -231,6 +231,11 @@ class DockerDeployer(Deployer[DockerParams]):
                 message=f"Deployment failed: {str(e)}"
             )
 
+    @staticmethod
+    def _is_missing_container(output: str) -> bool:
+        """A vanished container is already stopped, so rm reports it as an error."""
+        return "no such container" in (output or "").lower()
+
     async def stop(self, deployment_id: str, **kwargs) -> DeployResult:
         """停止并删除 Docker 容器
 
@@ -249,30 +254,28 @@ class DockerDeployer(Deployer[DockerParams]):
         )
 
         try:
-            # 停止容器
+            # Stop is best effort: the container is gone once rm succeeds.
             logger.debug("Stopping container: container_name=%s", container_name)
             success, output = await self._run_docker_command("stop", container_name)
             if not success:
                 logger.warning(
-                    "Docker stop failed: deployment_id=%s, error=%s",
+                    "Docker stop returned non-zero: deployment_id=%s, error=%s",
                     deployment_id,
                     output,
                 )
 
-            # 删除容器
             success, output = await self._run_docker_command("rm", container_name)
-            if not success:
-                logger.warning(
+            if not success and not self._is_missing_container(output):
+                logger.error(
                     "Docker rm failed: deployment_id=%s, error=%s",
                     deployment_id,
                     output,
                 )
-
-            # 删除镜像
-            # image_name = f"{deployment_id}:latest"
-            # success, output = await self._run_docker_command("rmi", image_name)
-            # if not success:
-            #    logger.warning(f"Docker rmi failed: deployment_id={deployment_id}, error={output}")
+                return DeployResult(
+                    success=False,
+                    deployment_id=deployment_id,
+                    message=f"Stop failed: {output or 'docker rm returned non-zero'}",
+                )
 
             if deployment_id in self._containers:
                 del self._containers[deployment_id]
