@@ -10,9 +10,9 @@
 | 默认端口 | **8091**（环境变量 `OPENJIUWEN_SERVICE_PORT`） |
 | Base URL | 集群内一般为 `http://jiuwenswarm-agent-runtime:8091` |
 | 业务路径前缀 | `/api/session`（全部为 **POST**） |
-| 其它路径 | `GET /healthz`；`GET /visualization/*`（诊断只读） |
-| 调用方 | **Gateway**（`route` / `touch` / `rebind`）、**Manager**（`config_sync`；routing 场景下还有 `register_pods`）；`config_refresh` / `cleanup` 多为运维场景 |
-| 鉴权 | 默认不校验用户 JWT，依赖集群内网访问；可选开启 Link mTLS（见下文） |
+| 其它路径 | `GET /healthz`；`GET /visualization/*`（诊断只读）；`/api/v1/config-plane/*`（企业版 Memory 配置面中继与对账） |
+| 调用方 | **Gateway**（`route` / `touch` / `rebind`）、**Manager**（`config_sync`、`/api/v1/config-plane/*` 管理接口；routing 场景下还有 `register_pods`）、**Agent Memory**（`/api/v1/config-plane/reconcile`）；`config_refresh` / `cleanup` 多为运维场景 |
+| 鉴权 | `/api/session/*`、`/healthz`、`/visualization/*` 默认不校验用户 JWT，依赖集群内网访问（可选开启 Link mTLS）；`/api/v1/config-plane/*` 强制校验独立静态 Bearer 令牌（见第 6 节） |
 
 
 **与其它服务对照**
@@ -21,7 +21,7 @@
 | 维度 | Runtime（本文） | Manager | Gateway |
 | --- | --- | --- | --- |
 | 端口（部署） | **8091** | **8765** | 用户面入口（如 `19000`） |
-| 路径 | `/api/session/*`、`/healthz`、`/visualization/*` | `/api`、`/api/v1/...` | 用户聊天 / 会话等 |
+| 路径 | `/api/session/*`、`/api/v1/config-plane/*`、`/healthz`、`/visualization/*` | `/api`、`/api/v1/...` | 用户聊天 / 会话等 |
 | 响应形态 | Envelope（`ok` / `rawdata` / `error_code`）或裸 JSON | `{code,message,data}` | 另见 Gateway 文档 |
 | 角色 | 会话路由、配置落地、AgentServer 资源池 | 管理面权威配置 | 用户请求入口，再调 Runtime |
 
@@ -529,10 +529,141 @@ GET   {base}/visualization/...
 
 
 
-## 6. 注意事项
+## 6. Memory 配置面中继（`/api/v1/config-plane/*`）
 
-- Runtime 接口面向 Gateway / Manager / 运维，不是终端用户浏览器直连面。
+用于企业版 Agent Memory 的 Pod 级配置下发、状态/Schema 采集、冷启/周期对账以及单 Pod / 多副本重启控制（服务标识 `service_kind = "agentmemory"`）。本节接口直接返回普通 JSON（不使用 `/api/session/*` 的 Envelope），错误响应为 FastAPI 标准形态 `{"detail": "<ERROR_CODE>"}`。
+
+### 6.0 适用前提、鉴权与缓存键
+
+- **适用前提**：仅在 K8s 运行模式且 `AGENT_RUNTIME_DEPLOY_MODE=full`、未开启强制 Link mTLS（`JIUWENSWARM_LINK_MTLS_MODE != enforce`）时启用；非 K8s 或不支持 Memory 清单查询的客户端返回 `503 INVENTORY_UNAVAILABLE`。
+- **令牌隔离**：
+  - **管理接口**（`GET /pods`、`POST /dispatch`、`POST /pods/{name}/restart`、`POST /rollout-restart`）：要求 `Authorization: Bearer <AGENT_MEMORY_MANAGER_TOKEN>`。未提供或不匹配返回 `403 MANAGER_TOKEN_REQUIRED`；未配置该环境变量或与 `AGENT_MEMORY_CONTROL_TOKEN` 值相同时 fail-closed 返回 `503 CONFIG_PLANE_UNAVAILABLE`。
+  - **对账接口**（`POST /reconcile`）：要求 `Authorization: Bearer <AGENT_MEMORY_CONTROL_TOKEN>`。未配置返回 `503 CONFIG_PLANE_UNAVAILABLE`，令牌不匹配返回 `403 CONTROL_TOKEN_REQUIRED`；不可用该令牌调用管理接口。
+- **Redis 缓存键**（同槽 `{config_plane}`，带 `OPENJIUWEN_SERVICE_REDIS_KEY_PREFIX` 前缀，均可删除重建，兼容 Redis Cluster 及禁 Lua 环境；Redis 不可用返回 `503 CONFIG_PLANE_UNAVAILABLE`）：
+  - `{config_plane}:snapshot:agentmemory`：Fernet 加密的全量声明快照（`WATCH/MULTI` 原子写入，拒绝旧版本）。
+  - `{config_plane}:status:agentmemory`：按 `pod_uid` 记录的最近状态与 `rejected:<pod_uid>` 拒绝版本号 Hash。
+  - `{config_plane}:schema:agentmemory`：按 `schema_hash` 与当前 `pod_uid` 集合校验的 Schema 缓存。
+
+### 6.1 查询 Memory Pod 状态与 Schema
+
+- **接口名称**：查询 Memory Pod 状态与 Schema
+- **请求方法**：`GET`
+- **请求路径**：`/api/v1/config-plane/pods`
+- **鉴权**：`Authorization: Bearer <AGENT_MEMORY_MANAGER_TOKEN>`
+- **Query 参数**：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `include_schema` | bool | 否 | 默认 `false`；设为 `true` 时复用同一次 K8s 清单与 `:8138/internal/v1/config/status` 采集并附带 `schema_result` |
+
+- **返回参数**：
+
+| 字段名 | 类型 | 说明 |
+| --- | --- | --- |
+| `service_kind` | string | 固定 `"agentmemory"` |
+| `expected_replicas` | int | 工作负载期望副本数（StatefulSet 优先，404 时回退 Deployment） |
+| `rollout_in_progress` | bool | 工作负载是否处于滚动/升级/扩缩容或副本未齐态 |
+| `current_release_revision` | int \| null | Redis 快照中的当前发布号，缓存缺失为 `null` |
+| `max_existing_revision` | int | 快照发布号与各存活 Pod `accepted_release_revision` 的最大值 |
+| `pods` | array | 逐 Pod 状态（不含 Pod IP 与模型密钥），包含 `pod_name`、`pod_uid`、`ephemeral`、`ready`、`phase`、`schema_hash`、`accepted_release_revision`、`applied_release_revision`、`apply_state`（`waiting` / `synced` / `restart_required` / `apply_failed` / `stopping` / `unreachable`）、`restart_required_fields`、`embedder`（仅 `provider`/`model`/`dimension`）、`has_existing_vector_index`、`uses_deployment_embedder`、`in_flight_requests`、`active_background_tasks` |
+| `schema_result` | object | 仅 `include_schema=true` 时返回。一致时为 `{"consistent": true, "schema_hash": "...", "schema": {...}}`；不一致时为 `{"consistent": false, "reason": "missing_replicas" \| "mixed_versions" \| "schema_unavailable"}` |
+
+- **错误码**：`403 MANAGER_TOKEN_REQUIRED`、`503 CONFIG_PLANE_UNAVAILABLE`、`503 INVENTORY_UNAVAILABLE`。
+
+### 6.2 下发配置快照
+
+- **接口名称**：下发配置快照
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/config-plane/dispatch`
+- **鉴权**：`Authorization: Bearer <AGENT_MEMORY_MANAGER_TOKEN>`
+- **请求参数**（Body）：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `service_kind` | string | 否 | 缺省或 `"agentmemory"`；其他值返回 `400 INVALID_SNAPSHOT` |
+| `release_revision` | int | 是 | 正整数发布号（不接受布尔值） |
+| `profiles` | array | 是 | 非空配置层数组；每项含 `target_type`（`cluster` \| `pod`）、`target_key`（string）、`spec`（已解析的 object），可选 `pod_uid` / `ephemeral` |
+
+- **说明**：
+  - 先通过 Redis `WATCH/MULTI` 原子写入加密快照，再按两层合并（集群默认 → 单 Pod 覆盖）并发推送各 Pod `:8138/internal/v1/config/apply`。
+  - 同版本且内容完全一致的请求允许幂等重试；旧版本、同版本异内容，或扇出期间已被更高版本取代时返回 `409 STALE_REVISION`。
+  - 若 Pod `/apply` 返回 400/422，会记录 `rejected:<pod_uid>` 并将该 Pod 状态标为 `apply_failed`。
+- **返回参数**：与 `GET /api/v1/config-plane/pods`（`include_schema=false`）一致。
+- **错误码**：`400 INVALID_SNAPSHOT`、`403 MANAGER_TOKEN_REQUIRED`、`409 STALE_REVISION`、`503 CONFIG_PLANE_UNAVAILABLE`、`503 INVENTORY_UNAVAILABLE`。
+
+### 6.3 单 Pod 优雅重启
+
+- **接口名称**：单 Pod 优雅重启
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/config-plane/pods/{name}/restart`
+- **鉴权**：`Authorization: Bearer <AGENT_MEMORY_MANAGER_TOKEN>`
+- **路径参数**：`name`（目标 Pod 名称）
+- **说明**：
+  - 工作负载处于 `rollout_in_progress=true` 时，Ready 副本拒绝重启（`409 ROLLOUT_IN_PROGRESS`），未就绪副本允许恢复性重启。
+  - 删除前实时查询目标 Pod `:8138/internal/v1/config/status`，存在在途请求（`in_flight_requests > 0`）或后台任务（`active_background_tasks > 0`）时返回 `409 POD_BUSY`，控制端口不可达时返回 `503 POD_UNAVAILABLE`。
+  - 空闲时携带 `pod_uid` 前置条件删除 Pod，遵循工作负载 330 秒优雅终止期。
+- **返回示例**：
+
+```json
+{
+  "pod_name": "jiuwenswarm-agent-memory-0",
+  "restarting": true
+}
+```
+
+- **错误码**：`403 MANAGER_TOKEN_REQUIRED`、`404 UNKNOWN_POD`、`404 WORKLOAD_NOT_FOUND`、`409 ROLLOUT_IN_PROGRESS`、`409 POD_BUSY`、`409 POD_CHANGED`、`503 CONFIG_PLANE_UNAVAILABLE`、`503 INVENTORY_UNAVAILABLE`、`503 POD_UNAVAILABLE`、`503 WORKLOAD_UNAVAILABLE`。
+
+### 6.4 多副本原生滚动重启
+
+- **接口名称**：多副本原生滚动重启
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/config-plane/rollout-restart`
+- **鉴权**：`Authorization: Bearer <AGENT_MEMORY_MANAGER_TOKEN>`
+- **请求参数**：无（不接收策略参数，沿用工作负载既有 `maxUnavailable` / `maxSurge` 策略）。
+- **说明**：读取 `jiuwenswarm-agent-memory`（StatefulSet 优先，404 时查 Deployment），若正在滚动返回 `409 ROLLOUT_IN_PROGRESS`；否则携带 `metadata.resourceVersion` 乐观锁执行 Merge Patch，写入 `spec.template.metadata.annotations["kubectl.kubernetes.io/restartedAt"]`（K8s 409 冲突同样映射为 `409 ROLLOUT_IN_PROGRESS`）。
+- **返回示例**：
+
+```json
+{
+  "workload_kind": "StatefulSet",
+  "restarted_at": "2026-12-29T01:20:00+00:00",
+  "restarting": true
+}
+```
+
+- **错误码**：`403 MANAGER_TOKEN_REQUIRED`、`404 WORKLOAD_NOT_FOUND`、`409 ROLLOUT_IN_PROGRESS`、`503 CONFIG_PLANE_UNAVAILABLE`、`503 INVENTORY_UNAVAILABLE`、`503 WORKLOAD_UNAVAILABLE`。
+
+### 6.5 Memory Pod 周期/冷启对账
+
+- **接口名称**：Memory Pod 对账
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/config-plane/reconcile`
+- **鉴权**：`Authorization: Bearer <AGENT_MEMORY_CONTROL_TOKEN>`（仅供 Agent Memory Pod 调用）
+- **请求参数**（Body）：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `pod_name` / `pod_uid` | string | 是 | Pod 名称与 UID，必须匹配当前 K8s 清单，否则返回 `403 UNKNOWN_POD` |
+| `apply_state` | string | 是 | `waiting` / `synced` / `restart_required` / `apply_failed` / `stopping` |
+| `accepted_release_revision` / `applied_release_revision` | int | 否 | 默认 `0` |
+| `in_flight_requests` / `active_background_tasks` | int | 是 | `>= 0` |
+| `schema_hash` / `restart_required_fields` / `embedder` / `has_existing_vector_index` / `uses_deployment_embedder` | 见 6.1 | 否 | Pod 当前自报元数据 |
+
+- **返回说明**：
+  - 缓存快照缺失或落后于 Pod `accepted_release_revision` 时返回 `503 CONFIG_PLANE_SYNCING`（等待 Manager 心跳补推）。
+  - 同版本且 `apply_state` 为 `synced` 或 `restart_required` 时返回空对象 `{}`。
+  - 版本落后，或处于 `waiting` / `apply_failed` 时，返回按两层合并后的目标快照 `{pod_uid, release_revision, snapshot_hash, desired_config}`。
+- **错误码**：`403 CONTROL_TOKEN_REQUIRED`、`403 UNKNOWN_POD`、`503 CONFIG_PLANE_UNAVAILABLE`、`503 CONFIG_PLANE_SYNCING`、`503 INVENTORY_UNAVAILABLE`。
+
+
+---
+
+
+
+## 7. 注意事项
+
+- Runtime 接口面向 Gateway / Manager / Agent Memory / 运维，不是终端用户浏览器直连面。
 - `route` 的 `request_id` 约 60 秒内幂等；`config_refresh` 成功后不要自动再打。
 - 收到 `CONFIG_SYNC_BUSY` 时稍后重试即可。
-- `register_pods` / `deregister_pods` 仅在 routing 部署模式可用。
+- `register_pods` / `deregister_pods` 仅在 routing 部署模式可用；`/api/v1/config-plane/*` 仅在 full 且非强制 Link mTLS 部署模式可用。
 - AgentServer、Gateway 用户面、Manager `/api/v1` 的接口细节见各自文档。
