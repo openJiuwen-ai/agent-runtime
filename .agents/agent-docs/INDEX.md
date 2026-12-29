@@ -38,6 +38,7 @@ generated: true
 |---|---|---|---|---|
 | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) | D | Agent-Runtime 服务化高层设计(HLD) | wangmingqi | — |
 | [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) | D | JiuwenSwarm 企业版 Pod 级配置下发设计 | robin1217 | — |
+| [D-20261229-1454-memory-deployment-redis-lkg](designs/proposals/D-20261229-1454-memory-deployment-redis-lkg/design.md) | D | 无 PVC Memory Deployment 共享 Redis 集群级 LKG 离线自救设计 | robin1217 | — |
 | [http-sse-link-mtls-design](designs/archive/http-sse-link-mtls-design.md) | D | HTTP/SSE 内部链路 mTLS 设计 | u010240195 | — |
 | [routing-deploy-mode-design](designs/archive/routing-deploy-mode-design.md) | D | agent-runtime 外部预建 Pod 模式(routing 供给模式)设计 | wangmingqi | — |
 | [2026-08-production-observability](features/2026-08-production-observability.md) | F | 生产可观测性:日志体系完善 + /visualization 诊断端点 | wangmingqi | 无独立 D：可观测性补齐，无独立设计 |
@@ -152,6 +153,7 @@ generated: true
 
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
+| [D-20261229-1454-memory-deployment-redis-lkg](designs/proposals/D-20261229-1454-memory-deployment-redis-lkg/design.md) | D | 无 PVC Memory Deployment 共享 Redis 集群级 LKG 离线自救设计 | robin1217 | — |
 | [F_20261208_1144_csi-volume-source](features/F_20261208_1144_csi-volume-source.md) | F | 运行时模板支持 CSI 卷源（SPIRE workload API 等套接字卷） | taoliankuan123 | 无独立 D：无独立设计——方案在会话中给出（contract 白名单 + 渲染分支两层）并获用户确认后直接开发；改动范围小（契约扩展点单一、渲染沿用既有共享登记簿写法），未命中 jw-design 的多方案取舍条件。 |
 | [F_20261223_1907_pod-level-config-delivery](features/F_20261223_1907_pod-level-config-delivery.md) | F | 企业版 Memory Pod 级配置下发 | robin1217 | [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
 

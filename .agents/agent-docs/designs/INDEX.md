@@ -17,12 +17,19 @@ generated: true
 | [applications/agent_runtime](#module-applications-agent_runtime) |
 | [applications/manager](#module-applications-manager) |
 | [deploy](#module-deploy) |
+| [foundation/openjiuwen_runtime/foundation/config_contract](#module-foundation-openjiuwen_runtime-foundation-config_contract) |
 | [resource_manager](#module-resource_manager) |
 | [session_manager](#module-session_manager) |
 
 <a id="module-applications-agent_runtime"></a>
 
 ## applications/agent_runtime
+
+### 开发前 (proposals)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261229-1454-memory-deployment-redis-lkg](proposals/D-20261229-1454-memory-deployment-redis-lkg/design.md) | 无 PVC Memory Deployment 共享 Redis 集群级 LKG 离线自救设计 | draft | robin1217 | config | 2026-12-29 |
 
 ### 开发中 (active)
 
@@ -49,6 +56,16 @@ generated: true
 | ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
 |---|---|---|---|---|---|
 | [D-20261223-1018-pod-level-config-delivery](active/D-20261223-1018-pod-level-config-delivery/design.md) | JiuwenSwarm 企业版 Pod 级配置下发设计 | in-development | robin1217 | config | 2026-12-25 |
+
+<a id="module-foundation-openjiuwen_runtime-foundation-config_contract"></a>
+
+## foundation/openjiuwen_runtime/foundation/config_contract
+
+### 开发前 (proposals)
+
+| ID | 标题 | 状态 | 作者 | 领域 | 更新日期 |
+|---|---|---|---|---|---|
+| [D-20261229-1454-memory-deployment-redis-lkg](proposals/D-20261229-1454-memory-deployment-redis-lkg/design.md) | 无 PVC Memory Deployment 共享 Redis 集群级 LKG 离线自救设计 | draft | robin1217 | config | 2026-12-29 |
 
 <a id="module-resource_manager"></a>
 
