@@ -3080,12 +3080,24 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `relative_path` | string | 否 | 相对租户根。空表示根目录，不能跳出根 |
-- **返回参数**：目录不存在为 `NOT_FOUND`。路径逃出租户根为 `FORBIDDEN`，消息为 `path escapes tenant root`。
+| `deletable_only` | bool | 否 | 为真时按「仅可删除」规则过滤当前层。缺省不过滤 |
+| `offset` | int | 否 | 仅在 `deletable_only` 且 `relative_path=agent/sessions` 时生效。按已命中的可删会话计数，缺省 `0`，范围 `0`～`100000` |
+| `limit` | int | 否 | 仅在 `deletable_only` 且 `relative_path=agent/sessions` 时生效。缺省 `20`，范围 `1`～`100` |
+- **返回参数**：目录不存在为 `NOT_FOUND`。路径逃出租户根为 `FORBIDDEN`，消息为 `path escapes tenant root`。`offset` / `limit` 非法时为 `BAD_REQUEST`。
+
+`deletable_only` 为真时：
+- 其它目录只返回本层可删条目，以及通往可删区域的祖先目录。可删区域根为 `agent/workspace/projects`、`agent/workspace/todo`、`agent/workspace/prompt_attachment`、`agent/workspace/received_files`、`agent/workspace/uploads`。
+- `agent/sessions` 只返回 `uploads` 下确有条目的会话，并分页。会话目录本身 `deletable=false`，可删的是其下 `uploads`。
+- 会话目录尚未创建时返回空列表。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `relative_path` | string | 是 | 当前目录 |
 | `entries` | array | 是 | 目录项，见下表 |
+| `offset` | int | 否 | 仅 `deletable_only` 且当前目录为 `agent/sessions` 时返回 |
+| `limit` | int | 否 | 同上 |
+| `has_more` | bool | 否 | 同上。后面还有命中会话时为 `true` |
+| `next_offset` | int \| null | 否 | 同上。有下一页时为下一页 `offset`，否则为 `null` |
 
 `entries` 元素：
 

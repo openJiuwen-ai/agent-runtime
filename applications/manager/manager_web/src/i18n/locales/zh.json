@@ -2224,7 +2224,7 @@
     "businessType": "审批类型",
     "subjectTitle": "标题",
     "types": {
-      "workspace_quota_expand": "配额审批",
+      "workspace_quota_expand": "工作区配额审批",
       "skill_upload": "技能上传审批"
     },
     "skillUploadTitle": "上传技能 {{name}}",
