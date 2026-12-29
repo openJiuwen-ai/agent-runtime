@@ -377,13 +377,16 @@ class LocalSubprocessDeployer(Deployer[SubprocessParams]):
                                 "Process still alive after kill: deployment_id=%s",
                                 deployment_id,
                             )
+                            # keep it registered so the next stop or status check still sees it
+                            self._processes[deployment_id] = process
                             return DeployResult(
                                 success=False,
                                 deployment_id=deployment_id,
                                 message="Stop failed: process is still running after kill",
                             )
             elif pid:
-                if not self._kill_by_pid(pid):
+                # kill -9 on a gone pid fails, so confirm the process is really alive
+                if not self._kill_by_pid(pid) and self._check_process_by_pid(pid):
                     logger.error("Failed to kill process by pid: %s", pid)
                     return DeployResult(
                         success=False,

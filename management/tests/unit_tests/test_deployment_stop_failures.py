@@ -4,7 +4,11 @@
 """Stop/delete must not report success when the workload is still running."""
 
 import asyncio
+import subprocess
+import tempfile
+from pathlib import Path
 from unittest import TestCase
+from unittest.mock import patch
 
 from openjiuwen_runtime.management.deployments.base.models import DeployResult
 from openjiuwen_runtime.management.deployments.docker.deployer import DockerDeployer
@@ -64,11 +68,67 @@ class TestSubprocessStopResult(TestCase):
     def test_kill_failure_is_reported(self):
         deployer = LocalSubprocessDeployer()
         deployer._kill_by_pid = lambda pid: False
+        deployer._check_process_by_pid = lambda pid: True
 
         result = asyncio.run(deployer.stop("dep-sub", pid=4321))
 
         self.assertFalse(result.success)
         self.assertIn("4321", result.message)
+
+    def test_gone_pid_counts_as_stopped(self):
+        deployer = LocalSubprocessDeployer()
+        deployer._kill_by_pid = lambda pid: False
+        deployer._check_process_by_pid = lambda pid: False
+        with tempfile.TemporaryDirectory() as tmp:
+            venv_path = Path(tmp) / "venv"
+            venv_path.mkdir()
+
+            result = asyncio.run(deployer.stop("dep-sub", pid=4321, venv_path=str(venv_path)))
+
+            self.assertTrue(result.success)
+            self.assertFalse(venv_path.exists())
+
+    def test_process_kept_registered_when_kill_times_out(self):
+        deployer = LocalSubprocessDeployer()
+        process = _StuckProcess()
+        getattr(deployer, "_processes")["dep-stuck"] = process
+        with tempfile.TemporaryDirectory() as tmp, patch(
+            "asyncio.wait_for", new=_timed_out_wait_for
+        ):
+            venv_path = Path(tmp) / "venv"
+            venv_path.mkdir()
+
+            result = asyncio.run(deployer.stop("dep-stuck", venv_path=str(venv_path)))
+
+            self.assertFalse(result.success)
+            self.assertIn("dep-stuck", getattr(deployer, "_processes"))
+            self.assertTrue(venv_path.exists())
+
+
+async def _timed_out_wait_for(coro, timeout=None):
+    """Drain the wrapped coroutine, then report the timeout the code expects."""
+    await coro
+    raise asyncio.TimeoutError
+
+
+class _StuckProcess:
+    """Terminate times out, kill leaves the process alive."""
+
+    def __init__(self):
+        self.pid = 6789
+        self._wait_calls = 0
+
+    def terminate(self):
+        pass
+
+    def kill(self):
+        pass
+
+    def wait(self, timeout=None):
+        self._wait_calls += 1
+        if self._wait_calls == 1:
+            raise subprocess.TimeoutExpired(cmd="agent", timeout=timeout)
+        return 0
 
 
 class _FakeDbHandler:
