@@ -2451,7 +2451,7 @@
     "businessType": "Approval Type",
     "subjectTitle": "Title",
     "types": {
-      "workspace_quota_expand": "Quota Approval",
+      "workspace_quota_expand": "Workspace Quota Approval",
       "skill_upload": "Skill Upload Approval"
     },
     "skillUploadTitle": "Upload skill {{name}}",
