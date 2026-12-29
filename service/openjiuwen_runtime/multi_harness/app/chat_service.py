@@ -1106,7 +1106,9 @@ class ChatService:
                         stats[key] = updated_at
 
         default_ids: list[str] = []
-        if work_mode in (None, "work", "design"):
+        # 本运行时没有 design 会话；design 模式返回空项目列表，由前端合成空默认项目，
+        # 避免出现「项目有会话数、点进去却是空列表」的矛盾（与 project_sessions 一致）。
+        if work_mode in (None, "work"):
             default_ids.append(DEFAULT_PROJECT_ID)
         if work_mode in (None, "code"):
             default_ids.append(DEFAULT_CODE_PROJECT_ID)
@@ -1132,7 +1134,8 @@ class ChatService:
         if project_id != DEFAULT_PROJECT_ID:
             # 本运行时所有会话都按工作模式默认项目归类，code 默认项目下没有会话。
             return {"sessions": [], "total": 0}
-        if work_mode in SUPPORTED_WORK_MODES and work_mode != "work":
+        if work_mode is not None and work_mode != "work":
+            # 所有会话的 work_mode 固定为 work；code/design 下没有会话。
             return {"sessions": [], "total": 0}
 
         summaries = await self._all_session_summaries(tenant)
@@ -1172,18 +1175,21 @@ class ChatService:
     ) -> dict[str, Any]:
         """某个定时任务触发过的会话；按 session.create 时记下的 cron_id 归属。"""
         matched: list[tuple[dict[str, Any], str]] = []
-        if cron_id or project_id == DEFAULT_PROJECT_ID:
-            for ref, remembered in self._cron_ids.items():
-                if ref.tenant != tenant:
-                    continue
-                if cron_id and remembered != cron_id:
-                    continue
-                summary = await self._journal.summary(
-                    ref.session_id, agent_id=tenant.agent_id
-                )
-                if summary is None:
-                    continue
-                matched.append((summary, remembered))
+        if project_id == DEFAULT_PROJECT_ID:
+            # 先对共享字典做快照，避免后续 await 期间其它请求增删 cron 会话时
+            # 触发 dictionary changed size during iteration。
+            wanted = {
+                ref.session_id: remembered
+                for ref, remembered in list(self._cron_ids.items())
+                if ref.tenant == tenant and (not cron_id or remembered == cron_id)
+            }
+            if wanted:
+                # 一次分页取回本租户会话摘要，避免按 cron 会话逐个 N+1 查询。
+                for summary in await self._all_session_summaries(tenant):
+                    session_id = str(summary.get("session_id") or "")
+                    remembered = wanted.get(session_id)
+                    if remembered is not None:
+                        matched.append((summary, remembered))
         matched.sort(
             key=lambda item: (
                 _epoch_seconds(item[0].get("updated_at")) or 0.0,

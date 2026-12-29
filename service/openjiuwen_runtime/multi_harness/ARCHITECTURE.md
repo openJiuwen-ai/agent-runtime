@@ -827,6 +827,7 @@ Claude Code 的对话记录在它自己的配置目录里：`projects/` 下每�
 还没做的：
 
 - 页面会调用、本运行时还没实现的三个端点：工作区用量、会话资产、工具预授权。对话不受影响，对应的界面区域是空的。项目列表与任务会话列表已按 agentserver 的返回形状补上（`project.list` / `project.get_sessions` / `project.pinned_sessions` / `project.get_cron_sessions`，只返回虚拟默认项目），见 `tests/test_projects_api.py`。
+- cron 会话的 `cron_id` 归属目前记在进程内，Pod 重启后历史 cron 会话会失去归类、混入普通会话列表；持久化待补。
 - 工具审批接到页面。
 - 工具调用的卡片，现在只有一行状态提示。
 - 7.4 节列的通用层缺口。

@@ -400,11 +400,14 @@ def build_app() -> Any:
         session_id = str(request.path_params["session_id"])
         return service.session_switch_data(session_id, await json_body(request))
 
-    def page_limit(query: Mapping[str, str]) -> int | None:
-        raw = query.get("limit")
-        if raw is None or str(raw).strip() == "":
-            return None
-        return clamp(str(raw), 20, low=1, high=200, name="limit")
+    def page_limit(query: Mapping[str, str]) -> int:
+        return clamp(query.get("limit"), 20, low=1, high=200, name="limit")
+
+    def query_work_mode(query: Mapping[str, str]) -> str | None:
+        raw_mode = str(query.get("work_mode") or "").strip().lower()
+        if raw_mode and raw_mode not in SUPPORTED_WORK_MODES:
+            raise ApiError("BAD_REQUEST", f"invalid work_mode: {raw_mode!r}")
+        return raw_mode or None
 
     async def project_list(request: Request, tenant: Tenant) -> Mapping[str, Any]:
         """前端任务列表的项目列表；只提供虚拟默认项目，形状对齐 agentserver。"""
@@ -412,11 +415,8 @@ def build_app() -> Any:
         filter_value = str(query.get("filter") or "all").strip() or "all"
         if filter_value not in {"all", "pinned", "unpinned"}:
             filter_value = "all"
-        raw_mode = str(query.get("work_mode") or "").strip().lower()
-        if raw_mode and raw_mode not in SUPPORTED_WORK_MODES:
-            raise ApiError("BAD_REQUEST", f"invalid work_mode: {raw_mode!r}")
         return await service.project_list(
-            filter_value=filter_value, work_mode=raw_mode or None, tenant=tenant
+            filter_value=filter_value, work_mode=query_work_mode(query), tenant=tenant
         )
 
     async def project_sessions(request: Request, tenant: Tenant) -> Mapping[str, Any]:
@@ -424,12 +424,11 @@ def build_app() -> Any:
         if project_id not in DEFAULT_PROJECT_IDS:
             raise ApiError("NOT_FOUND", "project not found")
         query = request.query_params
-        raw_mode = str(query.get("work_mode") or "").strip().lower()
         return await service.project_sessions(
             project_id=project_id,
             limit=page_limit(query),
             offset=clamp(query.get("offset"), 0, low=0, high=1_000_000, name="offset"),
-            work_mode=raw_mode or None,
+            work_mode=query_work_mode(query),
             tenant=tenant,
         )
 
