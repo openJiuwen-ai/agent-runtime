@@ -8,7 +8,7 @@ source "$ROOT/lib/process.sh"
 source "$PID_DIR/venvs.env"
 
 step "播种实例链(manager API)"
-"$VENV_JIUWENCLAW_PY" "$ROOT/tools/seed_instance.py" \
+"$VENV_JIUWENSWARM_PY" "$ROOT/tools/seed_instance.py" \
   --manager "http://127.0.0.1:$PORT_MANAGER" \
   --identity "http://127.0.0.1:$PORT_IDENTITY" \
   --admin-password "$ADMIN_PASSWORD" \

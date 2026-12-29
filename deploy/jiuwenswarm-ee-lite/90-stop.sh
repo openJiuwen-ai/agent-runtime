@@ -18,8 +18,8 @@ kill_pidfile manager "$PID_DIR/manager.pid" "manager_server.main"
 kill_pidfile identity "$PID_DIR/identity.pid" "identity_center.main"
 
 step "清理 agentserver 残留 pod 进程"
-if [[ -x "${VENV_JIUWENCLAW_PY:-}" ]]; then
-  "$VENV_JIUWENCLAW_PY" - <<'PY' 2>/dev/null
+if [[ -x "${VENV_JIUWENSWARM_PY:-}" ]]; then
+  "$VENV_JIUWENSWARM_PY" - <<'PY' 2>/dev/null
 import psutil
 n = 0
 for p in psutil.process_iter(['pid', 'cmdline']):

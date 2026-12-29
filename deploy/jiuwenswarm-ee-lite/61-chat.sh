@@ -13,7 +13,7 @@ BOT="$SEED_BOT"
 # token 保鲜:identity 重启(密钥状态变化)或 token 过期都会让 seed 时的
 # 旧 token 401——每次聊天前重新签发(seed 的实例/授权/组织
 # 数据持久在库,无需重播 60-seed)。
-TOKEN="$("$VENV_JIUWENCLAW_PY" - "$PORT_IDENTITY" "$USER1_PASSWORD" <<'PY'
+TOKEN="$("$VENV_JIUWENSWARM_PY" - "$PORT_IDENTITY" "$USER1_PASSWORD" <<'PY'
 import json, sys, urllib.parse, urllib.request
 port, pwd = sys.argv[1], sys.argv[2]
 req = urllib.request.Request(
@@ -28,7 +28,7 @@ PY
 WS_URL="ws://127.0.0.1:$PORT_USER_WEB/ws?user_id=user1&bot_id=$BOT&group_id=$ORG"
 
 step "WS 全链聊天(user_web :19012 → 后端 :19013 → gateway → pod)"
-"$VENV_JIUWENCLAW_PY" "$ROOT/tools/chat_ws.py" \
+"$VENV_JIUWENSWARM_PY" "$ROOT/tools/chat_ws.py" \
   --ws-url "$WS_URL" \
   --token "$TOKEN" \
   --jid "$JID" \

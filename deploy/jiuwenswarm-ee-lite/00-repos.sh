@@ -37,11 +37,11 @@ prepare_repo() {
 
 prepare_repo runtime     "$REPO_RUNTIME"    "$RUNTIME_URL"     "$RUNTIME_BRANCH"     "$REPO_DEV_RUNTIME"
 prepare_repo gateway     "$REPO_GATEWAY"    "$GATEWAY_URL"     "$GATEWAY_BRANCH"     "$REPO_DEV_GATEWAY"
-prepare_repo jiuwenswarm "$REPO_JIUWENCLAW" "$JIUWENCLAW_URL"  "$JIUWENCLAW_BRANCH"  "$REPO_DEV_JIUWENCLAW"
+prepare_repo jiuwenswarm "$REPO_JIUWENSWARM" "$JIUWENSWARM_URL"  "$JIUWENSWARM_BRANCH"  "$REPO_DEV_JIUWENSWARM"
 par_wait || PAR_FAILED_REPOS=1
 
 if par_has_failed; then
   fail "服务仓准备失败,请检查上方日志"
   exit 1
 fi
-info "服务仓就绪: runtime=$REPO_RUNTIME gateway=$REPO_GATEWAY jiuwenswarm=$REPO_JIUWENCLAW"
+info "服务仓就绪: runtime=$REPO_RUNTIME gateway=$REPO_GATEWAY jiuwenswarm=$REPO_JIUWENSWARM"

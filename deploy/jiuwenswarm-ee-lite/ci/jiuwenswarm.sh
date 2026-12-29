@@ -6,6 +6,11 @@
 #	chmod +x ci/jiuwenswarm.sh
 #	./ci/jiuwenswarm.sh
 
+if [[ -n "$TARGET_BRANCH" && "$TARGET_BRANCH" != "develop" ]]; then
+    echo "仅 develop 分支运行 JiuwenSwarm 企业版冒烟门禁"
+    exit 0
+fi
+
 export MODE=dev
 # 指定jiuwenswarm使用PR源代码
 export SWARM_CODE_PATH=../../../
