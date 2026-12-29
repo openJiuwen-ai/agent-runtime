@@ -17,6 +17,7 @@ read_env_from_file() { # $1=env文件 $2=目标关联数组名
 
   while IFS= read -r line || [[ -n "$line" ]]; do
     line_no=$((line_no + 1))
+    line="${line%$'\r'}"  # read consumes LF but leaves the CR in a CRLF line.
     local trimmed_line="${line#"${line%%[![:space:]]*}"}"
     if [[ $in_quote -eq 0 && ($trimmed_line == \#* || -z "${trimmed_line}") ]]; then
       continue
@@ -30,7 +31,9 @@ read_env_from_file() { # $1=env文件 $2=目标关联数组名
 
     if [[ $in_quote -eq 0 && $buffer =~ ^([A-Za-z0-9_]+)=\"(.*) ]]; then
       key="${BASH_REMATCH[1]}"
-      if [[ ${BASH_REMATCH[2]} =~ (.*)\"[[:space:]]*$ ]]; then
+      # Save the first line before the next match overwrites BASH_REMATCH.
+      buffer="${BASH_REMATCH[2]}"
+      if [[ $buffer =~ (.*)\"[[:space:]]*$ ]]; then
         if [[ -n "${seen_line[$key]:-}" ]]; then
           warning "env 文件重复键：${key} 第 ${seen_line[$key]} 行被第 ${line_no} 行覆盖，请检查 ${env_file}"
         fi
@@ -38,7 +41,6 @@ read_env_from_file() { # $1=env文件 $2=目标关联数组名
         target_array["$key"]="${BASH_REMATCH[1]}"
         in_quote=0
       else
-        buffer="${BASH_REMATCH[2]}"
         in_quote=1
       fi
       continue
