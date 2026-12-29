@@ -351,9 +351,13 @@ def build_app() -> Any:
     async def history(request: Request, tenant: Tenant) -> Response:
         session_id = str(request.path_params["session_id"])
         if wants_sse(request):
+            raw_cursor = str(request.query_params.get("cursor") or "").strip()
             return sse_response(
                 service.history_stream(
-                    session_id, headers=dict(request.headers), tenant=tenant
+                    session_id,
+                    headers=dict(request.headers),
+                    cursor=raw_cursor or None,
+                    tenant=tenant,
                 )
             )
         data = await service.history_data(session_id, tenant=tenant)

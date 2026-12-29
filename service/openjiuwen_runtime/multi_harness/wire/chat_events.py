@@ -320,34 +320,64 @@ def runtime_accepted_frame(*, request_id: str, input_boundary: str = "stream") -
     )
 
 
+def _history_page_meta(
+    *, session_id: str, page_idx: int, total_pages: int, cursor: str | None
+) -> dict[str, Any]:
+    """前端历史恢复认的分页元数据。
+
+    Web 前端的 ``historyRestore`` 会按请求游标过滤帧（payload.cursor 必须等于
+    请求里的 cursor，首页是 null），并在 done 帧要求 has_more / next_cursor /
+    snapshot_id / snapshot_end 齐全，缺一个就丢帧直到 30 秒超时。本运行时一次
+    返回该会话的全部记录（不分页），所以固定 has_more=false、next_cursor=null。
+    """
+    return {
+        "session_id": session_id,
+        "subagent_id": "",
+        "page_idx": page_idx,
+        "total_pages": total_pages,
+        "cursor": cursor,
+        "next_cursor": None,
+        "has_more": False,
+        "snapshot_id": None,
+        "snapshot_end": 0,
+    }
+
+
 def history_message_frame(
-    record: Mapping[str, Any], *, session_id: str, page_idx: int = 1, total_pages: int = 1
+    record: Mapping[str, Any],
+    *,
+    session_id: str,
+    page_idx: int = 1,
+    total_pages: int = 1,
+    cursor: str | None = None,
 ) -> ChatFrame:
     """历史里的一条记录。gateway 把每帧的 ``message`` 原样收进一个列表。"""
     return ChatFrame(
         "history.message",
         {
             "message": dict(record),
-            "session_id": session_id,
-            "subagent_id": "",
-            "page_idx": page_idx,
-            "total_pages": total_pages,
-            "has_more": False,
+            **_history_page_meta(
+                session_id=session_id, page_idx=page_idx, total_pages=total_pages, cursor=cursor
+            ),
         },
     )
 
 
-def history_done_frame(*, session_id: str, page_idx: int = 1, total_pages: int = 1) -> ChatFrame:
+def history_done_frame(
+    *,
+    session_id: str,
+    page_idx: int = 1,
+    total_pages: int = 1,
+    cursor: str | None = None,
+) -> ChatFrame:
     """历史的结束帧。不发它，gateway 会等到超时才把历史交给页面。"""
     return ChatFrame(
         "history.message",
         {
             "status": "done",
-            "session_id": session_id,
-            "subagent_id": "",
-            "page_idx": page_idx,
-            "total_pages": total_pages,
-            "has_more": False,
+            **_history_page_meta(
+                session_id=session_id, page_idx=page_idx, total_pages=total_pages, cursor=cursor
+            ),
         },
         is_complete=True,
     )

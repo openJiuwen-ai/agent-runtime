@@ -974,9 +974,14 @@ class ChatService:
         session_id: str,
         *,
         headers: Mapping[str, str] | None = None,
+        cursor: str | None = None,
         tenant: Tenant,
     ) -> AsyncIterator[bytes]:
-        """按 SSE 回放历史：每条记录一帧，最后一条是结束帧。"""
+        """按 SSE 回放历史：每条记录一帧，最后一条是结束帧。
+
+        ``cursor`` 原样回显在每帧里：Web 前端按请求游标过滤帧，首页发 null。
+        本运行时一次返回全部记录，不分页。
+        """
         ident = identity_from(headers, {"session_id": session_id})
         encode = self._encoder(ident)
         try:
@@ -988,8 +993,8 @@ class ChatService:
             yield encode(error_frame(message="history is unavailable", category="provider_crash"))
             return
         for record in records:
-            yield encode(history_message_frame(record, session_id=session_id))
-        yield encode(history_done_frame(session_id=session_id))
+            yield encode(history_message_frame(record, session_id=session_id, cursor=cursor))
+        yield encode(history_done_frame(session_id=session_id, cursor=cursor))
 
     async def history_data(self, session_id: str, *, tenant: Tenant) -> dict[str, Any]:
         """按 JSON 回放历史。形状与 gateway 聚合 SSE 帧之后给出的一致。"""
