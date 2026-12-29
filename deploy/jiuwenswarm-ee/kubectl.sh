@@ -70,6 +70,11 @@ check_dependency() {
 # CLUSTER_TYPE=k8s 走 kubeconfig 认证，KCTL_TOKEN 置哨兵值供调用方判空
 kctl_check_vars() {
   check_cluster_type_var
+  kctl_resolve_connection
+}
+
+# Reuse the platform already selected for dependency and target checks.
+kctl_resolve_connection() {
   # CLI 覆盖（--server/-n）已写入 KCTL_*：回填 DEPLOY_VARS 后走统一校验，
   # .env.custom 缺失/缺项不再阻塞 --server/-n 的独立使用
   [ -n "${KCTL_SERVER:-}" ] && DEPLOY_VARS["CLUSTER_API_SERVER"]="${KCTL_SERVER}"
@@ -461,8 +466,9 @@ kctl_main() {
 
   # .env.custom 可选（独立使用时 --server/-n/--token 已足够）；deploy.sh 路径由其 main 读取
   [ -f "$CUSTOM_ENV_FILE" ] && read_env_from_file "$CUSTOM_ENV_FILE" DEPLOY_VARS
+  check_cluster_type_var
   check_dependency
-  kctl_check_vars
+  kctl_resolve_connection
 
   # 展开通配符（含 bash 默认不展开的 **.yaml 字面量）
   local all=() f

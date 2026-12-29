@@ -45,6 +45,8 @@ main() {
   progress_json phase phase=validate state=start
   read_env_from_file "$CUSTOM_ENV_FILE" DEPLOY_VARS
   parse_args "$@"
+  # Detect once before selecting platform-specific tools and NFS targets.
+  check_cluster_type_var
   # 依赖检查须先于 check_vars：nfs 目标会在 check_vars 内经 fetch_current_node_name
   # 消费 yq（缺依赖时其内部管道静默失败，只剩误导性的"无法识别当前节点"报错）
   [ "${DEPLOY_VARS["RENDER_ONLY"]}" = "true" ] || check_dependency
@@ -71,7 +73,7 @@ main() {
     return 0
   fi
 
-  kctl_check_vars
+  kctl_resolve_connection
 
   if [ "$CMD" = up ]; then
     filter_targets_by_cluster_type   # k8s 形态：基础服务复用 default 共享实例，禁在本 ns up（-n default 预置放行）；仅 up 生效
