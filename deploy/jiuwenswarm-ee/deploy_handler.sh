@@ -193,15 +193,19 @@ filter_targets_by_nfs_platform() {
 
 resolve_targets() {
   resolve_agent_memory_dependency
-  local comp dep
+  local comp dep code
   local -a extra=()
   for comp in "${TARGETS[@]}"; do
     for dep in $(component_deps "$comp"); do
       in_array "$dep" "${TARGETS[@]}" && continue          # 本次一起部署
       component_autoprovision "$dep" || continue           # 不可自动补齐的依赖走 preflight
       component_probe "$dep" >/dev/null || continue        # 无探测方式的依赖跳过
-      [ "$(component_probe_code "$dep")" = 200 ] && continue          # 已存在，复用
-      in_array "$dep" "${extra[@]}" || extra+=("$dep")
+      code=$(component_probe_code "$dep") || error "探测 $dep 失败"
+      case "$code" in
+        200) continue;;  # 已存在，复用
+        404) in_array "$dep" "${extra[@]}" || extra+=("$dep");;
+        *)   error "探测 $dep 异常 → HTTP $code";;
+      esac
     done
   done
   [ ${#extra[@]} -eq 0 ] && return 0
