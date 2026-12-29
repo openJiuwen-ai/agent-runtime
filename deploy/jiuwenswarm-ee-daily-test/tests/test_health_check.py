@@ -12,13 +12,17 @@ HEALTH_CHECK = Path(__file__).resolve().parents[1] / "lib/health_check.sh"
 
 def check(tmp_path, *pods, kubectl_rc=0):
     calls = tmp_path / "calls"
-    script = r"""
-kubectl() { echo "$*" >> "$CALLS"; cat; return "$KUBECTL_RC"; }
-sleep() { SECONDS=1000; }
-source "$1"
-"""
+    runner = tmp_path / "run.sh"
+    runner.write_text(
+        "#!/usr/bin/env bash\n"
+        'kubectl() { echo "$*" >> "$CALLS"; cat; return "$KUBECTL_RC"; }\n'
+        "sleep() { SECONDS=1000; }\n"
+        'source "$1"\n',
+        encoding="utf-8",
+    )
+    runner.chmod(0o700)
     result = subprocess.run(
-        ["bash", "-c", script, "health", HEALTH_CHECK],
+        [str(runner), str(HEALTH_CHECK)],
         input=json.dumps({"items": pods}), text=True, capture_output=True, timeout=5, check=False,
         env={**os.environ, "NAMESPACE": "daily", "CALLS": str(calls), "KUBECTL_RC": str(kubectl_rc)},
     )
