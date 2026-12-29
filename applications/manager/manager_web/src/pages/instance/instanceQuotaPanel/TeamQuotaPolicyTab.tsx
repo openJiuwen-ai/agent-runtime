@@ -14,6 +14,7 @@ import { Switch } from '../../../components/Switch';
 import { LimitedTextInput } from '../../../components/LimitedTextInput';
 import { HintTooltip } from '../../../components/HintTooltip';
 import { toast } from '../../../stores/uiStore';
+import { bumpGuideRevision } from '../../../stores/guideStore';
 import { formatQuotaNumber, formatTime } from '../../../utils/format';
 import { INT32_MAX, isNonNegInt32, isPosInt32 } from '../../../utils/intBounds';
 import { matchExprToEditorString } from '../../../utils/matchExpr';
@@ -170,6 +171,7 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
         enabled: form.enabled,
       });
       toast('success', t('common.save'));
+      bumpGuideRevision();
       setModalOpen(false);
       await reload();
       onChange?.();
@@ -184,6 +186,7 @@ export function TeamQuotaPolicyTab({ instanceId, onChange }: { instanceId: strin
     try {
       await TeamQuotaApi.remove(instanceId, row.policy_id);
       toast('success', t('success.deleted'));
+      bumpGuideRevision();
       setDelTarget(null);
       await reload();
       onChange?.();

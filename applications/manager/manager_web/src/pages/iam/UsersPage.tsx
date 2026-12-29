@@ -189,7 +189,7 @@ export function UsersPage() {
             </div>
           </div>
           <div className="flex min-w-0 flex-1 flex-wrap items-center justify-end gap-2">
-            {admissionReturn && <button className="btn sm" onClick={() => navigate(admissionReturn)}>← 返回集群准入</button>}
+            {admissionReturn && <button className="btn sm" onClick={() => navigate(admissionReturn)}>{t('iam.backToClusterAdmission')}</button>}
             <ListSearchInput
               value={searchInput}
               onChange={setSearchInput}

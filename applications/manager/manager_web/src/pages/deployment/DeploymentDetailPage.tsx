@@ -230,8 +230,7 @@ function DeploymentLogViewer({
 }
 
 export function DeploymentDetailPage({ deploymentId }: Props) {
-  const { t, i18n } = useTranslation();
-  const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
+  const { t } = useTranslation();
   const { navigate } = useRouter();
   const task = useAsync(() => DeploymentApi.get(deploymentId), [deploymentId]);
   const [confirmCancel, setConfirmCancel] = useState(false);
@@ -372,17 +371,17 @@ export function DeploymentDetailPage({ deploymentId }: Props) {
         )}
         {deployed && <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
           <p className="text-sm text-muted" role="status">{detail.instance_jid
-            ? tr('集群已出现在集群管理，可在那里继续配置。', 'The cluster is available in Cluster management. Continue setup there.')
+            ? t('deployments.theClusterIsAvailableInCluster')
             : registering && !registrationTimedOut
-              ? tr('部署已完成，正在将集群添加到集群管理。', 'Deployment finished. Adding the cluster to Cluster management.')
-              : tr('部署已完成，尚未确认集群登记。请在集群管理中查看。', 'Deployment finished. Cluster registration is not confirmed yet. Check Cluster management.')}</p>
+              ? t('deployments.deploymentFinishedAddingTheClusterTo')
+              : t('deployments.deploymentFinishedClusterRegistrationIsNot')}</p>
           {(detail.instance_jid || !registering || registrationTimedOut) && (
             <button
               type="button"
               className="btn sm"
               onClick={() => navigate(detail.instance_jid ? `/instances?${new URLSearchParams({ search: detail.instance_jid })}` : '/instances')}
             >
-              {tr('前往集群管理', 'Go to Cluster management')} →
+              {t('deployments.goToClusterManagement')} →
             </button>
           )}
         </div>}

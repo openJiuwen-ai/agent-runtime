@@ -6,7 +6,7 @@ import json
 import re
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -39,14 +39,28 @@ from manager_server.core.application_config.task_memory_config import (
 from manager_server.core.application_config.user_preference_default import (
     UserPreferenceDefaultService,
 )
+from manager_server.core.config_version.cluster_draft_ops import draft_ops
+from manager_server.core.config_version.draft_scope import require_user_id, wants_config_draft
+from manager_server.infrastructure.cluster_id import validate_cluster_id
 from manager_server.infrastructure.db import get_db_handler
-from manager_server.routers.auth_guards import AdminUser
+from manager_server.routers.auth_guards import AdminUser, CurrentUser
 from manager_server.schemas.application_config_schemas import (
     LogMaskingRuleCreateBody,
     LogMaskingRuleListQuery,
     LogMaskingRuleUpdateBody,
 )
 from manager_server.schemas.common_schemas import INT32_MAX, ResponseModel
+
+
+async def _draft_jid(handler: DBHandler, cluster_id: str) -> str:
+    try:
+        return await validate_cluster_id(handler, cluster_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+def _ops(handler: DBHandler, cluster_id: str, user: Any):
+    return draft_ops(handler, cluster_id, require_user_id(user))
 
 application_config_router = APIRouter()
 package_catalog_router = APIRouter()
@@ -96,9 +110,17 @@ def _audit_log_config_svc(handler: DBHandler) -> AuditLogConfigService:
 )
 async def list_log_masking_rules(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
     query: Annotated[LogMaskingRuleListQuery, Query()],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = await _ops(handler, jid, user).list_log_masking(
+            enabled=query.enabled, search=query.search
+        )
+        return ResponseModel(code=200, message="success", data=data)
     svc = _log_masking_rule_svc(handler)
     try:
         data = await svc.list(cluster_id, query)
@@ -114,8 +136,16 @@ async def list_log_masking_rules(
 async def get_log_masking_rule(
     cluster_id: str,
     rule_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        row = await _ops(handler, jid, user).get_log_masking(rule_id)
+        if row is None:
+            raise HTTPException(status_code=404, detail="log masking rule not found")
+        return ResponseModel(code=200, message="success", data=row)
     svc = _log_masking_rule_svc(handler)
     try:
         row = await svc.get(cluster_id, rule_id)
@@ -133,8 +163,19 @@ async def get_log_masking_rule(
 async def create_log_masking_rule(
     cluster_id: str,
     body: LogMaskingRuleCreateBody,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        payload = body.model_dump()
+        payload["source"] = "custom"
+        try:
+            row = await _ops(handler, jid, user).upsert_log_masking(payload, create=True)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return ResponseModel(code=200, message="success", data=row)
     svc = _log_masking_rule_svc(handler)
     try:
         row = await svc.create(cluster_id, body)
@@ -151,8 +192,21 @@ async def patch_log_masking_rule(
     cluster_id: str,
     rule_id: str,
     body: LogMaskingRuleUpdateBody,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        payload = body.model_dump(exclude_unset=True)
+        payload["rule_id"] = rule_id
+        try:
+            row = await _ops(handler, jid, user).upsert_log_masking(payload, create=False)
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return ResponseModel(code=200, message="success", data=row)
     svc = _log_masking_rule_svc(handler)
     try:
         row = await svc.update(cluster_id, rule_id, body)
@@ -170,8 +224,14 @@ async def patch_log_masking_rule(
 async def delete_log_masking_rule(
     cluster_id: str,
     rule_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        await _ops(handler, jid, user).delete_log_masking(rule_id)
+        return ResponseModel(code=200, message="success")
     svc = _log_masking_rule_svc(handler)
     try:
         await svc.delete(cluster_id, rule_id)
@@ -198,8 +258,14 @@ class LoggingConfigUpsertRequest(BaseModel):
 async def upsert_logging_config(
     cluster_id: str,
     body: LoggingConfigUpsertRequest,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = await _ops(handler, jid, user).set_other_key("logging", body.model_dump())
+        return ResponseModel(code=200, message="success", data=data)
     svc = _logging_config_svc(handler)
     try:
         data = await svc.upsert(
@@ -222,8 +288,16 @@ async def upsert_logging_config(
 )
 async def get_logging_config(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = (await _ops(handler, jid, user).other()).get("logging")
+        if data is None:
+            raise HTTPException(status_code=404, detail="logging config not found")
+        return ResponseModel(code=200, message="success", data=data)
     svc = _logging_config_svc(handler)
     data = await svc.get(cluster_id=cluster_id)
     if data is None:
@@ -236,8 +310,14 @@ async def get_logging_config(
 )
 async def delete_logging_config(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        await _ops(handler, jid, user).set_other_key("logging", None)
+        return ResponseModel(code=200, message="success")
     svc = _logging_config_svc(handler)
     try:
         await svc.delete(cluster_id=cluster_id)
@@ -272,8 +352,17 @@ class ContentMaskingUpsertRequest(BaseModel):
 async def upsert_content_masking(
     cluster_id: str,
     body: ContentMaskingUpsertRequest,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = await _ops(handler, jid, user).set_other_key(
+            "content_masking",
+            {"enabled": body.enabled, "rules": [rule.model_dump() for rule in body.rules]},
+        )
+        return ResponseModel(code=200, message="success", data=data)
     svc = _content_masking_svc(handler)
     try:
         data = await svc.upsert(
@@ -291,8 +380,16 @@ async def upsert_content_masking(
 )
 async def get_content_masking(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = (await _ops(handler, jid, user).other()).get("content_masking")
+        if data is None:
+            raise HTTPException(status_code=404, detail="content masking config not found")
+        return ResponseModel(code=200, message="success", data=data)
     svc = _content_masking_svc(handler)
     data = await svc.get(cluster_id=cluster_id)
     if data is None:
@@ -305,8 +402,14 @@ async def get_content_masking(
 )
 async def delete_content_masking(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        await _ops(handler, jid, user).set_other_key("content_masking", None)
+        return ResponseModel(code=200, message="success")
     svc = _content_masking_svc(handler)
     try:
         await svc.delete(cluster_id=cluster_id)
@@ -334,8 +437,14 @@ class CronPolicyUpsertRequest(BaseModel):
 async def upsert_cron_policy(
     cluster_id: str,
     body: CronPolicyUpsertRequest,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = await _ops(handler, jid, user).set_other_key("cron_policy", body.model_dump())
+        return ResponseModel(code=200, message="success", data=data)
     svc = _cron_policy_svc(handler)
     try:
         data = await svc.upsert(
@@ -352,8 +461,16 @@ async def upsert_cron_policy(
 )
 async def get_cron_policy(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = (await _ops(handler, jid, user).other()).get("cron_policy")
+        if data is None:
+            raise HTTPException(status_code=404, detail="cron policy not found")
+        return ResponseModel(code=200, message="success", data=data)
     svc = _cron_policy_svc(handler)
     data = await svc.get(cluster_id=cluster_id)
     if data is None:
@@ -366,8 +483,14 @@ async def get_cron_policy(
 )
 async def delete_cron_policy(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        await _ops(handler, jid, user).set_other_key("cron_policy", None)
+        return ResponseModel(code=200, message="success")
     svc = _cron_policy_svc(handler)
     try:
         await svc.delete(cluster_id=cluster_id)
@@ -390,9 +513,17 @@ class UserPreferenceDefaultUpsertRequest(BaseModel):
 async def upsert_user_preference_default(
     cluster_id: str,
     body: UserPreferenceDefaultUpsertRequest,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     """写集群默认语言：先推 Gateway ``__default__``，成功后再写 MDB 镜像。无 DELETE。"""
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = await _ops(handler, jid, user).set_other_key(
+            "user_preference_default", body.model_dump(exclude_unset=True)
+        )
+        return ResponseModel(code=200, message="success", data=data)
     svc = _user_preference_default_svc(handler)
     fields = body.model_dump(exclude_unset=True)
     preferred_language = fields.pop("preferred_language")
@@ -412,8 +543,16 @@ async def upsert_user_preference_default(
 )
 async def get_user_preference_default(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = (await _ops(handler, jid, user).other()).get("user_preference_default")
+        if data is None:
+            raise HTTPException(status_code=404, detail="user preference default not found")
+        return ResponseModel(code=200, message="success", data=data)
     svc = _user_preference_default_svc(handler)
     data = await svc.get(cluster_id=cluster_id)
     if data is None:
@@ -431,9 +570,17 @@ class ModelResponseLanguageDefaultUpsertRequest(BaseModel):
 async def upsert_model_response_language_default(
     cluster_id: str,
     body: ModelResponseLanguageDefaultUpsertRequest,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
     """写集群默认模型回复语言：先推 Gateway，成功后再写镜像。无 DELETE。"""
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = await _ops(handler, jid, user).set_other_key(
+            "model_response_language_default", body.model_dump()
+        )
+        return ResponseModel(code=200, message="success", data=data)
     svc = _model_response_language_default_svc(handler)
     try:
         data = await svc.upsert(
@@ -450,8 +597,18 @@ async def upsert_model_response_language_default(
 )
 async def get_model_response_language_default(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = (await _ops(handler, jid, user).other()).get("model_response_language_default")
+        if data is None:
+            raise HTTPException(
+                status_code=404, detail="model response language default not found"
+            )
+        return ResponseModel(code=200, message="success", data=data)
     svc = _model_response_language_default_svc(handler)
     data = await svc.get(cluster_id=cluster_id)
     if data is None:
@@ -477,8 +634,14 @@ class TaskMemoryUpsertRequest(BaseModel):
 async def upsert_task_memory(
     cluster_id: str,
     body: TaskMemoryUpsertRequest,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = await _ops(handler, jid, user).set_other_key("task_memory", body.model_dump())
+        return ResponseModel(code=200, message="success", data=data)
     svc = _task_memory_config_svc(handler)
     try:
         data = await svc.upsert(
@@ -503,8 +666,16 @@ async def upsert_task_memory(
 )
 async def get_task_memory(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = (await _ops(handler, jid, user).other()).get("task_memory")
+        if data is None:
+            raise HTTPException(status_code=404, detail="task memory config not found")
+        return ResponseModel(code=200, message="success", data=data)
     svc = _task_memory_config_svc(handler)
     try:
         data = await svc.get(cluster_id=cluster_id)
@@ -520,8 +691,14 @@ async def get_task_memory(
 )
 async def delete_task_memory(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        await _ops(handler, jid, user).set_other_key("task_memory", None)
+        return ResponseModel(code=200, message="success")
     svc = _task_memory_config_svc(handler)
     try:
         await svc.delete(cluster_id=cluster_id)
@@ -548,8 +725,14 @@ class MemoryConfigUpsertRequest(BaseModel):
 async def upsert_memory_config(
     cluster_id: str,
     body: MemoryConfigUpsertRequest,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = await _ops(handler, jid, user).set_other_key("memory", {"body": body.body})
+        return ResponseModel(code=200, message="success", data=data)
     svc = _memory_config_svc(handler)
     try:
         data = await svc.upsert(cluster_id=cluster_id, body=body.body)
@@ -563,8 +746,16 @@ async def upsert_memory_config(
 )
 async def get_memory_config(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = (await _ops(handler, jid, user).other()).get("memory")
+        if data is None:
+            raise HTTPException(status_code=404, detail="memory config not found")
+        return ResponseModel(code=200, message="success", data=data)
     svc = _memory_config_svc(handler)
     data = await svc.get(cluster_id=cluster_id)
     if data is None:
@@ -577,8 +768,14 @@ async def get_memory_config(
 )
 async def delete_memory_config(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        await _ops(handler, jid, user).set_other_key("memory", None)
+        return ResponseModel(code=200, message="success")
     svc = _memory_config_svc(handler)
     try:
         await svc.delete(cluster_id=cluster_id)
@@ -608,8 +805,16 @@ class AuditLogUpsertRequest(BaseModel):
 async def upsert_audit_log_config(
     cluster_id: str,
     body: AuditLogUpsertRequest,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = await _ops(handler, jid, user).set_other_key(
+            "audit_log", body.model_dump(exclude_unset=True)
+        )
+        return ResponseModel(code=200, message="success", data=data)
     svc = _audit_log_config_svc(handler)
     payload = body.model_dump(exclude_unset=True)
     try:
@@ -624,8 +829,16 @@ async def upsert_audit_log_config(
 )
 async def get_audit_log_config(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        data = (await _ops(handler, jid, user).other()).get("audit_log")
+        if data is None:
+            raise HTTPException(status_code=404, detail="audit log config not found")
+        return ResponseModel(code=200, message="success", data=data)
     svc = _audit_log_config_svc(handler)
     data = await svc.get(cluster_id=cluster_id)
     if data is None:
@@ -638,8 +851,14 @@ async def get_audit_log_config(
 )
 async def delete_audit_log_config(
     cluster_id: str,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        jid = await _draft_jid(handler, cluster_id)
+        await _ops(handler, jid, user).set_other_key("audit_log", None)
+        return ResponseModel(code=200, message="success")
     svc = _audit_log_config_svc(handler)
     try:
         await svc.delete(cluster_id=cluster_id)

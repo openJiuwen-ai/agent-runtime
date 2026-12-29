@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
-"""memory 配置业务逻辑：数据库操作 + Gateway 推送。"""
+"""memory 配置业务逻辑：保存只写 Manager 库；Gateway 同步延后到集群配置下发。"""
 
 from __future__ import annotations
 
@@ -87,7 +87,7 @@ async def push_memory_config_sync_to_gateway(
 
 
 class MemoryConfigService:
-    """Memory 配置服务：封装数据库操作和 Gateway 推送。"""
+    """Memory 配置服务：保存只写 Manager 库。"""
 
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
@@ -116,16 +116,6 @@ class MemoryConfigService:
             _MEMORY_CONFIG_TABLE,
             {"cluster_id": cluster_id},
         )
-
-        try:
-            await gateway_request(
-                cluster_id,
-                "PUT",
-                "/api/v1/memory",
-                {"body": body},
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         if existing is not None:
             update_data: dict[str, Any] = {
@@ -163,11 +153,6 @@ class MemoryConfigService:
         )
         if existing is None:
             raise ValueError("memory config not found")
-
-        try:
-            await gateway_request(cluster_id, "DELETE", "/api/v1/memory", {})
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         deleted = await self._handler.delete(
             _MEMORY_CONFIG_TABLE,

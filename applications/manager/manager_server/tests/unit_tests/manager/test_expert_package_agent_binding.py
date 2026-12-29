@@ -50,6 +50,17 @@ async def test_expert_package_published_with_agent_and_exported_as_dependency(
         (path, body) for instance_id, method, path, body in h.gateway_sim.calls
         if instance_id == jid and method == "POST"
     ]
+    assert publications == []
+
+    from manager_server.core.template.push_template_to_gateway import (
+        sync_referenced_templates_to_gateway,
+    )
+
+    await sync_referenced_templates_to_gateway(h.handler, jid)
+    publications = [
+        (path, body) for instance_id, method, path, body in h.gateway_sim.calls
+        if instance_id == jid and method == "POST"
+    ]
     expert_index = next(
         i for i, (path, _) in enumerate(publications) if path == "/api/v1/expert-package-templates"
     )
@@ -82,18 +93,19 @@ async def test_expert_package_published_with_agent_and_exported_as_dependency(
         for index, package in enumerate(expert_body["packages"])
         for key, value in package.items()
         # 未配置 swarmflow 时导出器按 JSON 列惯例输出一条 null 叶子
-    } | {"swarmflow": None}
+    } | {"swarmflow": None, "reserve5": None}
 
     updated_packages = [{**expert_body["packages"][0], "version": "1.1.0"}]
-    await h.patch_json(
+    patched = await h.patch_json(
         f"/expert-package-templates/{expert_id}",
         {"packages": updated_packages, "expected_revision": expert["revision"]},
     )
+    assert patched["packages"] == updated_packages
     updates = []
     for instance_id, method, path, body in h.gateway_sim.calls:
         if instance_id == jid and method == "PATCH" and path == f"/api/v1/expert-package-templates/{expert_id}":
             updates.append(body)
-    assert updates[-1]["packages"] == updated_packages
+    assert updates == []
 
     deleted = await h.http.delete(h.templates_url(f"/expert-package-templates/{expert_id}"))
     assert deleted.status_code == 400

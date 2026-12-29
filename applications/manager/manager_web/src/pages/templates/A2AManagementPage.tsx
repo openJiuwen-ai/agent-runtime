@@ -6,8 +6,7 @@ import { useRouter } from '../../router';
 
 /** A2A 管理页：agents / policies 两个页签；页签状态同步到 ?tab= 以支持外链直达。 */
 export function A2AManagementPage() {
-  const { t, i18n } = useTranslation();
-  const zh = i18n.language.startsWith('zh');
+  const { t } = useTranslation();
   const { params, navigate } = useRouter();
   const tab = params.get('tab') === 'policies' ? 'policies' : 'agents';
   const setTab = (next: 'agents' | 'policies') => navigate(`/a2a-management${next === 'policies' ? '?tab=policies' : ''}`);
@@ -21,10 +20,8 @@ export function A2AManagementPage() {
   const footer = (
     <WorkspaceNote title={t('a2a.managementTitle')}>
       {t('a2a.managementSubtitle')}
-      {zh ? '。' : '. '}
-      {zh
-        ? '保存后，在 Agent 或集群配置中引用；修改已被引用的资源前，请先查看关联模板和集群。'
-        : 'Reference saved resources from an Agent or cluster configuration. Review linked templates and clusters before changing a referenced resource.'}
+      {t('common.sentenceEnd')}
+      {t('common.referenceSavedResourcesFromAnAgent')}
     </WorkspaceNote>
   );
   const tabs = (

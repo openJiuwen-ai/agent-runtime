@@ -1,15 +1,13 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""工作区配额策略：选路与先推 Gateway 再写 Manager。"""
+"""工作区配额策略：选路与保存只写 Manager。"""
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock
 
 import pytest
 
 pytestmark = pytest.mark.unit
-
-_GW = "manager_server.core.quota.workspace_quota_policy.gateway_request"
 
 
 def test_select_effective_policy_uses_lowest_priority():
@@ -56,7 +54,7 @@ def test_select_effective_policy_uses_lowest_priority():
 
 
 @pytest.mark.asyncio
-async def test_create_pushes_gateway_before_manager_write():
+async def test_create_writes_manager_without_gateway():
     from manager_server.core.quota.workspace_quota_policy import WorkspaceQuotaPolicyService
 
     handler = AsyncMock()
@@ -69,21 +67,16 @@ async def test_create_pushes_gateway_before_manager_write():
 
     handler.create = AsyncMock(side_effect=_create)
 
-    async def _gw(*_args, **_kwargs):
-        order.append("gateway")
-        return {"success_flag": True}
+    result = await WorkspaceQuotaPolicyService(handler).create(
+        cluster_id="cluster_01",
+        policy_name="个人额度",
+        policy_desc="测试描述",
+        match_expr="user_id == 'u_123'",
+        priority=10,
+        limit_bytes=21474836480,
+    )
 
-    with patch(_GW, new_callable=AsyncMock, side_effect=_gw) as gw_mock:
-        result = await WorkspaceQuotaPolicyService(handler).create(
-            cluster_id="cluster_01",
-            policy_name="个人额度",
-            policy_desc="测试描述",
-            match_expr="user_id == 'u_123'",
-            priority=10,
-            limit_bytes=21474836480,
-        )
-
-    assert order == ["gateway", "create"]
+    assert order == ["create"]
     assert result["cluster_id"] == "cluster_01"
     assert result["policy_name"] == "个人额度"
     assert result["policy_desc"] == "测试描述"
@@ -93,15 +86,6 @@ async def test_create_pushes_gateway_before_manager_write():
     assert result["limit_bytes"] == 21474836480
     assert result["source"] == "manual"
     assert result["locked"] is False
-    args = gw_mock.await_args.args
-    assert args[0] == "cluster_01"
-    assert args[1] == "PUT"
-    assert args[2] == "/api/v1/workspace-quota/policies"
-    assert "cluster_id" not in args[3]
-    assert args[3]["policy_id"] == result["policy_id"]
-    assert args[3]["policy_name"] == "个人额度"
-    assert args[3]["source"] == "manual"
-    assert args[3]["policy_desc"] == "测试描述"
 
 
 @pytest.mark.asyncio
@@ -118,21 +102,20 @@ async def test_create_allows_zero_and_unlimited_limit():
 
     handler.create = AsyncMock(side_effect=_create)
 
-    with patch(_GW, new_callable=AsyncMock, return_value={"success_flag": True}):
-        zero = await WorkspaceQuotaPolicyService(handler).create(
-            cluster_id="cluster_01",
-            policy_name="零配额",
-            match_expr=[],
-            priority=20,
-            limit_bytes=0,
-        )
-        unlimited = await WorkspaceQuotaPolicyService(handler).create(
-            cluster_id="cluster_01",
-            policy_name="无限制",
-            match_expr="user_id == 'u1'",
-            priority=10,
-            limit_bytes=-1,
-        )
+    zero = await WorkspaceQuotaPolicyService(handler).create(
+        cluster_id="cluster_01",
+        policy_name="零配额",
+        match_expr=[],
+        priority=20,
+        limit_bytes=0,
+    )
+    unlimited = await WorkspaceQuotaPolicyService(handler).create(
+        cluster_id="cluster_01",
+        policy_name="无限制",
+        match_expr="user_id == 'u1'",
+        priority=10,
+        limit_bytes=-1,
+    )
 
     assert zero["limit_bytes"] == 0
     assert unlimited["limit_bytes"] == -1
@@ -205,23 +188,22 @@ async def test_create_rejects_limit_above_safe_max():
 
 
 @pytest.mark.asyncio
-async def test_create_does_not_write_manager_when_gateway_fails():
+async def test_create_writes_manager_when_gateway_is_down():
     from manager_server.core.quota.workspace_quota_policy import WorkspaceQuotaPolicyService
 
     handler = AsyncMock()
     handler.list_records = AsyncMock(return_value=[])
-    handler.create = AsyncMock()
+    handler.create = AsyncMock(side_effect=lambda _table, row: row)
 
-    with patch(_GW, new_callable=AsyncMock, side_effect=RuntimeError("down")):
-        with pytest.raises(ValueError, match="failed to sync"):
-            await WorkspaceQuotaPolicyService(handler).create(
-                cluster_id="cluster_01",
-                policy_name="平台默认",
-                match_expr=[],
-                priority=100,
-                limit_bytes=1,
-            )
-    handler.create.assert_not_awaited()
+    result = await WorkspaceQuotaPolicyService(handler).create(
+        cluster_id="cluster_01",
+        policy_name="平台默认",
+        match_expr=[],
+        priority=100,
+        limit_bytes=1,
+    )
+    handler.create.assert_awaited_once()
+    assert result["policy_name"] == "平台默认"
 
 
 @pytest.mark.asyncio
@@ -241,21 +223,19 @@ async def test_create_rejects_duplicate_priority():
     )
     handler.create = AsyncMock()
 
-    with patch(_GW, new_callable=AsyncMock) as gw_mock:
-        with pytest.raises(ValueError, match="priority"):
-            await WorkspaceQuotaPolicyService(handler).create(
-                cluster_id="cluster_01",
-                policy_name="个人额度",
-                match_expr="user_id == 'u_123'",
-                priority=10,
-                limit_bytes=1,
-            )
-    gw_mock.assert_not_awaited()
+    with pytest.raises(ValueError, match="priority"):
+        await WorkspaceQuotaPolicyService(handler).create(
+            cluster_id="cluster_01",
+            policy_name="个人额度",
+            match_expr="user_id == 'u_123'",
+            priority=10,
+            limit_bytes=1,
+        )
     handler.create.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_delete_pushes_gateway_before_manager_delete():
+async def test_delete_writes_manager_without_gateway():
     from manager_server.core.quota.workspace_quota_policy import WorkspaceQuotaPolicyService
 
     handler = AsyncMock()
@@ -274,17 +254,9 @@ async def test_delete_pushes_gateway_before_manager_delete():
 
     handler.delete = AsyncMock(side_effect=_delete)
 
-    async def _gw(*_args, **_kwargs):
-        order.append("gateway")
-        return {"success_flag": True}
+    await WorkspaceQuotaPolicyService(handler).delete("qp_01")
 
-    with patch(_GW, new_callable=AsyncMock, side_effect=_gw) as gw_mock:
-        await WorkspaceQuotaPolicyService(handler).delete("qp_01")
-
-    assert order == ["gateway", "delete"]
-    args = gw_mock.await_args.args
-    assert args[1] == "DELETE"
-    assert args[2] == "/api/v1/workspace-quota/policies/qp_01"
+    assert order == ["delete"]
 
 
 @pytest.mark.asyncio
@@ -307,17 +279,9 @@ async def test_delete_allows_full_match():
 
     handler.delete = AsyncMock(side_effect=_delete)
 
-    async def _gw(*_args, **_kwargs):
-        order.append("gateway")
-        return {"success_flag": True}
+    await WorkspaceQuotaPolicyService(handler).delete("qp_default")
 
-    with patch(_GW, new_callable=AsyncMock, side_effect=_gw) as gw_mock:
-        await WorkspaceQuotaPolicyService(handler).delete("qp_default")
-
-    assert order == ["gateway", "delete"]
-    args = gw_mock.await_args.args
-    assert args[1] == "DELETE"
-    assert args[2] == "/api/v1/workspace-quota/policies/qp_default"
+    assert order == ["delete"]
 
 
 def _quota_row(
@@ -549,8 +513,7 @@ async def test_update_locks_approval_sourced_policy():
     with pytest.raises(ValueError, match="locked"):
         await svc.update("qp_apr", {"limit_bytes": 30_000}, cluster_id="cluster_01")
 
-    with patch(_GW, new_callable=AsyncMock, return_value={"success_flag": True}):
-        updated = await svc.update("qp_apr", {"enabled": False}, cluster_id="cluster_01")
+    updated = await svc.update("qp_apr", {"enabled": False}, cluster_id="cluster_01")
     assert updated is not None
     assert updated["locked"] is True
     assert updated["enabled"] is False

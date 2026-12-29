@@ -18,6 +18,7 @@ import { Switch } from '../../../components/Switch';
 import { LimitedTextInput } from '../../../components/LimitedTextInput';
 import { HintTooltip } from '../../../components/HintTooltip';
 import { toast } from '../../../stores/uiStore';
+import { bumpGuideRevision } from '../../../stores/guideStore';
 import { formatTime } from '../../../utils/format';
 import { matchExprToEditorString } from '../../../utils/matchExpr';
 
@@ -257,6 +258,7 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
         enabled: form.enabled,
       });
       toast('success', t('common.save'));
+      bumpGuideRevision();
       setModalOpen(false);
       await reload();
     } catch (e) {
@@ -270,6 +272,7 @@ export function SwarmflowPolicyTab({ instanceId }: { instanceId: string }) {
     try {
       await TeamSwarmflowApi.remove(instanceId, row.policy_id);
       toast('success', t('success.deleted'));
+      bumpGuideRevision();
       setDelTarget(null);
       await reload();
     } catch (e) {

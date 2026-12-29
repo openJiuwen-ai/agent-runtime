@@ -9,7 +9,6 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 
 from manager_server.core.template.service_config_template import ServiceConfigTemplateService
 from manager_server.core.instance_access import auto_bind_from_match_expr
-from manager_server.core.instance_resource.runtime_config_sync import sync_runtime_config
 from manager_server.core.template.push_template_to_runtime import (
     record_service_template_ref_on_runtime,
     unrecord_service_template_ref_on_runtime,
@@ -68,6 +67,7 @@ def grant_out(row: Any) -> dict[str, Any]:
         "resource_name": _g(row, "resource_name"),
         "resource_desc": _g(row, "resource_desc"),
         "ref_template_id": _g(row, "ref_template_id"),
+        "ref_version": _g(row, "reserve1"),
         "match_expr": expr,
         "priority": int(_g(row, "priority", 0) or 0),
         "granted_by": _g(row, "granted_by"),
@@ -107,6 +107,7 @@ class InstanceServiceResourceService:
         enabled: bool = True,
         expires_at: datetime | None = None,
         data: dict[str, Any] | None = None,
+        ref_version: str | None = None,
     ) -> list[dict[str, Any]]:
         if not match_exprs:
             raise ValueError("match_exprs must not be empty")
@@ -140,6 +141,7 @@ class InstanceServiceResourceService:
             enabled=enabled,
             expires_at=expires_at,
             data=data,
+            ref_version=ref_version,
         )
 
     async def update_resource(
@@ -156,6 +158,7 @@ class InstanceServiceResourceService:
         enabled: bool = True,
         expires_at: datetime | None = None,
         data: dict[str, Any] | None = None,
+        ref_version: str | None = None,
     ) -> list[dict[str, Any]]:
         rid = str(resource_id).strip()
         if not rid:
@@ -187,14 +190,7 @@ class InstanceServiceResourceService:
             enabled=enabled,
             expires_at=expires_at,
             data=data,
-        )
-
-    async def _list_instance_rows(self, cluster_id: str) -> list[Any]:
-        return await self._h.list_records(
-            _GRANT,
-            {"cluster_id": cluster_id},
-            limit=_CAP,
-            offset=0,
+            ref_version=ref_version,
         )
 
     async def _assert_unique_enabled_priority(
@@ -223,21 +219,6 @@ class InstanceServiceResourceService:
                     "priority already used by an enabled policy in this cluster"
                 )
 
-    @staticmethod
-    def _project_upsert(
-        current: list[Any],
-        resource_id: str,
-        new_row: dict[str, Any],
-    ) -> list[Any]:
-        rid = str(resource_id).strip()
-        kept = [row for row in current if str(_g(row, "resource_id") or "").strip() != rid]
-        return [*kept, new_row]
-
-    @staticmethod
-    def _project_without(current: list[Any], resource_id: str) -> list[Any]:
-        rid = str(resource_id).strip()
-        return [row for row in current if str(_g(row, "resource_id") or "").strip() != rid]
-
     async def _write_grants(
         self,
         cluster_id: str,
@@ -253,6 +234,7 @@ class InstanceServiceResourceService:
         enabled: bool = True,
         expires_at: datetime | None = None,
         data: dict[str, Any] | None = None,
+        ref_version: str | None = None,
     ) -> list[dict[str, Any]]:
         if await self._tpl.get(template_id) is None:
             raise ValueError(f"service_config_template not found: {template_id}")
@@ -276,6 +258,22 @@ class InstanceServiceResourceService:
         old_template_id = (
             (previous_template_id or "").strip()
             or (str(_g(existing[0], "ref_template_id") or "").strip() if existing else "")
+        )
+        from manager_server.core.config_version.template_version_service import (
+            resolve_bind_version,
+        )
+        from manager_server.models.config_version_models import TEMPLATE_TYPE_SERVICE
+
+        existing_version = str(_g(existing[0], "reserve1") or "").strip() if existing else ""
+        keep_existing = bool(existing and old_template_id == template_id)
+        fallback_version = existing_version if keep_existing else None
+        resolved_version = await resolve_bind_version(
+            self._h,
+            TEMPLATE_TYPE_SERVICE,
+            template_id,
+            ref_version,
+            fallback_existing=fallback_version,
+            keep_existing=keep_existing,
         )
 
         await self._assert_unique_enabled_priority(
@@ -303,28 +301,23 @@ class InstanceServiceResourceService:
             "expires_at": expires_at,
             "enabled": enabled,
             "data": data,
+            "reserve1": resolved_version,
             "created_at": created_at,
             "updated_at": now,
         }
 
-        # 先 sync Runtime（目标态），成功后再写 Manager / 引用索引
-        current = await self._list_instance_rows(cluster_id)
-        before_resource_ids: set[str] = set()
-        for r in current:
-            if str(_g(r, "ref_template_id") or "").strip() != template_id:
-                continue
-            rid = str(_g(r, "resource_id") or "").strip()
-            if rid:
-                before_resource_ids.add(rid)
+        before_rows = await self._h.list_records(
+            _GRANT,
+            {"cluster_id": cluster_id, "ref_template_id": template_id},
+            limit=_CAP,
+            offset=0,
+        )
+        before_resource_ids = {
+            str(_g(r, "resource_id") or "").strip()
+            for r in before_rows
+            if _g(r, "resource_id")
+        }
         is_new_for_template = resolved_resource_id not in before_resource_ids
-        projected = self._project_upsert(current, resolved_resource_id, grant_row)
-        try:
-            await sync_runtime_config(
-                self._h, cluster_id, resource_rows=projected
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to runtime: {exc}") from exc
-
 
         if normalized_resource_id:
             await _delete_where(
@@ -376,16 +369,7 @@ class InstanceServiceResourceService:
         if not rows:
             return False
 
-        current = await self._list_instance_rows(cluster_id)
-        projected = self._project_without(current, rid)
         ref_template_id = str(_g(rows[0], "ref_template_id") or "").strip()
-        try:
-            await sync_runtime_config(
-                self._h, cluster_id, resource_rows=projected
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to runtime: {exc}") from exc
-
 
         for r in rows:
             await self._h.delete(_GRANT, {"id": _g(r, "id")})
@@ -422,11 +406,6 @@ class InstanceServiceResourceService:
         if not rows:
             return False
 
-        remove_ids = {
-            str(_g(r, "resource_id") or "").strip()
-            for r in rows
-            if _g(r, "resource_id")
-        }
         # 每个 resource 对其 ref_template_id 贡献一条索引；按 (resource, template) 去重后扣减。
         unrecord_pairs = {
             (
@@ -436,20 +415,6 @@ class InstanceServiceResourceService:
             for r in rows
             if _g(r, "resource_id") and _g(r, "ref_template_id")
         }
-        current = await self._list_instance_rows(cluster_id)
-        projected = [
-            row
-            for row in current
-            if str(_g(row, "resource_id") or "").strip() not in remove_ids
-        ]
-        try:
-            await sync_runtime_config(
-                self._h, cluster_id, resource_rows=projected
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to runtime: {exc}") from exc
-
-
         for r in rows:
             await self._h.delete(_GRANT, {"id": _g(r, "id")})
         for _rid, tid in sorted(unrecord_pairs):

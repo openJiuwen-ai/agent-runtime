@@ -38,6 +38,7 @@ from manager_server.models.deployment_models import (
     DEPLOYMENT_TASK_TABLE_DEF,
 )
 from manager_server.models.quota_models import QUOTA_TABLE_DEFINITIONS
+from manager_server.models.config_version_models import RESOURCE_VERSION_TABLE_DEFINITIONS
 from manager_server.models.authz_models import AUTHZ_TABLE_DEFINITIONS
 from manager_server.models.instance_access_models import (
     INSTANCE_ACCESS_TABLE_DEFINITIONS,
@@ -121,6 +122,7 @@ ALL_TABLE_DEFINITIONS = (
     *INSTANCE_RESOURCE_TABLE_DEFINITIONS,
     *AUTHZ_TABLE_DEFINITIONS,
     *QUOTA_TABLE_DEFINITIONS,
+    *RESOURCE_VERSION_TABLE_DEFINITIONS,
     *APPROVAL_TABLE_DEFINITIONS,
     DEPLOYMENT_TASK_TABLE_DEF,
     DEPLOYMENT_LOG_TABLE_DEF,

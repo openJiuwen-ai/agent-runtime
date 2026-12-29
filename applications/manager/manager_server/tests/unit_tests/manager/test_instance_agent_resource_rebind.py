@@ -41,8 +41,8 @@ async def test_update_rebinds_agent_template_keeps_resource_id():
     handler.list_records = AsyncMock(
         side_effect=[
             [existing],  # update_resource find
-            [],  # before_template_refs for tpl-new → was_first
             [existing],  # _write_grants find by resource_id
+            [],  # resolve_bind_version: template versions
             [],  # list_grants
         ]
     )
@@ -58,10 +58,6 @@ async def test_update_rebinds_agent_template_keeps_resource_id():
             return_value=True,
         ),
         patch(
-            "manager_server.core.instance_resource.instance_agent_resource_service.sync_agent_resource_to_gateway",
-            new_callable=AsyncMock,
-        ) as sync_gw,
-        patch(
             "manager_server.core.instance_resource.instance_agent_resource_service.auto_bind_from_match_expr",
             new_callable=AsyncMock,
         ),
@@ -71,9 +67,9 @@ async def test_update_rebinds_agent_template_keeps_resource_id():
         ) as delete_where,
         patch(
             "manager_server.core.instance_resource."
-            "instance_agent_resource_service.unload_agent_template_if_unreferenced",
+            "instance_agent_resource_service.rebuild_jid_template_ref_for_gateway",
             new_callable=AsyncMock,
-        ) as unload_old,
+        ) as rebuild,
     ):
         await svc.update_resource(
             "sp-1",
@@ -92,74 +88,7 @@ async def test_update_rebinds_agent_template_keeps_resource_id():
     created = handler.create.await_args.args[1]
     assert created["resource_id"] == "res-1"
     assert created["ref_template_id"] == "tpl-new"
-    sync_gw.assert_awaited()
-    assert sync_gw.await_args.args[3] == "tpl-new"
-    assert sync_gw.await_args.kwargs["was_first_for_template"] is True
-    unload_old.assert_awaited_once_with(handler, "sp-1", "tpl-old")
-
-
-@pytest.mark.asyncio
-async def test_rebind_succeeds_when_unload_old_template_raises():
-    """Manager 已落库后，旧模板卸载失败不得让改绑接口失败。"""
-    from manager_server.core.instance_resource.instance_agent_resource_service import (
-        InstanceAgentResourceService,
-    )
-    from manager_server.core.template.agent_template import AgentTemplateService
-
-    existing = _row()
-    handler = MagicMock()
-    handler.list_records = AsyncMock(
-        side_effect=[
-            [existing],
-            [],
-            [existing],
-            [],
-        ]
-    )
-    handler.create = AsyncMock(return_value=existing)
-    handler.delete = AsyncMock(return_value=True)
-    svc = InstanceAgentResourceService(handler)
-
-    with (
-        patch.object(
-            AgentTemplateService,
-            "exists",
-            new_callable=AsyncMock,
-            return_value=True,
-        ),
-        patch(
-            "manager_server.core.instance_resource.instance_agent_resource_service.sync_agent_resource_to_gateway",
-            new_callable=AsyncMock,
-        ),
-        patch(
-            "manager_server.core.instance_resource.instance_agent_resource_service.auto_bind_from_match_expr",
-            new_callable=AsyncMock,
-        ),
-        patch(
-            "manager_server.core.instance_resource.instance_agent_resource_service._delete_where",
-            new_callable=AsyncMock,
-        ),
-        patch(
-            "manager_server.core.instance_resource."
-            "instance_agent_resource_service.unload_agent_template_if_unreferenced",
-            new_callable=AsyncMock,
-            side_effect=ValueError(
-                "gateway HTTP push rejected status=500 detail='Internal Server Error'"
-            ),
-        ),
-    ):
-        result = await svc.update_resource(
-            "sp-1",
-            "res-1",
-            [[]],
-            ref_template_id="tpl-new",
-            resource_name="agent",
-            enabled=True,
-        )
-
-    assert result == []
-    created = handler.create.await_args.args[1]
-    assert created["ref_template_id"] == "tpl-new"
+    rebuild.assert_awaited_once_with(handler, "sp-1")
 
 
 @pytest.mark.asyncio
@@ -174,8 +103,8 @@ async def test_create_accepts_custom_resource_id():
     handler.list_records = AsyncMock(
         side_effect=[
             [],  # create_resource: 全局 resource_id 冲突检查
-            [],  # before_template_refs
             [],  # _write_grants find by resource_id（新建无 existing）
+            [],  # resolve_bind_version: template versions
             [],  # list_grants
         ]
     )
@@ -190,15 +119,16 @@ async def test_create_accepts_custom_resource_id():
             return_value=True,
         ),
         patch(
-            "manager_server.core.instance_resource.instance_agent_resource_service.sync_agent_resource_to_gateway",
-            new_callable=AsyncMock,
-        ),
-        patch(
             "manager_server.core.instance_resource.instance_agent_resource_service.auto_bind_from_match_expr",
             new_callable=AsyncMock,
         ),
         patch(
             "manager_server.core.instance_resource.instance_agent_resource_service._delete_where",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "manager_server.core.instance_resource."
+            "instance_agent_resource_service.rebuild_jid_template_ref_for_gateway",
             new_callable=AsyncMock,
         ),
     ):

@@ -227,7 +227,7 @@ export function OrgsEditPage({
           </h1>
         </div>
         <div className="cluster-workspace-header__actions">
-          {admissionReturn && <button className="btn" onClick={() => navigate(admissionReturn)}>← 返回集群准入</button>}
+          {admissionReturn && <button className="btn" onClick={() => navigate(admissionReturn)}>{t('iam.backToClusterAdmission')}</button>}
           {canWrite && section === 'basic' && (
             <button
               className="btn primary"

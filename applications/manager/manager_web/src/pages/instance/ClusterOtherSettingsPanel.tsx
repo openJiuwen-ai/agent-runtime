@@ -13,6 +13,8 @@ import { OtherConfigTab } from './instanceConfigPanel/OtherConfigTab';
 import { WorkspaceQuotaPanel } from './instanceQuotaPanel/WorkspaceQuotaPanel';
 import { TeamQuotaPanel } from './instanceQuotaPanel/TeamQuotaPanel';
 import { SwarmflowPanel } from './instanceQuotaPanel/SwarmflowPanel';
+import { useClusterVersionView } from '../../mocks/clusterVersionViewContext';
+import { ClusterOtherSettingsHistoryView } from '../../components/ClusterOtherSettingsHistoryView';
 import './ClusterOtherSettingsPanel.css';
 
 type Setting = { id: ClusterSettingSection; title: string; description: string; unavailable?: string; content?: ReactNode };
@@ -20,6 +22,15 @@ type SettingGroup = { id: string; title: string; description: string; items: Set
 
 /** One mounted editor per section: navigating the directory never discards edits. */
 export function ClusterOtherSettingsPanel({ instanceId }: { instanceId: string }) {
+  const viewing = useClusterVersionView();
+  if (viewing) {
+    return <ClusterOtherSettingsHistoryView snapshot={viewing.snapshot} />;
+  }
+
+  return <ClusterOtherSettingsPanelLive instanceId={instanceId} />;
+}
+
+function ClusterOtherSettingsPanelLive({ instanceId }: { instanceId: string }) {
   const { t } = useTranslation();
   const { user } = useAuth();
   const { path, params, navigate } = useRouter();
@@ -149,19 +160,21 @@ export function ClusterOtherSettingsPanel({ instanceId }: { instanceId: string }
     ] },
   ];
 
-  return <section className="cluster-settings" aria-label={t('redesign.otherSettings.title')}>
-    <div className="cluster-settings-layout">
-      <label className="cluster-settings-compact-directory" ref={compactDirectory}><span>{t('redesign.otherSettings.jumpToSetting')}</span><select className="select" value={active} onChange={event => locate(event.target.value as ClusterSettingSection)}>{groups.map(group => <optgroup key={group.id} label={group.title}>{group.items.map(item => <option key={item.id} value={item.id}>{item.title}{item.unavailable ? ` · ${item.unavailable}` : ''}</option>)}</optgroup>)}</select></label>
-      <nav className="cluster-settings-directory" aria-label={t('redesign.otherSettings.directory')}>{groups.map(group => <div className="cluster-settings-directory__group" key={group.id}><h3>{group.title}</h3>{group.items.map(item => <button key={item.id} className={`cluster-settings-directory__item ${active === item.id ? 'active' : ''}`} aria-current={active === item.id ? 'location' : undefined} aria-controls={`cluster-setting-${item.id}`} onClick={() => locate(item.id)}><span>{item.title}</span>{item.unavailable && <span className="cluster-settings-directory__status">{t('redesign.otherSettings.restricted')}</span>}</button>)}</div>)}</nav>
-      <div className="cluster-settings-scroll" role="region" aria-label={t('redesign.otherSettings.content')}>
-        <div className="cluster-settings-content" ref={content}>{groups.map(group => <div className="cluster-settings-group" key={group.id}>
-          <header className="cluster-settings-group__header"><h3>{group.title}</h3><p>{group.description}</p></header>
-          {group.items.map(item => <section id={`cluster-setting-${item.id}`} key={item.id} ref={node => { if (node) sections.current[item.id] = node; }} className="cluster-setting-card" aria-labelledby={`cluster-setting-title-${item.id}`}>
-            <header className="cluster-setting-card__header"><div><h4 id={`cluster-setting-title-${item.id}`}>{item.title}</h4><p>{item.description}</p></div><span className={`tag ${item.unavailable ? '' : 'cluster-setting-card__badge'}`}>{item.unavailable || t('redesign.otherSettings.saveIndependently')}</span></header>
-            <div className="cluster-setting-card__body">{item.unavailable ? <div className="cluster-settings-unavailable"><span aria-hidden="true">⊘</span><div><strong>{item.unavailable}</strong><p>{item.id === 'workspace-quota' && !workspaceEnabled ? t('redesign.otherSettings.workspaceQuotaDisabledHint') : t('redesign.otherSettings.contactAdmin')}</p></div></div> : item.content}</div>
-          </section>)}
-        </div>)}</div>
+  return (
+    <section className="cluster-settings" aria-label={t('redesign.otherSettings.title')}>
+      <div className="cluster-settings-layout">
+        <label className="cluster-settings-compact-directory" ref={compactDirectory}><span>{t('redesign.otherSettings.jumpToSetting')}</span><select className="select" value={active} onChange={event => locate(event.target.value as ClusterSettingSection)}>{groups.map(group => <optgroup key={group.id} label={group.title}>{group.items.map(item => <option key={item.id} value={item.id}>{item.title}{item.unavailable ? ` · ${item.unavailable}` : ''}</option>)}</optgroup>)}</select></label>
+        <nav className="cluster-settings-directory" aria-label={t('redesign.otherSettings.directory')}>{groups.map(group => <div className="cluster-settings-directory__group" key={group.id}><h3>{group.title}</h3>{group.items.map(item => <button key={item.id} className={`cluster-settings-directory__item ${active === item.id ? 'active' : ''}`} aria-current={active === item.id ? 'location' : undefined} aria-controls={`cluster-setting-${item.id}`} onClick={() => locate(item.id)}><span>{item.title}</span>{item.unavailable && <span className="cluster-settings-directory__status">{t('redesign.otherSettings.restricted')}</span>}</button>)}</div>)}</nav>
+        <div className="cluster-settings-scroll" role="region" aria-label={t('redesign.otherSettings.content')}>
+          <div className="cluster-settings-content" ref={content}>{groups.map(group => <div className="cluster-settings-group" key={group.id}>
+            <header className="cluster-settings-group__header"><h3>{group.title}</h3><p>{group.description}</p></header>
+            {group.items.map(item => <section id={`cluster-setting-${item.id}`} key={item.id} ref={node => { if (node) sections.current[item.id] = node; }} className="cluster-setting-card" aria-labelledby={`cluster-setting-title-${item.id}`}>
+              <header className="cluster-setting-card__header"><div><h4 id={`cluster-setting-title-${item.id}`}>{item.title}</h4><p>{item.description}</p></div><span className={`tag ${item.unavailable ? '' : 'cluster-setting-card__badge'}`}>{item.unavailable || t('redesign.otherSettings.saveIndependently')}</span></header>
+              <div className="cluster-setting-card__body">{item.unavailable ? <div className="cluster-settings-unavailable"><span aria-hidden="true">⊘</span><div><strong>{item.unavailable}</strong><p>{item.id === 'workspace-quota' && !workspaceEnabled ? t('redesign.otherSettings.workspaceQuotaDisabledHint') : t('redesign.otherSettings.contactAdmin')}</p></div></div> : item.content}</div>
+            </section>)}
+          </div>)}</div>
+        </div>
       </div>
-    </div>
-  </section>;
+    </section>
+  );
 }

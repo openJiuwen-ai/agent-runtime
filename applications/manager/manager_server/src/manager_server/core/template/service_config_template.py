@@ -487,8 +487,7 @@ class ServiceConfigTemplateService:
                 self._handler, template_id, action="disable"
             )
 
-        # 随请求内联提交的容器 wire（历史兼容形态）同属目标态：Runtime 接受前不写
-        # 容器表，否则被拒时容器目录已被覆盖——#7170 只是从模板层转移到容器层。
+        # 随请求内联提交的容器 wire（历史兼容形态）：先拆出，预检通过后再写容器表。
         container_overrides: dict[str, dict[str, Any]] = {}
         pending_wires: list[dict[str, Any]] = []
         if "data" in updates:
@@ -526,7 +525,7 @@ class ServiceConfigTemplateService:
             )
         payload["updated_at"] = utc_now()
 
-        # 目标模板行（现有行 + 本次更新）：保存前预检与「先推 Runtime 再落库」共用
+        # 目标模板行（现有行 + 本次更新）：保存前预检使用
         target_row: dict[str, Any] = {
             key: getattr(existing, key, None)
             for key in (
@@ -575,21 +574,7 @@ class ServiceConfigTemplateService:
                 ),
             )
 
-        # 先把目标态推给 Runtime，引用它的在线实例全部接受后才落库（与实例服务
-        # 资源同序）：Runtime 拒绝（409 CONFIG_SYNC_BUSY 等）时 Manager 库零改动，
-        # 页面不会留下一份未生效的配置（issue #7170）。
-        from manager_server.core.template.push_template_to_runtime import (
-            update_service_template_on_referencing_runtimes,
-        )
-
-        await update_service_template_on_referencing_runtimes(
-            self._handler,
-            template_id,
-            template_override=target_row,
-            container_overrides=container_overrides or None,
-        )
-        # Runtime 已接受：先补落内联容器，再写模板行（顺序与引用方向一致，
-        # 模板引用永不悬挂）
+        # 保存只写 Manager；Runtime 投影延后到集群配置下发。
         if pending_wires:
             await upsert_wire_containers(self._handler, pending_wires)
         row = await self._handler.update(

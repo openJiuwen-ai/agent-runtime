@@ -3,10 +3,19 @@ import { useRouter } from '../../router';
 import { clusterPagePath, type ClusterWorkspaceSection } from '../../utils/clusterNavigation';
 import { useClusterSetupProgress } from '../../hooks/useClusterSetupProgress';
 import { ClusterWorkspaceNavigation } from '../../components/ClusterWorkspaceNavigation';
+import { ClusterVersionShell } from '../../components/ClusterVersionControls';
+import { ClusterHistoryUnsupportedNote } from '../../components/ClusterVersionHistoryPanels';
 import { ClusterReadinessPanel } from './ClusterReadinessPanel';
 import { WorkspaceNote } from '../../components/WorkspaceNote';
 import { guidedClusterResumeStage, guidedClusterWizardPath } from '../../utils/clusterWizard';
+import { useClusterVersionView } from '../../mocks/clusterVersionViewContext';
 import './ClusterConfigWorkbenchPage.css';
+
+function WorkbenchHistoryNote() {
+  const viewing = useClusterVersionView();
+  if (!viewing) return null;
+  return <ClusterHistoryUnsupportedNote />;
+}
 
 /**
  * The stable home for a cluster. Re-entering always derives the next task from saved data.
@@ -82,82 +91,95 @@ export function ClusterConfigWorkbenchPage({ instanceId }: { instanceId: string 
     { id: 'team-swarmflow', title: t('redesign.workbench.teamSwarmflowTitle'), text: t('redesign.workbench.teamSwarmflowText') },
   ];
   return (
-    <div className="flex min-w-0 flex-col gap-4">
-      <ClusterWorkspaceNavigation
-        instanceId={instanceId}
-        name={data.instance.cluster_name}
-        section="cluster-config"
-        onRefresh={() => void state.reload()}
-      />
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <p className="text-sm text-muted">{t('redesign.workbench.guidedSetupHint')}</p>
-        <button
-          type="button"
-          className="btn"
-          onClick={() => navigate(guidedClusterWizardPath(instanceId, guidedClusterResumeStage(data.nextSection), params))}
-        >
-          {t('redesign.workbench.continueGuidedSetup')} →
-        </button>
-      </div>
-      <section className="cluster-setup-grid" aria-label={t('redesign.workbench.setupSteps')}>
-        {steps.map((item, index) => (
-          <article
-            className={`card cluster-setup-card ${item.section === data.nextSection ? 'next' : ''}`}
-            key={item.section}
+    <ClusterVersionShell
+      instanceId={instanceId}
+      clusterName={data.instance.cluster_name}
+      header={({ actions, effectiveVersion, draftDirty }) => (
+        <ClusterWorkspaceNavigation
+          instanceId={instanceId}
+          name={data.instance.cluster_name}
+          description={data.instance.description}
+          section="cluster-config"
+          onRefresh={() => void state.reload()}
+          onMetaSaved={() => void state.reload()}
+          effectiveVersion={effectiveVersion}
+          draftDirty={draftDirty}
+          extraActions={actions}
+        />
+      )}
+    >
+      <div className="flex min-w-0 flex-col gap-4">
+        <WorkbenchHistoryNote />
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <p className="text-sm text-muted">{t('redesign.workbench.guidedSetupHint')}</p>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => navigate(guidedClusterWizardPath(instanceId, guidedClusterResumeStage(data.nextSection), params))}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className={`cluster-setup-card__number ${item.complete ? 'complete' : ''}`}>
-                {item.complete ? '✓' : index + 1}
-              </span>
-              <span className={`pill sm ${item.complete ? 'ok' : ''}`}>
-                {item.complete
-                  ? (index === 3 ? t('redesign.workbench.connected') : t('redesign.workbench.configured'))
-                  : (index === 3 ? t('redesign.workbench.needsCheck') : t('redesign.workbench.needsSetup'))}
-              </span>
-            </div>
-            <h2 className="mt-4 font-semibold">{item.title}</h2>
-            <p className="mt-2 text-sm text-muted">{item.text}</p>
-            <p className="mt-4 text-xs text-muted">{item.summary}</p>
-            <button
-              className={`btn mt-4 ${item.section === data.nextSection ? 'primary' : ''}`}
-              onClick={() => open(item.section)}
+            {t('redesign.workbench.continueGuidedSetup')} →
+          </button>
+        </div>
+        <section className="cluster-setup-grid" aria-label={t('redesign.workbench.setupSteps')}>
+          {steps.map((item, index) => (
+            <article
+              className={`card cluster-setup-card ${item.section === data.nextSection ? 'next' : ''}`}
+              key={item.section}
             >
-              {item.complete || item.section === 'service-resources'
-                ? t('redesign.workbench.reviewEdit')
-                : t('redesign.workbench.enterConfig')}
-            </button>
-          </article>
-        ))}
-      </section>
-      <div className="cluster-workbench-secondary">
-        <section className="card cluster-workbench-options">
-          <div className="card-header">
-            <div>
-              <h2>{t('redesign.workbench.optionalTitle')}</h2>
-              <p className="text-sm text-muted">{t('redesign.workbench.optionalSubtitle')}</p>
-            </div>
-            <button className="btn sm" onClick={() => open('other-settings')}>
-              {t('redesign.workbench.optionalAll')}
-            </button>
-          </div>
-          <div className="cluster-workbench-options__grid">
-            {optionalSettings.map((item) => (
+              <div className="flex items-center justify-between gap-2">
+                <span className={`cluster-setup-card__number ${item.complete ? 'complete' : ''}`}>
+                  {item.complete ? '✓' : index + 1}
+                </span>
+                <span className={`pill sm ${item.complete ? 'ok' : ''}`}>
+                  {item.complete
+                    ? (index === 3 ? t('redesign.workbench.connected') : t('redesign.workbench.configured'))
+                    : (index === 3 ? t('redesign.workbench.needsCheck') : t('redesign.workbench.needsSetup'))}
+                </span>
+              </div>
+              <h2 className="mt-4 font-semibold">{item.title}</h2>
+              <p className="mt-2 text-sm text-muted">{item.text}</p>
+              <p className="mt-4 text-xs text-muted">{item.summary}</p>
               <button
-                className="cluster-workbench-option"
-                key={item.id}
-                onClick={() => open(`other-settings?setting=${item.id}`)}
+                className={`btn mt-4 ${item.section === data.nextSection ? 'primary' : ''}`}
+                onClick={() => open(item.section)}
               >
-                <strong>{item.title} · {t('redesign.workbench.optionalTag')}</strong>
-                <span className="text-muted">{item.text}</span>
+                {item.complete || item.section === 'service-resources'
+                  ? t('redesign.workbench.reviewEdit')
+                  : t('redesign.workbench.enterConfig')}
               </button>
-            ))}
-          </div>
+            </article>
+          ))}
         </section>
-        <ClusterReadinessPanel key={instanceId} data={data} refreshing={state.loading} reload={state.reload} />
+        <div className="cluster-workbench-secondary">
+          <section className="card cluster-workbench-options">
+            <div className="card-header">
+              <div>
+                <h2>{t('redesign.workbench.optionalTitle')}</h2>
+                <p className="text-sm text-muted">{t('redesign.workbench.optionalSubtitle')}</p>
+              </div>
+              <button className="btn sm" onClick={() => open('other-settings')}>
+                {t('redesign.workbench.optionalAll')}
+              </button>
+            </div>
+            <div className="cluster-workbench-options__grid">
+              {optionalSettings.map((item) => (
+                <button
+                  className="cluster-workbench-option"
+                  key={item.id}
+                  onClick={() => open(`other-settings?setting=${item.id}`)}
+                >
+                  <strong>{item.title} · {t('redesign.workbench.optionalTag')}</strong>
+                  <span className="text-muted">{item.text}</span>
+                </button>
+              ))}
+            </div>
+          </section>
+          <ClusterReadinessPanel key={instanceId} data={data} refreshing={state.loading} reload={state.reload} />
+        </div>
+        <WorkspaceNote title={t('redesign.workbench.noteTitle')}>
+          {t('redesign.workbench.noteBody')}
+        </WorkspaceNote>
       </div>
-      <WorkspaceNote title={t('redesign.workbench.noteTitle')}>
-        {t('redesign.workbench.noteBody')}
-      </WorkspaceNote>
-    </div>
+    </ClusterVersionShell>
   );
 }

@@ -15,6 +15,7 @@ import {
 } from '../../components/TableColumnSort';
 import { ListSearchInput } from '../../components/ListSearchInput';
 import { ServiceConfigTemplateModal } from './ServiceConfigTemplateModal';
+import { MockPublishedVersionBadge } from '../../components/MockResourceVersionPanel';
 import { toast } from '../../stores/uiStore';
 import { bumpGuideRevision } from '../../stores/guideStore';
 import { formatTime, truncate } from '../../utils/format';
@@ -41,21 +42,24 @@ type ServiceConfigTemplateSortField =
   | 'updated_at';
 
 /**
- * 运行时模板列表页。新建/编辑均为弹窗：
- * - autoNew：/service-config-templates/new 时自动打开新建弹窗（引导页跳转入口）
- * - autoEditId：/service-config-templates/:templateId 时自动拉取并打开编辑弹窗
+ * 运行时模板列表页。
+ * - 新建：弹窗（含 /new URL 自动打开）
+ * - 详情：/service-config-templates/:templateId
  */
 export function ServiceConfigTemplatesPage({
   autoNew = false,
-  autoEditId,
 }: {
   autoNew?: boolean;
-  autoEditId?: string;
 }) {
   const { t } = useTranslation();
   const { params, navigate } = useRouter();
   const catalogPath = runtimeCatalogPath('service-config-templates', params);
   const clusterReturnPath = runtimeClusterReturnPath(params);
+  const detailPath = (templateId: string) => {
+    const query = new URLSearchParams(params);
+    query.set('returnTo', catalogPath);
+    return `/service-config-templates/${encodeURIComponent(templateId)}?${query}`;
+  };
   const preparedRuntime = params.get('preparedRuntime');
   const preparedReturnPath = preparedRuntime ? runtimeClusterReturnPath(params, preparedRuntime) : null;
   const [page, setPage] = useState(1);
@@ -111,45 +115,26 @@ export function ServiceConfigTemplatesPage({
   const [editing, setEditing] = useState<ServiceConfigTemplate | null>(null);
   const handledAutoAction = useRef('');
 
-  /** 经由 /new 或 /:templateId 进入时自动打开弹窗；关闭后回到列表 URL */
+  /** 经由 /new 进入时自动打开新建弹窗；关闭后回到列表 URL */
   useEffect(() => {
-    const action = autoNew ? 'new' : autoEditId || '';
+    const action = autoNew ? 'new' : '';
     if (!action) { handledAutoAction.current = ''; return; }
     if (handledAutoAction.current === action) return;
     handledAutoAction.current = action;
-    if (autoNew) {
-      setEditing(null);
-      setModalOpen(true);
-      return;
-    }
-    if (autoEditId) {
-      void ServiceConfigTemplateApi.get(autoEditId)
-        .then((row) => {
-          setEditing(row);
-          setModalOpen(true);
-        })
-        .catch((e) => {
-          toast(
-            'danger',
-            t('errors.loadFailed', {
-              detail: e instanceof ApiError ? e.detail : (e as Error).message,
-            }),
-          );
-          navigate(catalogPath, { replace: true });
-        });
-    }
-  }, [autoNew, autoEditId, navigate, t, catalogPath]);
+    setEditing(null);
+    setModalOpen(true);
+  }, [autoNew]);
 
   const closeAndBack = () => {
     setModalOpen(false);
-    if (autoNew || autoEditId) navigate(catalogPath, { replace: true });
+    if (autoNew) navigate(catalogPath, { replace: true });
   };
 
   const recordPreparedRuntime = (saved: ServiceConfigTemplate) => {
     const context = new URLSearchParams(params);
     if (clusterReturnPath && saved.enabled) context.set('preparedRuntime', saved.template_id);
     else if (context.get('preparedRuntime') === saved.template_id) context.delete('preparedRuntime');
-    if (clusterReturnPath || autoNew || autoEditId) {
+    if (clusterReturnPath || autoNew) {
       navigate(runtimeCatalogPath('service-config-templates', context), { replace: true });
     }
   };
@@ -398,8 +383,15 @@ export function ServiceConfigTemplatesPage({
               ) : items.map((row) => (
                 <tr key={row.template_id}>
                   <td className="align-top">
-                    <div className="flex items-center gap-2">
-                      <span className="text-text-strong font-medium break-words">{row.template_name}</span>
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <button
+                        type="button"
+                        className="agent-name-link text-text-strong font-medium break-words"
+                        onClick={() => navigate(detailPath(row.template_id))}
+                      >
+                        {row.template_name}
+                      </button>
+                      <MockPublishedVersionBadge resourceKind="service_config_template" resourceId={row.template_id} />
                       {!!row.data?.deployment_default && <span className="tag shrink-0">{t('serviceConfigTemplate.deploymentDefault')}</span>}
                     </div>
                     <div className="text-[11px] text-muted mono break-all" title={row.template_id}>
@@ -452,10 +444,7 @@ export function ServiceConfigTemplatesPage({
                       )}
                       <button
                         className="btn sm ghost"
-                        onClick={() => {
-                          setEditing(row);
-                          setModalOpen(true);
-                        }}
+                        onClick={() => navigate(detailPath(row.template_id))}
                       >
                         {t('common.edit')}
                       </button>

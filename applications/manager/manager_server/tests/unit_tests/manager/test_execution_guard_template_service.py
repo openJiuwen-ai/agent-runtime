@@ -1,6 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
 
-"""执行护栏模板：新建不下发；Gateway 失败不改 Manager 行；非法 body 在下发前拒绝。"""
+"""执行护栏模板：新建与 PATCH 不下发；非法 body 在写库前拒绝。"""
 
 from __future__ import annotations
 
@@ -145,17 +145,9 @@ def _model_row() -> SimpleNamespace:
 def gateway_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
 
-    async def _update(*_args, **_kwargs) -> None:
-        calls.append("update")
-
-    async def _delete(*_args, **_kwargs) -> None:
-        calls.append("delete")
-
     async def _counts(*_args, **_kwargs) -> dict[str, int]:
         return {}
 
-    monkeypatch.setattr(guard_mod, "update_template_on_referencing_gateways", _update)
-    monkeypatch.setattr(guard_mod, "delete_template_on_referencing_gateways", _delete)
     monkeypatch.setattr(guard_mod, "count_agent_template_reference_counts", _counts)
     return calls
 
@@ -199,25 +191,24 @@ async def test_invalid_body_is_rejected_before_gateway(gateway_calls: list[str])
 
 
 @pytest.mark.asyncio
-async def test_gateway_failure_leaves_manager_row(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _fail(*_args, **_kwargs) -> None:
-        raise RuntimeError("gateway down")
-
+async def test_patch_writes_manager_row_without_gateway(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     async def _counts(*_args, **_kwargs) -> dict[str, int]:
         return {}
 
-    monkeypatch.setattr(guard_mod, "update_template_on_referencing_gateways", _fail)
     monkeypatch.setattr(guard_mod, "count_agent_template_reference_counts", _counts)
     handler = _MemoryHandler(_guard_row())
     service = ExecutionGuardTemplateService(handler)
-    with pytest.raises(RuntimeError, match="gateway down"):
-        await service.update(
-            "guard-1",
-            ExecutionGuardTemplateUpdateBody(template_name="改名"),
-        )
-    assert handler.updated == []
+    out = await service.update(
+        "guard-1",
+        ExecutionGuardTemplateUpdateBody(template_name="改名"),
+    )
+    assert handler.updated
     assert handler.row is not None
-    assert handler.row.template_name == "护栏"
+    assert handler.row.template_name == "改名"
+    assert out is not None
+    assert out.template_name == "改名"
 
 
 @pytest.mark.asyncio
@@ -285,13 +276,9 @@ async def test_model_create_maps_integrity_error_to_duplicated(
 
 @pytest.mark.asyncio
 async def test_model_update_rejects_duplicate_name(monkeypatch: pytest.MonkeyPatch) -> None:
-    async def _update(_handler, _kind, _template_id, updates, **_kwargs) -> None:
-        del _handler, _kind, _template_id, updates, _kwargs
-
     async def _counts(*_args, **_kwargs) -> dict[str, int]:
         return {}
 
-    monkeypatch.setattr(model_mod, "update_template_on_referencing_gateways", _update)
     monkeypatch.setattr(model_mod, "count_agent_template_reference_counts", _counts)
 
     primary = _model_row()
@@ -324,29 +311,22 @@ async def test_model_update_rejects_duplicate_name(monkeypatch: pytest.MonkeyPat
 
 @pytest.mark.asyncio
 async def test_model_update_ignores_retry_count(monkeypatch: pytest.MonkeyPatch) -> None:
-    pushed: list[dict] = []
-
-    async def _update(_handler, _kind, _template_id, updates, **_kwargs) -> None:
-        pushed.append(dict(updates))
-
     async def _counts(*_args, **_kwargs) -> dict[str, int]:
         return {}
 
-    monkeypatch.setattr(model_mod, "update_template_on_referencing_gateways", _update)
     monkeypatch.setattr(model_mod, "count_agent_template_reference_counts", _counts)
     handler = _MemoryHandler(_model_row())
     service = ModelTemplateService(handler)
     ignored = ModelTemplateUpdateBody.model_validate({"retry_count": 9})
     out = await service.update("model-1", ignored)
-    assert pushed == []
     assert handler.updated == []
     assert out is not None
     assert out.retry_count == 7
 
     changed = ModelTemplateUpdateBody.model_validate({"timeout": 120, "retry_count": 9})
     out = await service.update("model-1", changed)
-    assert pushed == [{"timeout": 120}]
     assert "retry_count" not in handler.updated[0][2]
+    assert handler.updated[0][2]["timeout"] == 120
     assert out is not None
     assert out.retry_count == 7
     assert out.timeout == 120

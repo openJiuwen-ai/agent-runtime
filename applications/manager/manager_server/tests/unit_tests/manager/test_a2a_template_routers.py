@@ -443,13 +443,11 @@ async def test_a2a_policy_slot_is_indexed_for_gateway_projection(
             manager_api.templates_url("/a2a-discovery-settings"), json=settings
         )
         assert response.status_code == 200
-        patches = [call for call in manager_api.gateway_sim.calls
-                   if call[1] == "PATCH" and "/a2a-outbound-templates/" in call[2]]
-        assert patches
-        assert all(call[3]["data"]["network_policy"] == settings for call in patches)
-        assert all(call[3]["credential"] == {"operation": "keep"}
-                   for call in patches)
-        manager_api.gateway_sim.calls.clear()
+        assert manager_api.gateway_sim.calls == []
+        persisted = await manager_api.http.get(
+            manager_api.templates_url("/a2a-discovery-settings")
+        )
+        assert persisted.json()["data"] == settings
         await sync_referenced_templates_to_gateway(manager_api.handler, "gateway-1")
         synced = next(call[3] for call in manager_api.gateway_sim.calls
                       if call[1] == "POST" and call[2] == "/api/v1/a2a-outbound-templates")
@@ -477,54 +475,28 @@ async def test_a2a_policy_slot_is_indexed_for_gateway_projection(
     response = await manager_api.http.put(
         manager_api.templates_url("/a2a-discovery-settings"), json=defaults
     )
-    assert response.status_code == 502
-    assert "saved" in response.json()["detail"]
-    assert attempted == ["gateway-1", "gateway-2"]
-    monkeypatch.setattr(push, "gateway_request", original_request)
-    response = await manager_api.http.put(
-        manager_api.templates_url("/a2a-discovery-settings"), json=defaults
-    )
     assert response.status_code == 200
+    assert attempted == []
+    monkeypatch.setattr(push, "gateway_request", original_request)
 
     manager_api.gateway_sim.calls.clear()
-    await manager_api.patch_json(
+    renamed = await manager_api.patch_json(
         f"/a2a-outbound-templates/{outbound['template_id']}",
         {"template_name": "Renamed outbound"},
     )
-    outbound_patch = next(
-        call
-        for call in manager_api.gateway_sim.calls
-        if call[1] == "PATCH" and call[2].startswith("/api/v1/a2a-outbound-templates/")
-    )
-    assert outbound_patch[3]["credential"] == {"operation": "keep"}
+    assert renamed["template_name"] == "Renamed outbound"
+    assert manager_api.gateway_sim.calls == []
 
     manager_api.gateway_sim.calls.clear()
-    await manager_api.patch_json(
+    policy_out = await manager_api.patch_json(
         f"/a2a-access-policies/{policy['policy_id']}", {"mode": "denylist"}
     )
-    policy_patch = next(
-        call
-        for call in manager_api.gateway_sim.calls
-        if call[1] == "PATCH" and call[2].startswith("/api/v1/a2a-access-policies/")
-    )
-    assert {
-        "policy_name",
-        "description",
-        "mode",
-        "member_template_ids",
-        "enabled",
-        "revision",
-        "updated_at",
-    } <= policy_patch[3].keys()
-    assert any(
-        call[1] == "DELETE"
-        and call[2] == f"/api/v1/a2a-outbound-templates/{outbound['template_id']}"
-        for call in manager_api.gateway_sim.calls
-    )
+    assert policy_out["mode"] == "denylist"
+    assert manager_api.gateway_sim.calls == []
 
 
 @pytest.mark.asyncio
-async def test_empty_denylist_fans_out_new_agent_to_referencing_gateway(
+async def test_empty_denylist_create_does_not_push_new_agent_to_gateway(
     manager_api: ManagerApiHarness, monkeypatch: pytest.MonkeyPatch
 ):
     async def reachable(_handler):
@@ -563,13 +535,8 @@ async def test_empty_denylist_fans_out_new_agent_to_referencing_gateway(
 
     manager_api.gateway_sim.calls.clear()
     outbound = await _create_agent(manager_api, credential="", url="https://new-agent.example.com")
-    assert any(
-        call[0] == "gateway-1"
-        and call[1] == "POST"
-        and call[2] == "/api/v1/a2a-outbound-templates"
-        and call[3]["template_id"] == outbound["template_id"]
-        for call in manager_api.gateway_sim.calls
-    )
+    assert outbound["template_id"]
+    assert manager_api.gateway_sim.calls == []
 
 
 @pytest.mark.asyncio

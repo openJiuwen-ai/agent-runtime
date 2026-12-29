@@ -10,8 +10,6 @@ from manager_server.core.template.push_template_to_gateway import (
     assert_template_deletable,
     assert_template_not_referenced,
     count_agent_template_reference_counts,
-    update_template_on_referencing_gateways,
-    delete_template_on_referencing_gateways,
 )
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, utc_now
@@ -193,12 +191,6 @@ class EmbeddingTemplateService:
             )
         memory = MemoryService(self._handler)
         await memory.preflight("embedder_template_id", template_id, updates)
-        await update_template_on_referencing_gateways(
-            self._handler,
-            "embedding_templates",
-            template_id,
-            updates,
-        )
         row = await memory.mutate_template("embedder_template_id", template_id, updates)
         if row is None:
             return None
@@ -216,9 +208,4 @@ class EmbeddingTemplateService:
         )
         memory = MemoryService(self._handler)
         await memory.preflight("embedder_template_id", template_id)
-        await delete_template_on_referencing_gateways(
-            self._handler,
-            "embedding_templates",
-            template_id,
-        )
         return await memory.mutate_template("embedder_template_id", template_id, None)

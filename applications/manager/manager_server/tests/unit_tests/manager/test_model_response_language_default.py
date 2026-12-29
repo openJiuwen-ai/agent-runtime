@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""model_response_language_default：先推 Gateway 再写镜像；无 DELETE。"""
+"""model_response_language_default：保存只写镜像；无 DELETE。"""
 
 from __future__ import annotations
 
@@ -11,7 +11,7 @@ pytestmark = pytest.mark.unit
 
 
 @pytest.mark.asyncio
-async def test_upsert_pushes_gateway_then_creates_row():
+async def test_upsert_creates_row_without_gateway():
     from manager_server.core.application_config.model_response_language_default import (
         ModelResponseLanguageDefaultService,
     )
@@ -35,12 +35,7 @@ async def test_upsert_pushes_gateway_then_creates_row():
         svc = ModelResponseLanguageDefaultService(handler)
         data = await svc.upsert("jid-1", model_response_language="zh")
 
-    gw_mock.assert_awaited_once_with(
-        "jid-1",
-        "PUT",
-        "/api/v1/model-response-language-default",
-        {"model_response_language": "zh"},
-    )
+    gw_mock.assert_not_awaited()
     handler.create.assert_awaited_once()
     assert data["model_response_language"] == "zh"
 
@@ -63,22 +58,31 @@ async def test_upsert_rejects_invalid_language_before_gateway():
 
 
 @pytest.mark.asyncio
-async def test_upsert_skips_mdb_when_gateway_fails():
+async def test_upsert_writes_mdb_when_gateway_is_down():
     from manager_server.core.application_config.model_response_language_default import (
         ModelResponseLanguageDefaultService,
     )
 
     handler = AsyncMock()
+    handler.get = AsyncMock(return_value=None)
+    created = MagicMock(
+        id=1,
+        cluster_id="jid-1",
+        model_response_language="auto",
+        created_at=None,
+        updated_at=None,
+    )
+    handler.create = AsyncMock(return_value=created)
     with patch(
         "manager_server.core.application_config.model_response_language_default.gateway_request",
         new_callable=AsyncMock,
         side_effect=RuntimeError("gw down"),
-    ):
+    ) as gw_mock:
         svc = ModelResponseLanguageDefaultService(handler)
-        with pytest.raises(ValueError, match="failed to sync to gateway"):
-            await svc.upsert("jid-1", model_response_language="auto")
-    handler.create.assert_not_awaited()
-    handler.update.assert_not_awaited()
+        data = await svc.upsert("jid-1", model_response_language="auto")
+    gw_mock.assert_not_awaited()
+    handler.create.assert_awaited_once()
+    assert data["model_response_language"] == "auto"
 
 
 @pytest.mark.asyncio

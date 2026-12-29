@@ -1,4 +1,4 @@
-"""实例生命周期：注册 bootstrap、删除时清理 Manager MDB / Gateway GDB / Runtime。"""
+"""实例生命周期：集群下发时同步 Gateway，删除时清理 Manager MDB / Gateway GDB / Runtime。"""
 
 from __future__ import annotations
 
@@ -110,14 +110,13 @@ async def _seed_log_masking_if_needed(handler: DBHandler, cluster_id: str) -> No
         )
 
 
-async def sync_data_to_gateway_on_register(
+async def sync_data_to_gateway(
     handler: DBHandler,
     cluster_id: str,
 ) -> dict[str, Any]:
     """向 Gateway 全量同步 Manager 权威配置。
 
-    典型触发：``gateway_status`` 从 pending/offline → online
-    （见 ``maybe_full_sync_gateway_on_online``）。
+    典型触发：集群配置下发。注册与 Gateway 上线不再调用本函数。
 
     顺序说明：
     1. 模板（含 permissions_template；Agent 资源依赖）
@@ -384,7 +383,7 @@ async def purge_instance_all_data(
 
 
 __all__ = (
-    "sync_data_to_gateway_on_register",
+    "sync_data_to_gateway",
     "purge_instance_all_data",
     "purge_manager_instance_data",
     "purge_gateway_instance_data",

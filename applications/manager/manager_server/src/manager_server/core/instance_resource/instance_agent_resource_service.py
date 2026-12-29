@@ -8,11 +8,8 @@ from typing import Any
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 
 from manager_server.core.template.agent_template import AgentTemplateService
-from manager_server.core.template.push_agent_template_to_gateway import (
-    build_agent_resource_gateway_payload,
-    delete_agent_resource_from_gateway,
-    sync_agent_resource_to_gateway,
-    unload_agent_template_if_unreferenced,
+from manager_server.core.template.push_template_to_gateway import (
+    rebuild_jid_template_ref_for_gateway,
 )
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.errors import AppError, ErrorCodes
@@ -64,6 +61,7 @@ def grant_out(row: Any) -> dict[str, Any]:
         "resource_name": _g(row, "resource_name"),
         "resource_desc": _g(row, "resource_desc"),
         "ref_template_id": _g(row, "ref_template_id"),
+        "ref_version": _g(row, "reserve1"),
         "match_expr": expr,
         "granted_by": _g(row, "granted_by"),
         "expires_at": iso_datetime(_g(row, "expires_at")),
@@ -116,6 +114,7 @@ class InstanceAgentResourceService:
         enabled: bool = True,
         expires_at: datetime | None = None,
         data: dict[str, Any] | None = None,
+        ref_version: str | None = None,
     ) -> list[dict[str, Any]]:
         if not match_exprs:
             raise ValueError("match_exprs must not be empty")
@@ -148,6 +147,7 @@ class InstanceAgentResourceService:
             enabled=enabled,
             expires_at=expires_at,
             data=data,
+            ref_version=ref_version,
         )
 
     async def update_resource(
@@ -163,6 +163,7 @@ class InstanceAgentResourceService:
         enabled: bool = True,
         expires_at: datetime | None = None,
         data: dict[str, Any] | None = None,
+        ref_version: str | None = None,
     ) -> list[dict[str, Any]]:
         rid = str(resource_id).strip()
         if not rid:
@@ -193,6 +194,7 @@ class InstanceAgentResourceService:
             enabled=enabled,
             expires_at=expires_at,
             data=data,
+            ref_version=ref_version,
         )
 
     async def _write_grants(
@@ -209,22 +211,11 @@ class InstanceAgentResourceService:
         enabled: bool = True,
         expires_at: datetime | None = None,
         data: dict[str, Any] | None = None,
+        ref_version: str | None = None,
     ) -> list[dict[str, Any]]:
         if not await self._tpl.exists(template_id):
             raise ValueError(f"agent_template not found: {template_id}")
         normalized_resource_id = (resource_id or "").strip() or None
-        before_template_refs = await self._h.list_records(
-            _GRANT,
-            {"cluster_id": cluster_id, "ref_template_id": template_id},
-            limit=_CAP,
-            offset=0,
-        )
-        before_resource_ids = {
-            str(_g(r, "resource_id") or "").strip()
-            for r in before_template_refs
-            if _g(r, "resource_id")
-        }
-        was_first_for_template = len(before_resource_ids) == 0
         # 更新按 resource_id 定位（支持改绑模板）；创建无 existing
         existing: list[Any] = []
         if normalized_resource_id:
@@ -242,6 +233,22 @@ class InstanceAgentResourceService:
         old_template_id = (
             (previous_template_id or "").strip()
             or (str(_g(existing[0], "ref_template_id") or "").strip() if existing else "")
+        )
+        from manager_server.core.config_version.template_version_service import (
+            resolve_bind_version,
+        )
+        from manager_server.models.config_version_models import TEMPLATE_TYPE_AGENT
+
+        existing_version = str(_g(existing[0], "reserve1") or "").strip() if existing else ""
+        keep_existing = bool(existing and old_template_id == template_id)
+        fallback_version = existing_version if keep_existing else None
+        resolved_version = await resolve_bind_version(
+            self._h,
+            TEMPLATE_TYPE_AGENT,
+            template_id,
+            ref_version,
+            fallback_existing=fallback_version,
+            keep_existing=keep_existing,
         )
 
         merged_expr = merge_match_exprs(match_exprs)
@@ -261,29 +268,10 @@ class InstanceAgentResourceService:
             "expires_at": expires_at,
             "enabled": enabled,
             "data": data,
+            "reserve1": resolved_version,
             "created_at": created_at,
             "updated_at": now,
         }
-
-        # 先推 Gateway，成功后再写 Manager，避免 Manager 有数据而 Gateway 缺失
-        await sync_agent_resource_to_gateway(
-            self._h,
-            cluster_id,
-            resolved_resource_id,
-            template_id,
-            was_first_for_template=was_first_for_template,
-            resource_payload=build_agent_resource_gateway_payload(
-                resource_id=resolved_resource_id,
-                ref_template_id=template_id,
-                resource_name=resolved_name,
-                resource_desc=resolved_desc,
-                match_expr=merged_expr,
-                granted_by=granted_by_norm,
-                enabled=enabled,
-                expires_at=iso_datetime(expires_at),
-                data=data,
-            ),
-        )
 
         if normalized_resource_id:
             await _delete_where(
@@ -294,22 +282,7 @@ class InstanceAgentResourceService:
             )
         await self._h.create(_GRANT, grant_row)
         await auto_bind_from_match_expr(self._h, cluster_id, merged_expr)
-        # 改绑：旧模板若已无引用，从 Gateway 卸载（不删当前 resource）。
-        # Manager 已落库：卸载失败只告警，避免接口 500 导致前端重试却再也清不掉旧模板。
-        if old_template_id and old_template_id != template_id:
-            try:
-                await unload_agent_template_if_unreferenced(
-                    self._h, cluster_id, old_template_id
-                )
-            except Exception as exc:  # noqa: BLE001
-                _log.warning(
-                    "[InstanceResource] unload old agent template failed after rebind "
-                    "cluster_id=%s resource_id=%s old_template_id=%s: %s",
-                    cluster_id,
-                    resolved_resource_id,
-                    old_template_id,
-                    exc,
-                )
+        await rebuild_jid_template_ref_for_gateway(self._h, cluster_id)
         _log.info(
             "[InstanceResource] instance_agent_resource.write",
             cluster_id=cluster_id,
@@ -328,32 +301,9 @@ class InstanceAgentResourceService:
         rows = await self._h.list_records(_GRANT, filters, limit=_CAP, offset=0)
         if not rows:
             return False
-        ref_template_id = str(_g(rows[0], "ref_template_id") or "")
-        remaining_after = 0
-        if ref_template_id:
-            sibling_rows = await self._h.list_records(
-                _GRANT,
-                {"cluster_id": cluster_id, "ref_template_id": ref_template_id},
-                limit=_CAP,
-                offset=0,
-            )
-            remaining_ids = {
-                str(_g(r, "resource_id") or "").strip()
-                for r in sibling_rows
-                if _g(r, "resource_id")
-            }
-            remaining_ids.discard(rid)
-            remaining_after = len(remaining_ids)
-
-        await delete_agent_resource_from_gateway(
-            self._h,
-            cluster_id,
-            rid,
-            ref_template_id=ref_template_id,
-            remaining_resources_after=remaining_after,
-        )
         for r in rows:
             await self._h.delete(_GRANT, {"id": _g(r, "id")})
+        await rebuild_jid_template_ref_for_gateway(self._h, cluster_id)
         _log.info(
             "[InstanceResource] instance_agent_resource.remove",
             cluster_id=cluster_id,
@@ -369,38 +319,9 @@ class InstanceAgentResourceService:
         if resource_id:
             filters["resource_id"] = resource_id
         rows = await self._h.list_records(_GRANT, filters, limit=_CAP, offset=0)
-        grouped: dict[str, str] = {}
-        for r in rows:
-            rid = str(_g(r, "resource_id") or "").strip()
-            if rid:
-                grouped[rid] = str(_g(r, "ref_template_id") or "")
-
-        # 按模板统计删除前的 resource 集合，推 Gateway 时传入删除后剩余数
-        all_for_template = await self._h.list_records(
-            _GRANT,
-            {"cluster_id": cluster_id, "ref_template_id": template_id},
-            limit=_CAP,
-            offset=0,
-        )
-        all_ids = {
-            str(_g(r, "resource_id") or "").strip()
-            for r in all_for_template
-            if _g(r, "resource_id")
-        }
-        for rid, ref_template_id in grouped.items():
-            remaining_ids = set(all_ids)
-            remaining_ids.discard(rid)
-            await delete_agent_resource_from_gateway(
-                self._h,
-                cluster_id,
-                rid,
-                ref_template_id=ref_template_id,
-                remaining_resources_after=len(remaining_ids),
-            )
-            all_ids.discard(rid)
-
         for r in rows:
             await self._h.delete(_GRANT, {"id": _g(r, "id")})
+        await rebuild_jid_template_ref_for_gateway(self._h, cluster_id)
         _log.info(
             "[InstanceResource] instance_agent_resource.remove_from_instance",
             cluster_id=cluster_id,

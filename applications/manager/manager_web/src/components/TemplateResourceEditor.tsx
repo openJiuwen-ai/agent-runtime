@@ -102,9 +102,8 @@ export function TemplateResourceEditor({ slot, templateId, onClose, onSaved }: {
   onClose: () => void;
   onSaved: (id: string, label: string) => void;
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const parentPresentation = useEditorPresentation();
-  const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
   const kind = resourceKindForEditorSlot(slot);
   const [resource, setResource] = useState<Resource | null>(null);
   const [mode, setMode] = useState<'create' | 'view' | 'copy'>(templateId ? 'view' : 'create');
@@ -122,19 +121,19 @@ export function TemplateResourceEditor({ slot, templateId, onClose, onSaved }: {
     return () => { cancelled = true; };
   }, [kind, templateId, revision]);
 
-  if (loading || error) return <EditorPresentationProvider><Modal open title={tr('资源详情', 'Resource details')} onClose={onClose}
+  if (loading || error) return <EditorPresentationProvider><Modal open title={t('templateResourceEditor.resourceDetails')} onClose={onClose}
     footer={<><ModalCancelButton />{error && <button type="button" className="btn" onClick={() => setRevision(value => value + 1)}>{t('common.refresh')}</button>}</>}>
     <p className={error ? 'text-danger' : 'text-muted'} role={error ? 'alert' : 'status'}>{error || t('common.loading')}</p>
   </Modal></EditorPresentationProvider>;
 
   const footer = mode === 'view' ? <>
-    <ModalCancelButton>{tr('返回 Agent 模板', 'Back to Agent template')}</ModalCancelButton>
-    {!parentPresentation.readOnly && <button type="button" className="btn" onClick={() => setMode('copy')}>{tr('复制并自定义', 'Copy and customize')}</button>}
+    <ModalCancelButton>{t('templateResourceEditor.backToAgentTemplate')}</ModalCancelButton>
+    {!parentPresentation.readOnly && <button type="button" className="btn" onClick={() => setMode('copy')}>{t('clusterWizard.common.copyAndCustomize')}</button>}
     {!parentPresentation.readOnly && <button type="button" className="btn primary" onClick={() => {
       if (!resource) return;
       if (resource.kind === 'a2a') onSaved(resource.value.policy_id, resource.value.policy_name);
       else onSaved(resource.value.template_id, resource.value.template_name);
-    }}>{tr('使用此配置', 'Use this configuration')}</button>}
+    }}>{t('templateResourceEditor.useThisConfiguration')}</button>}
   </> : undefined;
   const saved = (value: { template_id: string; template_name: string }) => onSaved(value.template_id, value.template_name);
   const props = { open: true, onClose, onSaved: saved };

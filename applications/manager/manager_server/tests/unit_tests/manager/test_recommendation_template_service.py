@@ -1,6 +1,6 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
 
-"""Recommendation 模板：新建不下发；改开关先推 Gateway；非法 data 不改库。"""
+"""Recommendation 模板：新建与 PATCH 不下发；非法 data 不改库。"""
 
 from __future__ import annotations
 
@@ -139,13 +139,9 @@ def _model_row(template_id: str = "topic-model") -> SimpleNamespace:
 def gateway_calls(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     calls: list[str] = []
 
-    async def _update(*_args, **_kwargs) -> None:
-        calls.append("update")
-
     async def _counts(*_args, **_kwargs) -> dict[str, int]:
         return {}
 
-    monkeypatch.setattr(recommendation_mod, "update_template_on_referencing_gateways", _update)
     monkeypatch.setattr(recommendation_mod, "count_agent_template_reference_counts", _counts)
     return calls
 
@@ -208,7 +204,7 @@ async def test_create_requires_existing_model(gateway_calls: list[str]) -> None:
 
 
 @pytest.mark.asyncio
-async def test_patch_normalizes_switch_and_pushes_before_db(
+async def test_patch_normalizes_switch_and_saves_without_gateway(
     gateway_calls: list[str],
 ) -> None:
     handler = _MemoryHandler(_recommendation_row())
@@ -217,7 +213,7 @@ async def test_patch_normalizes_switch_and_pushes_before_db(
         "rec-1",
         RecommendationTemplateUpdateBody(topic_enabled=True),
     )
-    assert gateway_calls == ["update"]
+    assert gateway_calls == []
     assert len(handler.updated) == 1
     stored = handler.updated[0][2]
     assert stored["topic_enabled"] is True
@@ -269,7 +265,7 @@ async def test_explicit_null_on_required_fields_is_ignored(
             topic_enabled=True,
         ),
     )
-    assert gateway_calls == ["update"]
+    assert gateway_calls == []
     assert len(handler.updated) == 1
     stored = handler.updated[0][2]
     assert "template_name" not in stored

@@ -535,7 +535,7 @@ class ServiceConfigContainerService:
             payload["data"] = _merge_meta(_g(existing, "data"), meta)
         payload["updated_at"] = utc_now()
 
-        # 目标态 wire（非改名）：保存前预检与「先推 Runtime 再落库」共用
+        # 目标态 wire（非改名）：保存前预检使用
         target_wire: dict[str, Any] | None = None
         if not new_cid_is_rename:
             merged = {
@@ -597,23 +597,7 @@ class ServiceConfigContainerService:
                 ]
                 preflight_template_binding(template_row, containers)
 
-        # 先把目标态推给 Runtime，引用它的在线实例全部接受后才落库（与实例服务
-        # 资源同序）：Runtime 拒绝（409 CONFIG_SYNC_BUSY 等）时 Manager 库零改动，
-        # 页面不会留下一份未生效的配置（issue #7170）。容器被多个运行时模板/多个
-        # 实例绑定时按实例去重，每实例只 config_sync 一次。
-        if target_wire is not None:
-            from manager_server.core.template.push_template_to_runtime import (
-                collect_cluster_ids_for_service_template,
-                update_service_template_on_referencing_jids,
-            )
-
-            jids: set[str] = set()
-            for tid in referencing_tids:
-                jids |= await collect_cluster_ids_for_service_template(self._handler, tid)
-            await update_service_template_on_referencing_jids(
-                self._handler, jids, container_overrides={old_cid: target_wire}
-            )
-
+        # 保存只写 Manager；Runtime 投影延后到集群配置下发。
         row = await self._handler.update(
             _TABLE, {"container_id": old_cid}, payload
         )

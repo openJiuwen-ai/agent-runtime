@@ -88,10 +88,6 @@ async def test_assert_allows_same_priority_on_self():
             return_value={"template_id": "tpl-1"},
         ),
         patch(
-            "manager_server.core.instance_resource.instance_service_resource_service.sync_runtime_config",
-            new_callable=AsyncMock,
-        ),
-        patch(
             "manager_server.core.instance_resource.instance_service_resource_service.auto_bind_from_match_expr",
             new_callable=AsyncMock,
         ),
@@ -124,14 +120,15 @@ async def test_update_rebinds_template_keeps_resource_id():
 
     existing = _row(resource_id="res-1", ref_template_id="tpl-old", priority=10)
     handler = MagicMock()
-    # update_resource 查 existing；_write_grants 再查 existing / list instance /
-    # assert priority / list_grants — 用 side_effect 覆盖
+    # update_resource 查 existing；_write_grants 再查 existing / assert priority /
+    # 新模板引用 / 旧模板剩余引用 / list_grants — 用 side_effect 覆盖
     handler.list_records = AsyncMock(
         side_effect=[
             [existing],  # update_resource: find by resource_id
             [existing],  # _write_grants: find by resource_id
+            [],  # resolve_bind_version: template versions
             [existing],  # _assert_unique_enabled_priority
-            [existing],  # _list_instance_rows (current)
+            [],  # before_rows for new template
             [],  # remaining refs for old template (none → unrecord)
             [],  # list_grants after write
         ]
@@ -147,10 +144,6 @@ async def test_update_rebinds_template_keeps_resource_id():
             new_callable=AsyncMock,
             return_value={"template_id": "tpl-new"},
         ),
-        patch(
-            "manager_server.core.instance_resource.instance_service_resource_service.sync_runtime_config",
-            new_callable=AsyncMock,
-        ) as sync_mock,
         patch(
             "manager_server.core.instance_resource.instance_service_resource_service.auto_bind_from_match_expr",
             new_callable=AsyncMock,
@@ -190,14 +183,6 @@ async def test_update_rebinds_template_keeps_resource_id():
     assert created["ref_template_id"] == "tpl-new"
     record_ref.assert_awaited_once_with(handler, "sp-1", "tpl-new")
     unrecord_ref.assert_awaited_once_with(handler, "sp-1", "tpl-old")
-    sync_mock.assert_awaited()
-    projected = sync_mock.await_args.kwargs["resource_rows"]
-    assert any(
-        isinstance(r, dict)
-        and r.get("resource_id") == "res-1"
-        and r.get("ref_template_id") == "tpl-new"
-        for r in projected
-    )
 
 
 @pytest.mark.asyncio
@@ -217,8 +202,9 @@ async def test_rebind_skips_unrecord_when_sibling_still_uses_old_template():
         side_effect=[
             [existing],  # update_resource find
             [existing],  # _write_grants find
+            [],  # resolve_bind_version: template versions
             [existing, sibling],  # priority assert
-            [existing, sibling],  # current instance rows
+            [],  # before_rows for new template
             [sibling],  # remaining refs for old template after write
             [],  # list_grants
         ]
@@ -233,10 +219,6 @@ async def test_rebind_skips_unrecord_when_sibling_still_uses_old_template():
             "get",
             new_callable=AsyncMock,
             return_value={"template_id": "tpl-new"},
-        ),
-        patch(
-            "manager_server.core.instance_resource.instance_service_resource_service.sync_runtime_config",
-            new_callable=AsyncMock,
         ),
         patch(
             "manager_server.core.instance_resource.instance_service_resource_service.auto_bind_from_match_expr",

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, LoggingApi } from '../../../services/api';
-import { ConfigRefreshCostHint } from '../../../components/ConfigRefreshCostHint';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { toast } from '../../../stores/uiStore';
+import { bumpGuideRevision } from '../../../stores/guideStore';
 import { formatTime } from '../../../utils/format';
 import type { LogLevel } from '../../../types';
 
@@ -103,6 +103,7 @@ export function LoggingTab({ instanceId }: Props) {
       setHasRemoteConfig(true);
       setUpdatedAt(data.updated_at);
       toast('success', t('success.saved'));
+      bumpGuideRevision();
     } catch (e) {
       toast(
         'danger',
@@ -120,6 +121,7 @@ export function LoggingTab({ instanceId }: Props) {
       setHasRemoteConfig(false);
       setUpdatedAt(undefined);
       toast('success', t('instanceConfig.logging.deleted'));
+      bumpGuideRevision();
     } catch (e) {
       toast(
         'danger',
@@ -179,8 +181,6 @@ export function LoggingTab({ instanceId }: Props) {
           {saving ? t('common.loading') : t('common.save')}
         </button>
       </div>
-
-      <ConfigRefreshCostHint />
 
       <div className="card grid grid-cols-1 md:grid-cols-2 gap-4">
         {fields.map(({ key, labelKey, hintKey }) => (

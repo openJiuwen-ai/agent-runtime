@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ApiError, ContentMaskingApi } from '../../../services/api';
-import { ConfigRefreshCostHint } from '../../../components/ConfigRefreshCostHint';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
 import { LimitedTextInput } from '../../../components/LimitedTextInput';
 import { Switch } from '../../../components/Switch';
 import { toast } from '../../../stores/uiStore';
+import { bumpGuideRevision } from '../../../stores/guideStore';
 import { formatTime } from '../../../utils/format';
 import type { ContentMaskingRule } from '../../../types';
 
@@ -109,6 +109,7 @@ export function ContentMaskingTab({ instanceId }: Props) {
       setHasRemoteConfig(true);
       setUpdatedAt(data.updated_at);
       toast('success', t('success.saved'));
+      bumpGuideRevision();
     } catch (e) {
       toast(
         'danger',
@@ -127,6 +128,7 @@ export function ContentMaskingTab({ instanceId }: Props) {
       setHasRemoteConfig(false);
       setUpdatedAt(undefined);
       toast('success', t('instanceConfig.contentMasking.deleted'));
+      bumpGuideRevision();
     } catch (e) {
       toast(
         'danger',
@@ -176,8 +178,6 @@ export function ContentMaskingTab({ instanceId }: Props) {
           {saving ? t('common.loading') : t('common.save')}
         </button>
       </div>
-
-      <ConfigRefreshCostHint />
 
       <div className="card flex flex-col gap-4">
         <div>
@@ -255,7 +255,6 @@ export function ContentMaskingTab({ instanceId }: Props) {
         open={deleteOpen}
         message={t('instanceConfig.contentMasking.deleteConfirm')}
         danger
-        costHint
         onConfirm={removeConfig}
         onClose={() => setDeleteOpen(false)}
       />

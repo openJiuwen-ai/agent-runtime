@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
-"""Logging 配置业务逻辑：数据库操作 + Gateway 推送。"""
+"""Logging 配置业务逻辑：保存只写 Manager 库；Gateway 同步延后到集群配置下发。"""
 
 from __future__ import annotations
 
@@ -85,7 +85,7 @@ async def push_logging_config_sync_to_gateway(
 
 
 class LoggingConfigService:
-    """Logging 配置服务类：封装数据库操作和 Gateway 推送逻辑。"""
+    """Logging 配置服务类：保存只写 Manager 库。"""
 
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
@@ -126,45 +126,6 @@ class LoggingConfigService:
             _LOGGING_CONFIG_TABLE,
             {"cluster_id": cluster_id},
         )
-
-        if existing is not None:
-            gateway_body = {
-                "level": level,
-                "console_level": (
-                    console_level
-                    if console_level is not None
-                    else getattr(existing, "console_level", None)
-                ),
-                "gateway": gateway if gateway is not None else getattr(existing, "gateway", None),
-                "channel": channel if channel is not None else getattr(existing, "channel", None),
-                "agent_server": (
-                    agent_server
-                    if agent_server is not None
-                    else getattr(existing, "agent_server", None)
-                ),
-                "full": full if full is not None else getattr(existing, "full", None),
-                "harness": harness if harness is not None else getattr(existing, "harness", None),
-            }
-        else:
-            gateway_body = {
-                "level": level,
-                "console_level": console_level,
-                "gateway": gateway,
-                "channel": channel,
-                "agent_server": agent_server,
-                "full": full,
-                "harness": harness,
-            }
-
-        try:
-            await gateway_request(
-                cluster_id,
-                "PUT",
-                "/api/v1/logging",
-                gateway_body,
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         if existing is not None:
             update_data: dict[str, Any] = {
@@ -217,11 +178,6 @@ class LoggingConfigService:
         )
         if existing is None:
             raise ValueError("logging config not found")
-
-        try:
-            await gateway_request(cluster_id, "DELETE", "/api/v1/logging", {})
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         deleted = await self._handler.delete(
             _LOGGING_CONFIG_TABLE,

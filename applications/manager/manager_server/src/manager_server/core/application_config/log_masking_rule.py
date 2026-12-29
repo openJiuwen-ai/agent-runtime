@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
-"""日志脱敏规则：Manager DB + Gateway HTTP 推送。"""
+"""日志脱敏规则：保存只写 Manager 库；Gateway 同步延后到集群配置下发。"""
 
 from __future__ import annotations
 
@@ -148,31 +148,51 @@ def _row_to_sync_payload(obj: Any) -> dict[str, Any]:
     return data
 
 
+def _rule_enabled_priority(item: Any) -> tuple[bool, int, str]:
+    if isinstance(item, dict):
+        enabled = bool(item.get("enabled", True))
+        priority = int(item.get("priority") or 0)
+        rule_id = str(item.get("rule_id") or "")
+        return enabled, priority, rule_id
+    return (
+        bool(getattr(item, "enabled", True)),
+        int(getattr(item, "priority", 0) or 0),
+        str(getattr(item, "rule_id", "") or ""),
+    )
+
+
+def assert_unique_enabled_log_masking_priorities(rules: list[Any]) -> None:
+    """同一集群内，启用中的规则 priority 不可重复。"""
+    seen: set[int] = set()
+    for item in rules:
+        enabled, priority, _rule_id = _rule_enabled_priority(item)
+        if not enabled:
+            continue
+        if priority in seen:
+            raise ValueError(
+                "priority already used by an enabled rule in this cluster"
+            )
+        seen.add(priority)
+
+
 async def push_log_masking_rules_sync_to_gateway(
     handler: DBHandler,
     cluster_id: str,
 ) -> dict[str, Any]:
-    """Gateway 注册后：将 MDB 中该实例全部规则 bulk push 到 GDB。"""
+    """将 MDB 中该实例全部规则全量替换到 GDB，删除 Gateway 上多余规则。"""
     jid = str(cluster_id or "").strip()
     if not jid:
         raise ValueError("cluster_id is required")
 
     rows = await handler.list_records(_TABLE, {"cluster_id": jid})
-    rules = [_row_to_sync_payload(row) for row in rows]
-    last: dict[str, Any] | None = None
-    for idx, rule in enumerate(rules):
-        clean = _clean_for_gateway_push(rule)
-        last = await gateway_request(
-            jid,
-            "POST",
-            "/api/v1/log-masking-rules",
-            clean,
-        )
-    return last or {
-        "success_flag": True,
-        "result": {"synced": 0},
-        "transport": "http",
-    }
+    assert_unique_enabled_log_masking_priorities(list(rows))
+    rules = [_clean_for_gateway_push(_row_to_sync_payload(row)) for row in rows]
+    return await gateway_request(
+        jid,
+        "PUT",
+        "/api/v1/log-masking-rules",
+        {"rules": rules},
+    )
 
 
 class LogMaskingRuleService:
@@ -233,13 +253,6 @@ class LogMaskingRuleService:
             priority=int(created_payload["priority"]),
             enabled=bool(created_payload["enabled"]),
         )
-
-        try:
-            await gateway_request(
-                jid, "POST", "/api/v1/log-masking-rules", _clean_for_gateway_push(created_payload)
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         created = await self._handler.create(_TABLE, created_payload)
         if created is None:
@@ -340,13 +353,6 @@ class LogMaskingRuleService:
             exclude_rule_id=rid,
         )
 
-        try:
-            await gateway_request(
-                jid, "PATCH", f"/api/v1/log-masking-rules/{rid}", dict(updates)
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
-
         updates["updated_at"] = utc_now()
         updated = await self._handler.update(
             _TABLE, {"cluster_id": jid, "rule_id": rid}, updates
@@ -363,13 +369,6 @@ class LogMaskingRuleService:
         )
         if existing is None:
             raise ValueError("log masking rule not found")
-
-        try:
-            await gateway_request(
-                jid, "DELETE", f"/api/v1/log-masking-rules/{rid}", {}
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
 
         deleted = await self._handler.delete(
             _TABLE, {"cluster_id": jid, "rule_id": rid}

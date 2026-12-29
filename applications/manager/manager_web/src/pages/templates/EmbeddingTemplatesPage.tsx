@@ -283,10 +283,8 @@ export function EmbeddingTemplatesPage() {
 
           <WorkspaceNote title={t('embeddingTemplate.title')}>
             {t('embeddingTemplate.subtitle')}
-            {zh ? '。' : '. '}
-            {zh
-              ? '保存后，在 Agent 或集群配置中引用；修改已被引用的资源前，请先查看关联模板和集群。'
-              : 'Reference saved resources from an Agent or cluster configuration. Review linked templates and clusters before changing a referenced resource.'}
+            {t('common.sentenceEnd')}
+            {t('common.referenceSavedResourcesFromAnAgent')}
           </WorkspaceNote>
         </div>
       </div>

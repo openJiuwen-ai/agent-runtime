@@ -44,13 +44,20 @@ import { serviceResourceUpdateBody, resourceExpiryForUpdate } from '../../../uti
 import { INT32_MAX, INT32_MIN, isInt32 } from '../../../utils/intBounds';
 import {
   applyRuntimeTemplateChoice, consumeRuntimeBindingAction, emptyRuntimeBindingDraft,
-  readRuntimeBindingDraft, runtimeBindingDraftKey, writeRuntimeBindingDraft, type RuntimeBindingDraft,
+  nextRuntimeResourcePriority, readRuntimeBindingDraft, runtimeBindingDraftKey,
+  writeRuntimeBindingDraft, type RuntimeBindingDraft,
 } from '../../../utils/runtimeBindingDraft';
+import {
+  MockBindingVersionBadge,
+  MockVersionPinField,
+} from '../../../components/MockResourceVersionPanel';
 import {
   isValidOptionalResourceId,
   RESOURCE_ID_MAX_LENGTH,
   sanitizeResourceIdInput,
 } from '../../../utils/resourceId';
+import { useClusterVersionView } from '../../../mocks/clusterVersionViewContext';
+import { ClusterRuntimeHistoryView } from '../../../components/ClusterVersionHistoryPanels';
 
 interface Props {
   instanceId: string;
@@ -94,6 +101,15 @@ function summarizeMatchExpr(expr: InstanceServiceResource['match_expr'], allLabe
 }
 
 export function InstanceServiceResourceTab({ instanceId }: Props) {
+  const viewing = useClusterVersionView();
+  if (viewing) {
+    return <ClusterRuntimeHistoryView snapshot={viewing.snapshot} />;
+  }
+
+  return <InstanceServiceResourceTabLive instanceId={instanceId} />;
+}
+
+function InstanceServiceResourceTabLive({ instanceId }: Props) {
   const { t } = useTranslation();
   const { navigate, path, params } = useRouter();
   const { user } = useAuth();
@@ -180,6 +196,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
   const [addPriority, setAddPriority] = useState(0);
   const [addMatchExpr, setAddMatchExpr] = useState('');
   const [addExpiresAt, setAddExpiresAt] = useState('');
+  const [addRefVersion, setAddRefVersion] = useState<string | null>(null);
   const [editing, setEditing] = useState<InstanceServiceResource | null>(null);
   const [editTemplateId, setEditTemplateId] = useState('');
   const [editResourceName, setEditResourceName] = useState('');
@@ -187,6 +204,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
   const [editPriority, setEditPriority] = useState(0);
   const [matchExpr, setMatchExpr] = useState('');
   const [editExpiresAt, setEditExpiresAt] = useState('');
+  const [editRefVersion, setEditRefVersion] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { markClean: markAddClean, isDirty: isAddDirty } = useFormDirty(showAdd);
   const { markClean: markEditClean, isDirty: isEditDirty } = useFormDirty(!!editing);
@@ -220,20 +238,39 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
 
   useEffect(() => {
     if (!showAdd) { setRestoredDraftKey(null); return; }
+    let cancelled = false;
     draftSaveWarned.current = false;
-    let draft = { ...emptyRuntimeBindingDraft };
-    try { draft = readRuntimeBindingDraft(window.sessionStorage, handoffKey) || draft; } catch { /* Storage may be disabled. */ }
-    const priority = draft.addPriority === null ? NaN : draft.addPriority;
-    markAddClean({ ...draft, addPriority: priority });
-    setAddTemplateId(draft.addTemplateId);
-    setAddResourceId(draft.addResourceId);
-    setAddResourceName(draft.addResourceName);
-    setAddResourceDesc(draft.addResourceDesc);
-    setAddPriority(priority);
-    setAddMatchExpr(draft.addMatchExpr);
-    setAddExpiresAt(draft.addExpiresAt);
-    setRestoredDraftKey(handoffKey);
-  }, [showAdd, markAddClean, handoffKey]);
+    void (async () => {
+      let saved: RuntimeBindingDraft | null = null;
+      try { saved = readRuntimeBindingDraft(window.sessionStorage, handoffKey); } catch { /* Storage may be disabled. */ }
+      let draft = saved ?? { ...emptyRuntimeBindingDraft };
+      if (!saved) {
+        try {
+          const rows = await collectPages((page, page_size) =>
+            InstanceServiceResourceApi.listInstanceResources(instanceId, { page, page_size }),
+          );
+          if (cancelled) return;
+          draft = { ...draft, addPriority: nextRuntimeResourcePriority(rows) };
+        } catch {
+          if (cancelled) return;
+          draft = { ...draft, addPriority: 0 };
+        }
+      }
+      if (cancelled) return;
+      const priority = draft.addPriority === null ? NaN : draft.addPriority;
+      markAddClean({ ...draft, addPriority: priority });
+      setAddTemplateId(draft.addTemplateId);
+      setAddResourceId(draft.addResourceId);
+      setAddResourceName(draft.addResourceName);
+      setAddResourceDesc(draft.addResourceDesc);
+      setAddPriority(priority);
+      setAddMatchExpr(draft.addMatchExpr);
+      setAddExpiresAt(draft.addExpiresAt);
+      setAddRefVersion(null);
+      setRestoredDraftKey(handoffKey);
+    })();
+    return () => { cancelled = true; };
+  }, [showAdd, markAddClean, handoffKey, instanceId]);
 
   const persistAddDraft = useCallback((draft: RuntimeBindingDraft) => {
     try {
@@ -296,12 +333,14 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
       const nextDesc = clipField(editing.resource_desc ?? '', FIELD_MAX_LENGTH.resource_desc);
       const nextPriority = editing.priority ?? 0;
       const nextExpires = toDatetimeLocalValue(editing.expires_at);
+      const nextPin = editing.ref_version ?? null;
       setMatchExpr(nextMatch);
       setEditTemplateId(nextTemplateId);
       setEditResourceName(nextName);
       setEditResourceDesc(nextDesc);
       setEditPriority(nextPriority);
       setEditExpiresAt(nextExpires);
+      setEditRefVersion(nextPin);
       markEditClean({
         editTemplateId: nextTemplateId,
         editResourceName: nextName,
@@ -316,6 +355,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
       setEditResourceDesc('');
       setEditPriority(0);
       setEditExpiresAt('');
+      setEditRefVersion(null);
     }
   }, [editing, instanceId, markEditClean]);
 
@@ -386,6 +426,10 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
       toast('danger', t('policies.matchExpr.invalid'));
       return;
     }
+    if (!editRefVersion) {
+      toast('warn', t('common.selectPublishedTemplateVersion'));
+      return;
+    }
     setBusy(true);
     try {
       await InstanceServiceResourceApi.update(instanceId, editing.resource_id, serviceResourceUpdateBody(editing, {
@@ -395,6 +439,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
         resource_desc: editResourceDesc.trim() || null,
         priority: editPriority,
         expires_at: resourceExpiryForUpdate(editing.expires_at, editExpiresAt),
+        ref_version: editRefVersion,
       }));
       toast('success', t('success.saved'));
       setEditing(null);
@@ -573,7 +618,16 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
                           {row.resource_desc || '-'}
                         </td>
                         <td className="align-top">
-                          <div className="text-text-strong font-medium break-words">{tplName}</div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <div className="text-text-strong font-medium break-words">{tplName}</div>
+                            <MockBindingVersionBadge
+                              clusterId={instanceId}
+                              resourceId={row.resource_id}
+                              templateKind="service_config_template"
+                              templateId={row.ref_template_id}
+                              refVersion={row.ref_version}
+                            />
+                          </div>
                           <div className="text-[11px] text-muted mono break-all" title={row.ref_template_id}>
                             {row.ref_template_id}
                           </div>
@@ -663,7 +717,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
               <button
                 className="btn primary"
                 style={{ marginLeft: 8 }}
-                disabled={busy || restoredDraftKey !== handoffKey || !!requestedTemplate || catalogState.loading || !!catalogState.error || !catalog.some(item => item.template_id === addTemplateId && item.enabled !== false) || !addResourceName.trim()}
+                disabled={busy || restoredDraftKey !== handoffKey || !!requestedTemplate || catalogState.loading || !!catalogState.error || !catalog.some(item => item.template_id === addTemplateId && item.enabled !== false) || !addResourceName.trim() || !addRefVersion}
                 onClick={async () => {
                   if (!addResourceName.trim()) {
                     toast('warn', t('policies.fieldRequired', { field: t(`${sr}.resourceName`) }));
@@ -686,6 +740,10 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
                     toast('danger', t('policies.matchExpr.invalid'));
                     return;
                   }
+                  if (!addRefVersion) {
+                    toast('warn', t('common.selectPublishedTemplateVersion'));
+                    return;
+                  }
                   setBusy(true);
                   try {
                     const customId = addResourceId.trim();
@@ -697,6 +755,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
                       ...(customId ? { resource_id: customId } : {}),
                       priority: addPriority,
                       expires_at: addExpiresAt ? new Date(addExpiresAt).toISOString() : null,
+                      ref_version: addRefVersion,
                     });
                     toast('success', t('success.saved'));
                     clearHandoffDraft();
@@ -708,6 +767,7 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
                     setAddPriority(0);
                     setAddMatchExpr('');
                     setAddExpiresAt('');
+                    setAddRefVersion(null);
                     reload();
                     bumpGuideRevision();
                   } catch (e) {
@@ -733,12 +793,26 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
             onManage={prepareCatalogHandoff}
             onChange={selectedTemplateId => {
               setAddTemplateId(selectedTemplateId);
+              setAddRefVersion(null);
               const selected = catalog.find(item => item.template_id === selectedTemplateId);
               if (selected && !addResourceName.trim()) {
                 setAddResourceName(clipField(selected.template_name || '', FIELD_MAX_LENGTH.resource_name));
               }
             }}
           />
+          {canChooseTemplate ? (
+            <div className="mt-4">
+              <MockVersionPinField
+                clusterId={instanceId}
+                templateKind="service_config_template"
+                templateId={addTemplateId}
+                value={addRefVersion}
+                onChange={setAddRefVersion}
+                required
+                showBoundHint={false}
+              />
+            </div>
+          ) : null}
           {canChooseTemplate && <div className="mt-4">
             <label className="block mb-3">
               <FieldLabel>{t(`${sr}.resourceId`)}</FieldLabel>
@@ -867,7 +941,10 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
               className="select mt-1 w-full"
               value={editTemplateId}
               disabled={catalogState.loading}
-              onChange={(e) => setEditTemplateId(e.target.value)}
+              onChange={(e) => {
+                setEditTemplateId(e.target.value);
+                setEditRefVersion(null);
+              }}
             >
               <option value="">{t('common.pleaseSelect')}</option>
               {editCandidates.map((c) => (
@@ -878,6 +955,17 @@ export function InstanceServiceResourceTab({ instanceId }: Props) {
             </select>
             <div className="text-[11px] text-muted mt-1">{t(`${sr}.rebindHint`)}</div>
           </label>
+          {editTemplateId ? (
+            <MockVersionPinField
+              clusterId={instanceId}
+              resourceId={editing.resource_id}
+              templateKind="service_config_template"
+              templateId={editTemplateId}
+              value={editRefVersion}
+              onChange={setEditRefVersion}
+              required
+            />
+          ) : null}
           <label className="block mb-3">
             <div className="flex items-center gap-1">
               <FieldLabel required>{t(`${sr}.priority`)}</FieldLabel>

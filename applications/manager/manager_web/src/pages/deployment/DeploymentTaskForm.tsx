@@ -90,9 +90,7 @@ export function DeploymentTaskForm({
   onBusyChange,
   renderLayout,
 }: DeploymentTaskFormProps) {
-  const { t, i18n } = useTranslation();
-  const zh = i18n.language.startsWith('zh');
-  const tr = (cn: string, en: string) => zh ? cn : en;
+  const { t } = useTranslation();
 
   const [namespace, setNamespace] = useState('');
   const [name, setName] = useState('');
@@ -265,7 +263,7 @@ export function DeploymentTaskForm({
 
   const notice = <>
     {setup && defaultsState.loading && (
-      <p className="text-xs text-muted" role="status">{tr('正在读取默认部署参数…', 'Loading deployment defaults…')}</p>
+      <p className="text-xs text-muted" role="status">{t('deployments.loadingDeploymentDefaults')}</p>
     )}
     {defaults && !defaults.available && (
       <div className="card cost-hint" role="alert">
@@ -277,8 +275,8 @@ export function DeploymentTaskForm({
     )}
     {setup && !defaultsState.loading && (defaultsState.error || !defaults) && (
       <div className="card cost-hint" role="alert">
-        <span>{tr('默认部署参数加载失败。', 'Failed to load deployment defaults.')}</span>
-        <button type="button" className="btn sm" onClick={() => void defaultsState.reload()}>{tr('重试', 'Retry')}</button>
+        <span>{t('deployments.failedToLoadDeploymentDefaults')}</span>
+        <button type="button" className="btn sm" onClick={() => void defaultsState.reload()}>{t('clusterWizard.common.retry')}</button>
       </div>
     )}
     {!setup && defaultsState.error && <div className="text-xs text-muted">{t('deployments.defaultsLoadFailed')}</div>}
@@ -288,8 +286,8 @@ export function DeploymentTaskForm({
     <form className="card wizard-card" onSubmit={event => void submit(event)}>
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
-          <h2 className="font-semibold">{tr('部署参数', 'Deployment parameters')}</h2>
-          <p className="wizard-help">{tr('任务创建后在后台执行；同命名空间同时仅一个活跃任务。', 'The task runs in the background after creation; one active task per namespace.')}</p>
+          <h2 className="font-semibold">{t('deployments.deploymentParameters')}</h2>
+          <p className="wizard-help">{t('deployments.theTaskRunsInTheBackground')}</p>
         </div>
         {deployDisabled && <span className="pill warn sm">{t('deployments.deployDisabled')}</span>}
       </div>
@@ -343,7 +341,7 @@ export function DeploymentTaskForm({
           </div>
         </div>
 
-        {action === 'up' && <div className="wizard-section-heading"><strong>{tr('服务地址预览', 'Service endpoint preview')}</strong><span>{tr('部署成功后按命名空间自动注册实例。', 'The instance is registered from these endpoints on success.')}</span></div>}
+        {action === 'up' && <div className="wizard-section-heading"><strong>{t('deployments.serviceEndpointPreview')}</strong><span>{t('deployments.theInstanceIsRegisteredFromThese')}</span></div>}
         {action === 'up' && <div className="wizard-endpoint-preview">
           <div><span>{t('instanceForm.gatewayHost')}</span><code>{hostsPreview.gateway}</code></div>
           <div><span>{t('instanceForm.runtimeHost')}</span><code>{hostsPreview.runtime}</code></div>
@@ -396,16 +394,16 @@ export function DeploymentTaskForm({
 
       {error && <p className="mt-4 text-sm text-danger break-words" role="alert">{error}</p>}
       <div className="wizard-actions">
-        {onLeave && <button type="button" className="btn" disabled={saving} onClick={onLeave}>{tr('暂时离开', 'Leave for now')}</button>}
+        {onLeave && <button type="button" className="btn" disabled={saving} onClick={onLeave}>{t('clusterWizard.create.leaveForNow')}</button>}
         <button type="submit" className={setup ? 'btn primary ml-auto' : 'btn primary'} disabled={saving || submitDisabled}>
-          {saving ? t('common.loading') : action === 'up' ? tr('发起部署', 'Start deployment') : tr('发起卸载', 'Start undeploy')} →
+          {saving ? t('common.loading') : action === 'up' ? t('deployments.startDeployment') : t('deployments.startUndeploy')} →
         </button>
       </div>
     </form>
-    {!setup && <WorkspaceNote title={action === 'up' ? tr('部署成功后', 'After deployment') : tr('卸载范围', 'What is removed')}>
+    {!setup && <WorkspaceNote title={action === 'up' ? t('deployments.afterDeployment') : t('deployments.whatIsRemoved')}>
       {action === 'up'
-        ? tr('服务启动后，集群将自动登记到集群管理，后续配置从那里继续。', 'Once the services are up, the cluster is added to Cluster management automatically. Continue its setup there.')
-        : tr('卸载会删除该命名空间的产品组件与 PVC 数据，保留集群记录和业务数据库。', 'Undeploy removes product components and PVC data in the namespace. It keeps the cluster record and business databases.')}
+        ? t('deployments.onceTheServicesAreUpThe')
+        : t('deployments.undeployRemovesProductComponentsAndPvc')}
     </WorkspaceNote>}
   </>;
 

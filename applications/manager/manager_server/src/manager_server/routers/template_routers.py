@@ -66,9 +66,19 @@ from manager_server.core.template.service_config_template import (
 from manager_server.core.template.skill_prebuilt_template import (
     SkillPrebuiltTemplateService,
 )
+from manager_server.core.config_version.draft_scope import require_user_id
+from manager_server.core.config_version.template_draft_edit import (
+    overlay_current_user_draft,
+    overlay_list_items,
+    save_template_patch_as_draft,
+)
 from manager_server.infrastructure.db import get_db_handler
 from manager_server.infrastructure.errors import AppError, ErrorCodes
-from manager_server.routers.auth_guards import require_admin
+from manager_server.models.config_version_models import (
+    TEMPLATE_TYPE_AGENT,
+    TEMPLATE_TYPE_SERVICE,
+)
+from manager_server.routers.auth_guards import CurrentUser, require_admin
 from manager_server.schemas.common_schemas import ResponseModel
 from manager_server.schemas.template_schemas import (
     A2AAccessPolicyTemplateCreateBody,
@@ -243,20 +253,13 @@ async def update_a2a_discovery_settings(
 ):
     service = A2ADiscoverySettingsService(handler)
     data = await service.update(body)
-    errors: list[Exception] = []
     try:
         await _a2a_outbound_template_svc(handler).disable_disallowed(data)
     except Exception as exc:
-        errors.append(exc)
-    try:
-        await service.sync(data)
-    except Exception as exc:
-        errors.append(exc)
-    if errors:
         raise HTTPException(
             status_code=502,
-            detail="Network settings saved, but Gateway synchronization is incomplete. Save again to retry.",
-        ) from errors[0]
+            detail="Network settings saved, but disabling disallowed templates failed.",
+        ) from exc
     return ResponseModel(code=200, message="success", data=data.model_dump())
 
 
@@ -461,10 +464,13 @@ templates_router.include_router(a2a_templates_router)
 async def list_agent_templates(
     handler: Annotated[DBHandler, Depends(get_db_handler)],
     query: Annotated[AgentTemplateListQuery, Query()],
+    user: CurrentUser,
 ):
-    return ResponseModel(
-        code=200, message="success", data=await _agent_template_svc(handler).list(query)
+    data = await _agent_template_svc(handler).list(query)
+    data["items"] = await overlay_list_items(
+        handler, TEMPLATE_TYPE_AGENT, require_user_id(user), data.get("items") or []
     )
+    return ResponseModel(code=200, message="success", data=data)
 
 
 @templates_router.post("/agent-templates/", response_model=ResponseModel)
@@ -487,11 +493,18 @@ async def create_agent_template(
 async def get_agent_template(
     template_id: TemplateIdPath,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
+    user: CurrentUser,
 ):
     row = await _agent_template_svc(handler).get(template_id)
     if row is None:
         raise HTTPException(status_code=404, detail="agent_template not found")
-    return ResponseModel(code=200, message="success", data=row)
+    return ResponseModel(
+        code=200,
+        message="success",
+        data=await overlay_current_user_draft(
+            handler, TEMPLATE_TYPE_AGENT, template_id, require_user_id(user), row
+        ),
+    )
 
 
 @templates_router.patch(
@@ -502,9 +515,18 @@ async def update_agent_template(
     template_id: TemplateIdPath,
     body: AgentTemplateUpdateBody,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
+    user: CurrentUser,
 ):
     try:
-        row = await _agent_template_svc(handler).update(template_id, body)
+        if await _agent_template_svc(handler).get(template_id) is None:
+            raise HTTPException(status_code=404, detail="agent_template not found")
+        row = await save_template_patch_as_draft(
+            handler,
+            TEMPLATE_TYPE_AGENT,
+            template_id,
+            require_user_id(user),
+            body.model_dump(exclude_unset=True),
+        )
     except TemplateMutationBusy as exc:
         raise HTTPException(status_code=409, detail={"code": exc.code, "message": str(exc)}) from None
     except TemplateMutationTimeout as exc:
@@ -514,10 +536,10 @@ async def update_agent_template(
             status_code=400,
             detail={"code": exc.code, "message": str(exc), "count": exc.count},
         ) from None
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
-    if row is None:
-        raise HTTPException(status_code=404, detail="agent_template not found")
     return ResponseModel(code=200, message="success", data=row)
 
 
@@ -1636,12 +1658,16 @@ async def import_service_config_templates(
 async def list_service_config_templates(
     handler: Annotated[DBHandler, Depends(get_db_handler)],
     query: Annotated[ServiceConfigTemplateListQuery, Query()],
+    user: CurrentUser,
 ):
     svc = _service_config_template_svc(handler)
     try:
         data = await svc.list_templates(query)
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
+    data["items"] = await overlay_list_items(
+        handler, TEMPLATE_TYPE_SERVICE, require_user_id(user), data.get("items") or []
+    )
     return ResponseModel(code=200, message="success", data=data)
 
 
@@ -1649,6 +1675,7 @@ async def list_service_config_templates(
 async def get_service_config_template(
     template_id: TemplateIdPath,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
+    user: CurrentUser,
 ):
     svc = _service_config_template_svc(handler)
     try:
@@ -1657,7 +1684,13 @@ async def get_service_config_template(
         raise _http_from_value_error(exc) from None
     if row is None:
         raise HTTPException(status_code=404, detail="service config template not found")
-    return ResponseModel(code=200, message="success", data=row.model_dump())
+    return ResponseModel(
+        code=200,
+        message="success",
+        data=await overlay_current_user_draft(
+            handler, TEMPLATE_TYPE_SERVICE, template_id, require_user_id(user), row
+        ),
+    )
 
 
 @templates_router.patch("/service-config-templates/{template_id}", response_model=ResponseModel)
@@ -1665,20 +1698,39 @@ async def update_service_config_template(
     template_id: TemplateIdPath,
     body: ServiceConfigTemplateUpdateBody,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
+    user: CurrentUser,
 ):
     svc = _service_config_template_svc(handler)
     try:
-        row = await svc.update(template_id, body)
+        existing = await svc.get(template_id)
+        if existing is None:
+            raise HTTPException(status_code=404, detail="service config template not found")
+        updates = body.model_dump(exclude_unset=True)
+        if updates.get("enabled") is False and bool(getattr(existing, "enabled", True)):
+            from manager_server.core.template.service_config_template import (
+                _assert_service_config_not_referenced,
+            )
+
+            await _assert_service_config_not_referenced(
+                handler, template_id, action="disable"
+            )
+        row = await save_template_patch_as_draft(
+            handler,
+            TEMPLATE_TYPE_SERVICE,
+            template_id,
+            require_user_id(user),
+            updates,
+        )
     except TemplateInUseError as exc:
         raise HTTPException(
             status_code=400,
             detail={"code": exc.code, "message": str(exc), "count": exc.count},
         ) from None
+    except LookupError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from None
     except ValueError as exc:
         raise _http_from_value_error(exc) from None
-    if row is None:
-        raise HTTPException(status_code=404, detail="service config template not found")
-    return ResponseModel(code=200, message="success", data=row.model_dump())
+    return ResponseModel(code=200, message="success", data=row)
 
 
 @templates_router.delete("/service-config-templates/{template_id}", response_model=ResponseModel)

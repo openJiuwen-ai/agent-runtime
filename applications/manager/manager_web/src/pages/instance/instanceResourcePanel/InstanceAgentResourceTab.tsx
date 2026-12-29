@@ -49,6 +49,12 @@ import {
   RESOURCE_ID_MAX_LENGTH,
   sanitizeResourceIdInput,
 } from '../../../utils/resourceId';
+import {
+  MockBindingVersionBadge,
+  MockVersionPinField,
+} from '../../../components/MockResourceVersionPanel';
+import { useClusterVersionView } from '../../../mocks/clusterVersionViewContext';
+import { ClusterAgentHistoryView } from '../../../components/ClusterVersionHistoryPanels';
 
 interface Props {
   instanceId: string;
@@ -88,11 +94,19 @@ function summarizeMatchExpr(expr: InstanceAgentResource['match_expr'], allLabel:
 }
 
 export function InstanceAgentResourceTab({ instanceId }: Props) {
+  const viewing = useClusterVersionView();
+  if (viewing) {
+    return <ClusterAgentHistoryView snapshot={viewing.snapshot} />;
+  }
+
+  return <InstanceAgentResourceTabLive instanceId={instanceId} />;
+}
+
+function InstanceAgentResourceTabLive({ instanceId }: Props) {
   const { t } = useTranslation();
   const { navigate, path, params } = useRouter();
   const { user } = useAuth();
   const handoffKey = clusterBindingDraftKey(user?.user_id || '', instanceId);
-  const focusTemplate = params.get('focusTemplate');
   const requestedTemplate = params.get('template') || params.get('templateId');
   const requestCreate = params.get('create') === '1';
   const [page, setPage] = useState(1);
@@ -123,21 +137,15 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
   };
 
   const { data: rosterData, loading, error: rosterError, reload } = useAsync(
-    async () => {
-      const filters = {
-        page,
-        page_size: pageSize,
-        search: searchQuery || undefined,
-        enabled: enabledFilter === '' ? undefined : enabledFilter === 'true',
-        sort_by: sortBy || undefined,
-        sort_order: sortBy ? sortOrder : undefined,
-      };
-      if (!focusTemplate) return InstanceAgentResourceApi.listInstanceAgentResources(instanceId, filters);
-      const all = await collectPages((page, page_size) => InstanceAgentResourceApi.listInstanceAgentResources(instanceId, { ...filters, page, page_size }));
-      const matching = all.filter(row => row.ref_template_id === focusTemplate);
-      return { items: matching.slice((page - 1) * pageSize, page * pageSize), total: matching.length, page, page_size: pageSize };
-    },
-    [instanceId, page, pageSize, searchQuery, enabledFilter, sortBy, sortOrder, focusTemplate],
+    () => InstanceAgentResourceApi.listInstanceAgentResources(instanceId, {
+      page,
+      page_size: pageSize,
+      search: searchQuery || undefined,
+      enabled: enabledFilter === '' ? undefined : enabledFilter === 'true',
+      sort_by: sortBy || undefined,
+      sort_order: sortBy ? sortOrder : undefined,
+    }),
+    [instanceId, page, pageSize, searchQuery, enabledFilter, sortBy, sortOrder],
   );
   const catalogState = useAsync(() => collectPages((page, page_size) => AgentTemplateApi.list({ page, page_size })), []);
   const agents = rosterData?.items ?? [];
@@ -179,12 +187,14 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
   const [addResourceDesc, setAddResourceDesc] = useState('');
   const [addMatchExpr, setAddMatchExpr] = useState('');
   const [addExpiresAt, setAddExpiresAt] = useState('');
+  const [addRefVersion, setAddRefVersion] = useState<string | null>(null);
   const [editing, setEditing] = useState<InstanceAgentResource | null>(null);
   const [editAgentId, setEditAgentId] = useState('');
   const [editResourceName, setEditResourceName] = useState('');
   const [editResourceDesc, setEditResourceDesc] = useState('');
   const [matchExpr, setMatchExpr] = useState('');
   const [editExpiresAt, setEditExpiresAt] = useState('');
+  const [editRefVersion, setEditRefVersion] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const { markClean: markAddClean, isDirty: isAddDirty } = useFormDirty(showAdd);
   const { markClean: markEditClean, isDirty: isEditDirty } = useFormDirty(!!editing);
@@ -195,7 +205,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
   useEffect(() => {
     setChecked(new Set());
     setPage(1);
-  }, [instanceId, focusTemplate]);
+  }, [instanceId]);
 
   useEffect(() => {
     setPage(1);
@@ -213,6 +223,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
     setAddResourceDesc(draft.addResourceDesc);
     setAddMatchExpr(draft.addMatchExpr);
     setAddExpiresAt(draft.addExpiresAt);
+    setAddRefVersion(null);
     setRestoredDraftKey(handoffKey);
   }, [showAdd, markAddClean, handoffKey]);
 
@@ -267,11 +278,13 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
       const nextName = clipField(editing.resource_name ?? '', FIELD_MAX_LENGTH.resource_name);
       const nextDesc = clipField(editing.resource_desc ?? '', FIELD_MAX_LENGTH.resource_desc);
       const nextExpires = toDatetimeLocalValue(editing.expires_at);
+      const nextPin = editing.ref_version ?? null;
       setMatchExpr(nextMatch);
       setEditAgentId(nextAgentId);
       setEditResourceName(nextName);
       setEditResourceDesc(nextDesc);
       setEditExpiresAt(nextExpires);
+      setEditRefVersion(nextPin);
       markEditClean({
         editAgentId: nextAgentId,
         editResourceName: nextName,
@@ -284,6 +297,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
       setEditResourceName('');
       setEditResourceDesc('');
       setEditExpiresAt('');
+      setEditRefVersion(null);
     }
   }, [editing, instanceId, markEditClean]);
 
@@ -344,6 +358,10 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
       toast('danger', t('policies.matchExpr.invalid'));
       return;
     }
+    if (!editRefVersion) {
+      toast('warn', t('common.selectPublishedTemplateVersion'));
+      return;
+    }
     setBusy(true);
     try {
       await InstanceAgentResourceApi.update(instanceId, editing.resource_id, agentResourceUpdateBody(editing, {
@@ -352,6 +370,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
         resource_name: editResourceName.trim(),
         resource_desc: editResourceDesc.trim() || null,
         expires_at: resourceExpiryForUpdate(editing.expires_at, editExpiresAt),
+        ref_version: editRefVersion,
       }));
       toast('success', t('success.saved'));
       setEditing(null);
@@ -394,7 +413,6 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
         </div>
       </div>
       <div className="card !p-0">
-        {focusTemplate && <div className="template-filter-note flex justify-between items-center gap-2"><span>{t('redesign.clusterTemplateFilter')} · {templateLabel(focusTemplate)}</span><button className="btn ghost sm" onClick={() => { const next = new URLSearchParams(params); next.delete('focusTemplate'); navigate(`${path}${next.size ? `?${next}` : ''}`, { replace: true }); }}>{t('redesign.showAllBindings')}</button></div>}
         {loading ? (
           <div className="p-4 text-sm text-muted">{t('common.loading')}</div>
         ) : rosterError ? (
@@ -499,7 +517,16 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
                       {a.resource_desc || '-'}
                     </td>
                     <td className="align-top">
-                      <a className="agent-name-link break-words" href={`/manager/agent-templates/${encodeURIComponent(a.ref_template_id)}?${new URLSearchParams({ cluster: instanceId, returnTo: agentPreparationCatalogPath(instanceId, params), ...(params.get('setup') === '1' ? { setup: '1' } : {}) })}`} target="_blank" rel="noopener noreferrer">{tplName} ↗</a>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <a className="agent-name-link break-words" href={`/manager/agent-templates/${encodeURIComponent(a.ref_template_id)}?${new URLSearchParams({ cluster: instanceId, returnTo: agentPreparationCatalogPath(instanceId, params), ...(params.get('setup') === '1' ? { setup: '1' } : {}) })}`} target="_blank" rel="noopener noreferrer">{tplName} ↗</a>
+                        <MockBindingVersionBadge
+                          clusterId={instanceId}
+                          resourceId={a.resource_id}
+                          templateKind="agent_template"
+                          templateId={a.ref_template_id}
+                          refVersion={a.ref_version}
+                        />
+                      </div>
                       <div className="text-[11px] text-muted mono break-all" title={a.ref_template_id}>{a.ref_template_id}</div>
                     </td>
                     <td className="mono text-[11px] text-muted max-w-[14rem]" title={scopeText}>
@@ -558,7 +585,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
               <button
                 className="btn primary"
                 style={{ marginLeft: 8 }}
-                disabled={busy || restoredDraftKey !== handoffKey || !!requestedTemplate || catalogState.loading || !!catalogState.error || !catalog.some(item => item.template_id === addAgentId && item.enabled) || !addResourceName.trim()}
+                disabled={busy || restoredDraftKey !== handoffKey || !!requestedTemplate || catalogState.loading || !!catalogState.error || !catalog.some(item => item.template_id === addAgentId && item.enabled) || !addResourceName.trim() || !addRefVersion}
                 onClick={async () => {
                   if (busy) return;
                   if (!addAgentId) {
@@ -575,6 +602,10 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
                   }
                   const err = validateMatchExprModel(parseMatchExpr(addMatchExpr), AGENT_RESOURCE_MATCH_FIELDS);
                   if (err) { toast('danger', t('policies.matchExpr.invalid')); return; }
+                  if (!addRefVersion) {
+                    toast('warn', t('common.selectPublishedTemplateVersion'));
+                    return;
+                  }
                   setBusy(true);
                   try {
                     const customId = addResourceId.trim();
@@ -585,6 +616,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
                       resource_desc: addResourceDesc.trim() || null,
                       ...(customId ? { resource_id: customId } : {}),
                       expires_at: addExpiresAt ? new Date(addExpiresAt).toISOString() : null,
+                      ref_version: addRefVersion,
                     });
                     toast('success', t('success.saved'));
                     clearHandoffDraft();
@@ -597,6 +629,7 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
                     bumpGuideRevision();
                     setAddMatchExpr('');
                     setAddExpiresAt('');
+                    setAddRefVersion(null);
                     reload();
                   } catch (e) {
                     toast('danger', e instanceof ApiError ? e.detail : String(e));
@@ -625,12 +658,26 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
             }}
             onChange={selectedTemplateId => {
               setAddAgentId(selectedTemplateId);
+              setAddRefVersion(null);
               const selected = catalog.find(item => item.template_id === selectedTemplateId);
               if (selected && !addResourceName.trim()) {
                 setAddResourceName(clipField(selected.template_name || '', FIELD_MAX_LENGTH.resource_name));
               }
             }}
           />
+          {canChooseTemplate ? (
+            <div className="mt-4">
+              <MockVersionPinField
+                clusterId={instanceId}
+                templateKind="agent_template"
+                templateId={addAgentId}
+                value={addRefVersion}
+                onChange={setAddRefVersion}
+                required
+                showBoundHint={false}
+              />
+            </div>
+          ) : null}
           {canChooseTemplate && <div className="mt-4">
             <label className="block mb-3">
               <FieldLabel>{t('instanceDetail.resourcePanel.agent.resourceId')}</FieldLabel>
@@ -742,7 +789,10 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
               className="select mt-1 w-full"
               value={editAgentId}
               disabled={catalogState.loading}
-              onChange={(e) => setEditAgentId(e.target.value)}
+              onChange={(e) => {
+                setEditAgentId(e.target.value);
+                setEditRefVersion(null);
+              }}
             >
               <option value="">{t('common.pleaseSelect')}</option>
               {editCandidates.map((c) => (
@@ -755,6 +805,17 @@ export function InstanceAgentResourceTab({ instanceId }: Props) {
               {t('instanceDetail.resourcePanel.agent.rebindHint')}
             </div>
           </label>
+          {editAgentId ? (
+            <MockVersionPinField
+              clusterId={instanceId}
+              resourceId={editing.resource_id}
+              templateKind="agent_template"
+              templateId={editAgentId}
+              value={editRefVersion}
+              onChange={setEditRefVersion}
+              required
+            />
+          ) : null}
           <AgentExpertBindingSummary templateId={editAgentId} />
           <label className="block mb-3">
             <FieldLabel>{t('instanceDetail.resourcePanel.agent.scopeLabel')}</FieldLabel>

@@ -314,6 +314,7 @@ async function requestCore<T>(
     ...opts.headers,
   };
   if (accessToken) headers.Authorization = `Bearer ${accessToken}`;
+  if (base === API_BASE || String(base).endsWith('/api')) withClusterDraftHeader(path, headers);
   const init: RequestInit = { method: opts.method ?? 'GET', headers };
   if (opts.body !== undefined) init.body = JSON.stringify(opts.body);
 
@@ -356,8 +357,26 @@ async function requestCore<T>(
   return json as T;
 }
 
+/** 集群工作台编辑态：配置读写走当前用户草稿，不下发现有表。 */
+let clusterDraftScope: string | null = null;
+
+export function setClusterDraftScope(clusterId: string | null): void {
+  clusterDraftScope = clusterId && clusterId.trim() ? clusterId.trim() : null;
+}
+
+function withClusterDraftHeader(path: string, headers: Record<string, string>): void {
+  if (!clusterDraftScope) return;
+  const encoded = encodeURIComponent(clusterDraftScope);
+  if (
+    path.includes(`/instances/${encoded}`)
+    || path.includes(`/instances/${clusterDraftScope}`)
+  ) {
+    headers['X-Manager-Config-Draft'] = '1';
+  }
+}
+
 /** 平台管理 API(claw_manager, /api)——拆 ResponseModel。 */
-function http<T>(path: string, opts: RequestOptions = {}): Promise<T> {
+export function http<T>(path: string, opts: RequestOptions = {}): Promise<T> {
   return requestCore<T>(API_BASE, path, opts, true);
 }
 /** 认证/目录 API(独立认证服务, /idp)——原始 JSON。 */
@@ -880,6 +899,8 @@ export interface InstanceAgentResource {
   resource_name: string | null;
   resource_desc: string | null;
   ref_template_id: string;
+  /** 绑定的模板版本；对应后端 reserve1 */
+  ref_version?: string | null;
   match_expr: MatchExpr;
   granted_by: string | null;
   expires_at: string | null;
@@ -1128,6 +1149,7 @@ export const InstanceAgentResourceApi = {
       resource_id?: string;
       enabled?: boolean;
       expires_at?: string | null;
+      ref_version?: string | null;
     },
   ) =>
     http<{ items: InstanceAgentResource[] }>(
@@ -1145,6 +1167,7 @@ export const InstanceAgentResourceApi = {
       enabled?: boolean;
       expires_at?: string | null;
       data?: Record<string, unknown> | null;
+      ref_version?: string | null;
     },
   ) =>
     http<{ items: InstanceAgentResource[] }>(
@@ -1166,6 +1189,8 @@ export interface InstanceServiceResource {
   resource_name: string;
   resource_desc: string | null;
   ref_template_id: string;
+  /** 绑定的模板版本；对应后端 reserve1 */
+  ref_version?: string | null;
   match_expr: MatchExpr;
   priority: number;
   granted_by: string | null;
@@ -1215,6 +1240,7 @@ export const InstanceServiceResourceApi = {
       priority?: number;
       enabled?: boolean;
       expires_at?: string | null;
+      ref_version?: string | null;
     },
   ) =>
     http<{ items: InstanceServiceResource[] }>(
@@ -1233,6 +1259,7 @@ export const InstanceServiceResourceApi = {
       enabled?: boolean;
       expires_at?: string | null;
       data?: Record<string, unknown> | null;
+      ref_version?: string | null;
     },
   ) =>
     http<{ items: InstanceServiceResource[] }>(

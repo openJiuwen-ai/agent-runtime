@@ -7,9 +7,11 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 
+from manager_server.core.config_version.cluster_draft_ops import draft_ops
+from manager_server.core.config_version.draft_scope import require_user_id, wants_config_draft
 from manager_server.core.instance import InstanceService
 from manager_server.core.instance.component_status import build_component_status
 from manager_server.core.instance.link_binding_service import (
@@ -20,7 +22,7 @@ from manager_server.core.instance.pod_status_cache import (
     get_pod_status_snapshot,
 )
 from manager_server.infrastructure.db import get_db_handler
-from manager_server.routers.auth_guards import AdminUser
+from manager_server.routers.auth_guards import AdminUser, CurrentUser
 from manager_server.schedulers.heartbeat_scanner import scan_instance_health_once
 from manager_server.schemas.common_schemas import ResponseModel
 from manager_server.schemas.instance_schemas import (
@@ -118,8 +120,20 @@ async def probe_instance_health(
 async def update_instance(
     cluster_id: str,
     body: InstanceUpdateBody,
+    request: Request,
+    user: CurrentUser,
     handler: Annotated[DBHandler, Depends(get_db_handler)],
 ):
+    if wants_config_draft(request):
+        try:
+            data = await draft_ops(handler, cluster_id, require_user_id(user)).patch_instance(
+                body.model_dump(exclude_unset=True)
+            )
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return ResponseModel(code=200, message="success", data=data)
     svc = _svc(handler)
     try:
         row = await svc.update(cluster_id, body)
@@ -131,7 +145,18 @@ async def update_instance(
 
 
 @instance_router.get("/{cluster_id}", response_model=ResponseModel)
-async def get_instance(cluster_id: str, handler: Annotated[DBHandler, Depends(get_db_handler)]):
+async def get_instance(
+    cluster_id: str,
+    request: Request,
+    user: CurrentUser,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    if wants_config_draft(request):
+        try:
+            data = await draft_ops(handler, cluster_id, require_user_id(user)).get_instance()
+        except LookupError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        return ResponseModel(code=200, message="success", data=data)
     svc = _svc(handler)
     row = await svc.get(cluster_id)
     if row is None:

@@ -309,11 +309,6 @@ class AgentTemplateService:
         operation.completed = True
 
     async def update(self, template_id: str, body: AgentTemplateUpdateBody) -> dict[str, Any] | None:
-        from manager_server.core.template.push_template_to_gateway import (
-            AGENT_TEMPLATES_KIND,
-            update_template_on_referencing_gateways,
-        )
-
         if body.template_ref is not None:
             await self._validate_a2a_policy_ref(body.template_ref)
             await assert_template_refs_exist(self._h, body.template_ref)
@@ -332,9 +327,6 @@ class AgentTemplateService:
                     operation.row,
                     reference_count=await _reference_count(self._h, template_id),
                 )
-            if "template_ref" in updates:
-                await assert_template_refs_exist(self._h, updates["template_ref"])
-            await update_template_on_referencing_gateways(self._h, AGENT_TEMPLATES_KIND, template_id, updates)
             if "template_ref" in updates:
                 await assert_template_refs_exist(self._h, updates["template_ref"])
             await self._finish_template(operation, changes=updates)

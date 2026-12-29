@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""gateway online 全量同步触发条件。"""
+"""gateway online 只做 Manager 侧准备，不下发配置。"""
 
 from __future__ import annotations
 
@@ -18,7 +18,7 @@ pytestmark = pytest.mark.unit
 async def test_skip_when_already_online():
     handler = AsyncMock()
     with patch(
-        "manager_server.core.instance.instance_data_lifecycle.sync_data_to_gateway_on_register",
+        "manager_server.core.instance.instance_data_lifecycle.sync_data_to_gateway",
         new_callable=AsyncMock,
     ) as sync_mock:
         await maybe_full_sync_gateway_on_online(
@@ -28,62 +28,86 @@ async def test_skip_when_already_online():
 
 
 @pytest.mark.asyncio
-async def test_sync_when_pending_to_online():
+async def test_local_bootstrap_when_pending_to_online():
     handler = AsyncMock()
     with (
         patch(
-            "manager_server.manager_config_push.endpoint.require_gateway_endpoint",
+            "manager_server.core.instance.instance_data_lifecycle.sync_data_to_gateway",
             new_callable=AsyncMock,
-            return_value="http://gw:8080",
-        ),
-        patch(
-            "manager_server.core.instance.instance_data_lifecycle.sync_data_to_gateway_on_register",
-            new_callable=AsyncMock,
-            return_value={"ok": True},
         ) as sync_mock,
+        patch(
+            "manager_server.core.instance.instance_service.bootstrap_gateway_log_masking",
+            new_callable=AsyncMock,
+        ) as seed_mock,
+        patch(
+            "manager_server.core.template.push_template_to_gateway.rebuild_jid_template_ref_for_gateway",
+            new_callable=AsyncMock,
+        ) as rebuild_mock,
+        patch(
+            "manager_server.core.instance.instance_service._push_cluster_identity",
+            new_callable=AsyncMock,
+        ) as identity_mock,
     ):
         await maybe_full_sync_gateway_on_online(
             handler, "jid-1", previous_gateway_status="pending"
         )
-    sync_mock.assert_awaited_once_with(handler, "jid-1")
+    sync_mock.assert_not_awaited()
+    seed_mock.assert_awaited_once_with(handler, "jid-1")
+    rebuild_mock.assert_awaited_once_with(handler, "jid-1")
+    identity_mock.assert_awaited_once_with(handler, "jid-1")
 
 
 @pytest.mark.asyncio
-async def test_sync_when_offline_to_online():
+async def test_local_bootstrap_when_offline_to_online():
     handler = AsyncMock()
     with (
         patch(
-            "manager_server.manager_config_push.endpoint.require_gateway_endpoint",
-            new_callable=AsyncMock,
-            return_value="http://gw:8080",
-        ),
-        patch(
-            "manager_server.core.instance.instance_data_lifecycle.sync_data_to_gateway_on_register",
-            new_callable=AsyncMock,
-            return_value={"ok": True},
-        ) as sync_mock,
-    ):
-        await maybe_full_sync_gateway_on_online(
-            handler, "jid-1", previous_gateway_status="offline"
-        )
-    sync_mock.assert_awaited_once()
-
-
-@pytest.mark.asyncio
-async def test_skip_when_no_gateway_host():
-    handler = AsyncMock()
-    with (
-        patch(
-            "manager_server.manager_config_push.endpoint.require_gateway_endpoint",
-            new_callable=AsyncMock,
-            side_effect=ValueError("no gateway_host"),
-        ),
-        patch(
-            "manager_server.core.instance.instance_data_lifecycle.sync_data_to_gateway_on_register",
+            "manager_server.core.instance.instance_data_lifecycle.sync_data_to_gateway",
             new_callable=AsyncMock,
         ) as sync_mock,
+        patch(
+            "manager_server.core.instance.instance_service.bootstrap_gateway_log_masking",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "manager_server.core.template.push_template_to_gateway.rebuild_jid_template_ref_for_gateway",
+            new_callable=AsyncMock,
+        ),
+        patch(
+            "manager_server.core.instance.instance_service._push_cluster_identity",
+            new_callable=AsyncMock,
+        ),
     ):
         await maybe_full_sync_gateway_on_online(
             handler, "jid-1", previous_gateway_status="offline"
         )
     sync_mock.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_online_bootstrap_does_not_require_gateway_host():
+    handler = AsyncMock()
+    with (
+        patch(
+            "manager_server.core.instance.instance_data_lifecycle.sync_data_to_gateway",
+            new_callable=AsyncMock,
+        ) as sync_mock,
+        patch(
+            "manager_server.core.instance.instance_service.bootstrap_gateway_log_masking",
+            new_callable=AsyncMock,
+        ) as seed_mock,
+        patch(
+            "manager_server.core.template.push_template_to_gateway.rebuild_jid_template_ref_for_gateway",
+            new_callable=AsyncMock,
+        ) as rebuild_mock,
+        patch(
+            "manager_server.core.instance.instance_service._push_cluster_identity",
+            new_callable=AsyncMock,
+        ),
+    ):
+        await maybe_full_sync_gateway_on_online(
+            handler, "jid-1", previous_gateway_status="offline"
+        )
+    sync_mock.assert_not_awaited()
+    seed_mock.assert_awaited_once()
+    rebuild_mock.assert_awaited_once()

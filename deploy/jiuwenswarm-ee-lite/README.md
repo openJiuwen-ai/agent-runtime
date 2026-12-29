@@ -42,7 +42,7 @@ bash 60-seed.sh && bash 61-chat.sh   # 收到 chat.final 即全链打通
 | `./deploy.sh down` | 停运行面(按端口树杀,含 pod 子树) |
 | `./deploy.sh manager up` | 管理面+用户面拉起:identity(:8770)/ manager(:8765)/ manager_web(:19003)/ user_backend(:19013)/ user_web(:19012) |
 | `./deploy.sh manager down` | 停管理面+用户面 |
-| `./deploy.sh bind` | 配置绑定:播种实例链(实例/模型模板/Agent 模板+定义/**运行时模板**(单 pod 并发 20/scope 40)/授权/cluster_identity)——up+manager up 之后差的就是它;幂等,每次重建实例链 |
+| `./deploy.sh bind` | 配置绑定:播种实例链(实例/模型模板/Agent 与运行时模板发布/资源绑定/**集群发布下发**/授权/cluster_identity;运行时模板单 pod 并发 20、scope 400)——up+manager up 之后差的就是它;幂等,每次重建实例链 |
 | `./deploy.sh verify` | 端到端校验(基础套件):WS 准入握手/全链聊天/pod 拉起——快速确认链路可用;全部用例(含多租/契约/绑定)由 smoke 执行 |
 | `./deploy.sh status` | 一次性状态:8 服务(平面/PID/端口/HTTP)+ agentserver pod(scope/空闲/会话) |
 | `./deploy.sh status --watch` | 同上,每秒整屏刷新;`-w` 缩写,Ctrl+C 退出 |

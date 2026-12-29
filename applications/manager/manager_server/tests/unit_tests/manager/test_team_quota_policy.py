@@ -41,13 +41,10 @@ async def test_list_and_replay_preserve_org_compatibility_without_opening_corrup
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("existing", [False, True])
-async def test_upsert_normalizes_org_zero_before_gateway_and_create_or_update(existing):
+async def test_upsert_normalizes_org_zero_before_create_or_update(existing):
     handler = AsyncMock()
     handler.get.return_value = {"policy_id": "p", "cluster_id": "cluster"} if existing else None
     order = []
-
-    async def gateway(*_args):
-        order.append("gateway")
 
     async def save(_table, *args):
         order.append("save")
@@ -55,15 +52,15 @@ async def test_upsert_normalizes_org_zero_before_gateway_and_create_or_update(ex
 
     handler.create.side_effect = save
     handler.update.side_effect = save
-    with patch.object(policy, "gateway_request", new_callable=AsyncMock, side_effect=gateway) as push:
+    with patch.object(policy, "gateway_request", new_callable=AsyncMock) as push:
         result = await policy.TeamQuotaPolicyService(handler).upsert(
             cluster_id="cluster", policy_id="p", max_teams_per_user=3,
             max_teammates_per_team=7, max_teams_per_org=0,
         )
-    assert order == ["gateway", "save"]
+    assert order == ["save"]
+    push.assert_not_awaited()
     saved = (handler.update if existing else handler.create).await_args.args[-1]
-    body = push.await_args.args[3]
-    for item in (body, saved, result):
+    for item in (saved, result):
         assert item["max_teams_per_user"] == 3
         assert item["max_teammates_per_team"] == 7
         assert item["max_teams_per_org"] == INT32_MAX

@@ -3,7 +3,7 @@ import { useTranslation } from 'react-i18next';
 import { useAsync } from '../../hooks/useAsync';
 import { useClusterSetupProgress } from '../../hooks/useClusterSetupProgress';
 import { useNavigationGuard, useRouter } from '../../router';
-import { InstanceApi } from '../../services/api';
+import { InstanceApi, setClusterDraftScope } from '../../services/api';
 import type { InstanceDetail } from '../../types';
 import { guidedClusterWizardPath, type GuidedClusterStage } from '../../utils/clusterWizard';
 import { completedClusterSetupStages } from '../../utils/clusterSetupProgress';
@@ -16,6 +16,7 @@ import { WizardConnectionStep } from './WizardConnectionStep';
 import './GuidedClusterSetup.css';
 
 export function GuidedClusterSetup({ instanceId, stage }: { instanceId: string; stage: GuidedClusterStage }) {
+  if (instanceId) setClusterDraftScope(instanceId);
   const { t } = useTranslation();
   const { navigate, params } = useRouter();
   const instance = useAsync(() => InstanceApi.get(instanceId), [instanceId]);
@@ -29,7 +30,14 @@ export function GuidedClusterSetup({ instanceId, stage }: { instanceId: string; 
   const mounted = useRef(true);
   pendingRef.current = pending;
   stageRef.current = stage;
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => {
+    setClusterDraftScope(instanceId);
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      setClusterDraftScope(null);
+    };
+  }, [instanceId]);
   const updatePending = useCallback((step: number, busy: boolean) => setPending(value => value[step] === busy ? value : { ...value, [step]: busy }), []);
   const pending1 = useCallback((busy: boolean) => updatePending(1, busy), [updatePending]);
   const pending2 = useCallback((busy: boolean) => updatePending(2, busy), [updatePending]);

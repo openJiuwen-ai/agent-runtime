@@ -140,7 +140,7 @@ function ContainerBindingSelect({
         ))}
       </select>
       {(onView || onCreate) && <div className="mt-2 flex flex-wrap gap-2">
-        {onView && selected && <button type="button" className="btn ghost sm" onClick={onView}>{t('common.view', { defaultValue: '查看详情' })}</button>}
+        {onView && selected && <button type="button" className="btn ghost sm" onClick={onView}>{t('common.view')}</button>}
         {onCreate && <button type="button" className="btn sm" onClick={onCreate}>+ {t('containerTemplate.new')}</button>}
       </div>}
       {selected && (
@@ -166,15 +166,29 @@ interface Props {
   /** 编辑目标；null = 新建 */
   template: ServiceConfigTemplate | null;
   copyFrom?: ServiceConfigTemplate;
+  /** 覆盖弹窗/内嵌面板标题 */
+  title?: string;
+  /** 详情页由外层展示区块标题，隐藏卡片顶部标题栏 */
+  hideHeader?: boolean;
+  /** 详情页名称和描述改由标题旁编辑按钮维护 */
+  hideBasicInfo?: boolean;
   onClose: () => void;
   onSaved: (saved: ServiceConfigTemplate) => void;
 }
 
-export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, onSaved }: Props) {
-  const { t, i18n } = useTranslation();
+export function ServiceConfigTemplateModal({
+  open,
+  template,
+  copyFrom,
+  title,
+  hideHeader = false,
+  hideBasicInfo = false,
+  onClose,
+  onSaved,
+}: Props) {
+  const { t } = useTranslation();
   const inline = useInlineEditor();
   const presentation = useEditorPresentation();
-  const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
   const { markClean, isDirty } = useFormDirty(open);
   const [form, setForm] = useState<FormState>(() => runtimeTemplateForm());
   const [saving, setSaving] = useState(false);
@@ -313,7 +327,7 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
   };
 
   const submit = async () => {
-    if (!form.template_name.trim()) {
+    if (!hideBasicInfo && !form.template_name.trim()) {
       reject('template_name', requiredText(t('serviceConfigTemplate.templateName')));
       return;
     }
@@ -451,9 +465,13 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
     <>
       <Modal
         open={open && !containerModalOpen}
-        title={template ? t('serviceConfigTemplate.edit') : t('serviceConfigTemplate.new')}
+        title={
+          title
+          || (template ? t('serviceConfigTemplate.edit') : t('serviceConfigTemplate.new'))
+        }
+        hideHeader={hideHeader}
         onClose={onClose}
-        dirty={isDirty(form)}
+        dirty={presentation.readOnly ? false : isDirty(form)}
         size="lg"
         footer={
           <>
@@ -466,6 +484,7 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
       >
         <div className="runtime-template-form">
           <fieldset ref={fieldsRef} className="runtime-template-form__fields" disabled={saving}>
+            {hideBasicInfo ? null : (
             <section className="runtime-template-section">
               <GroupLabel>{t('serviceConfigTemplate.basicInfo')}</GroupLabel>
               <div className="runtime-template-grid">
@@ -494,6 +513,7 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
                 </div>
               </div>
             </section>
+            )}
 
             <section className="runtime-template-section">
               <div className="runtime-template-section__heading">
@@ -805,14 +825,14 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
           {inline && presentation.readOnly && <ReadOnlyEditorActions>
             {[form.main_container_id, ...form.sidecar_ids].filter((id, index, ids) => id && ids.indexOf(id) === index).map(id => <div className="inline-editor-linked-resources" key={id}>
               <strong>{id === form.main_container_id ? t('serviceConfigTemplate.mainContainerBinding') : t('serviceConfigTemplate.sidecarContainerBinding')}</strong>
-              <button type="button" className="btn sm" disabled={!catalogContainers.some(item => item.container_id === id)} onClick={() => void viewContainer(id)}>{tr('查看容器详情', 'View container details')} · {containerOptions.find(item => item.container_id === id)?.template_name ?? id}</button>
+              <button type="button" className="btn sm" disabled={!catalogContainers.some(item => item.container_id === id)} onClick={() => void viewContainer(id)}>{t('serviceConfigTemplate.viewContainerDetails')} · {containerOptions.find(item => item.container_id === id)?.template_name ?? id}</button>
             </div>)}
           </ReadOnlyEditorActions>}
         </div>
       </Modal>
       <EditorPresentationProvider readOnly={containerMode === 'view'} footer={containerMode === 'view' ? <>
-        <ModalCancelButton>{tr('返回运行时模板', 'Back to runtime template')}</ModalCancelButton>
-        {!presentation.readOnly && <button type="button" className="btn primary" onClick={() => setContainerMode('copy')}>{tr('复制并自定义', 'Copy and customize')}</button>}
+        <ModalCancelButton>{t('serviceConfigTemplate.backToRuntimeTemplate')}</ModalCancelButton>
+        {!presentation.readOnly && <button type="button" className="btn primary" onClick={() => setContainerMode('copy')}>{t('clusterWizard.common.copyAndCustomize')}</button>}
       </> : undefined}>
       <ContainerTemplateModal
         open={open && containerModalOpen}

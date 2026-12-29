@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""runtime online 全量 config_sync 触发条件。"""
+"""runtime online 不再全量 config_sync。"""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ async def test_skip_when_already_online():
 
 
 @pytest.mark.asyncio
-async def test_sync_when_pending_to_online():
+async def test_skip_sync_when_pending_to_online():
     handler = AsyncMock()
     with patch(
         "manager_server.core.instance_resource.runtime_config_sync.sync_runtime_config",
@@ -38,11 +38,11 @@ async def test_sync_when_pending_to_online():
         await maybe_full_sync_runtime_on_online(
             handler, "jid-1", previous_runtime_status="pending"
         )
-    sync_mock.assert_awaited_once_with(handler, "jid-1")
+    sync_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_sync_when_offline_to_online():
+async def test_skip_sync_when_offline_to_online():
     handler = AsyncMock()
     with patch(
         "manager_server.core.instance_resource.runtime_config_sync.sync_runtime_config",
@@ -52,38 +52,11 @@ async def test_sync_when_offline_to_online():
         await maybe_full_sync_runtime_on_online(
             handler, "jid-1", previous_runtime_status="offline"
         )
-    sync_mock.assert_awaited_once()
+    sync_mock.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_skip_when_endpoint_missing():
-    handler = AsyncMock()
-    with patch(
-        "manager_server.core.instance_resource.runtime_config_sync.sync_runtime_config",
-        new_callable=AsyncMock,
-        return_value={"skipped": True},
-    ) as sync_mock:
-        await maybe_full_sync_runtime_on_online(
-            handler, "jid-1", previous_runtime_status="offline"
-        )
-    sync_mock.assert_awaited_once_with(handler, "jid-1")
-
-
-@pytest.mark.asyncio
-async def test_failure_does_not_raise():
-    handler = AsyncMock()
-    with patch(
-        "manager_server.core.instance_resource.runtime_config_sync.sync_runtime_config",
-        new_callable=AsyncMock,
-        side_effect=RuntimeError("boom"),
-    ):
-        await maybe_full_sync_runtime_on_online(
-            handler, "jid-1", previous_runtime_status="offline"
-        )
-
-
-@pytest.mark.asyncio
-async def test_apply_health_probe_triggers_runtime_full_sync():
+async def test_apply_health_probe_triggers_runtime_online_handler():
     from manager_server.core.instance.instance_service import apply_health_probe_result
 
     handler = AsyncMock()

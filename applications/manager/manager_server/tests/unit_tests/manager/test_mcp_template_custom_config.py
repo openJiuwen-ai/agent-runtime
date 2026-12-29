@@ -77,6 +77,18 @@ async def test_mcp_extensions_are_published_and_updated_on_gateway(manager_api: 
         body for _jid, method, path, body in h.gateway_sim.calls
         if method == "POST" and path == "/api/v1/mcp-templates"
     ]
+    assert pushes == []
+
+    from manager_server.core.template.push_template_to_gateway import (
+        sync_referenced_templates_to_gateway,
+    )
+
+    h.gateway_sim.calls.clear()
+    await sync_referenced_templates_to_gateway(h.handler, jid)
+    pushes = [
+        body for _jid, method, path, body in h.gateway_sim.calls
+        if method == "POST" and path == "/api/v1/mcp-templates"
+    ]
     assert pushes[-1]["mcp_entry"] == _ENTRY
 
     changed = {**_ENTRY, "dynamic_token_url": f"{_TOKEN_URL}?revision=2"}
@@ -86,4 +98,5 @@ async def test_mcp_extensions_are_published_and_updated_on_gateway(manager_api: 
         body for _jid, method, path, body in h.gateway_sim.calls
         if method == "PATCH" and path == f"/api/v1/mcp-templates/{tid}"
     ]
-    assert updates[-1]["mcp_entry"] == changed
+    assert updates == []
+    assert (await h.http.get(f"/api/v1/mcp-templates/{tid}")).json()["data"]["mcp_entry"] == changed

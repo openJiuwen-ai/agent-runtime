@@ -8,6 +8,7 @@ interface AgentResourceUpdate {
   enabled: boolean;
   expires_at: string | null;
   data: Record<string, unknown> | null;
+  ref_version: string | null;
 }
 
 interface ServiceResourceUpdate extends AgentResourceUpdate {
@@ -27,6 +28,7 @@ export function agentResourceUpdateBody(
     enabled: resource.enabled,
     expires_at: resource.expires_at ?? null,
     data: resource.data ?? null,
+    ref_version: resource.ref_version ?? null,
     ...changes,
   };
 }

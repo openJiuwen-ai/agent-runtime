@@ -61,7 +61,7 @@ _CLUSTER_ID_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9_-]{0,62}[A-Za-z0-9])?$")
 _HOST_MAX_LEN = 512
 _NAMESPACE_MAX_LEN = 64
 
-# gateway_status / runtime_status 从这些状态切到 online 时触发全量配置下发
+# gateway_status / runtime_status 从这些状态切到 online 时做上线准备
 _GATEWAY_STATUS_NEEDS_FULL_SYNC = frozenset({"pending", "offline"})
 _RUNTIME_STATUS_NEEDS_FULL_SYNC = frozenset({"pending", "offline"})
 
@@ -290,37 +290,33 @@ async def bootstrap_gateway_log_masking(
     handler: DBHandler,
     cluster_id: str,
 ) -> None:
-    """Gateway 首次上线：MDB builtin 种子 + bulk push 到 GDB（``op=sync``）。"""
+    """Gateway 首次上线：只在 Manager 库写入 builtin 脱敏规则。
+
+    配置下发延后到集群配置下发，上线本身不推 Gateway。
+    """
     jid = str(cluster_id or "").strip()
     if not jid:
         return
     try:
         from manager_server.core.application_config.log_masking_rule import (
-            push_log_masking_rules_sync_to_gateway,
             seed_builtin_log_masking_rules,
         )
 
-        if not await is_log_masking_seeded(handler, jid):
-            seeded = await seed_builtin_log_masking_rules(handler, jid)
-            await merge_instance_data(handler, jid, {_LOG_MASKING_SEEDED_KEY: True})
-            if seeded:
-                logger.info(
-                    "[Instance] seeded %d builtin log_masking_rule row(s) for %s",
-                    seeded,
-                    jid,
-                )
-            else:
-                logger.info(
-                    "[Instance] log_masking builtin seed completed for %s (no new rows)",
-                    jid,
-                )
-        sync_ack = await push_log_masking_rules_sync_to_gateway(handler, jid)
-        logger.info(
-            "[Instance] log_masking_rule sync on gateway online cluster_id=%s "
-            "success=%s",
-            jid,
-            sync_ack.get("success_flag"),
-        )
+        if await is_log_masking_seeded(handler, jid):
+            return
+        seeded = await seed_builtin_log_masking_rules(handler, jid)
+        await merge_instance_data(handler, jid, {_LOG_MASKING_SEEDED_KEY: True})
+        if seeded:
+            logger.info(
+                "[Instance] seeded %d builtin log_masking_rule row(s) for %s",
+                seeded,
+                jid,
+            )
+        else:
+            logger.info(
+                "[Instance] log_masking builtin seed completed for %s (no new rows)",
+                jid,
+            )
     except Exception:
         logger.warning(
             "[Instance] log_masking_rule bootstrap failed for %s",
@@ -344,8 +340,9 @@ async def maybe_full_sync_gateway_on_online(
     *,
     previous_gateway_status: str | None,
 ) -> None:
-    """``gateway_status`` 从 pending/offline → online 时全量下发配置。
+    """``gateway_status`` 从 pending/offline → online 时只做 Manager 侧准备。
 
+    模板、应用配置、配额等不下发到 Gateway；真正下发延后到集群配置下发。
     失败只记日志，不影响心跳 / 状态更新本身。
     """
     prev = str(previous_gateway_status or "").strip().lower()
@@ -355,36 +352,23 @@ async def maybe_full_sync_gateway_on_online(
     if not jid:
         return
 
-    from manager_server.manager_config_push.endpoint import require_gateway_endpoint
-    from manager_server.core.instance.instance_data_lifecycle import (
-        sync_data_to_gateway_on_register,
+    from manager_server.core.template.push_template_to_gateway import (
+        rebuild_jid_template_ref_for_gateway,
     )
 
     try:
-        await require_gateway_endpoint(jid)
-    except ValueError:
+        await bootstrap_gateway_log_masking(handler, jid)
+        await rebuild_jid_template_ref_for_gateway(handler, jid)
+        await _push_cluster_identity(handler, jid)
         logger.info(
-            "[Instance] skip full sync on online: no gateway_host "
-            "cluster_id=%s prev_status=%s",
-            jid,
-            prev,
-        )
-        return
-    try:
-        results = await sync_data_to_gateway_on_register(handler, jid)
-        quota_results = results.get("quota_policies", {})
-        if any(outcome["failed_policy_ids"] for outcome in quota_results.values()):
-            logger.warning("Gateway configuration sync partially failed cluster_id=%s", jid)
-            return
-        logger.info(
-            "[Instance] full sync after gateway online cluster_id=%s "
+            "[Instance] local bootstrap after gateway online cluster_id=%s "
             "prev_status=%s",
             jid,
             prev,
         )
     except Exception:
         logger.warning(
-            "[Instance] full sync failed after gateway online cluster_id=%s "
+            "[Instance] local bootstrap failed after gateway online cluster_id=%s "
             "prev_status=%s",
             jid,
             prev,
@@ -398,12 +382,9 @@ async def maybe_full_sync_runtime_on_online(
     *,
     previous_runtime_status: str | None,
 ) -> None:
-    """``runtime_status`` 从 pending/offline → online 时全量 ``config_sync``。
+    """``runtime_status`` 从 pending/offline → online 时不下发 Runtime 配置。
 
-    与 Gateway 的 ``maybe_full_sync_gateway_on_online`` 对称：离线期间 Manager
-    对服务配置模板的变更不会推到 Runtime，须在 Runtime 重新上线时补齐。
-
-    失败只记日志，不影响探活 / 状态更新本身。
+    服务配置模板变更随集群配置下发，Runtime 重新上线时不再补推 ``config_sync``。
     """
     prev = str(previous_runtime_status or "").strip().lower()
     if prev not in _RUNTIME_STATUS_NEEDS_FULL_SYNC:
@@ -411,35 +392,13 @@ async def maybe_full_sync_runtime_on_online(
     jid = str(cluster_id or "").strip()
     if not jid:
         return
-
-    from manager_server.core.instance_resource.runtime_config_sync import (
-        sync_runtime_config,
+    _ = handler
+    logger.info(
+        "[Instance] skip runtime config sync after online cluster_id=%s "
+        "prev_status=%s",
+        jid,
+        prev,
     )
-
-    try:
-        result = await sync_runtime_config(handler, jid)
-        if isinstance(result, dict) and result.get("skipped"):
-            logger.info(
-                "[Instance] skip runtime full sync on online: "
-                "no runtime endpoint cluster_id=%s prev_status=%s",
-                jid,
-                prev,
-            )
-            return
-        logger.info(
-            "[Instance] full sync after runtime online cluster_id=%s "
-            "prev_status=%s",
-            jid,
-            prev,
-        )
-    except Exception:
-        logger.warning(
-            "[Instance] full sync failed after runtime online cluster_id=%s "
-            "prev_status=%s",
-            jid,
-            prev,
-            exc_info=True,
-        )
 
 
 async def apply_health_probe_result(
@@ -451,8 +410,8 @@ async def apply_health_probe_result(
 ) -> bool:
     """根据 Manager 主动探活结果更新对应侧 status / last_alive。
 
-    - alive：置 online，刷新 last_alive；Gateway / Runtime 从 pending/offline → online
-      时各自全量下发（Gateway → WS bootstrap；Runtime → config_sync）
+    - alive：置 online，刷新 last_alive；Gateway 从 pending/offline → online
+      时只做 Manager 侧种子与索引重建，配置下发延后到集群配置下发
     - 失败：仅当当前为 online 时置 offline；pending 保持不变
     """
     jid = str(cluster_id or "").strip()
@@ -894,6 +853,4 @@ class InstanceService:
             _INSTANCE_TABLE, {"cluster_id": jid}, updates
         ) is None:
             return None
-        if "cluster_name" in updates or "namespace" in updates:
-            await _push_cluster_identity(self._handler, jid)
         return await self.get(jid)

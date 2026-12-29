@@ -9,10 +9,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 
 from manager_server.core.template.push_template_to_gateway import (
     count_agent_template_reference_counts,
-    delete_template_on_referencing_gateways,
-    reconcile_a2a_projection_on_referencing_gateways,
     slot_template_pairs_from_template_ref,
-    update_template_on_referencing_gateways,
 )
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.template_ref import read_template_ref_from_row
@@ -169,13 +166,7 @@ class A2AAccessPolicyTemplateService:
         row = await self._handler.update(_TABLE, {"policy_id": policy_id}, updates)
         if row is None:
             return None
-        sync_payload = row_to_sync(row)
-        sync_payload.pop("policy_id", None)
-        await update_template_on_referencing_gateways(
-            self._handler, "a2a_access_policies", policy_id, sync_payload
-        )
         counts = await self._reference_counts()
-        await reconcile_a2a_projection_on_referencing_gateways(self._handler, policy_id)
         return row_to_out(row, reference_count=counts.get(policy_id, 0))
 
     async def delete(self, policy_id: str) -> bool:
@@ -198,7 +189,4 @@ class A2AAccessPolicyTemplateService:
             if len(agent_templates) < _REFERENCE_SCAN_PAGE_SIZE:
                 break
             offset += len(agent_templates)
-        await delete_template_on_referencing_gateways(
-            self._handler, "a2a_access_policies", policy_id
-        )
         return await self._handler.delete(_TABLE, {"policy_id": policy_id})

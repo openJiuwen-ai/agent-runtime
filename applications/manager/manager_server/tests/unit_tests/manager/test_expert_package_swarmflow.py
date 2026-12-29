@@ -11,8 +11,6 @@ expert_package_template 不再读写该配置：请求体拒绝 swarmflow 键、
 from __future__ import annotations
 
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
-
 import pytest
 from pydantic import ValidationError
 from openjiuwen_runtime.foundation.db.sqlite_handler import SQLiteHandler
@@ -127,12 +125,7 @@ def test_expert_package_template_def_keeps_swarmflow_column() -> None:
 
 
 @pytest.mark.asyncio
-async def test_service_persists_without_swarmflow(tmp_path, monkeypatch) -> None:
-    monkeypatch.setattr(
-        "manager_server.core.template.expert_package_template."
-        "update_template_on_referencing_gateways",
-        AsyncMock(),
-    )
+async def test_service_persists_without_swarmflow(tmp_path) -> None:
     handler = SQLiteHandler(str(tmp_path / "manager.db"))
     await handler.connect()
     await init_all_tables(handler)

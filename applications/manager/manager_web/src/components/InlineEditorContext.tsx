@@ -30,13 +30,20 @@ export function useInlineEditor() {
 
 interface EditorPresentation {
   readOnly?: boolean;
+  /** 嵌入详情页等场景：隐藏内联面板头部的返回按钮 */
+  embedded?: boolean;
   footer?: ReactNode;
 }
 const EditorPresentationContext = createContext<EditorPresentation>({});
 
 /** Shows a complete existing form as a read-only resource preview without maintaining a second form. */
-export function EditorPresentationProvider({ children, readOnly, footer }: EditorPresentation & { children: ReactNode }) {
-  const value = useMemo(() => ({ readOnly, footer }), [readOnly, footer]);
+export function EditorPresentationProvider({
+  children,
+  readOnly,
+  embedded,
+  footer,
+}: EditorPresentation & { children: ReactNode }) {
+  const value = useMemo(() => ({ readOnly, embedded, footer }), [readOnly, embedded, footer]);
   return <EditorPresentationContext.Provider value={value}>{children}</EditorPresentationContext.Provider>;
 }
 

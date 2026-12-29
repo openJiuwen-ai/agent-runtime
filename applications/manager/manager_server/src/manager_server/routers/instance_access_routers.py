@@ -9,15 +9,18 @@ from __future__ import annotations
 
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 
 from manager_server.core.authz import count_org_references, count_user_references
+from manager_server.core.config_version.cluster_draft_ops import draft_ops
+from manager_server.core.config_version.draft_scope import require_user_id, wants_config_draft
 from manager_server.core.instance_access import org_gateway_service, user_gateway_service
+from manager_server.core.instance_access.instance_grant_service import SUBJECT_ORG, SUBJECT_USER
 
 from manager_server.infrastructure.db import get_db_handler
 from manager_server.infrastructure.cluster_id import validate_cluster_id
-from manager_server.routers.auth_guards import require_admin
+from manager_server.routers.auth_guards import CurrentUser, require_admin
 from manager_server.schemas.common_schemas import ResponseModel
 from manager_server.schemas.instance_access_schemas import (
     InstanceBindBody,
@@ -50,9 +53,14 @@ instance_grant_router = APIRouter(dependencies=[Depends(require_admin)])
 
 # ---------- 用户 ↔ 实例 ----------
 @instance_grant_router.get("/{cluster_id}/users", response_model=ResponseModel)
-async def list_instance_user_grants(cluster_id: str, handler: _Handler):
+async def list_instance_user_grants(
+    cluster_id: str, request: Request, current: CurrentUser, handler: _Handler
+):
     jid = await _jid(handler, cluster_id)
-    items = await user_gateway_service(handler).list_grants(jid)
+    if wants_config_draft(request):
+        items = await draft_ops(handler, jid, require_user_id(current)).list_grants(SUBJECT_USER)
+    else:
+        items = await user_gateway_service(handler).list_grants(jid)
     return _ok({
         "items": items,
         "user_ids": [str(x.get("subject_id") or "") for x in items],
@@ -61,15 +69,31 @@ async def list_instance_user_grants(cluster_id: str, handler: _Handler):
 
 @instance_grant_router.post("/{cluster_id}/users", response_model=ResponseModel)
 async def grant_instance_users(
-    cluster_id: str, body: InstanceBindBody, handler: _Handler, user: _Admin
+    cluster_id: str,
+    body: InstanceBindBody,
+    request: Request,
+    handler: _Handler,
+    user: _Admin,
+    current: CurrentUser,
 ):
     jid = await _jid(handler, cluster_id)
     try:
+        if wants_config_draft(request):
+            return _ok(
+                await draft_ops(handler, jid, require_user_id(current)).bind_grants(
+                    SUBJECT_USER,
+                    body.ids,
+                    granted_by=_granted_by(current),
+                    login_policy=body.login_policy,
+                    expires_at=body.expires_at,
+                    enabled=body.enabled,
+                )
+            )
         return _ok(
             await user_gateway_service(handler).bind(
                 jid,
                 body.ids,
-                granted_by=_granted_by(user),
+                granted_by=_granted_by(user) or _granted_by(current),
                 login_policy=body.login_policy,
                 expires_at=body.expires_at,
                 enabled=body.enabled,
@@ -84,20 +108,33 @@ async def update_instance_user_grant(
     cluster_id: str,
     user_id: str,
     body: InstanceGrantUpdateBody,
+    request: Request,
     handler: _Handler,
     user: _Admin,
+    current: CurrentUser,
 ):
     jid = await _jid(handler, cluster_id)
     try:
-        row = await user_gateway_service(handler).update_grant(
-            jid,
-            user_id,
-            enabled=body.enabled,
-            login_policy=body.login_policy,
-            expires_at=body.expires_at,
-            clear_expires_at=body.clear_expires_at,
-            granted_by=_granted_by(user),
-        )
+        if wants_config_draft(request):
+            row = await draft_ops(handler, jid, require_user_id(current)).update_grant(
+                SUBJECT_USER,
+                user_id,
+                enabled=body.enabled,
+                login_policy=body.login_policy,
+                expires_at=body.expires_at,
+                clear_expires_at=body.clear_expires_at,
+                granted_by=_granted_by(current),
+            )
+        else:
+            row = await user_gateway_service(handler).update_grant(
+                jid,
+                user_id,
+                enabled=body.enabled,
+                login_policy=body.login_policy,
+                expires_at=body.expires_at,
+                clear_expires_at=body.clear_expires_at,
+                granted_by=_granted_by(user) or _granted_by(current),
+            )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     if row is None:
@@ -106,16 +143,25 @@ async def update_instance_user_grant(
 
 
 @instance_grant_router.delete("/{cluster_id}/users", response_model=ResponseModel)
-async def revoke_instance_user_grants(cluster_id: str, body: InstanceUnbindBody, handler: _Handler):
+async def revoke_instance_user_grants(
+    cluster_id: str, body: InstanceUnbindBody, request: Request, current: CurrentUser, handler: _Handler
+):
     jid = await _jid(handler, cluster_id)
+    if wants_config_draft(request):
+        return _ok(await draft_ops(handler, jid, require_user_id(current)).unbind_grants(SUBJECT_USER, body.ids))
     return _ok(await user_gateway_service(handler).unbind(jid, body.ids))
 
 
 # ---------- 组织 ↔ 实例 ----------
 @instance_grant_router.get("/{cluster_id}/orgs", response_model=ResponseModel)
-async def list_instance_org_grants(cluster_id: str, handler: _Handler):
+async def list_instance_org_grants(
+    cluster_id: str, request: Request, current: CurrentUser, handler: _Handler
+):
     jid = await _jid(handler, cluster_id)
-    items = await org_gateway_service(handler).list_grants(jid)
+    if wants_config_draft(request):
+        items = await draft_ops(handler, jid, require_user_id(current)).list_grants(SUBJECT_ORG)
+    else:
+        items = await org_gateway_service(handler).list_grants(jid)
     return _ok({
         "items": items,
         "group_ids": [str(x.get("subject_id") or "") for x in items],
@@ -124,15 +170,31 @@ async def list_instance_org_grants(cluster_id: str, handler: _Handler):
 
 @instance_grant_router.post("/{cluster_id}/orgs", response_model=ResponseModel)
 async def grant_instance_orgs(
-    cluster_id: str, body: InstanceBindBody, handler: _Handler, user: _Admin
+    cluster_id: str,
+    body: InstanceBindBody,
+    request: Request,
+    handler: _Handler,
+    user: _Admin,
+    current: CurrentUser,
 ):
     jid = await _jid(handler, cluster_id)
     try:
+        if wants_config_draft(request):
+            return _ok(
+                await draft_ops(handler, jid, require_user_id(current)).bind_grants(
+                    SUBJECT_ORG,
+                    body.ids,
+                    granted_by=_granted_by(current),
+                    login_policy=body.login_policy,
+                    expires_at=body.expires_at,
+                    enabled=body.enabled,
+                )
+            )
         return _ok(
             await org_gateway_service(handler).bind(
                 jid,
                 body.ids,
-                granted_by=_granted_by(user),
+                granted_by=_granted_by(user) or _granted_by(current),
                 login_policy=body.login_policy,
                 expires_at=body.expires_at,
                 enabled=body.enabled,
@@ -147,20 +209,33 @@ async def update_instance_org_grant(
     cluster_id: str,
     group_id: str,
     body: InstanceGrantUpdateBody,
+    request: Request,
     handler: _Handler,
     user: _Admin,
+    current: CurrentUser,
 ):
     jid = await _jid(handler, cluster_id)
     try:
-        row = await org_gateway_service(handler).update_grant(
-            jid,
-            group_id,
-            enabled=body.enabled,
-            login_policy=body.login_policy,
-            expires_at=body.expires_at,
-            clear_expires_at=body.clear_expires_at,
-            granted_by=_granted_by(user),
-        )
+        if wants_config_draft(request):
+            row = await draft_ops(handler, jid, require_user_id(current)).update_grant(
+                SUBJECT_ORG,
+                group_id,
+                enabled=body.enabled,
+                login_policy=body.login_policy,
+                expires_at=body.expires_at,
+                clear_expires_at=body.clear_expires_at,
+                granted_by=_granted_by(current),
+            )
+        else:
+            row = await org_gateway_service(handler).update_grant(
+                jid,
+                group_id,
+                enabled=body.enabled,
+                login_policy=body.login_policy,
+                expires_at=body.expires_at,
+                clear_expires_at=body.clear_expires_at,
+                granted_by=_granted_by(user) or _granted_by(current),
+            )
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
     if row is None:
@@ -169,8 +244,12 @@ async def update_instance_org_grant(
 
 
 @instance_grant_router.delete("/{cluster_id}/orgs", response_model=ResponseModel)
-async def revoke_instance_org_grants(cluster_id: str, body: InstanceUnbindBody, handler: _Handler):
+async def revoke_instance_org_grants(
+    cluster_id: str, body: InstanceUnbindBody, request: Request, current: CurrentUser, handler: _Handler
+):
     jid = await _jid(handler, cluster_id)
+    if wants_config_draft(request):
+        return _ok(await draft_ops(handler, jid, require_user_id(current)).unbind_grants(SUBJECT_ORG, body.ids))
     return _ok(await org_gateway_service(handler).unbind(jid, body.ids))
 
 

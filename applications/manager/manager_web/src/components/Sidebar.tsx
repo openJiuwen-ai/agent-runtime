@@ -58,10 +58,9 @@ function Chevron({ open }: { open: boolean }) {
 }
 
 export function Sidebar() {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { path, navigate } = useRouter();
   const { user } = useAuth();
-  const zh = i18n.language.startsWith('zh');
   const missingLabel = useGuideMissingLabel();
   const admin = isPlatformAdmin(user);
 
@@ -317,7 +316,9 @@ export function Sidebar() {
           icon: icon('M9 12l2 2 4-4M7 3h10a2 2 0 012 2v14l-4-2-4 2-4-2-4 2V5a2 2 0 012-2z'),
         },
       ],
-      show: isApprovalEnabled(user) && (admin || hasPermission(user, 'approval:read')),
+      show:
+        admin ||
+        (isApprovalEnabled(user) && hasPermission(user, 'approval:read')),
     },
   ];
 
@@ -384,7 +385,7 @@ export function Sidebar() {
   const visibleGroups = groups.filter((group) => group.show && group.items.length > 0);
 
   return (
-    <aside className="nav manager-nav" aria-label={zh ? '主导航' : 'Main navigation'}>
+    <aside className="nav manager-nav" aria-label={t('nav.mainNavigation')}>
       {admin && (
         <div className="space-y-1">
           {topItems.map((item) => renderItem(item))}

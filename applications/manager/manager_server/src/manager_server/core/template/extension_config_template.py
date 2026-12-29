@@ -10,8 +10,6 @@ from manager_server.core.template.push_template_to_gateway import (
     assert_template_deletable,
     assert_template_not_referenced,
     count_agent_template_reference_counts,
-    update_template_on_referencing_gateways,
-    delete_template_on_referencing_gateways,
 )
 from manager_server.infrastructure.common import resolve_order_by
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, utc_now
@@ -242,12 +240,6 @@ class ExtensionConfigTemplateService:
                 updates["hook_config"], hook_type=hook_type
             )
 
-        await update_template_on_referencing_gateways(
-            self._handler,
-            "extension_config_templates",
-            template_id,
-            updates,
-        )
         payload = dict(updates)
         payload["updated_at"] = utc_now()
         row = await self._handler.update(
@@ -264,10 +256,5 @@ class ExtensionConfigTemplateService:
             return False
         await assert_template_deletable(
             self._handler, template_id, "extension_config_templates"
-        )
-        await delete_template_on_referencing_gateways(
-            self._handler,
-            "extension_config_templates",
-            template_id,
         )
         return await self._handler.delete(_TABLE, {"template_id": template_id})

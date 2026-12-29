@@ -6,7 +6,6 @@ import { useListSearch } from '../../../hooks/useListSearch';
 import type { LogMaskingRule } from '../../../types';
 import { Empty } from '../../../components/Empty';
 import { ConfirmDialog } from '../../../components/ConfirmDialog';
-import { ConfigRefreshCostHint } from '../../../components/ConfigRefreshCostHint';
 import { Modal, ModalCancelButton } from '../../../components/Modal';
 import { LimitedTextInput } from '../../../components/LimitedTextInput';
 import { Pagination } from '../../../components/Pagination';
@@ -20,6 +19,7 @@ import {
 import { ListSearchInput } from '../../../components/ListSearchInput';
 import { HintTooltip } from '../../../components/HintTooltip';
 import { toast } from '../../../stores/uiStore';
+import { bumpGuideRevision } from '../../../stores/guideStore';
 import { formatTime, truncate } from '../../../utils/format';
 import { INT32_MAX, INT32_MIN, isInt32 } from '../../../utils/intBounds';
 
@@ -192,6 +192,7 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
         await LogMaskingRuleApi.create(instanceId, body);
       }
       toast('success', t('success.saved'));
+      bumpGuideRevision();
       setModalOpen(false);
       void reload();
     } catch (e) {
@@ -214,6 +215,7 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
         setItems((list) => list.filter((item) => item.rule_id !== row.rule_id));
       }
       toast('success', t('success.saved'));
+      bumpGuideRevision();
     } catch (e) {
       setItems((list) =>
         list.map((item) => (item.rule_id === row.rule_id ? { ...item, enabled: previous } : item)),
@@ -245,10 +247,6 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
           >
             + {t('instanceConfig.logMasking.new')}
           </button>
-        </div>
-
-        <div className="cluster-setting-list__hint">
-          <ConfigRefreshCostHint />
         </div>
 
         <div className="cluster-setting-list__table">
@@ -531,19 +529,18 @@ export function LogMaskingTab({ instanceId }: { instanceId: string }) {
             </div>
           </div>
         </div>
-        <ConfigRefreshCostHint />
       </Modal>
 
       <ConfirmDialog
         open={!!delTarget}
         message={t('instanceConfig.logMasking.deleteConfirm')}
         danger
-        costHint
         onConfirm={async () => {
           if (!delTarget) return;
           try {
             await LogMaskingRuleApi.remove(instanceId, delTarget.rule_id);
             toast('success', t('success.deleted'));
+            bumpGuideRevision();
             void reload();
           } catch (e) {
             toast('danger', t('errors.deleteFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }));

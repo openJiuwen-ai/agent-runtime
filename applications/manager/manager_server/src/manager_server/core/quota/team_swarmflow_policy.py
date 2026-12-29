@@ -1,4 +1,4 @@
-"""Team swarmflow 策略：先推 Gateway 再写 Manager（与团队配额同一推送顺序）。"""
+"""Team swarmflow 策略：保存只写 Manager；Gateway 同步延后到集群配置下发。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 
 from manager_server.infrastructure.match_expr import validate_match_expr
 from manager_server.infrastructure.utils import new_uuid4, utc_now
-from manager_server.manager_config_push import gateway_request
 from manager_server.models.quota_models import TEAM_SWARMFLOW_POLICY_TABLE_DEF
 from manager_server.schemas.template_schemas import SwarmflowConfig
 
@@ -136,10 +135,6 @@ class TeamSwarmflowPolicyService:
             "updated_at": now,
             "updated_by": actor_id,
         }
-        try:
-            await gateway_request(cid, "PUT", _GATEWAY, _gateway_body(row))
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
         if existing is None:
             row["created_at"] = now
             row["created_by"] = actor_id
@@ -157,13 +152,4 @@ class TeamSwarmflowPolicyService:
             return
         if str(_g(existing, "cluster_id") or "") != cluster_id.strip():
             raise ValueError("policy not found")
-        try:
-            await gateway_request(
-                cluster_id.strip(),
-                "DELETE",
-                f"{_GATEWAY}/{pid}",
-                {},
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
         await self._handler.delete(_TABLE, {"policy_id": pid})

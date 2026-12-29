@@ -88,7 +88,6 @@ async def test_source_config_update_disable_blocked_when_referenced(monkeypatch)
     )
     handler.update = AsyncMock()
     service = SourceConfigTemplateService(handler)
-    push = AsyncMock()
 
     async def _raise_in_use(*_args, **_kwargs):
         raise TemplateInUseError(
@@ -102,11 +101,6 @@ async def test_source_config_update_disable_blocked_when_referenced(monkeypatch)
         "manager_server.core.template.source_config_template.assert_template_not_referenced",
         _raise_in_use,
     )
-    monkeypatch.setattr(
-        "manager_server.core.template.source_config_template."
-        "update_template_on_referencing_gateways",
-        push,
-    )
 
     with pytest.raises(TemplateInUseError) as exc:
         await service.update(
@@ -116,5 +110,4 @@ async def test_source_config_update_disable_blocked_when_referenced(monkeypatch)
 
     assert exc.value.count == 1
     assert "cannot disable template" in str(exc.value)
-    push.assert_not_awaited()
     handler.update.assert_not_awaited()

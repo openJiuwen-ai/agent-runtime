@@ -1,5 +1,5 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
-"""集群默认模型回复语言：先推 Gateway ``__default__``，成功后再写 Manager 镜像。无 DELETE。"""
+"""集群默认模型回复语言：保存只写 Manager 镜像；Gateway 同步延后到集群配置下发。无 DELETE。"""
 
 from __future__ import annotations
 
@@ -92,16 +92,6 @@ class ModelResponseLanguageDefaultService:
 
         token = _require_language(model_response_language)
         now = utc_now()
-        try:
-            await gateway_request(
-                cluster_id,
-                "PUT",
-                _GATEWAY_PATH,
-                {"model_response_language": token},
-            )
-        except Exception as exc:
-            raise ValueError(f"failed to sync to gateway: {exc}") from exc
-
         existing = await self._handler.get(_TABLE, {"cluster_id": cluster_id})
         if existing is not None:
             updated = await self._handler.update(

@@ -50,8 +50,7 @@ export function McpTemplatesPage({
   header?: ReactNode;
   tabs?: ReactNode;
 } = {}) {
-  const { t, i18n } = useTranslation();
-  const zh = i18n.language.startsWith('zh');
+  const { t } = useTranslation();
   const { navigate } = useRouter();
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(20);
@@ -312,10 +311,8 @@ export function McpTemplatesPage({
         {!embedded && (
           <WorkspaceNote title={t('mcpTemplate.title')}>
             {t('mcpTemplate.subtitle')}
-            {zh ? '。' : '. '}
-            {zh
-              ? '保存后，在 Agent 或集群配置中引用；修改已被引用的资源前，请先查看关联模板和集群。'
-              : 'Reference saved resources from an Agent or cluster configuration. Review linked templates and clusters before changing a referenced resource.'}
+            {t('common.sentenceEnd')}
+            {t('common.referenceSavedResourcesFromAnAgent')}
           </WorkspaceNote>
         )}
       </div>

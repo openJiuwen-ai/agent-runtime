@@ -18,54 +18,10 @@ import {
   type TemplateRefEditorSlot,
   type TemplateRefMap,
 } from '../utils/templateRef';
+import { SLOT_CONFIG_PATH, SLOT_HINT_PAGE_KEY } from '../utils/slotCatalogNav';
 
 import { loadTemplateOptions, type TemplateOption, type TemplateOptionMap } from '../services/templateOptions';
 export { loadTemplateOptions } from '../services/templateOptions';
-
-/** 槽位 → 对应资源管理页路径（用于「前往 xxx 页添加配置」引导跳转） */
-const SLOT_CONFIG_PATH: Record<string, string> = {
-  default_model: '/model-templates',
-  video_model: '/model-templates',
-  audio_model: '/model-templates',
-  vision_model: '/model-templates',
-  image_gen_model: '/model-templates',
-  embedding_model: '/embedding-templates',
-  skill_prebuilt: '/skill-prebuilt-templates',
-  expert_package: '/expert-package-templates',
-  extension_config: '/extension-config-templates',
-  mcp: '/mcp-templates',
-  source_config: '/skill-prebuilt-templates?tab=sources',
-  connector_source: '/mcp-templates?tab=sources',
-  permissions: '/safety-guardrails',
-  execution_guard: '/execution-guard-templates',
-  advanced_config: '/advanced-config-templates',
-  a2ui: '/a2ui-templates',
-  recommendation: '/recommendation-templates',
-  react: '/react-templates',
-  // A2A 管理页暂隐藏：不展示「前往 A2A 管理」死链
-};
-
-/** 槽位 → 引导页面名称（用于「前往 {页面} 页面 →」链接文案） */
-const SLOT_HINT_PAGE_KEY: Record<string, string> = {
-  default_model: 'modelTemplate.title',
-  video_model: 'modelTemplate.title',
-  audio_model: 'modelTemplate.title',
-  vision_model: 'modelTemplate.title',
-  image_gen_model: 'modelTemplate.title',
-  embedding_model: 'embeddingTemplate.title',
-  skill_prebuilt: 'skillWhitelistTemplate.title',
-  expert_package: 'expertPackageTemplate.title',
-  extension_config: 'extensionTemplate.title',
-  mcp: 'mcpTemplate.title',
-  source_config: 'skillsHub.tabSources',
-  connector_source: 'mcpConnectors.tabSources',
-  permissions: 'safetyGuardrails.title',
-  execution_guard: 'executionGuardrails.title',
-  advanced_config: 'advancedConfigTemplates.title',
-  a2ui: 'a2uiTemplates.title',
-  recommendation: 'recommendationTemplates.title',
-  react: 'reactTemplates.title',
-};
 
 function SelectChevron({ open = false }: { open?: boolean }) {
   return (
@@ -96,6 +52,10 @@ interface TemplateRefEditorProps {
   value: TemplateRefMap;
   onChange: (value: TemplateRefMap) => void;
   refreshNonce?: number;
+  /** 隐藏内置标题行（由外层统一放标题与刷新/保存） */
+  hideHeading?: boolean;
+  /** 变化时触发模板选项重新加载，供外层刷新按钮使用 */
+  reloadToken?: number;
 }
 
 function extractTemplateIds(refs: string[] | undefined): string[] {
@@ -335,11 +295,12 @@ export function TemplateRefEditor({
   value,
   onChange,
   refreshNonce = 0,
+  hideHeading = false,
+  reloadToken = 0,
 }: TemplateRefEditorProps) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const inline = useInlineEditor();
   const presentation = useEditorPresentation();
-  const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
   const [editor, setEditor] = useState(() => editorValueFromMap(value));
   const extraSlotsRef = useRef<TemplateRefMap>(extraSlotsFromMap(value));
   const [templateOptions, setTemplateOptions] = useState<TemplateOptionMap>({ sourceKindById: {} });
@@ -349,6 +310,9 @@ export function TemplateRefEditor({
   const [optionalOpen, setOptionalOpen] = useState(false);
   const [resourceEditor, setResourceEditor] = useState<{ slot: TemplateRefEditorSlot; templateId?: string } | null>(null);
   useEffect(() => { if (expandOptional) setOptionalOpen(true); }, [expandOptional]);
+  useEffect(() => {
+    if (reloadToken > 0) setRevision((v) => v + 1);
+  }, [reloadToken]);
 
   const emit = useCallback(
     (next: Record<TemplateRefEditorSlot, string[]>, changedSlot: TemplateRefEditorSlot) => {
@@ -396,29 +360,29 @@ export function TemplateRefEditor({
   };
   const emptyMessage = loadingTemplates
     ? t('policies.templateRef.loadingTemplates')
-    : loadError ? tr('模版加载失败，请刷新重试', 'Templates failed to load. Refresh to retry.')
-      : tr('暂无可用模版', 'No templates available');
-  const optionalHint = tr('按需添加模型、技能、工具与扩展能力。', 'Add models, skills, tools and extensions as needed.');
+    : loadError ? t('templateRefEditor.templatesFailedToLoadRefreshTo')
+      : t('templateRefEditor.noTemplatesAvailable');
+  const optionalHint = t('templateRefEditor.addModelsSkillsToolsAndExtensions');
 
   const slotDescription: Record<TemplateRefEditorSlot, string> = {
-    default_model: tr('选择 Agent 对话和推理可用的模型，可多选；用户面可在这些模型间切换，列表第一项为启动默认。', 'Select one or more models for Agent conversations and reasoning. Users can switch among them; the first item is the startup default.'),
-    video_model: tr('为视频理解任务选择模型。', 'Choose a model for video understanding.'),
-    audio_model: tr('为音频理解任务选择模型。', 'Choose a model for audio understanding.'),
-    vision_model: tr('为图像理解任务选择模型。', 'Choose a model for image understanding.'),
-    image_gen_model: tr('为图片生成任务选择模型。', 'Choose a model for image generation.'),
-    skill_prebuilt: tr('选择 Agent 可使用的预置技能，可选择多个。', 'Select one or more prebuilt skills for this Agent.'),
-    source_config: tr('选择 Agent 技能广场可使用的技能源，可选择多个。已绑定的插件源仅保留显示。', 'Select one or more skill sources for this Agent. Bound plugin sources stay visible only.'),
-    connector_source: tr('选择 Agent 连接器广场可使用的连接器源，可选择多个。', 'Select one or more connector sources for this Agent marketplace.'),
-    mcp: tr('选择 Agent 可调用的预置连接器，可选择多个。', 'Select one or more preset connectors for this Agent.'),
-    permissions: tr('设置 Agent 调用工具时遵循的工具安全策略。', 'Set the tool safety policy for Agent tool calls.'),
-    execution_guard: tr('设置模型输出打转、瞬时失败重试和工具循环断路。', 'Set repeat detection, transient retries, and the tool-loop circuit breaker.'),
-    advanced_config: tr('启用渐进式工具、A4P 等运行时高级能力。', 'Enable progressive tools, A4P, and other advanced runtime options.'),
-    a2ui: tr('选择一份 A2UI 配方，决定这个 Agent 是否向用户展示可交互界面。', 'Choose an A2UI recipe that decides whether this Agent shows an interactive UI.'),
-    recommendation: tr('选择一份推荐配方，控制话题推荐与提示词等行为。', 'Choose a recommendation recipe for topic suggestions, prompts, and related behavior.'),
-    react: tr('选择 Agent 使用的 React 运行策略模板（主 Agent、子 Agent、上下文引擎等）。', 'Choose the React runtime policy template (main agent, sub-agents, context engine, etc.) for this Agent.'),
-    embedding_model: tr('选择文本向量化使用的模型。', 'Choose a model for text embeddings.'),
-    expert_package: tr('选择随 Agent 一起发布的专家与专家团组合。', 'Choose the experts and groups published with this Agent.'),
-    extension_config: tr('组合可复用的扩展配置，可选择多个。', 'Combine one or more reusable extension configurations.'),
+    default_model: t('templateRefEditor.selectOneOrMoreModelsFor'),
+    video_model: t('templateRefEditor.chooseAModelForVideoUnderstanding'),
+    audio_model: t('templateRefEditor.chooseAModelForAudioUnderstanding'),
+    vision_model: t('templateRefEditor.chooseAModelForImageUnderstanding'),
+    image_gen_model: t('templateRefEditor.chooseAModelForImageGeneration'),
+    skill_prebuilt: t('templateRefEditor.selectOneOrMorePrebuiltSkills'),
+    source_config: t('templateRefEditor.selectOneOrMoreSkillSources'),
+    connector_source: t('templateRefEditor.selectOneOrMoreConnectorSources'),
+    mcp: t('templateRefEditor.selectOneOrMorePresetConnectors'),
+    permissions: t('templateRefEditor.setTheToolSafetyPolicyFor'),
+    execution_guard: t('templateRefEditor.setRepeatDetectionTransientRetriesAnd'),
+    advanced_config: t('templateRefEditor.enableProgressiveToolsA4pAndOther'),
+    a2ui: t('templateRefEditor.chooseAnA2uiRecipeThatDecides'),
+    recommendation: t('templateRefEditor.chooseARecommendationRecipeForTopic'),
+    react: t('templateRefEditor.chooseTheReactRuntimePolicyTemplate'),
+    embedding_model: t('templateRefEditor.chooseAModelForTextEmbeddings'),
+    expert_package: t('templateRefEditor.chooseTheExpertsAndGroupsPublished'),
+    extension_config: t('templateRefEditor.combineOneOrMoreReusableExtension'),
   };
   const renderSlot = (slot: TemplateRefEditorSlot) => {
     const options = Array.isArray(templateOptions[slot]) ? templateOptions[slot] : [];
@@ -430,8 +394,8 @@ export function TemplateRefEditor({
     const isRequired = requiredSlots?.includes(slot);
     return <section key={slot} className="agent-capability-card" aria-label={title}>
       <div className="agent-capability-card__header">
-        <div className="agent-capability-card__heading"><strong>{title}{isRequired ? <span className="text-danger ml-1" aria-hidden="true">*</span> : ` · ${tr('可选', 'Optional')}`}</strong><p>{slotDescription[slot]}</p></div>
-        {inline ? <button type="button" className="btn sm agent-capability-card__link" onClick={() => setResourceEditor({ slot })}>+ {tr('新建', 'New')}</button> : configPath && hintPageKey && (resourceLinksInNewTab
+        <div className="agent-capability-card__heading"><strong>{title}{isRequired ? <span className="text-danger ml-1" aria-hidden="true">*</span> : ` · ${t('redesign.workbench.optionalTag')}`}</strong><p>{slotDescription[slot]}</p></div>
+        {inline ? <button type="button" className="btn sm agent-capability-card__link" onClick={() => setResourceEditor({ slot })}>+ {t('templateRefEditor.new')}</button> : configPath && hintPageKey && (resourceLinksInNewTab
           ? <a href={`/manager${configPath}`} target="_blank" rel="noopener noreferrer" className="btn sm agent-capability-card__link">{t('guide.gotoPageLink', { page: t(hintPageKey) })} ↗</a>
           : <HintTooltip text={t('guide.gotoPageLink', { page: t(hintPageKey) })}><GuideLink page={t(hintPageKey)} to={configPath} className="btn sm agent-capability-card__link" /></HintTooltip>)}
       </div>
@@ -445,7 +409,7 @@ export function TemplateRefEditor({
       </select>}
       {inline && selected.length > 0 && <div className="mt-2 flex flex-wrap gap-2">
         {selected.map(id => <button key={id} type="button" className="btn ghost sm" onClick={() => setResourceEditor({ slot, templateId: id })}>
-          {tr('查看详情', 'View details')}{multi ? ` · ${options.find(item => item.template_id === id)?.label ?? id}` : ''}
+          {t('templateRefEditor.viewDetails')}{multi ? ` · ${options.find(item => item.template_id === id)?.label ?? id}` : ''}
         </button>)}
       </div>}
     </section>;
@@ -454,10 +418,25 @@ export function TemplateRefEditor({
 
   return (
     <div className="agent-capabilities">
-      <div className="agent-capabilities__heading">
-        <div><strong className="text-sm">{label ?? t('policies.templateRef.title')}{required && <span className="text-danger ml-0.5" aria-hidden="true">*</span>}</strong>{hint && <p className="text-xs text-muted mt-1">{hint}</p>}</div>
-        <button type="button" className="btn sm" disabled={loadingTemplates} onClick={() => setRevision(v => v + 1)}>{t('common.refresh')}</button>
-      </div>
+      {!hideHeading ? (
+        <div className="agent-capabilities__heading">
+          <div>
+            <strong className="text-sm">
+              {label ?? t('policies.templateRef.title')}
+              {required ? <span className="text-danger ml-0.5" aria-hidden="true">*</span> : null}
+            </strong>
+            {hint ? <p className="text-xs text-muted mt-1">{hint}</p> : null}
+          </div>
+          <button
+            type="button"
+            className="btn sm"
+            disabled={loadingTemplates}
+            onClick={() => setRevision((v) => v + 1)}
+          >
+            {t('common.refresh')}
+          </button>
+        </div>
+      ) : null}
       {resourceLinksInNewTab && !inline && <p className="text-xs text-muted">{t('agentTemplate.resourceTabHint')}</p>}
       {loadError && <div role="alert" className="text-danger text-sm">{t('errors.loadFailed', { detail: loadError })}</div>}
       {loadingTemplates && <div className="text-xs text-muted">{t('policies.templateRef.loadingTemplates')}</div>}
@@ -465,7 +444,7 @@ export function TemplateRefEditor({
       {collapseOptional ? <>
         <button type="button" className="agent-capabilities__toggle" aria-expanded={optionalOpen} onClick={() => setOptionalOpen(value => !value)}>
           <span className="agent-capabilities__toggle-copy"><strong>{t('agentTemplate.optionalResources')}</strong><small title={optionalHint}>{optionalHint}</small></span>
-          <span className="agent-capabilities__toggle-state">{optionalCount > 0 && <span className="tag">{tr(`已配置 ${optionalCount} 项`, `${optionalCount} configured`)}</span>}<SelectChevron open={optionalOpen} /></span>
+          <span className="agent-capabilities__toggle-state">{optionalCount > 0 && <span className="tag">{t('templateRefEditor.configured', { optionalCount })}</span>}<SelectChevron open={optionalOpen} /></span>
         </button>
         <div className="agent-capabilities__optional" hidden={!optionalOpen}>
           {TEMPLATE_REF_EDITOR_SLOTS.filter(slot => !requiredSlots?.includes(slot)).map(renderSlot)}
@@ -475,7 +454,7 @@ export function TemplateRefEditor({
       {inline && presentation.readOnly && <ReadOnlyEditorActions>
         {TEMPLATE_REF_EDITOR_SLOTS.filter(slot => editor[slot]?.length).map(slot => <div key={slot} className="inline-editor-linked-resources">
           <strong>{t(`policies.templateRef.slots.${slot}`, { defaultValue: slot })}</strong>
-          {(editor[slot] ?? []).map(id => <button type="button" className="btn sm" key={id} onClick={() => setResourceEditor({ slot, templateId: id })}>{tr('查看详情', 'View details')} · {(Array.isArray(templateOptions[slot]) ? templateOptions[slot] : []).find(item => item.template_id === id)?.label ?? id}</button>)}
+          {(editor[slot] ?? []).map(id => <button type="button" className="btn sm" key={id} onClick={() => setResourceEditor({ slot, templateId: id })}>{t('templateRefEditor.viewDetails')} · {(Array.isArray(templateOptions[slot]) ? templateOptions[slot] : []).find(item => item.template_id === id)?.label ?? id}</button>)}
         </div>)}
       </ReadOnlyEditorActions>}
       {resourceEditor && <TemplateResourceEditor key={`${resourceEditor.slot}:${resourceEditor.templateId ?? 'new'}`} {...resourceEditor}

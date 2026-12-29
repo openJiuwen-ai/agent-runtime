@@ -139,13 +139,7 @@ async def test_model_reference_count_includes_recommendation(
 
 
 @pytest.mark.asyncio
-async def test_model_delete_blocked_by_recommendation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def _noop(*_args, **_kwargs) -> None:
-        return None
-
-    monkeypatch.setattr(model_mod, "delete_template_on_referencing_gateways", _noop)
+async def test_model_delete_blocked_by_recommendation() -> None:
     handler = _TableHandler()
     handler.tables["model_template"] = [_model_row()]
     handler.tables["recommendation_template"] = [
@@ -159,13 +153,7 @@ async def test_model_delete_blocked_by_recommendation(
 
 
 @pytest.mark.asyncio
-async def test_model_disable_blocked_by_recommendation(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    async def _noop(*_args, **_kwargs) -> None:
-        return None
-
-    monkeypatch.setattr(model_mod, "update_template_on_referencing_gateways", _noop)
+async def test_model_disable_blocked_by_recommendation() -> None:
     handler = _TableHandler()
     handler.tables["model_template"] = [_model_row()]
     handler.tables["recommendation_template"] = [

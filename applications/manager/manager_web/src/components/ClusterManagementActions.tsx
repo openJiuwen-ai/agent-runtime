@@ -16,9 +16,8 @@ export function ClusterManagementActions({ instanceId, name, namespace, onDelete
   compact?: boolean;
   size?: 'sm' | 'md';
 }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { navigate } = useRouter();
-  const tr = (cn: string, en: string) => i18n.language.startsWith('zh') ? cn : en;
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [confirmUndeployOpen, setConfirmUndeployOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
@@ -58,7 +57,7 @@ export function ClusterManagementActions({ instanceId, name, namespace, onDelete
     setError(null);
     try {
       const result = await InstanceApi.remove(instanceId);
-      if (!result.deleted) throw new Error(tr('集群未解绑，请刷新后重试。', 'The cluster was not unbound. Refresh and try again.'));
+      if (!result.deleted) throw new Error(t('clusterManagement.theClusterWasNotUnboundRefresh'));
       toast('success', t('topology.unbindSuccess'));
       bumpGuideRevision();
       setConfirmOpen(false);
@@ -104,7 +103,7 @@ export function ClusterManagementActions({ instanceId, name, namespace, onDelete
 
   return <>
     <button type="button" className={quietClass} disabled={busy} onClick={() => void exportConfiguration()}>
-      {exporting ? tr('导出中…', 'Exporting…') : compact ? t('topology.export') : tr('导出配置', 'Export configuration')}
+      {exporting ? t('clusterManagement.exporting') : t('topology.export')}
     </button>
     {namespace && <button type="button" className={dangerClass} disabled={busy} onClick={() => { setError(null); setConfirmUndeployOpen(true); }}>
       {t('topology.undeploy')}
@@ -114,7 +113,7 @@ export function ClusterManagementActions({ instanceId, name, namespace, onDelete
     </button>
     <Modal open={confirmOpen} title={t('topology.unbind')} onClose={() => { if (!deleting) setConfirmOpen(false); }} footer={<>
       <button type="button" className="btn" disabled={deleting} onClick={() => setConfirmOpen(false)}>{t('common.cancel')}</button>
-      <button type="button" className="btn danger cluster-delete-button" disabled={deleting} onClick={() => void unbindCluster()}>{deleting ? tr('解绑中…', 'Unbinding…') : t('common.confirm')}</button>
+      <button type="button" className="btn danger cluster-delete-button" disabled={deleting} onClick={() => void unbindCluster()}>{deleting ? t('clusterManagement.unbinding') : t('common.confirm')}</button>
     </>}>
       <p>{t('topology.unbindConfirm')}</p>
       <p className="text-xs text-muted mono mt-2 break-all">{instanceId}</p>
@@ -122,7 +121,7 @@ export function ClusterManagementActions({ instanceId, name, namespace, onDelete
     </Modal>
     {namespace && <Modal open={confirmUndeployOpen} title={t('topology.undeploy')} onClose={() => { if (!undeploying) setConfirmUndeployOpen(false); }} footer={<>
       <button type="button" className="btn" disabled={undeploying} onClick={() => setConfirmUndeployOpen(false)}>{t('common.cancel')}</button>
-      <button type="button" className="btn danger cluster-delete-button" disabled={undeploying} onClick={() => void undeployCluster()}>{undeploying ? tr('发起中…', 'Starting…') : t('common.confirm')}</button>
+      <button type="button" className="btn danger cluster-delete-button" disabled={undeploying} onClick={() => void undeployCluster()}>{undeploying ? t('clusterManagement.starting') : t('common.confirm')}</button>
     </>}>
       <p>{t('topology.undeployConfirm', { namespace, name })}</p>
       <p className="text-xs text-muted mono mt-2 break-all">{instanceId}</p>
