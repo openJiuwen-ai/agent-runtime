@@ -619,6 +619,7 @@ class DeploymentManager:
             )
         except Exception as e:
             logger.error("Deployment failed: deployment_id=%s, error=%s", deployment_id, str(e))
+            await self._rollback_failed_deployment(strategy, deployment_id)
             await self.db_handler.update(
                 DEPLOYMENT_TABLE_NAME,
                 {DeploymentFields.DEPLOYMENT_ID: deployment_id},
@@ -631,3 +632,27 @@ class DeploymentManager:
             {DeploymentFields.DEPLOYMENT_ID: deployment_id},
         )
         return DeploymentInfo.model_validate(deployment_record)
+
+    async def _rollback_failed_deployment(
+            self, strategy: BaseDeploymentStrategy, deployment_id: str,
+    ) -> None:
+        """Reclaim what a failed deployment already created.
+
+        The deployment error is what callers need to see, so rollback problems are
+        logged rather than raised.
+        """
+        try:
+            stop_result = await strategy.stop(deployment_id, self.db_handler)
+            if not stop_result.success:
+                logger.warning(
+                    "Rollback stop reported failure: deployment_id=%s, message=%s",
+                    deployment_id,
+                    stop_result.message,
+                )
+        except Exception:
+            logger.exception("Rollback stop failed: deployment_id=%s", deployment_id)
+
+        try:
+            await strategy.delete_record(self.db_handler, deployment_id)
+        except Exception:
+            logger.exception("Rollback record cleanup failed: deployment_id=%s", deployment_id)
