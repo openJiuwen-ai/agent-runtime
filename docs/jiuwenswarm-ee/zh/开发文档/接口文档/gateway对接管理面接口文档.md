@@ -699,7 +699,7 @@ Manager REST 写
 | --- | --- | --- | --- |
 | `template_id` | string | 是 | — |
 | `template_name` | string | 是 | — |
-| `template_ref` | object | 否 | `dict[str, list[str]]`，缺省 `{}`；服务端会规范化 |
+| `template_ref` | object | 否 | `dict[str, list[str]]`，缺省 `{}`；服务端会规范化。可含 `a2ui`、`recommendation` 等槽位，单值槽最多一条 |
 | `description` | string | 否 | — |
 | `enabled` | bool | 否 | — |
 | `data` | object | 否 | — |
@@ -1549,7 +1549,103 @@ Manager REST 写
 
 ---
 
-## 21. 接口速查
+## 21. A2UI 配置模板（`/api/v1/a2ui-templates`）
+
+`enabled` 是配方是否启用，`a2ui_enabled` 才是界面开关。`protocol_version` 只允许 `0.8`。Gateway 与 Manager 一样，会把 `stream_validation_enabled` 固定为 `true`，把 `dev_smoke_tools_enabled` 固定为 `false`。
+
+
+### 21.1 创建 A2UI 配置模板
+
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/a2ui-templates`
+- **请求参数**（Body）：
+
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `template_id` | string | 是 | Manager 已生成，1–100 |
+| `template_name` | string | 是 | 1–128 |
+| `description` | string | 否 | ≤512 |
+| `enabled` | bool | 否 | 默认启用 |
+| `a2ui_enabled` | bool | 否 | 默认 `false` |
+| `protocol_version` | string | 否 | 默认 `0.8` |
+| `stream_validation_enabled` | bool | 否 | 可传，落库固定为 `true` |
+| `dev_smoke_tools_enabled` | bool | 否 | 可传，落库固定为 `false` |
+| `data` | object | 否 | 扩展 |
+
+
+- **请求示例**：
+
+```json
+{
+  "template_id": "44083394-2e65-4306-a0d9-6f3fc54cab31",
+  "template_name": "客服报名表单",
+  "enabled": true,
+  "a2ui_enabled": true,
+  "protocol_version": "0.8"
+}
+```
+
+
+### 21.2 更新 / 删除
+
+- **更新**：`PATCH /api/v1/a2ui-templates/{template_id}`，Body 为 partial 业务字段
+- **删除**：`DELETE /api/v1/a2ui-templates/{template_id}`，Body `{}`
+
+
+---
+
+
+## 22. 推荐配置模板（`/api/v1/recommendation-templates`）
+
+Gateway 落库时只校验 `model` 是字符串且不超过 128 字，缺省或空字符串也会写入。这只是副本接口的宽松校验，不表示可以不配推荐模型。
+
+管理面创建、更新推荐配置时，Manager 仍要求 `model` 是已存在的模型模板 ID，正常下发时 Body 会带上该 ID。运行面按这个模型生成话题推荐和提示词。如果 Gateway 里的 `model` 为空，或对应模型当前不可用，话题推荐不会生成内容，提示词推荐也不会出现。
+
+
+### 22.1 创建推荐配置模板
+
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/recommendation-templates`
+- **请求参数**（Body）：
+
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `template_id` | string | 是 | Manager 已生成，1–100 |
+| `template_name` | string | 是 | 1–128 |
+| `description` | string | 否 | ≤512 |
+| `enabled` | bool | 否 | 默认启用 |
+| `topic_enabled` | bool | 否 | 默认 `false` |
+| `prompt_enabled` | bool | 否 | 默认 `true` |
+| `model` | string | 否 | 模型模板 `template_id`，最长 128。Gateway 允许空字符串，但空模型时话题推荐和提示词推荐都不会生效。正常应由 Manager 下发已校验过的模型模板 ID |
+| `data` | object | 否 | 扩展 |
+
+
+- **请求示例**：
+
+```json
+{
+  "template_id": "ee19310c-5cd1-4acb-8baa-e6fe4c2bd6fb",
+  "template_name": "欢迎页话题推荐",
+  "topic_enabled": true,
+  "prompt_enabled": true,
+  "model": "d7375c51-ba15-42ea-9c99-69894cafc279",
+  "enabled": true
+}
+```
+
+
+### 22.2 更新 / 删除
+
+- **更新**：`PATCH /api/v1/recommendation-templates/{template_id}`，Body 为 partial 业务字段
+- **删除**：`DELETE /api/v1/recommendation-templates/{template_id}`，Body `{}`
+
+
+---
+
+
+## 23. 接口速查
 
 
 | 方法 | 路径 | 说明 |
@@ -1564,6 +1660,8 @@ Manager REST 写
 | `POST` / `PATCH` / `DELETE` | `/api/v1/expert-package-templates[/{id}]` | 专家包 |
 | `POST` / `PATCH` / `DELETE` | `/api/v1/permissions-templates[/{id}]` | 安全护栏 |
 | `POST` / `PATCH` / `DELETE` | `/api/v1/mcp-templates[/{id}]` | MCP |
+| `POST` / `PATCH` / `DELETE` | `/api/v1/a2ui-templates[/{id}]` | A2UI 配置 |
+| `POST` / `PATCH` / `DELETE` | `/api/v1/recommendation-templates[/{id}]` | 推荐配置 |
 | `POST` / `PATCH` / `DELETE` | `/api/v1/agent-templates[/{id}]` | Agent |
 | `POST` / `PATCH` / `DELETE` | `/api/v1/a2a-outbound-templates[/{id}]` | A2A 出站 |
 | `POST` / `PATCH` / `DELETE` | `/api/v1/a2a-access-policies[/{id}]` | A2A 访问策略 |
@@ -1588,7 +1686,7 @@ Manager REST 写
 
 
 
-## 22. 相关文档
+## 24. 相关文档
 
 - [Gateway 对接用户面接口文档](./gateway对接用户面接口文档.md) — 同端口浏览器 HTTP/SSE（会话、聊天等）
 - [管理面接口文档](./管理面接口文档.md) — Manager REST；写路径经 `gateway_request` 调用本文接口
