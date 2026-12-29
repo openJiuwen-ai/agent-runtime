@@ -20,7 +20,5 @@ export UV_INDEX_STRATEGY=unsafe-best-match
 
 # 加执行权限
 chmod +x deploy.sh
-
-
 # 执行冒烟测试
 ./deploy.sh smoke

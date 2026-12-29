@@ -11,10 +11,8 @@ export MODE=dev
 export SWARM_CODE_PATH=../../../
 
 # 指定其他仓库地址
-export GATEWAY_URL=${GATEWAY_URL}
-export GATEWAY_BRANCH=${GATEWAY_BRANCH}
-export RUNTIME_URL=${RUNTIME_URL}
-export RUNTIME_BRANCH=${RUNTIME_BRANCH}
+chmod +x ci/comment_process.sh
+source ci/comment_process.sh
 
 # 执行smoke脚本
 chmod +x ci/run-smoke.sh
