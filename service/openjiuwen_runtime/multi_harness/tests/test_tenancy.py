@@ -187,6 +187,10 @@ SESSION_ENDPOINTS = [
     ("DELETE", "/api/v1/sessions/s-1", {}),
     ("POST", "/api/v1/sessions/s-1/actions/switch", {"json_body": {"mode": "work"}}),
     ("GET", "/api/v1/sessions/s-1/history", {}),
+    ("GET", "/api/v1/projects", {}),
+    ("GET", "/api/v1/projects/pinned-sessions", {}),
+    ("GET", "/api/v1/projects/default/sessions", {}),
+    ("GET", "/api/v1/projects/default/cron-sessions", {}),
     ("POST", "/api/v1/mcp/servers", {"json_body": {}}),
 ]
 

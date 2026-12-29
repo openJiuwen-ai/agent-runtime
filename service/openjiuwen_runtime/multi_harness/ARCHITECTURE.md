@@ -85,6 +85,10 @@ flowchart TB
 | 会话列表 | `GET /api/v1/sessions` | session.list |
 | 会话元数据、删除 | `GET`、`DELETE /api/v1/sessions/{id}` | session.get_metadata、session.delete |
 | 切换会话 | `POST /api/v1/sessions/{id}/actions/switch` | session.switch |
+| 项目列表 | `GET /api/v1/projects` | project.list |
+| 项目会话列表 | `GET /api/v1/projects/{id}/sessions` | project.get_sessions |
+| 置顶会话 | `GET /api/v1/projects/pinned-sessions` | project.pinned_sessions |
+| 定时任务会话 | `GET /api/v1/projects/{id}/cron-sessions` | project.get_cron_sessions |
 | 历史 | `GET /api/v1/sessions/{id}/history` | history.get |
 | 对话 | `POST /api/v1/chat/completions` | chat.send |
 | 停止 | `POST /api/v1/chat/{id}/actions/interrupt` | chat.interrupt |
@@ -126,7 +130,7 @@ gateway 可能调用的方法有两百多个，这里只实现了对话需要的
 把框架当库用的宿主进程主要跟两个对象打交道。`SessionRegistry` 管会话，每个会话对应一个 harness 实例。`ChatService` 在它上面接出对话、停止、历史这些流程，说过的话写进 `Journal`。
 
 - `SessionRegistry`：`acquire`、`release`、`reclaim_idle`、`close`、`capacity`。
-- `ChatService`：`chat_stream`、`interrupt_stream`、`history_stream`、`history_data`、`session_metadata`、`session_list`、`delete_session`、`health`、`events_stream`。
+- `ChatService`：`chat_stream`、`interrupt_stream`、`history_stream`、`history_data`、`session_metadata`、`session_list`、`project_list`、`project_sessions`、`pinned_sessions`、`project_cron_sessions`、`delete_session`、`health`、`events_stream`。
 
 宿主只要事件的话，可以绕开 `ChatService`，直接读 harness 的 `turn_events()`，自己决定怎么对外发。
 
@@ -822,7 +826,8 @@ Claude Code 的对话记录在它自己的配置目录里：`projects/` 下每�
 
 还没做的：
 
-- 页面会调用、本运行时还没实现的四个端点：项目列表、工作区用量、会话资产、工具预授权。对话不受影响，对应的界面区域是空的。
+- 页面会调用、本运行时还没实现的三个端点：工作区用量、会话资产、工具预授权。对话不受影响，对应的界面区域是空的。项目列表与任务会话列表已按 agentserver 的返回形状补上（`project.list` / `project.get_sessions` / `project.pinned_sessions` / `project.get_cron_sessions`，只返回虚拟默认项目），见 `tests/test_projects_api.py`。
+- cron 会话的 `cron_id` 归属目前记在进程内，Pod 重启后历史 cron 会话会失去归类、混入普通会话列表；持久化待补。
 - 工具审批接到页面。
 - 工具调用的卡片，现在只有一行状态提示。
 - 7.4 节列的通用层缺口。

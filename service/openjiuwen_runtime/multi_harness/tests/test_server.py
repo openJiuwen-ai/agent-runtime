@@ -480,6 +480,22 @@ async def test_history_replays_what_was_shown(make_app: Any) -> None:
     assert frames[-1]["payload"]["status"] == "done" and frames[-1]["is_complete"] is True
     assert frames[-1]["payload"]["session_id"] == "web_s1"
     assert all(f["payload"]["event_type"] == "history.message" for f in frames)
+    # Web 前端按游标过滤帧，并靠 done 帧上的分页元数据收尾；缺了会一直等到 30 秒超时。
+    for frame in frames:
+        payload = frame["payload"]
+        assert payload["cursor"] is None
+        assert payload["next_cursor"] is None
+        assert payload["has_more"] is False
+        assert payload["snapshot_id"] is None
+        assert payload["snapshot_end"] == 0
+        assert payload["subagent_id"] == ""
+        assert (payload["page_idx"], payload["total_pages"]) == (1, 1)
+
+    with_cursor = await request(
+        app, "GET", "/api/v1/sessions/web_s1/history/stream?cursor=c-2",
+        headers={"X-Request-Id": "h-2", **SSE},
+    )
+    assert [f["payload"]["cursor"] for f in with_cursor.sse()] == ["c-2"] * 5
 
 
 @pytest.mark.asyncio
