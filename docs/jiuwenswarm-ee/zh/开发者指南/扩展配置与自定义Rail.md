@@ -153,7 +153,7 @@ def register_rails():
 `AGENT_EXTRA_RAILS` 填 Python 模块路径，多个模块用分号分隔：
 
 ```bash
-AGENT_EXTRA_RAILS=my_ext.sensitive_rail;my_ext.audit_rail
+export AGENT_EXTRA_RAILS="my_ext.sensitive_rail;my_ext.audit_rail"
 ```
 
 要求：
@@ -170,7 +170,7 @@ AGENT_EXTRA_RAILS=my_ext.sensitive_rail;my_ext.audit_rail
 企业版可以临时打开内置调试 Rail。它只打印脱敏摘要，不打印 `params` 和 `hook_config`：
 
 ```bash
-AGENT_EXTENSION_CONFIG_DEBUG_RAIL=1
+export AGENT_EXTENSION_CONFIG_DEBUG_RAIL=1
 ```
 
 默认关闭。确认日志里出现扩展配置的名称和数量后，再关掉该开关。业务逻辑仍由自己的自定义 Rail 实现。

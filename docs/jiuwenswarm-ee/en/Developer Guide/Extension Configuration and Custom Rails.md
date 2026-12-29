@@ -153,7 +153,7 @@ A custom Rail is called only for the callbacks it overrides. Every callback rece
 Set `AGENT_EXTRA_RAILS` to Python module paths. Separate multiple modules with semicolons:
 
 ```bash
-AGENT_EXTRA_RAILS=my_ext.sensitive_rail;my_ext.audit_rail
+export AGENT_EXTRA_RAILS="my_ext.sensitive_rail;my_ext.audit_rail"
 ```
 
 Requirements:
@@ -170,7 +170,7 @@ If a module fails to import, or does not provide `register_rails()`, AgentServer
 On the enterprise edition, you can temporarily enable the built-in debug Rail. It logs a redacted summary and omits `params` and `hook_config`:
 
 ```bash
-AGENT_EXTENSION_CONFIG_DEBUG_RAIL=1
+export AGENT_EXTENSION_CONFIG_DEBUG_RAIL=1
 ```
 
 It is off by default. After the log shows the extension configuration names and count, turn the switch off. Business logic still belongs in your own custom Rail.
