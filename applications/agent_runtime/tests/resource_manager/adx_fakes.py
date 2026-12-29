@@ -200,7 +200,6 @@ def make_client(fake: FakeAdx | None = None, **overrides) -> tuple[AdxPodClient,
     return AdxPodClient(**kwargs), fake
 
 
-
 def write_env_source(root: Path, kind: str, name: str, files: dict[str, str]) -> Path:
     base = root / kind / name
     base.mkdir(parents=True, exist_ok=True)
@@ -208,7 +207,9 @@ def write_env_source(root: Path, kind: str, name: str, files: dict[str, str]) ->
         (base / key).write_text(value, encoding="utf-8")
     return base
 
+
 RPC_DIGEST_VALUE = "a" * 64
+
 
 def write_verifier_projection(tmp_path) -> None:
     write_env_source(

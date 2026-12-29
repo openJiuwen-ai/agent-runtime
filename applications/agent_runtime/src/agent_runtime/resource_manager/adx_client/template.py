@@ -718,6 +718,7 @@ def _resolve_env_from(root: str | None, refs: tuple[_EnvFromRef, ...]) -> dict[s
         )
     return resolved
 
+
 def resolve_deploy_env(root: str | None, plan: DeployPlan) -> dict[str, str]:
     """Only the final, explicitly configured Secret may supply the RPC verifier."""
     if not plan.verifier_secret:

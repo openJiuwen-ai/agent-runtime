@@ -54,6 +54,8 @@ API_BASE_PATH = "/api/environment/v1"
 INGRESS_ERROR_STATUSES = frozenset({400, 401, 403, 404, 409, 426, 429, 502, 503, 504})
 
 _UNCERTAIN_CREATES_MAX = 64
+
+
 def _decode_envelope(resp: httpx.Response, *, what: str) -> Any:
     """解包管理面成功响应：``{code, message, data}``，``data`` 为 Base64 JSON。"""
     try:

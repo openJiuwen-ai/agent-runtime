@@ -13,6 +13,8 @@ from urllib.parse import urlsplit
 _VOLUME_ID_RE = re.compile(r"^[A-Za-z0-9._-]{1,256}$")
 _SAFE_TOKEN_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 _MODE_RE = re.compile(r"^0[0-7]{3}$")
+
+
 def has_control(value: str) -> bool:
     return any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
 

@@ -790,6 +790,7 @@ async def test_deploy_cancelled_during_create_records_uncertain(monkeypatch):
 
 async def test_delete_idempotent_http_404_returns_success():
     client, fake = make_client()
+
     def respond(request, env_id):
         return httpx.Response(
             404,
@@ -914,7 +915,7 @@ async def test_get_pod_unknown_status_raises():
 # ---------------------------------------------------------------- 探活分类
 
 
-async def probe(client, env_id):
+async def probe_instance(client, env_id):
     return await client.probe_pod_health(
         pod_id=env_id, namespace="default", pod_ip="ingress.adx.test",
         sse_port=8766, health_path="/api/v1/health",
@@ -925,7 +926,7 @@ async def test_probe_running_and_healthy_returns_true_and_uses_ingress_path():
     client, fake = make_client()
     env_id = "default-agentserver-abc"
     fake.environments[env_id] = {"id": env_id, "status": "running"}
-    ok = await probe(client, env_id)
+    ok = await probe_instance(client, env_id)
     assert ok is True
     assert len(fake.ingress_requests) == 1
     req = fake.ingress_requests[0]
@@ -938,7 +939,7 @@ async def test_probe_skips_non_running_without_touching_ingress(status):
     client, fake = make_client()
     env_id = "default-agentserver-abc"
     fake.environments[env_id] = {"id": env_id, "status": status}
-    ok = await probe(client, env_id)
+    ok = await probe_instance(client, env_id)
     # 不累计健康失败，也绝不主动访问入口（避免唤醒暂停实例）
     assert ok is True
     assert fake.ingress_requests == []
@@ -950,7 +951,7 @@ async def test_probe_app_failure_returns_false(status):
     fake.ingress_status = status
     env_id = "default-agentserver-abc"
     fake.environments[env_id] = {"id": env_id, "status": "running"}
-    assert not await probe(client, env_id)
+    assert not await probe_instance(client, env_id)
     assert len(fake.ingress_requests) == 1
 
 
@@ -961,7 +962,7 @@ async def test_probe_ingress_or_ambiguous_status_raises_without_health_fail(code
     fake.environments[env_id] = {"id": env_id, "status": "running"}
     fake.ingress_status = code
     with pytest.raises(DeployFailed, match="ambiguous ingress"):
-        await probe(client, env_id)
+        await probe_instance(client, env_id)
 
 
 async def test_probe_network_error_raises_without_health_fail():
@@ -974,7 +975,7 @@ async def test_probe_network_error_raises_without_health_fail():
 
     fake.ingress_handler = ingress_error
     with pytest.raises(DeployFailed, match="probe transport error"):
-        await probe(client, env_id)
+        await probe_instance(client, env_id)
 
 
 async def test_probe_management_query_failure_or_absent_raises_without_ingress():
@@ -982,14 +983,14 @@ async def test_probe_management_query_failure_or_absent_raises_without_ingress()
     env_id = "default-agentserver-abc"
     # 确认不存在 → 抛异常（不计健康失败；Redis 条目由 sweeper 的 get_pod 回收）
     with pytest.raises(DeployFailed, match="confirmed absent"):
-        await probe(client, env_id)
+        await probe_instance(client, env_id)
     assert fake.ingress_requests == []
 
     fake.instances_handler = Mock(return_value=httpx.Response(
         503, json=adx_error(503, "UNAVAILABLE", "after_backoff", "not_started")
     ))
     with pytest.raises(DeployFailed, match="UNAVAILABLE"):
-        await probe(client, env_id)
+        await probe_instance(client, env_id)
     assert fake.ingress_requests == []
 
 
@@ -998,7 +999,7 @@ async def test_probe_failed_or_deleting_environment_raises():
     env_id = "default-agentserver-abc"
     fake.environments[env_id] = {"id": env_id, "status": "failed"}
     with pytest.raises(DeployFailed, match="not running"):
-        await probe(client, env_id)
+        await probe_instance(client, env_id)
     assert fake.ingress_requests == []
 
 
@@ -1088,7 +1089,7 @@ async def test_adx_probe_rejects_unhealthy_200(body):
     env_id = "default-agentserver-test"
     fake.environments[env_id] = {"id": env_id, "status": "running"}
     fake.ingress_handler = Mock(return_value=httpx.Response(200, content=body))
-    assert not await probe(client, env_id)
+    assert not await probe_instance(client, env_id)
 
 
 def orchestrator(state, client):
@@ -1116,7 +1117,6 @@ async def test_adx_registration_and_cleanup():
 
 @pytest.mark.parametrize("result", ["absent", "registered", "unknown", "reuse"])
 async def test_adx_register_failure_protects_existing_instance(result):
-
 
     client, state = AsyncMock(), AsyncMock()
     client.deploy.return_value = PodDeployInfo(
@@ -1453,7 +1453,6 @@ async def test_enterprise_template_shape_deploys_with_env_from_empty_dir_and_pvc
 ])
 async def test_adx_health_path_across_creation_registration_and_watch(source, expected):
 
-
     client, fake = make_client()
     state = AsyncMock()
     spec = make_pod_spec()
@@ -1497,6 +1496,7 @@ async def test_env_source_projection_must_stay_local(tmp_path, escape):
 async def test_create_error_does_not_log_echoed_env(tmp_path, caplog):
     write_env_source(tmp_path, "secret", "sample", {"TOKEN": "private-test-value"})
     client, fake = make_client(env_sources_dir=str(tmp_path))
+
     def respond(request, body):
         return httpx.Response(
             400, json=adx_error(400, "INVALID_ARGUMENT", "never", "not_started",
@@ -1832,7 +1832,6 @@ async def test_multi_volume_ensure_shares_deadline_and_propagates_cancel(cancel)
     spec["main_container"]["pvc_mounts"] = [
         dict(claim_name=k, mount_path=f"/{k}", read_only=False) for k in keys
     ]
-
 
     state = AsyncMock()
     rm = orchestrator(state, client)
