@@ -20,6 +20,7 @@ generated: true
 | [deploy](#module-deploy) |
 | [deploy/jiuwenswarm-ee](#module-deploy-jiuwenswarm-ee) |
 | [evaluation](#module-evaluation) |
+| [foundation](#module-foundation) |
 | [foundation/openjiuwen_runtime](#module-foundation-openjiuwen_runtime) |
 | [foundation/openjiuwen_runtime/foundation/config_contract](#module-foundation-openjiuwen_runtime-foundation-config_contract) |
 | [jiuwenswarm/channels/web/enterprise_web_server](#module-jiuwenswarm-channels-web-enterprise_web_server) |
@@ -134,6 +135,14 @@ generated: true
 | [2026-09-drop-enabled-fields](features/2026-09-drop-enabled-fields.md) | F | 删除两级 enabled 字段:禁用 = 删除,生命周期 = 存在性 + expires_at | wangmingqi | [Agent-Runtime-HLD](designs/archive/Agent-Runtime-HLD.md) |
 | [2026-09-system-self-evaluation](features/2026-09-system-self-evaluation.md) | F | 系统自评估与建议能力(观测补齐 + 规则引擎 + LLM 分析) | wangmingqi | 无独立 D：新子包，方案与被否备选记录在本文，无独立设计 |
 | [evaluation](specs/agent_runtime/evaluation.md) | S | evaluation —— 系统自评估(观测补齐 + 规则引擎 + LLM 分析) | wangmingqi | — |
+
+<a id="module-foundation"></a>
+
+## foundation
+
+| ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
+|---|---|---|---|---|
+| [F_20261229_2230_runtime-log-retention](features/F_20261229_2230_runtime-log-retention.md) | F | 运行日志按保留天数与总容量清理 | xiaoxd16 | 无独立 D：沿用 agent-runtime Issue 97 给出的轮转触发和最旧归档优先策略，范围仅限现有日志处理器。 |
 
 <a id="module-foundation-openjiuwen_runtime"></a>
 
