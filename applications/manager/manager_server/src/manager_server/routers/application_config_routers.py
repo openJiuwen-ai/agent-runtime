@@ -41,6 +41,10 @@ from manager_server.core.application_config.user_preference_default import (
 )
 from manager_server.core.config_version.cluster_draft_ops import draft_ops
 from manager_server.core.config_version.draft_scope import require_user_id, wants_config_draft
+from manager_server.core.skill_source_catalog import (
+    fetch_skill_source_catalog,
+    list_skill_source_provider_types,
+)
 from manager_server.infrastructure.cluster_id import validate_cluster_id
 from manager_server.infrastructure.db import get_db_handler
 from manager_server.routers.auth_guards import AdminUser, CurrentUser
@@ -424,6 +428,32 @@ async def delete_content_masking(
 async def get_package_catalog():
     """Hub 平台上的专家和专家团清单。不带集群。"""
     data = await fetch_platform_package_catalog()
+    return ResponseModel(code=200, message="success", data=data)
+
+
+@package_catalog_router.get("/skill-source-catalog", response_model=ResponseModel)
+async def get_skill_source_catalog(
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+    source_id: str = Query(..., min_length=1, max_length=64),
+    q: str = Query(default="", max_length=256),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
+):
+    """按已配置技能源搜索技能目录。不带集群，不安装技能。"""
+    data = await fetch_skill_source_catalog(
+        handler,
+        source_id=source_id,
+        q=q,
+        page=page,
+        page_size=page_size,
+    )
+    return ResponseModel(code=200, message="success", data=data)
+
+
+@package_catalog_router.get("/skill-source-provider-types", response_model=ResponseModel)
+async def get_skill_source_provider_types():
+    """列出管理面已加载的技能源扩展类型。"""
+    data = await list_skill_source_provider_types()
     return ResponseModel(code=200, message="success", data=data)
 
 

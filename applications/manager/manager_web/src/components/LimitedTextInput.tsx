@@ -19,6 +19,7 @@ interface LimitedTextInputProps {
   onKeyDown?: (event: KeyboardEvent<HTMLInputElement>) => void;
   autoComplete?: string;
   autoFocus?: boolean;
+  hideCount?: boolean;
 }
 
 function truncate(value: string, limit: number): string {
@@ -48,6 +49,7 @@ export function LimitedTextInput({
   onKeyDown,
   autoComplete,
   autoFocus,
+  hideCount = false,
 }: LimitedTextInputProps) {
   const atLimit = value.length >= maxLength;
 
@@ -82,12 +84,14 @@ export function LimitedTextInput({
         onChange={syncValue}
         onCompositionEnd={syncAfterIme}
       />
-      <span
-        className={`text-[11px] tabular-nums shrink-0 ${atLimit ? 'text-danger' : 'text-muted'}`}
-        aria-live="polite"
-      >
-        {value.length}/{maxLength}
-      </span>
+      {!hideCount && (
+        <span
+          className={`text-[11px] tabular-nums shrink-0 ${atLimit ? 'text-danger' : 'text-muted'}`}
+          aria-live="polite"
+        >
+          {value.length}/{maxLength}
+        </span>
+      )}
     </div>
   );
 }

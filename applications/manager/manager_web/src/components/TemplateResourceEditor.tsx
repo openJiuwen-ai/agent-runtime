@@ -100,7 +100,7 @@ export function TemplateResourceEditor({ slot, templateId, onClose, onSaved }: {
   slot: TemplateRefEditorSlot;
   templateId?: string;
   onClose: () => void;
-  onSaved: (id: string, label: string) => void;
+  onSaved: (id: string, label: string, batch?: { id: string; label: string }[]) => void;
 }) {
   const { t } = useTranslation();
   const parentPresentation = useEditorPresentation();
@@ -151,7 +151,16 @@ export function TemplateResourceEditor({ slot, templateId, onClose, onSaved }: {
     }
     case 'skill': {
       const source = resource?.kind === kind ? resource.value : null;
-      editor = <SkillPrebuiltTemplateModal {...props} template={mode === 'view' ? source : null} copyFrom={mode === 'copy' ? source ?? undefined : undefined} />;
+      editor = <SkillPrebuiltTemplateModal
+        {...props}
+        template={mode === 'view' ? source : null}
+        copyFrom={mode === 'copy' ? source ?? undefined : undefined}
+        onSaved={(value) => onSaved(
+          value.template_id,
+          value.template_name,
+          value.batch?.map((item) => ({ id: item.template_id, label: item.template_name })),
+        )}
+      />;
       break;
     }
     case 'expert': {
