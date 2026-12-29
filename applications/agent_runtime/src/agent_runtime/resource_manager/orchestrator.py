@@ -351,11 +351,6 @@ class ResourceOrchestrator:
                 path=str(pod_spec.get("sse_path") or "/sse"),
                 pod_ip=info.pod_ip,
             )
-            health_path = main_health_path(main)
-            if self.deploy_mode == "adx":
-                from .adx_client import adx_health_path
-
-                health_path = adx_health_path(health_path)
             await self.state.register_pod(
                 pod_id=info.pod_id,
                 scope_id=scope_id,
@@ -367,7 +362,7 @@ class ResourceOrchestrator:
                 idle_flag=idle_flag,
                 now=now_ts(),
                 sse_port=sse_port,
-                health_path=health_path,
+                health_path=getattr(info, "health_path", "") or main_health_path(main),
             )
         except BaseException as exc:   # noqa: BLE001 - 占位清理红线含取消路径
             try:

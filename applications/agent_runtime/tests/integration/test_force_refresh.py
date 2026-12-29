@@ -78,10 +78,10 @@ async def test_rpc_startup_reconciles_warm_pool_without_manager_sync(
 ):
     sources = [{"config_map_ref": {"name": "jiuwenswarm-agentserver-env"}}]
     if mode == "adx":
-        from tests.resource_manager.test_adx_client import _write_env_source, _write_verifier_projection, make_client
+        from tests.resource_manager.adx_fakes import write_env_source, write_verifier_projection, make_client
 
-        _write_env_source(tmp_path, "configmap", "jiuwenswarm-agentserver-env", {"AGENT_HTTP_PORT": "8766"})
-        _write_verifier_projection(tmp_path)
+        write_env_source(tmp_path, "configmap", "jiuwenswarm-agentserver-env", {"AGENT_HTTP_PORT": "8766"})
+        write_verifier_projection(tmp_path)
         k8s, _ = make_client(env_sources_dir=str(tmp_path))
     else:
         sources.append({"secret_ref": {"name": "jiuwenswarm-agent-rpc"}})
@@ -448,13 +448,13 @@ async def test_R8_refresh_gate_skips_busy_lagged_pod_in_candidates(runtime):
 async def test_adx_restart_keeps_affinity_but_removes_spare_capacity_from_old_version(
     db_handler, redis_client, tmp_path, monkeypatch, use_lua,
 ):
-    from tests.resource_manager.test_adx_client import (
-        _RPC_DIGEST_VALUE, _write_env_source, _write_verifier_projection, make_client,
+    from tests.resource_manager.adx_fakes import (
+        RPC_DIGEST_VALUE, write_env_source, write_verifier_projection, make_client,
     )
 
     monkeypatch.delenv("AGENT_RUNTIME_AGENT_RPC_SECRET", raising=False)
-    _write_env_source(tmp_path, "configmap", "jiuwenswarm-agentserver-env", {"AGENT_HTTP_PORT": "8766"})
-    _write_verifier_projection(tmp_path)
+    write_env_source(tmp_path, "configmap", "jiuwenswarm-agentserver-env", {"AGENT_HTTP_PORT": "8766"})
+    write_verifier_projection(tmp_path)
     client, fake = make_client(env_sources_dir=str(tmp_path))
 
     def restart():
@@ -477,4 +477,4 @@ async def test_adx_restart_keeps_affinity_but_removes_spare_capacity_from_old_ve
     assert (await runtime.route("first"))["pod_id"] == old
     assert (await runtime.route("second"))["pod_id"] != old
     assert len(fake.create_bodies) == 2
-    assert fake.create_bodies[1]["env"][key] == _RPC_DIGEST_VALUE
+    assert fake.create_bodies[1]["env"][key] == RPC_DIGEST_VALUE

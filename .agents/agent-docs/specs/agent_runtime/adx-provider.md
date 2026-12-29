@@ -1,15 +1,19 @@
 ---
 id: adx-provider
-title: "ADX Provider（resource_manager/adx_client.py）契约"
+title: "ADX Provider（resource_manager/adx_client/）契约"
 type: S
 author: neatline
 author_email: fuyipeng3@huawei.com
 modules:
   - applications/agent_runtime/resource_manager
 files:
-  - applications/agent_runtime/src/agent_runtime/resource_manager/adx_client.py
+  - applications/agent_runtime/src/agent_runtime/resource_manager/adx_client/__init__.py
+  - applications/agent_runtime/src/agent_runtime/resource_manager/adx_client/provider.py
+  - applications/agent_runtime/src/agent_runtime/resource_manager/adx_client/config.py
+  - applications/agent_runtime/src/agent_runtime/resource_manager/adx_client/template.py
   - applications/agent_runtime/src/agent_runtime/resource_manager/models.py
   - applications/agent_runtime/tests/resource_manager/test_adx_client.py
+  - applications/agent_runtime/tests/resource_manager/adx_fakes.py
 created: 2026-12-28
 ---
 
@@ -218,7 +222,7 @@ path、access_mode、create_if_missing、create_options）；任何不一致按�
 
 ## `models.py` 变更
 
-`PodDeployInfo` 末尾追加 `pod_sse_url: str = ""` 与 `newly_created: bool = False`
+`PodDeployInfo` 末尾追加 `pod_sse_url: str = ""`、`newly_created: bool = False` 与 `health_path: str = ""`
 （仅 ADX 判断）；上层 `_deploy_and_register` 优先采用非空 `pod_sse_url`，空串回退
 既有 `link_mtls.agentserver_url` 组装，旧模式行为不变。
 
@@ -228,7 +232,7 @@ path、access_mode、create_if_missing、create_options）；任何不一致按�
   超时；此时按结果不明记录身份待对账，不自动换名重建。
 - 未配置 ADX `restartPolicy`/`failover`/`idleTimeoutSeconds`（默认禁用）：实例进程
   异常退出由管理面转为 `failed`，sweeper 回收后由资源池重建。
-- 未联调真实 ADX 与真实 AgentServer；本地验证使用 `httpx.MockTransport`。
+- 本地契约测试使用 `httpx.MockTransport`。北京单节点联调用预置运行包，未覆盖正式企业镜像。
 
 
 ## 装配与注册保护

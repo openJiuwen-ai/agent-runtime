@@ -40,6 +40,7 @@ class PodDeployInfo:
     pod_sse_url: str = ""
     # 本次 deploy 是否明确新建并确认归属（仅 adx Provider 判断，其余模式恒 False）。
     newly_created: bool = False
+    health_path: str = ""  # Provider 可返回实际探活路径，默认使用模板。
 
 
 @dataclass(frozen=True)

@@ -11,9 +11,13 @@ files:
   - applications/agent_runtime/src/agent_runtime/main.py
   - applications/agent_runtime/src/agent_runtime/resource_manager/orchestrator.py
   - applications/agent_runtime/src/agent_runtime/resource_manager/sweeper.py
-  - applications/agent_runtime/src/agent_runtime/resource_manager/adx_client.py
+  - applications/agent_runtime/src/agent_runtime/resource_manager/adx_client/__init__.py
+  - applications/agent_runtime/src/agent_runtime/resource_manager/adx_client/provider.py
+  - applications/agent_runtime/src/agent_runtime/resource_manager/adx_client/config.py
+  - applications/agent_runtime/src/agent_runtime/resource_manager/adx_client/template.py
   - applications/agent_runtime/src/agent_runtime/resource_manager/models.py
   - applications/agent_runtime/tests/resource_manager/test_adx_client.py
+  - applications/agent_runtime/tests/resource_manager/adx_fakes.py
   - .agents/agent-docs/specs/agent_runtime/adx-provider.md
 designs: []
 design_note: "沿用资源管理器的 K8sPodClient 契约，具体行为见 adx-provider 规格。"
@@ -54,7 +58,7 @@ design_note: "沿用资源管理器的 K8sPodClient 契约，具体行为见 adx
 
 ## 已知遗留
 
-- 测试使用模拟管理面和入口，企业版实际授权、会话映射与卷持久化需要联调验证。
+- 重构前已在北京 ADX 验证企业版授权、会话映射和改绑，使用独立 PostgreSQL 和预置运行包。
 - 创建结果不明时需按请求身份对账。多节点本地卷重建依赖平台提供持久节点绑定。
 
 ## 检视修订
@@ -63,3 +67,9 @@ design_note: "沿用资源管理器的 K8sPodClient 契约，具体行为见 adx
 - 未确认删除时保留 Redis 记录供下轮重试。卷 Ensure 使用同一部署截止时间，超时或取消时释放占位。
 - 在原聚焦集增加 `tests/integration/test_force_refresh.py`，共 393 项通过。全量 1039 项通过、4 项失败，失败 ID 与前述基线一致。新增回归覆盖 Lua 与非 Lua 重启、启动锁、投影冲突、异常删除响应重试和多卷超时取消。
 - 北京单节点临时实例使用实际管理面与默认根文件系统，首次删除返回 200，精确查询返回 404，重复删除返回与实例匹配的结构化 404。未用正式企业镜像执行 RPC 服务鉴权。
+
+## 静态检查与隔离
+
+ADX 包内 config 处理配置和卷定义，template 将模板翻译为创建计划，provider 负责请求和资源生命周期。部署结果携带实际探活路径，编排器无需导入 ADX 模板规则。测试通过 acquire 和 watch_once 验证补偿、取消和删除重试，共用 adx_fakes 中的模拟服务。保留显式模板字段清单，防止上游新增字段被默认当作已支持。
+
+聚焦回归 395 项通过。全量回归 1041 项通过，与基线相同的四项失败。随后精简测试模板并再次通过聚焦回归。北京端到端证据来自重构前。

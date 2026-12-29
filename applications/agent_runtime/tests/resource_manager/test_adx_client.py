@@ -6,13 +6,13 @@
 
 from __future__ import annotations
 
-import base64
 import json
-from pathlib import Path
+from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 
+from agent_runtime.containers import default_main_container
 from agent_runtime.errors import DeployFailed
 from agent_runtime.resource_manager.adx_client import (
     AdxPodClient,
@@ -23,241 +23,30 @@ from agent_runtime.resource_manager.models import (
     DEAD_POD_STATUSES,
     PodDeployInfo,
 )
-
-API_BASE = "https://api.adx.test"
-INGRESS_BASE = "https://ingress.adx.test"
-API_KEY = "api-secret-key"
-INGRESS_KEY = "ingress-secret-key"
-
-
-# ---------------------------------------------------------------- 假 ADX 服务端
-
-
-def _b64_json(value) -> str:
-    return base64.b64encode(json.dumps(value).encode("utf-8")).decode("ascii")
-
-
-def _envelope(data=None, *, code: int = 200, message: str = "ok") -> dict:
-    return {
-        "code": code,
-        "message": message,
-        "data": None if data is None else _b64_json(data),
-    }
-
-
-def _error(
-    status: int,
-    code: str,
-    retry: str,
-    outcome: str,
-    *,
-    message: str = "failed",
-    **extra,
-) -> dict:
-    return {
-        "code": status,
-        "message": message,
-        "data": None,
-        "error": {
-            "code": code,
-            "retry": retry,
-            "outcome": outcome,
-            "requestId": "req-x",
-            **extra,
-        },
-    }
-
-
-class FakeAdx:
-    """最小 ADX 管理面 + 原生 Ingress 假实现（线程内同步 handler，供 MockTransport）。"""
-
-    def __init__(self) -> None:
-        self.api_requests: list[httpx.Request] = []
-        self.ingress_requests: list[httpx.Request] = []
-        self.create_bodies: list[dict] = []
-        self.volume_bodies: list[dict] = []
-        self.delete_paths: list[str] = []
-        self.environments: dict[str, dict] = {}
-        self.volumes: dict[str, dict] = {}
-        self.create_handler = None
-        self.delete_handler = None
-        self.instances_handler = None
-        self.volume_handler = None
-        self.ingress_handler = None
-        self.ingress_status = 200
-        self.ingress_statuses: list[int] = []
-
-    def transport(self) -> httpx.MockTransport:
-        return httpx.MockTransport(self.handle)
-
-    # -- 请求分发 --------------------------------------------------------
-
-    def handle(self, request: httpx.Request) -> httpx.Response:
-        url = str(request.url)
-        if url.startswith(API_BASE):
-            self.api_requests.append(request)
-            if request.headers.get("x-auth") != API_KEY:
-                return httpx.Response(
-                    401, json=_error(401, "UNAUTHENTICATED", "never", "not_started")
-                )
-            path = request.url.path
-            if request.method == "POST" and path == "/api/environment/v1/environments":
-                body = json.loads(request.content)
-                self.create_bodies.append(body)
-                if self.create_handler is not None:
-                    return self.create_handler(request, body)
-                return self._default_create(request, body)
-            if request.method == "POST" and path == "/api/environment/v1/volumes":
-                body = json.loads(request.content)
-                self.volume_bodies.append(body)
-                if self.volume_handler is not None:
-                    return self.volume_handler(request, body)
-                existing = self.volumes.get(body["id"])
-                if existing is None:
-                    existing = {
-                        "uid": f"uid-{body['id']}",
-                        "spec": dict(body),
-                        "revision": 1,
-                    }
-                    self.volumes[body["id"]] = existing
-                return httpx.Response(200, json=_envelope(existing))
-            if (
-                request.method == "DELETE"
-                and path.startswith("/api/environment/v1/environments/")
-            ):
-                env_id = path.rsplit("/", 1)[-1]
-                self.delete_paths.append(env_id)
-                if self.delete_handler is not None:
-                    return self.delete_handler(request, env_id)
-                self.environments.pop(env_id, None)
-                return httpx.Response(200, json=_envelope(None))
-            if request.method == "GET" and path == "/api/instances":
-                instance_id = request.url.params.get("instance_id")
-                if self.instances_handler is not None:
-                    return self.instances_handler(request, instance_id)
-                view = self.environments.get(instance_id)
-                if view is None:
-                    return httpx.Response(
-                        404,
-                        json=_error(
-                            404,
-                            "NOT_FOUND",
-                            "never",
-                            "terminal",
-                            message="environment or node not found",
-                            environmentId=instance_id,
-                        ),
-                    )
-                return httpx.Response(200, json=[view])
-            return httpx.Response(
-                404, json=_error(404, "NOT_FOUND", "never", "terminal")
-            )
-        if url.startswith(INGRESS_BASE):
-            self.ingress_requests.append(request)
-            if request.headers.get("x-auth") != INGRESS_KEY:
-                return httpx.Response(401, text="unauthorized")
-            if self.ingress_handler is not None:
-                return self.ingress_handler(request)
-            status = (
-                self.ingress_statuses.pop(0)
-                if self.ingress_statuses
-                else self.ingress_status
-            )
-            if status == 200:
-                return httpx.Response(200, json={"ok": True})
-            return httpx.Response(status, text=f"status {status}")
-        raise AssertionError(f"unexpected request: {request.method} {url}")
-
-    def _default_create(
-        self, request: httpx.Request, body: dict
-    ) -> httpx.Response:
-        namespace = body.get("namespace") or "default"
-        env_id = f"{namespace}-{body['name']}"
-        request_id = request.headers["x-request-id"]
-        self.environments[env_id] = {
-            "id": env_id,
-            "status": "running",
-            "failure": None,
-        }
-        return httpx.Response(
-            200,
-            json=_envelope(
-                {
-                    "environmentId": env_id,
-                    "status": "running",
-                    "requestId": request_id,
-                    "newlyCreated": True,
-                }
-            ),
-        )
-
-
-# ---------------------------------------------------------------- 测试夹具
-
-
-def make_client(fake: FakeAdx | None = None, **overrides) -> tuple[AdxPodClient, FakeAdx]:
-    fake = fake or FakeAdx()
-    kwargs = {
-        "api_url": API_BASE,
-        "ingress_url": INGRESS_BASE,
-        "api_key": API_KEY,
-        "ingress_key": INGRESS_KEY,
-        "namespace": "default",
-        "name_prefix": "agentserver",
-        "request_timeout": 5.0,
-        "health_probe_timeout": 1.0,
-        "transport": fake.transport(),
-    }
-    kwargs.update(overrides)
-    return AdxPodClient(**kwargs), fake
+from agent_runtime.resource_manager.orchestrator import ResourceOrchestrator
+from tests.resource_manager.adx_fakes import (
+    API_BASE,
+    API_KEY,
+    INGRESS_BASE,
+    INGRESS_KEY,
+    RPC_DIGEST_VALUE,
+    FakeAdx,
+    adx_error,
+    envelope,
+    make_client,
+    write_env_source,
+    write_verifier_projection,
+)
 
 
 def make_main(**overrides) -> dict:
-    main = {
-        "name": "agent",
-        "image": "registry.example/agentserver:1.2.3",
-        "image_pull_policy": "IfNotPresent",
-        "command": None,
-        "args": None,
-        "ports": [{"name": "sse", "container_port": 8766}],
-        "env": {
-            "AGENT_HTTP_ENABLED": "true",
-            "AGENT_HTTP_PORT": "8766",
-            "LOG_LEVEL": "info",
-        },
-        "env_from": None,
-        "resources": {
-            "cpu_request": None,
-            "memory_request": None,
-            "cpu_limit": None,
-            "memory_limit": None,
-        },
-        "host_path_mounts": [],
-        "configmap_mounts": [],
-        "secret_mounts": [],
-        "pvc_mounts": [],
-        "nfs_mounts": [],
-        "empty_dir_mounts": [],
-        "csi_mounts": [],
-        "security_context": {
-            "run_as_user": None,
-            "run_as_group": None,
-            "privileged": False,
-            "capabilities_add": [],
-            "capabilities_drop": [],
-            "seccomp_unconfined": False,
-            "apparmor_unconfined": False,
-        },
-        "readiness_probe": {
-            "probe_type": "http",
-            "path": "/api/v1/health",
-            "initial_delay": 5,
-            "period": 10,
-            "timeout": None,
-            "command": None,
-        },
-        "restart_policy": None,
-    }
+    main = default_main_container()
+    main.update(
+        image="registry.example/agentserver:1.2.3",
+        ports=[{"name": "sse", "container_port": 8766}],
+        env={"AGENT_HTTP_ENABLED": "true", "AGENT_HTTP_PORT": "8766", "LOG_LEVEL": "info"},
+    )
+    main["readiness_probe"].update(path="/api/v1/health", period=10)
     main.update(overrides)
     return main
 
@@ -308,9 +97,9 @@ def test_from_env_requires_four_mandatory_variables(monkeypatch):
         AdxPodClient.from_env()
 
 
-def test_from_env_defaults_and_health_timeout_fallback(monkeypatch):
-    monkeypatch.setenv("AGENT_RUNTIME_ADX_API_URL", API_BASE + "/")
-    monkeypatch.setenv("AGENT_RUNTIME_ADX_INGRESS_URL", INGRESS_BASE + "/")
+async def test_from_env_defaults_and_health_timeout_fallback(monkeypatch):
+    monkeypatch.setenv("AGENT_RUNTIME_ADX_API_URL", f"{API_BASE}/")
+    monkeypatch.setenv("AGENT_RUNTIME_ADX_INGRESS_URL", f"{INGRESS_BASE}/")
     monkeypatch.setenv("AGENT_RUNTIME_ADX_API_KEY", API_KEY)
     monkeypatch.setenv("AGENT_RUNTIME_ADX_INGRESS_KEY", INGRESS_KEY)
     for key in (
@@ -328,8 +117,6 @@ def test_from_env_defaults_and_health_timeout_fallback(monkeypatch):
     assert client.default_namespace == "default"
     assert client.request_timeout == 30.0
     assert client.health_probe_timeout == 3.0
-    assert client._api_url == API_BASE
-    assert client._ingress_url == INGRESS_BASE
 
     # 回退全局 AGENT_RUNTIME_HEALTH_PROBE_TIMEOUT；ADX 专用变量优先
     monkeypatch.setenv("AGENT_RUNTIME_HEALTH_PROBE_TIMEOUT", "7")
@@ -346,8 +133,13 @@ def test_from_env_defaults_and_health_timeout_fallback(monkeypatch):
     client = AdxPodClient.from_env()
     assert client.namespace == "probe"
     assert client.request_timeout == 12.0
-    assert client._volume_map["workspace-a"].volume_id == "workspace-a"
-    assert client._volume_map["workspace-a"].path == "allocated/workspace-a"
+    fake = FakeAdx()
+    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", AsyncMock(side_effect=fake.handle))
+    spec = make_pod_spec()
+    spec["main_container"]["pvc_mounts"] = [{"claim_name": "workspace-a", "mount_path": "/data"}]
+    info = await client.deploy(spec)
+    assert info.pod_sse_url.startswith(f"{INGRESS_BASE}/{info.pod_id}/")
+    assert fake.volumes["workspace-a"]["spec"]["source"]["path"] == "allocated/workspace-a"
 
 
 def test_config_rejects_invalid_urls_tokens_and_keys(monkeypatch):
@@ -787,7 +579,7 @@ async def test_deploy_volume_ensure_error_rejected_before_create():
     fake = FakeAdx()
 
     def volume_handler(request, body):
-        return httpx.Response(403, json=_error(403, "PERMISSION_DENIED", "never", "not_started"))
+        return httpx.Response(403, json=adx_error(403, "PERMISSION_DENIED", "never", "not_started"))
 
     fake.volume_handler = volume_handler
     client, _ = make_client(fake, volume_map=vol_map)
@@ -811,7 +603,7 @@ async def test_create_retries_once_with_same_identity_after_unknown_outcome():
         calls["n"] += 1
         if calls["n"] == 1:
             raise httpx.ReadTimeout("timed out")
-        return fake._default_create(request, body)
+        return fake.default_create(request, body)
 
     fake.create_handler = create_handler
     info = await client.deploy(make_pod_spec())
@@ -875,7 +667,7 @@ async def test_create_reuse_or_unknown_ownership_rejected_without_pod_id(result_
         }
         result.update(result_patch)
         fake.environments[env_id] = {"id": env_id, "status": "running", "failure": None}
-        return httpx.Response(200, json=_envelope(result))
+        return httpx.Response(200, json=envelope(result))
 
     fake.create_handler = create_handler
     with pytest.raises(DeployFailed, match=needle) as ei:
@@ -897,7 +689,7 @@ async def test_create_missing_newly_created_field_rejected():
         env_id = f"{body['namespace']}-{body['name']}"
         return httpx.Response(
             200,
-            json=_envelope(
+            json=envelope(
                 {
                     "environmentId": env_id,
                     "status": "running",
@@ -913,10 +705,10 @@ async def test_create_missing_newly_created_field_rejected():
 
 async def test_create_definitive_failure_is_not_retried():
     client, fake = make_client()
-    fake.create_handler = lambda request, body: httpx.Response(
+    fake.create_handler = Mock(return_value=httpx.Response(
         400,
-        json=_error(400, "INVALID_ARGUMENT", "never", "not_started", message="bad template"),
-    )
+        json=adx_error(400, "INVALID_ARGUMENT", "never", "not_started", message="bad template"),
+    ))
     with pytest.raises(DeployFailed, match="INVALID_ARGUMENT"):
         await client.deploy(make_pod_spec())
     assert len(fake.create_bodies) == 1
@@ -932,9 +724,9 @@ async def test_create_structured_unknown_error_retried_same_identity():
         if calls["n"] == 1:
             return httpx.Response(
                 503,
-                json=_error(503, "OUTCOME_UNKNOWN", "same_operation", "unknown"),
+                json=adx_error(503, "OUTCOME_UNKNOWN", "same_operation", "unknown"),
             )
-        return fake._default_create(request, body)
+        return fake.default_create(request, body)
 
     fake.create_handler = create_handler
     info = await client.deploy(make_pod_spec())
@@ -946,9 +738,9 @@ async def test_create_structured_unknown_error_retried_same_identity():
 
 async def test_create_409_terminal_failure_not_retried():
     client, fake = make_client()
-    fake.create_handler = lambda request, body: httpx.Response(
+    fake.create_handler = Mock(return_value=httpx.Response(
         409,
-        json=_error(
+        json=adx_error(
             409,
             "CONFLICT",
             "never",
@@ -956,7 +748,7 @@ async def test_create_409_terminal_failure_not_retried():
             message="environment is paused",
             environmentId="default-existing",
         ),
-    )
+    ))
     with pytest.raises(DeployFailed, match="CONFLICT") as ei:
         await client.deploy(make_pod_spec())
     assert getattr(ei.value, "pod_id", "") == ""
@@ -998,17 +790,20 @@ async def test_deploy_cancelled_during_create_records_uncertain(monkeypatch):
 
 async def test_delete_idempotent_http_404_returns_success():
     client, fake = make_client()
-    fake.delete_handler = lambda request, env_id: httpx.Response(
-        404,
-        json=_error(
+    def respond(request, env_id):
+        return httpx.Response(
             404,
-            "NOT_FOUND",
-            "never",
-            "terminal",
-            message="environment or node not found",
-            environmentId=env_id,
-        ),
-    )
+            json=adx_error(
+                404,
+                "NOT_FOUND",
+                "never",
+                "terminal",
+                message="environment or node not found",
+                environmentId=env_id,
+            ),
+        )
+
+    fake.delete_handler = respond
     assert await client.delete("default-agentserver-gone", "default") == "default-agentserver-gone"
     assert fake.delete_paths == ["default-agentserver-gone"]
 
@@ -1018,9 +813,9 @@ async def test_delete_success_and_envelope_error_handling():
     assert await client.delete("default-agentserver-a", "default") == "default-agentserver-a"
     assert fake.delete_paths == ["default-agentserver-a"]
     # 信封 code>=400（非 404）视为失败，交由 sweeper 下拍重试
-    fake.delete_handler = lambda request, env_id: httpx.Response(
+    fake.delete_handler = Mock(return_value=httpx.Response(
         200, json={"code": 503, "message": "busy", "data": None}
-    )
+    ))
     with pytest.raises(DeployFailed, match="envelope_code=503"):
         await client.delete("default-agentserver-b", "default")
 
@@ -1035,9 +830,9 @@ async def test_delete_transport_or_5xx_error_raises_for_retry():
     with pytest.raises(DeployFailed, match="delete environment failed"):
         await client.delete("default-agentserver-x", "default")
 
-    fake.delete_handler = lambda request, env_id: httpx.Response(
-        503, json=_error(503, "OUTCOME_UNKNOWN", "same_operation", "unknown")
-    )
+    fake.delete_handler = Mock(return_value=httpx.Response(
+        503, json=adx_error(503, "OUTCOME_UNKNOWN", "same_operation", "unknown")
+    ))
     with pytest.raises(DeployFailed, match="OUTCOME_UNKNOWN"):
         await client.delete("default-agentserver-x", "default")
 
@@ -1094,37 +889,17 @@ async def test_get_pod_confirmed_404_returns_none():
     assert await client.get_pod("default-agentserver-missing", "default") is None
 
 
-async def test_get_pod_unconfirmed_404_or_control_plane_error_raises():
+@pytest.mark.parametrize(("response", "error"), [
+    (httpx.Response(404, text="<html>404 Not Found</html>"), "unconfirmed 404"),
+    (httpx.Response(503, json=adx_error(503, "UNAVAILABLE", "after_backoff", "not_started")), "UNAVAILABLE"),
+    (httpx.Response(200, json=[]), "empty array"),
+    (httpx.Response(200, json=[{"id": "other-env", "status": "running"}]), "no matching instance"),
+    (httpx.ConnectTimeout("timed out"), "get instance failed"),
+])
+async def test_get_pod_rejects_unconfirmed_result(response, error):
     client, fake = make_client()
-    fake.instances_handler = lambda request, instance_id: httpx.Response(
-        404, text="<html>404 Not Found</html>"
-    )
-    with pytest.raises(DeployFailed, match="unconfirmed 404"):
-        await client.get_pod("default-agentserver-x", "default")
-
-    fake.instances_handler = lambda request, instance_id: httpx.Response(
-        503, json=_error(503, "UNAVAILABLE", "after_backoff", "not_started")
-    )
-    with pytest.raises(DeployFailed, match="UNAVAILABLE"):
-        await client.get_pod("default-agentserver-x", "default")
-
-    fake.instances_handler = lambda request, instance_id: httpx.Response(
-        200, json=[]
-    )
-    with pytest.raises(DeployFailed, match="empty array"):
-        await client.get_pod("default-agentserver-x", "default")
-
-    fake.instances_handler = lambda request, instance_id: httpx.Response(
-        200, json=[{"id": "other-env", "status": "running"}]
-    )
-    with pytest.raises(DeployFailed, match="no matching instance"):
-        await client.get_pod("default-agentserver-x", "default")
-
-    def transport_error(request, instance_id):
-        raise httpx.ConnectTimeout("timed out")
-
-    fake.instances_handler = transport_error
-    with pytest.raises(DeployFailed, match="get instance failed"):
+    fake.instances_handler = Mock(side_effect=[response])
+    with pytest.raises(DeployFailed, match=error):
         await client.get_pod("default-agentserver-x", "default")
 
 
@@ -1139,17 +914,18 @@ async def test_get_pod_unknown_status_raises():
 # ---------------------------------------------------------------- 探活分类
 
 
+async def probe(client, env_id):
+    return await client.probe_pod_health(
+        pod_id=env_id, namespace="default", pod_ip="ingress.adx.test",
+        sse_port=8766, health_path="/api/v1/health",
+    )
+
+
 async def test_probe_running_and_healthy_returns_true_and_uses_ingress_path():
     client, fake = make_client()
     env_id = "default-agentserver-abc"
     fake.environments[env_id] = {"id": env_id, "status": "running"}
-    ok = await client.probe_pod_health(
-        pod_id=env_id,
-        namespace="default",
-        pod_ip="ingress.adx.test",
-        sse_port=8766,
-        health_path="/api/v1/health",
-    )
+    ok = await probe(client, env_id)
     assert ok is True
     assert len(fake.ingress_requests) == 1
     req = fake.ingress_requests[0]
@@ -1162,47 +938,20 @@ async def test_probe_skips_non_running_without_touching_ingress(status):
     client, fake = make_client()
     env_id = "default-agentserver-abc"
     fake.environments[env_id] = {"id": env_id, "status": status}
-    ok = await client.probe_pod_health(
-        pod_id=env_id,
-        namespace="default",
-        pod_ip="ingress.adx.test",
-        sse_port=8766,
-        health_path="/api/v1/health",
-    )
+    ok = await probe(client, env_id)
     # 不累计健康失败，也绝不主动访问入口（避免唤醒暂停实例）
     assert ok is True
     assert fake.ingress_requests == []
 
 
-async def test_probe_app_500_returns_false():
+@pytest.mark.parametrize("status", [500, 204])
+async def test_probe_app_failure_returns_false(status):
     client, fake = make_client()
+    fake.ingress_status = status
     env_id = "default-agentserver-abc"
     fake.environments[env_id] = {"id": env_id, "status": "running"}
-    fake.ingress_status = 500
-    ok = await client.probe_pod_health(
-        pod_id=env_id,
-        namespace="default",
-        pod_ip="ingress.adx.test",
-        sse_port=8766,
-        health_path="/api/v1/health",
-    )
-    assert ok is False
+    assert not await probe(client, env_id)
     assert len(fake.ingress_requests) == 1
-
-
-async def test_probe_unexpected_non_200_app_response_returns_false():
-    client, fake = make_client()
-    env_id = "default-agentserver-abc"
-    fake.environments[env_id] = {"id": env_id, "status": "running"}
-    fake.ingress_status = 204
-    ok = await client.probe_pod_health(
-        pod_id=env_id,
-        namespace="default",
-        pod_ip="ingress.adx.test",
-        sse_port=8766,
-        health_path="/api/v1/health",
-    )
-    assert ok is False
 
 
 @pytest.mark.parametrize("code", [400, 401, 403, 404, 409, 426, 429, 502, 503, 504])
@@ -1212,13 +961,7 @@ async def test_probe_ingress_or_ambiguous_status_raises_without_health_fail(code
     fake.environments[env_id] = {"id": env_id, "status": "running"}
     fake.ingress_status = code
     with pytest.raises(DeployFailed, match="ambiguous ingress"):
-        await client.probe_pod_health(
-            pod_id=env_id,
-            namespace="default",
-            pod_ip="ingress.adx.test",
-            sse_port=8766,
-            health_path="/api/v1/health",
-        )
+        await probe(client, env_id)
 
 
 async def test_probe_network_error_raises_without_health_fail():
@@ -1231,13 +974,7 @@ async def test_probe_network_error_raises_without_health_fail():
 
     fake.ingress_handler = ingress_error
     with pytest.raises(DeployFailed, match="probe transport error"):
-        await client.probe_pod_health(
-            pod_id=env_id,
-            namespace="default",
-            pod_ip="ingress.adx.test",
-            sse_port=8766,
-            health_path="/api/v1/health",
-        )
+        await probe(client, env_id)
 
 
 async def test_probe_management_query_failure_or_absent_raises_without_ingress():
@@ -1245,26 +982,14 @@ async def test_probe_management_query_failure_or_absent_raises_without_ingress()
     env_id = "default-agentserver-abc"
     # 确认不存在 → 抛异常（不计健康失败；Redis 条目由 sweeper 的 get_pod 回收）
     with pytest.raises(DeployFailed, match="confirmed absent"):
-        await client.probe_pod_health(
-            pod_id=env_id,
-            namespace="default",
-            pod_ip="ingress.adx.test",
-            sse_port=8766,
-            health_path="/api/v1/health",
-        )
+        await probe(client, env_id)
     assert fake.ingress_requests == []
 
-    fake.instances_handler = lambda request, instance_id: httpx.Response(
-        503, json=_error(503, "UNAVAILABLE", "after_backoff", "not_started")
-    )
+    fake.instances_handler = Mock(return_value=httpx.Response(
+        503, json=adx_error(503, "UNAVAILABLE", "after_backoff", "not_started")
+    ))
     with pytest.raises(DeployFailed, match="UNAVAILABLE"):
-        await client.probe_pod_health(
-            pod_id=env_id,
-            namespace="default",
-            pod_ip="ingress.adx.test",
-            sse_port=8766,
-            health_path="/api/v1/health",
-        )
+        await probe(client, env_id)
     assert fake.ingress_requests == []
 
 
@@ -1273,13 +998,7 @@ async def test_probe_failed_or_deleting_environment_raises():
     env_id = "default-agentserver-abc"
     fake.environments[env_id] = {"id": env_id, "status": "failed"}
     with pytest.raises(DeployFailed, match="not running"):
-        await client.probe_pod_health(
-            pod_id=env_id,
-            namespace="default",
-            pod_ip="ingress.adx.test",
-            sse_port=8766,
-            health_path="/api/v1/health",
-        )
+        await probe(client, env_id)
     assert fake.ingress_requests == []
 
 
@@ -1341,9 +1060,11 @@ def test_adx_volume_mapping_defaults():
 @pytest.mark.parametrize("mode", ["server", "local"])
 def test_adx_runtime_assembly(mode, monkeypatch, tmp_path):
     from types import SimpleNamespace
+
+    from openjiuwen_runtime.service import bootstrap
+
     from agent_runtime.config import AgentRuntimeConfig
     from agent_runtime.main import build_resources
-    from openjiuwen_runtime.service import bootstrap
 
     for key, value in {"API_URL": API_BASE, "INGRESS_URL": INGRESS_BASE,
                        "API_KEY": API_KEY, "INGRESS_KEY": INGRESS_KEY,
@@ -1366,22 +1087,26 @@ async def test_adx_probe_rejects_unhealthy_200(body):
     client, fake = make_client()
     env_id = "default-agentserver-test"
     fake.environments[env_id] = {"id": env_id, "status": "running"}
-    fake.ingress_handler = lambda _: httpx.Response(200, content=body)
-    assert not await client.probe_pod_health(
-        pod_id=env_id, namespace="default", pod_ip="ingress.adx.test",
-        sse_port=8766, health_path="/api/v1/health")
+    fake.ingress_handler = Mock(return_value=httpx.Response(200, content=body))
+    assert not await probe(client, env_id)
+
+
+def orchestrator(state, client):
+
+    state.k = Mock()
+    state.acquire.return_value = ("need_deploy", "", "")
+    return ResourceOrchestrator(state, client, deploy_mode="adx")
 
 
 async def test_adx_registration_and_cleanup():
-    from unittest.mock import AsyncMock
+
     from agent_runtime.errors import InvalidParams
-    from agent_runtime.resource_manager.orchestrator import ResourceOrchestrator
 
     client, fake = make_client()
     state = AsyncMock()
-    rm = ResourceOrchestrator(state, client, deploy_mode="adx")
-    pod_id, url = await rm._deploy_and_register(
-        "scope", make_pod_spec(sse_path="/sse"), "1", "token", idle_flag=False)
+    rm = orchestrator(state, client)
+    result = await rm.acquire("scope", make_pod_spec(sse_path="/sse"), {})
+    pod_id, url = result["pod_id"], result["pod_sse_url"]
     assert url == f"{INGRESS_BASE}/{pod_id}/8766/api/v1/events/stream"
     assert state.register_pod.await_args.kwargs["pod_sse_url"] == url
     with pytest.raises(InvalidParams):
@@ -1391,22 +1116,21 @@ async def test_adx_registration_and_cleanup():
 
 @pytest.mark.parametrize("result", ["absent", "registered", "unknown", "reuse"])
 async def test_adx_register_failure_protects_existing_instance(result):
-    from unittest.mock import AsyncMock
-    from agent_runtime.resource_manager.orchestrator import ResourceOrchestrator
+
 
     client, state = AsyncMock(), AsyncMock()
     client.deploy.return_value = PodDeployInfo(
         "default-test", "default", "ingress.adx.test",
-        pod_sse_url=INGRESS_BASE + "/default-test/8766/api/v1/events/stream",
+        pod_sse_url=f"{INGRESS_BASE}/default-test/8766/api/v1/events/stream",
         newly_created=result != "reuse")
     state.register_pod.side_effect = TimeoutError()
     state.pod_info.return_value = {} if result == "absent" else {"scope_id": "scope"}
     if result == "unknown":
         state.pod_info.side_effect = TimeoutError()
-    rm = ResourceOrchestrator(state, client, deploy_mode="adx")
+    rm = orchestrator(state, client)
     with pytest.raises(DeployFailed):
-        await rm._deploy_and_register("scope", make_pod_spec(), "1", "token", idle_flag=True)
-    state.clear_deploy_token.assert_awaited_once_with("scope", "token")
+        await rm.acquire("scope", make_pod_spec(), {})
+    state.clear_deploy_token.assert_awaited_once_with("scope", state.acquire.await_args.args[2])
     if result == "reuse":
         state.register_pod.assert_not_awaited()
     if result == "absent":
@@ -1417,7 +1141,7 @@ async def test_adx_register_failure_protects_existing_instance(result):
 
 async def test_adx_watch_skips_paused():
     from types import SimpleNamespace
-    from unittest.mock import AsyncMock, Mock
+
     from agent_runtime.resource_manager.sweeper import ResourceSweeper
 
     client, state = AsyncMock(), AsyncMock()
@@ -1433,7 +1157,7 @@ async def test_adx_watch_skips_paused():
 
 def test_adx_gateway_origin_rejects_base_path():
     with pytest.raises(ValueError, match="origin"):
-        make_client(ingress_url=INGRESS_BASE + "/unroutable")
+        make_client(ingress_url=f"{INGRESS_BASE}/unroutable")
 
 
 async def test_adx_invalid_sse_suffix_rejected_before_creation():
@@ -1444,14 +1168,6 @@ async def test_adx_invalid_sse_suffix_rejected_before_creation():
 
 
 # ---------------------------------------------------------------- envFrom 可信目录解析
-
-
-def _write_env_source(root: Path, kind: str, name: str, files: dict[str, str]) -> Path:
-    base = root / kind / name
-    base.mkdir(parents=True, exist_ok=True)
-    for key, value in files.items():
-        (base / key).write_text(value, encoding="utf-8")
-    return base
 
 
 def _env_from_spec(entries: list[dict]) -> dict:
@@ -1477,7 +1193,7 @@ async def test_env_from_requires_sources_dir_when_declared():
 
 
 async def test_env_from_resolves_from_trusted_dir_with_prefix_order_and_env_override(tmp_path, caplog):
-    cm = _write_env_source(
+    cm = write_env_source(
         tmp_path,
         "configmap",
         "jiuwenswarm-agentserver-env",
@@ -1487,7 +1203,7 @@ async def test_env_from_resolves_from_trusted_dir_with_prefix_order_and_env_over
             "LOG_LEVEL": "info",
         },
     )
-    _write_env_source(
+    write_env_source(
         tmp_path,
         "secret",
         "jiuwenswarm-secret-configmap",
@@ -1559,7 +1275,7 @@ async def test_env_from_rejects_path_traversal_name_before_network(tmp_path):
 
 
 async def test_env_from_rejects_non_utf8_value_without_leaking_value(tmp_path):
-    base = _write_env_source(tmp_path, "secret", "binary-secret", {})
+    base = write_env_source(tmp_path, "secret", "binary-secret", {})
     (base / "TOKEN").write_bytes(b"\xff\xfe\x00secret-bytes")
     spec = _env_from_spec([_secret_entry("binary-secret")])
     client, fake = make_client(env_sources_dir=str(tmp_path))
@@ -1589,47 +1305,6 @@ def test_env_sources_dir_config_validation_and_from_env(monkeypatch, tmp_path):
 
 
 # ---------------------------------------------------------------- emptyDir 临时目录映射
-
-
-async def test_single_empty_dir_maps_to_ephemeral_cwd_with_nested_pvc():
-    vol_map = parse_volume_map(
-        '{"workspace-a": {"storage_domain": "sfs", "path": "allocated/workspace-a"}}'
-    )
-    spec = make_pod_spec()
-    spec["main_container"]["empty_dir_mounts"] = [
-        {
-            "volume_name": "jiuwenswarm-home",
-            "mount_path": "/home/app/.jiuwenswarm",
-            "read_only": False,
-        }
-    ]
-    spec["main_container"]["pvc_mounts"] = [
-        {
-            "claim_name": "workspace-a",
-            "mount_path": "/home/app/.jiuwenswarm/profile",
-            "read_only": False,
-        }
-    ]
-    client, fake = make_client(volume_map=vol_map, empty_dir_cwd="/home/app/.jiuwenswarm")
-    info = await client.deploy(spec)
-    assert info.newly_created is True
-    body = fake.create_bodies[0]
-    assert body["cwd"] == "/home/app/.jiuwenswarm"
-    assert body["mounts"] == [
-        {
-            "type": "bind",
-            "target": "/home/app/.jiuwenswarm/profile",
-            "options": ["rw"],
-            "volume_id": "workspace-a",
-            "volume_uid": "uid-workspace-a",
-        }
-    ]
-
-
-async def test_without_empty_dir_no_cwd_is_sent():
-    client, fake = make_client()
-    await client.deploy(make_pod_spec())
-    assert "cwd" not in fake.create_bodies[0]
 
 
 @pytest.mark.parametrize(
@@ -1698,9 +1373,9 @@ async def test_enterprise_template_shape_deploys_with_env_from_empty_dir_and_pvc
     """企业版 agentserver 模板形态：configMapRef + secretRef + emptyDir + 嵌套 PVC。
 
     env 值来自可信本地目录（模拟部署侧只读挂载的 ConfigMap/Secret 投影），
-    模板与创建请求里不出现密钥字面量；emptyDir 映射为 Environment 临时工作目录。
+    模板中不保存投影密钥；emptyDir 映射为 Environment 临时工作目录。
     """
-    _write_env_source(
+    write_env_source(
         tmp_path,
         "configmap",
         "jiuwenswarm-agentserver-env",
@@ -1712,7 +1387,7 @@ async def test_enterprise_template_shape_deploys_with_env_from_empty_dir_and_pvc
             "LOG_ROOT_PATH": "/home/app",
         },
     )
-    _write_env_source(
+    write_env_source(
         tmp_path,
         "secret",
         "jiuwenswarm-secret-configmap",
@@ -1724,47 +1399,16 @@ async def test_enterprise_template_shape_deploys_with_env_from_empty_dir_and_pvc
     vol_map = parse_volume_map(
         '{"jiuwenswarm-pvc": {"storage_domain": "sfs", "path": "allocated/jiuwenswarm"}}'
     )
+    home = "/home/app/.jiuwenswarm"
     spec = make_pod_spec(
         pod_labels={"app": "jiuwenswarm-agentserver"},
-    )
-    spec["main_container"].update(
-        image="swr.example/jiuwenswarm-agentserver:1.0.0",
-        env={},
-        ports=[{"name": "sse", "container_port": 8766}],
-        env_from=[
-            {
-                "prefix": None,
-                "config_map_ref": {"name": "jiuwenswarm-agentserver-env", "optional": False},
-                "secret_ref": None,
-            },
-            {
-                "prefix": None,
-                "config_map_ref": None,
-                "secret_ref": {"name": "jiuwenswarm-secret-configmap", "optional": False},
-            },
-        ],
-        empty_dir_mounts=[
-            {
-                "volume_name": "jiuwenswarm-home",
-                "mount_path": "/home/app/.jiuwenswarm",
-                "read_only": False,
-            }
-        ],
-        pvc_mounts=[
-            {
-                "claim_name": "jiuwenswarm-pvc",
-                "mount_path": "/home/app/.jiuwenswarm/profile",
-                "read_only": False,
-            }
-        ],
-        readiness_probe={
-            "probe_type": "http",
-            "path": "/api/v1/health",
-            "initial_delay": 5,
-            "period": 10,
-            "timeout": None,
-            "command": None,
-        },
+        main_container=make_main(
+            image="swr.example/jiuwenswarm-agentserver:1.0.0",
+            env={},
+            env_from=[_cm_entry("jiuwenswarm-agentserver-env"), _secret_entry("jiuwenswarm-secret-configmap")],
+            empty_dir_mounts=[{"volume_name": "jiuwenswarm-home", "mount_path": home, "read_only": False}],
+            pvc_mounts=[{"claim_name": "jiuwenswarm-pvc", "mount_path": f"{home}/profile", "read_only": False}],
+        ),
     )
     client, fake = make_client(
         volume_map=vol_map, env_sources_dir=str(tmp_path), empty_dir_cwd="/home/app/.jiuwenswarm"
@@ -1772,6 +1416,7 @@ async def test_enterprise_template_shape_deploys_with_env_from_empty_dir_and_pvc
     info = await client.deploy(spec)
 
     body = fake.create_bodies[0]
+    assert info.newly_created is True
     assert body["cwd"] == "/home/app/.jiuwenswarm"
     assert body["env"]["AGENT_HTTP_ENABLED"] == "true"
     assert body["env"]["AGENT_HTTP_PORT"] == "8766"
@@ -1807,15 +1452,14 @@ async def test_enterprise_template_shape_deploys_with_env_from_empty_dir_and_pvc
     ("/custom/ready", "/custom/ready"),
 ])
 async def test_adx_health_path_across_creation_registration_and_watch(source, expected):
-    from unittest.mock import AsyncMock
-    from agent_runtime.resource_manager.orchestrator import ResourceOrchestrator
+
 
     client, fake = make_client()
     state = AsyncMock()
     spec = make_pod_spec()
     spec["main_container"]["readiness_probe"]["path"] = source
-    rm = ResourceOrchestrator(state, client, deploy_mode="adx")
-    pod_id, _ = await rm._deploy_and_register("scope", spec, "1", "token", idle_flag=False)
+    rm = orchestrator(state, client)
+    pod_id = (await rm.acquire("scope", spec, {}))["pod_id"]
     assert fake.create_bodies[0]["readinessProbe"]["httpGet"]["path"] == expected
     assert state.register_pod.await_args.kwargs["health_path"] == expected
     # Also cover already registered records with the old path.
@@ -1837,7 +1481,7 @@ async def test_cwd_requires_exact_opt_in(allowed):
 
 @pytest.mark.parametrize("escape", ["directory", "key"])
 async def test_env_source_projection_must_stay_local(tmp_path, escape):
-    base = _write_env_source(tmp_path, "secret", "other", {"TOKEN": "private"})
+    base = write_env_source(tmp_path, "secret", "other", {"TOKEN": "private"})
     source = base.parent / "allowed"
     if escape == "directory":
         source.symlink_to(base)
@@ -1851,11 +1495,14 @@ async def test_env_source_projection_must_stay_local(tmp_path, escape):
 
 
 async def test_create_error_does_not_log_echoed_env(tmp_path, caplog):
-    _write_env_source(tmp_path, "secret", "sample", {"TOKEN": "private-test-value"})
+    write_env_source(tmp_path, "secret", "sample", {"TOKEN": "private-test-value"})
     client, fake = make_client(env_sources_dir=str(tmp_path))
-    fake.create_handler = lambda request, body: httpx.Response(
-        400, json=_error(400, "INVALID_ARGUMENT", "never", "not_started",
-                         message=body["env"]["TOKEN"]))
+    def respond(request, body):
+        return httpx.Response(
+            400, json=adx_error(400, "INVALID_ARGUMENT", "never", "not_started",
+                             message=body["env"]["TOKEN"]))
+
+    fake.create_handler = respond
     with pytest.raises(DeployFailed) as failure:
         await client.deploy(_env_from_spec([_secret_entry("sample")]))
     assert "private-test-value" not in str(failure.value) + caplog.text
@@ -1865,8 +1512,8 @@ async def test_backend_free_text_not_exposed_in_delete_or_pod_info(caplog):
     client, fake = make_client()
     env_id = "default-agentserver-test"
     marker = "private-backend-output"
-    fake.delete_handler = lambda *_: httpx.Response(
-        200, json={"code": 503, "message": marker})
+    fake.delete_handler = Mock(return_value=httpx.Response(
+        200, json={"code": 503, "message": marker}))
     with pytest.raises(DeployFailed, match="envelope_code=503") as err:
         await client.delete(env_id, "default")
     fake.environments[env_id] = {
@@ -1890,17 +1537,18 @@ async def test_develop_default_security_context_is_accepted():
     info = await client.deploy(spec)
     assert info.newly_created is True
     assert fake.create_bodies[0]["inheritEntrypoint"] is True
+    assert "cwd" not in fake.create_bodies[0]
 
 
 # ---------------------------------------------------------------- agent RPC verifier / bearer 防护
 
-_RPC_DIGEST_VALUE = "a" * 64
+
 _RPC_BEARER_SENTINEL = "bearer-token-must-not-reach-agentserver"
 
 
 def _stock_rpc_spec(tmp_path, *, legacy_bearer: bool = False) -> dict:
     """stock 模板（name=jiuwenswarm-agentserver + jiuwenswarm-agentserver-env）。"""
-    _write_env_source(
+    write_env_source(
         tmp_path,
         "configmap",
         "jiuwenswarm-agentserver-env",
@@ -1926,18 +1574,9 @@ def _stock_rpc_spec(tmp_path, *, legacy_bearer: bool = False) -> dict:
     return spec
 
 
-def _write_verifier_projection(tmp_path) -> None:
-    _write_env_source(
-        tmp_path,
-        "secret",
-        "jiuwenswarm-agent-rpc-verifier",
-        {"JIUWENSWARM_AGENT_RPC_TOKEN_SHA256": _RPC_DIGEST_VALUE},
-    )
-
-
 def _write_legacy_bearer_projection(tmp_path) -> None:
     # 旧 bearer Secret 即使出现在投影目录也不得被读取/转发。
-    _write_env_source(
+    write_env_source(
         tmp_path,
         "secret",
         "jiuwenswarm-agent-rpc",
@@ -1953,7 +1592,7 @@ async def test_stock_template_uses_verifier_on_route_and_autoscale(
     from agent_runtime.resource_manager.orchestrator import _stored_spec_json
 
     monkeypatch.setenv("AGENT_RUNTIME_AGENT_RPC_SECRET", configured)
-    _write_verifier_projection(tmp_path)
+    write_verifier_projection(tmp_path)
     _write_legacy_bearer_projection(tmp_path)
     route_spec = _stock_rpc_spec(tmp_path, legacy_bearer=legacy_bearer)
 
@@ -1961,7 +1600,7 @@ async def test_stock_template_uses_verifier_on_route_and_autoscale(
     await client.deploy(route_spec)
     route_body = fake.create_bodies[0]
     env = route_body["env"]
-    assert env["JIUWENSWARM_AGENT_RPC_TOKEN_SHA256"] == _RPC_DIGEST_VALUE
+    assert env["JIUWENSWARM_AGENT_RPC_TOKEN_SHA256"] == RPC_DIGEST_VALUE
     assert env["AGENT_HTTP_PORT"] == "8766"
     assert "JIUWENSWARM_AGENT_RPC_TOKEN" not in env
     assert _RPC_BEARER_SENTINEL not in env.values()
@@ -1976,7 +1615,7 @@ async def test_stock_template_uses_verifier_on_route_and_autoscale(
     ]
     assert stored_refs == ["jiuwenswarm-agent-rpc-verifier"]
     # 投影值不进 Redis（pod_spec_json 只保存 secret 引用名）
-    assert _RPC_DIGEST_VALUE not in stored_json
+    assert RPC_DIGEST_VALUE not in stored_json
     assert _RPC_BEARER_SENTINEL not in stored_json
 
     client2, fake2 = make_client(env_sources_dir=str(tmp_path))
@@ -1987,7 +1626,7 @@ async def test_stock_template_uses_verifier_on_route_and_autoscale(
     assert autoscale_body["readinessProbe"] == route_body["readinessProbe"]
     assert autoscale_body["image"] == route_body["image"]
     # 投影值不进入日志（含旧 bearer 哨兵与会话日志）
-    assert _RPC_DIGEST_VALUE not in caplog.text
+    assert RPC_DIGEST_VALUE not in caplog.text
     assert _RPC_BEARER_SENTINEL not in caplog.text
 
 
@@ -2050,7 +1689,7 @@ async def test_adx_rejects_legacy_bearer_secret(monkeypatch, tmp_path, mode):
     if mode == "stock-legacy-bearer":
         spec = _stock_rpc_spec(tmp_path, legacy_bearer=True)
     else:
-        _write_env_source(
+        write_env_source(
             tmp_path,
             "configmap",
             "jiuwenswarm-agentserver-env",
@@ -2086,7 +1725,7 @@ async def test_adx_rejects_bearer_token_env_before_network(tmp_path, caplog):
     assert fake.api_requests == []
 
     # 投影来源（ConfigMap）携带旧 bearer 变量：解析后、网络前拒绝
-    _write_env_source(
+    write_env_source(
         tmp_path,
         "configmap",
         "legacy-token-env",
@@ -2123,22 +1762,22 @@ async def test_adx_rejects_bearer_token_env_before_network(tmp_path, caplog):
     httpx.Response(204),
 ])
 async def test_sweeper_retains_unconfirmed_delete_until_retry(response):
-    from types import SimpleNamespace
-    from unittest.mock import AsyncMock
 
     from agent_runtime.resource_manager.sweeper import ResourceSweeper
 
     client, fake = make_client()
     pod = "default-agentserver-test"
-    fake.delete_handler = lambda *_: response
+    fake.delete_handler = Mock(return_value=response)
     state = AsyncMock()
     state.pod_info.return_value = {"namespace": "default"}
-    sweep = SimpleNamespace(state=state, k8s=client, sm=AsyncMock())
-    await ResourceSweeper._purge_and_notify(sweep, pod)
+    state.k = Mock()
+    state.all_pod_ids.return_value = [pod]
+    sweep = ResourceSweeper(state, client, AsyncMock(), deploy_mode="adx")
+    await sweep.watch_once()
     state.purge.assert_not_awaited()
     sweep.sm.notify_pod_dead.assert_not_awaited()
     fake.delete_handler = None
-    await ResourceSweeper._purge_and_notify(sweep, pod)
+    await sweep.watch_once()
     assert fake.delete_paths == [pod, pod]
     state.purge.assert_awaited_once_with(pod)
     sweep.sm.notify_pod_dead.assert_awaited_once_with(pod)
@@ -2152,8 +1791,8 @@ async def test_rpc_digest_must_come_from_configured_projection(tmp_path, monkeyp
     monkeypatch.setenv("AGENT_RUNTIME_AGENT_RPC_SECRET", secret)
     key = "JIUWENSWARM_AGENT_RPC_TOKEN_SHA256"
     spec = _stock_rpc_spec(tmp_path)
-    digest = {"short": "a" * 63, "malformed": "z" * 64}.get(case, _RPC_DIGEST_VALUE)
-    _write_env_source(tmp_path, "secret", secret, {"OTHER" if case == "missing" else key: digest})
+    digest = {"short": "a" * 63, "malformed": "z" * 64}.get(case, RPC_DIGEST_VALUE)
+    write_env_source(tmp_path, "secret", secret, {"OTHER" if case == "missing" else key: digest})
     if case == "override":
         spec["main_container"]["env"][key] = "b" * 64
     if case == "configmap":
@@ -2187,19 +1826,17 @@ async def test_multi_volume_ensure_shares_deadline_and_propagates_cancel(cancel)
     keys = ("one", "two", "three")
     client, _ = make_client(
         fake, transport=httpx.MockTransport(handle),
-        volume_map={k: AdxVolumeMapping(k, k, "sfs", "tmp/" + k) for k in keys},
+        volume_map={k: AdxVolumeMapping(k, k, "sfs", f"tmp/{k}") for k in keys},
     )
     spec = make_pod_spec(ready_timeout=1)
     spec["main_container"]["pvc_mounts"] = [
-        dict(claim_name=k, mount_path="/" + k, read_only=False) for k in keys
+        dict(claim_name=k, mount_path=f"/{k}", read_only=False) for k in keys
     ]
-    from unittest.mock import AsyncMock
 
-    from agent_runtime.resource_manager.orchestrator import ResourceOrchestrator
 
     state = AsyncMock()
-    rm = ResourceOrchestrator(state, client, deploy_mode="adx")
-    task = asyncio.create_task(rm._deploy_and_register("scope", spec, "v1", "token", idle_flag=False))
+    rm = orchestrator(state, client)
+    task = asyncio.create_task(rm.acquire("scope", spec, {}))
     if cancel:
         await asyncio.wait_for(second.wait(), 2)
         task.cancel()
@@ -2208,7 +1845,7 @@ async def test_multi_volume_ensure_shares_deadline_and_propagates_cancel(cancel)
     else:
         with pytest.raises(DeployFailed, match="volume ensure exceeded"):
             await task
-    state.clear_deploy_token.assert_awaited_once_with("scope", "token")
+    state.clear_deploy_token.assert_awaited_once_with("scope", state.acquire.await_args.args[2])
     state.register_pod.assert_not_awaited()
     assert len(timeouts) == 2
     assert 0 < timeouts[1] < timeouts[0] <= 0.8

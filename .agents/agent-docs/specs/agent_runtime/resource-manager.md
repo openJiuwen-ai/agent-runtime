@@ -31,7 +31,7 @@ author_note: "作者取自本文件在仓库中的首次提交（2026-08-24 18:0
 | `state.py` | RM Redis 键 schema 唯一出口(`RMKeys`/`ResourceState`) |
 | `lua_scripts.py` | 7 个 Lua 全文 |
 | `k8s.py` | `K8sPodClient` 接口 + `RealK8sPodClient`(kubernetes_asyncio)+ `FakeK8sPodClient` |
-| `adx_client.py` | `AdxPodClient`(ADX Environment 实现,`deploy_mode=adx`;契约见 [adx-provider](adx-provider.md)) |
+| `adx_client/` | `AdxPodClient`(ADX Environment 实现,`deploy_mode=adx`;契约见 [adx-provider](adx-provider.md)) |
 | `sweeper.py` | 四个后台任务(各自带选主锁) |
 | `models.py` | `PodInfo`/`PodDeployInfo`/判死枚举/label 常量 |
 
@@ -151,7 +151,7 @@ author_note: "作者取自本文件在仓库中的首次提交（2026-08-24 18:0
 
 `probe_health(pod_ip, sse_port, health_path="/health", *, timeout=HEALTH_PROBE_TIMEOUT)`:`GET http://{pod_ip}:{sse_port}{health_path}`,默认 3s 超时(env `AGENT_RUNTIME_HEALTH_PROBE_TIMEOUT` 经 `RealK8sPodClient(health_probe_timeout=...)` 构造注入,2026-10 起可配;AgentServer 慢启动/高负载被误杀半死时调大,判死时延≈`HEALTH_FAIL_THRESHOLD(2)×watch_interval`),非 200/异常即不健康(K8sPodClient 基类默认实现,Real/Fake 共用;调用方 sweeper 按 Pod 自己的 info 参数传,回退 scope 当前配置)。
 
-## adx_client.py —— ADX Environment 适配层
+## adx_client/ —— ADX Environment 适配层
 
 `AdxPodClient` 实现 `K8sPodClient` 契约(`start/close/deploy/delete/get_pod/list_pods/probe_pod_health`),
 契约细则(配置、模板转换拒绝面、卷映射 ensure/冲突拒绝、创建身份/归属/重试、
@@ -165,7 +165,7 @@ author_note: "作者取自本文件在仓库中的首次提交（2026-08-24 18:0
 
 - `DEAD_POD_STATUSES`:Terminating/Failed/CrashLoopBackOff/ImagePullBackOff/ErrImagePull/InvalidImageName。**Pending 不判死**(deploy 靠 ready_timeout 兜)。
 - `POD_LABEL_SELECTOR = "jiuwenclaw-component=agentserver"`(cleanup 默认 selector)。
-- `PodDeployInfo`(deploy 产物物理信息;末尾 `pod_sse_url`/`newly_created` 供 ADX Provider 使用,空串/False 回退旧行为)/`PodInfo`(get/list 状态视图:归一化 phase+ready+reason)。
+- `PodDeployInfo`(deploy 产物物理信息;末尾 `pod_sse_url`/`newly_created`/`health_path` 供 ADX Provider 使用,空串/False 回退旧行为)/`PodInfo`(get/list 状态视图:归一化 phase+ready+reason)。
 
 ## sweeper.py —— 四个后台任务
 
