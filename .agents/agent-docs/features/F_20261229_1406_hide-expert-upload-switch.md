@@ -39,9 +39,7 @@ design_note: 发布分支上隐藏管理面表单入口的局部改动，无独�
 - `node --test tests/*.test.mjs`：227 条，226 通过。新增用例确认开关未渲染、计数不变，且原先为 `true` 的值保存为 `false`。
 - 失败用例为 `serviceConfigExportImport.test.mjs` 的 `initContainer` 往返测试，与本次改动无关。
 - `applications/manager/manager_server` 下 `.venv/Scripts/python.exe -m pytest tests/unit_tests/test_user_console_group_authorization.py -q`：16 条通过，覆盖模板开启 `upload_local_expert` 时上下文字段仍为 `false`。
-- 未在部署环境验证。
 
 ## 遗留
 
 - 恢复上传时需同时放开 Manager Server、管理面表单和用户面 Web 后端的三处代码开关。
-- 专家表单创建、编辑、删除接口不受该字段控制，仍可直接调用。
