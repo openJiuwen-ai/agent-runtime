@@ -53,15 +53,17 @@
 
 **原则：所有的代码提交都保证三个仓库的develop分支处于可用状态。**
 
-以 gateway 调用 agent-serving 的查询实例接口变更为例：
+以 gateway 调用 jiuwenswarm（agentserver）的接口变更为例：
 
 | 步骤 | 仓库 | 变更内容 | 门禁通过原因 |
 |---|---|---|---|
-| 1 | agent-serving | 新增新接口，保留旧接口 | gateway@develop 仍调用旧接口，旧接口可用 |
-| 2 | agent-gateway | 切换为调用新接口 | runtime@develop 同时存在新旧接口 |
+| 1 | jiuwenswarm | 新增新接口，保留旧接口 | gateway@develop 仍调用旧接口，旧接口可用 |
+| 2 | agent-gateway | 切换为调用新接口 | jiuwenswarm@develop 同时存在新旧接口 |
 | 3 | agent-gateway | 删除旧接口 | 已无调用方 |
 
 每一步合入后，三个仓库主线均处于完整可用状态。
+
+![兼容性提交](兼容性提交.png)
 
 ### 3.2 禁止做法
 
@@ -83,6 +85,8 @@ gateway 直接改为调用新接口，同时在 jiuwenswarm 仓新增新接口�
 5. 所有 PR 合入。
 
 **注意：主线不可用的中间状态会阻塞其他同学执行门禁，需尽可能减少持续时间。**
+
+![非兼容性提交](非兼容性提交.png)
 
 ## 4 门禁失败定位
 
