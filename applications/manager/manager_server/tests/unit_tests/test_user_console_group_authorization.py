@@ -624,7 +624,8 @@ async def test_agent_template_upload_local_skill_flag_defaults_to_false() -> Non
     string_tpl = _uuid("agent-tpl-upload-string")
     agent_templates = [
         SimpleNamespace(
-            template_id=enabled_tpl, data={"upload_local_skill": True}
+            template_id=enabled_tpl,
+            data={"upload_local_skill": True, "upload_local_expert": True},
         ),
         SimpleNamespace(template_id=disabled_tpl, data={}),
         SimpleNamespace(template_id=missing_tpl, data=None),
@@ -669,6 +670,7 @@ async def test_agent_template_upload_local_skill_flag_defaults_to_false() -> Non
     }
     assert all(item["allow_custom_connector"] is False for item in result)
     assert all(item["allow_skill_publish"] is False for item in result)
+    # v0.1.0 keeps expert upload off even when the template enables it.
     assert all(item["allow_local_expert_upload"] is False for item in result)
 
 

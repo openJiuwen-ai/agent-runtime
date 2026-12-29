@@ -35,6 +35,9 @@ const FIELD_MAX_LENGTH = {
   description: 512,
 } as const;
 
+// Local expert upload is withheld in this release; saving forces it off.
+const UPLOAD_LOCAL_EXPERT_VISIBLE = false;
+
 function FieldLabel({ children, required }: { children: ReactNode; required?: boolean }) {
   return (
     <label className="label">
@@ -157,7 +160,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
       nextData.custom_config = customConfig.value;
     }
     nextData.upload_local_skill = form.upload_local_skill;
-    nextData.upload_local_expert = form.upload_local_expert;
+    nextData.upload_local_expert = UPLOAD_LOCAL_EXPERT_VISIBLE && form.upload_local_expert;
     nextData.allow_skill_publish = form.allow_skill_publish;
     nextData.allow_custom_connector = form.allow_custom_connector;
 
@@ -241,7 +244,7 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
             onChange={(v) => update('template_ref', v)}
             optionalSelectedCount={
               (form.upload_local_skill ? 1 : 0)
-              + (form.upload_local_expert ? 1 : 0)
+              + (UPLOAD_LOCAL_EXPERT_VISIBLE && form.upload_local_expert ? 1 : 0)
               + (form.allow_skill_publish ? 1 : 0)
               + (form.allow_custom_connector ? 1 : 0)
             }
@@ -261,20 +264,22 @@ export function AgentTemplateModal({ open, template, copyFrom, onClose, onSaved 
                     />
                   </div>
                 </section>
-                <section className="agent-capability-card" data-testid="agent-template-upload-local-expert">
-                  <div className="flex items-center justify-between gap-4">
-                    <div className="agent-capability-card__heading">
-                      <strong>{t('agentTemplate.uploadLocalExpert')}</strong>
-                      <p>{t('agentTemplate.uploadLocalExpertHint')}</p>
+                {UPLOAD_LOCAL_EXPERT_VISIBLE && (
+                  <section className="agent-capability-card" data-testid="agent-template-upload-local-expert">
+                    <div className="flex items-center justify-between gap-4">
+                      <div className="agent-capability-card__heading">
+                        <strong>{t('agentTemplate.uploadLocalExpert')}</strong>
+                        <p>{t('agentTemplate.uploadLocalExpertHint')}</p>
+                      </div>
+                      <Switch
+                        checked={form.upload_local_expert}
+                        onChange={(value) => update('upload_local_expert', value)}
+                        disabled={busy}
+                        aria-label={t('agentTemplate.uploadLocalExpert')}
+                      />
                     </div>
-                    <Switch
-                      checked={form.upload_local_expert}
-                      onChange={(value) => update('upload_local_expert', value)}
-                      disabled={busy}
-                      aria-label={t('agentTemplate.uploadLocalExpert')}
-                    />
-                  </div>
-                </section>
+                  </section>
+                )}
                 <section className="agent-capability-card" data-testid="agent-template-allow-skill-publish">
                   <div className="flex items-center justify-between gap-4">
                     <div className="agent-capability-card__heading">

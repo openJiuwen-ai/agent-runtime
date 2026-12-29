@@ -2555,7 +2555,7 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 
 ### 12.12 上传导入专家包 / 专家团
 
-企业版上传本地专家或专家团 zip 分三步：先经 `/file-api/upload-obs` 上传到本租户 OBS（见 §9.2），再调用 `assets.stage_url` 暂存，最后调用 `assets.import` 导入。两个接口都要求当前 Agent 模板开启 `upload_local_expert`（上下文字段 `allow_local_expert_upload`），由网关在转发前校验，查询失败按拒绝处理。
+企业版上传本地专家或专家团 zip 分三步：先经 `/file-api/upload-obs` 上传到本租户 OBS（见 §9.2），再调用 `assets.stage_url` 暂存，最后调用 `assets.import` 导入。两个接口都要求当前 Agent 模板开启 `upload_local_expert`（上下文字段 `allow_local_expert_upload`），由网关在转发前校验，查询失败按拒绝处理。v0.1.0 中 `allow_local_expert_upload` 固定为 `false`，上传不可用。
 
 **暂存资产包**
 
