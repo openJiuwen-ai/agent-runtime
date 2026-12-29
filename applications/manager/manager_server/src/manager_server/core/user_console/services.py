@@ -30,6 +30,8 @@ _AGENT_TEMPLATE = AGENT_TEMPLATE_TABLE_DEF.table_name
 _INSTANCE_INFO = "instance_info"
 _CAP = 100_000
 _NO_ORG_GROUP_ID = "__none__"
+# Local expert package upload is disabled in v0.1.0.
+_LOCAL_EXPERT_UPLOAD_ENABLED = False
 
 
 def _g(row: Any, key: str, default: Any = None) -> Any:
@@ -279,7 +281,10 @@ class UserConsoleService:
                 "allow_local_skill_upload": payload.get("upload_local_skill") is True,
                 "allow_skill_publish": payload.get("allow_skill_publish") is True,
                 "allow_custom_connector": payload.get("allow_custom_connector") is True,
-                "allow_local_expert_upload": payload.get("upload_local_expert") is True,
+                "allow_local_expert_upload": (
+                    _LOCAL_EXPERT_UPLOAD_ENABLED
+                    and payload.get("upload_local_expert") is True
+                ),
             }
         return flags
 
