@@ -53,7 +53,10 @@ spec:
           args:
             - --innodb_use_native_aio=0
             - --innodb_flush_method=O_DIRECT_NO_FSYNC
-            - --max-connections=400
+            - --innodb_buffer_pool_size=8589934592
+            - --max-connections=800
+            - --wait-timeout=600
+            - --interactive-timeout=600
           envFrom:
             - secretRef:
                 name: jiuwenswarm-secret-configmap

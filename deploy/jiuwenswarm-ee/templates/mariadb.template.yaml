@@ -53,7 +53,10 @@ spec:
           args:
             - "--innodb_use_native_aio=0"
             - "--innodb_flush_method=O_DIRECT_NO_FSYNC"
-            - "--max-connections=400"
+            - "--innodb_buffer_pool_size=8589934592"
+            - "--max-connections=800"
+            - "--wait-timeout=600"
+            - "--interactive-timeout=600"
             - "--sql-mode=PIPES_AS_CONCAT,ANSI_QUOTES,IGNORE_SPACE,ORACLE,NO_KEY_OPTIONS,NO_TABLE_OPTIONS,NO_FIELD_OPTIONS,STRICT_TRANS_TABLES,NO_AUTO_CREATE_USER,SIMULTANEOUS_ASSIGNMENT"
           envFrom:
             - secretRef:
