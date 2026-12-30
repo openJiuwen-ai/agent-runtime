@@ -49,4 +49,39 @@ try {
       '不能大于 2147483647',
     );
   });
+
+  test('execution guard overflow names the UI field in the active locale', async () => {
+    await i18n.changeLanguage('zh');
+    assert.equal(
+      formatApiErrorDetail('max_retries must be <= 2147483647'),
+      '流式重试次数不能大于 2147483647',
+    );
+    await i18n.changeLanguage('en');
+    assert.equal(
+      formatApiErrorDetail({
+        code: 'execution_guard_above_maximum',
+        field: 'max_retries',
+        maximum: 2147483647,
+        message: 'max_retries 不能大于 2147483647',
+      }),
+      'Stream retries must be at most 2147483647',
+    );
+  });
+
+  test('invalid timezone import/save errors follow the UI language', async () => {
+    await i18n.changeLanguage('zh');
+    assert.equal(
+      formatApiErrorDetail([{
+        type: 'value_error',
+        loc: ['body'],
+        msg: "Value error, periodic_refresh_timezone 'Asia/asss' cannot be resolved; install tzdata or use a valid IANA name / UTC",
+      }]),
+      '时区「Asia/asss」无法识别，请从列表中选择 IANA 时区或 UTC。',
+    );
+    await i18n.changeLanguage('en');
+    assert.equal(
+      formatApiErrorDetail("periodic_refresh_timezone must be an IANA name or UTC (got 'local'); 'local' is not allowed"),
+      'Timezone cannot be local. Select an IANA timezone or UTC from the list.',
+    );
+  });
 } finally { await server.close(); }

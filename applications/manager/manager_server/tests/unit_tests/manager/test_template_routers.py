@@ -534,3 +534,65 @@ async def test_skill_prebuilt_not_found_detail_localized(
     detail = resp.json()["detail"]
     assert detail["code"] == "skill_prebuilt_template_not_found"
     assert detail["message"] == expected
+
+
+@pytest.mark.asyncio
+async def test_execution_guard_overflow_returns_structured_field_error(
+    manager_api: ManagerApiHarness,
+):
+    import copy
+
+    from manager_server.schemas.execution_guard_body import DEFAULT_EXECUTION_GUARD_BODY
+
+    body = {
+        "template_name": "guard-overflow",
+        "body": copy.deepcopy(DEFAULT_EXECUTION_GUARD_BODY),
+    }
+    body["body"]["model_anomaly_detection_rail"]["max_retries"] = 2147483648
+    resp = await manager_api.http.post(
+        manager_api.templates_url("/execution-guard-templates"),
+        json=body,
+    )
+    assert resp.status_code == 400, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "execution_guard_above_maximum"
+    assert detail["field"] == "max_retries"
+    assert detail["maximum"] == 2147483647
+
+
+@pytest.mark.asyncio
+async def test_runtime_template_invalid_timezone_returns_structured_error(
+    manager_api: ManagerApiHarness,
+):
+    _key, create_body = service_config_templates()[0]
+    local_body = {
+        **create_body,
+        "template_name": "tz-local",
+        "periodic_refresh_enabled": True,
+        "periodic_refresh_times": ["01:00"],
+        "periodic_refresh_timezone": "local",
+    }
+    local_resp = await manager_api.http.post(
+        manager_api.templates_url("/service-config-templates"),
+        json=local_body,
+    )
+    assert local_resp.status_code == 400, local_resp.text
+    local_detail = local_resp.json()["detail"]
+    assert local_detail["code"] == "periodic_refresh_timezone_local"
+    assert local_detail["field"] == "periodic_refresh_timezone"
+
+    unresolved_body = {
+        **create_body,
+        "template_name": "tz-unresolved",
+        "periodic_refresh_enabled": True,
+        "periodic_refresh_times": ["01:00"],
+        "periodic_refresh_timezone": "Asia/asss",
+    }
+    unresolved_resp = await manager_api.http.post(
+        manager_api.templates_url("/service-config-templates/import"),
+        json={"templates": [unresolved_body]},
+    )
+    assert unresolved_resp.status_code == 400, unresolved_resp.text
+    unresolved_detail = unresolved_resp.json()["detail"]
+    assert unresolved_detail["code"] == "periodic_refresh_timezone_unresolved"
+    assert unresolved_detail["value"] == "Asia/asss"

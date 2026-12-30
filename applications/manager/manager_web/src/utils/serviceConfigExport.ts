@@ -16,6 +16,7 @@ import type {
   ServiceConfigTemplateCreateBody,
 } from '../types';
 import { FormI18nError } from './formI18n';
+import { importTimezoneProblem } from './runtimeTemplateForm';
 
 export type ConfigSyncRawdata = {
   containers: Record<string, unknown>[];
@@ -431,6 +432,15 @@ export function wireTemplateToCreateBody(
       optStr(wire.periodic_refresh_timezone) || 'Asia/Shanghai',
     enabled: wire.enabled === false ? false : true,
   };
+  const timezoneProblem = importTimezoneProblem(body.periodic_refresh_timezone);
+  if (timezoneProblem === 'local') {
+    throw new FormI18nError('serviceConfigTemplate.periodicRefreshTimezoneLocal');
+  }
+  if (timezoneProblem === 'unresolved') {
+    throw new FormI18nError('serviceConfigTemplate.periodicRefreshTimezoneUnresolved', {
+      value: String(body.periodic_refresh_timezone ?? ''),
+    });
+  }
 
   let resolvedContainers = [...containers];
 

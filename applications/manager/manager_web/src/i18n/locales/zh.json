@@ -322,6 +322,11 @@
     "unsafeText": "{{field}}含有不安全内容",
     "notInteger": "{{field}}须为整数",
     "belowMinimum": "{{field}}不能小于 {{minimum}}",
+    "aboveMaximum": "{{field}}不能大于 {{maximum}}",
+    "notBoolean": "{{field}}须为开关值",
+    "notObject": "{{field}}须为对象",
+    "missingFields": "{{field}}缺少字段：{{fields}}",
+    "unknownFields": "{{field}}含有未知字段：{{fields}}",
     "repeatMaxMin": "重复片段最长长度不能小于最短长度",
     "windowMin": "检测窗口长度不能小于 {{minimum}}",
     "criticalMin": "强制结束阈值不能小于告警阈值",
@@ -1641,7 +1646,9 @@
     "periodicRefreshEnabled": "定期重建 AgentServer",
     "periodicRefreshHint": "按下方时刻对本模板关联的 AgentServer Pod 做优雅滚动重建（老 Pod 排空后回收、按最小空闲数补新）；不重建其它运行时模板的 Pod。建议选在业务低峰。",
     "periodicRefreshTimezone": "时区",
-    "periodicRefreshTimezoneHint": "IANA 时区名（如 Asia/Shanghai、Europe/Berlin）；触发时刻按此时区墙钟解释。可输入搜索常用列表。",
+    "periodicRefreshTimezoneHint": "从列表中选择时区。触发时刻按此时区墙钟解释。",
+    "periodicRefreshTimezoneLocal": "时区不能填写 local，请从列表中选择 IANA 时区或 UTC。",
+    "periodicRefreshTimezoneUnresolved": "时区「{{value}}」无法识别，请从列表中选择 IANA 时区或 UTC。",
     "periodicRefreshTimezoneRequired": "启用定期重建时必须填写时区",
     "periodicRefreshTimes": "触发时刻",
     "periodicRefreshTimesHint": "每日可多个 HH:MM（如 01:00）；各时刻独立触发一轮本模板重建。",
@@ -2184,7 +2191,10 @@
   "templateValidation": {
     "duplicateEnvName": "环境变量「{{name}}」重复了，请只保留一项后再保存。",
     "volumesNotMounted": "卷「{{names}}」已声明但未被任何容器挂载。请在主容器或 Sandbox 的 volumeMounts 中按名称引用，或从 volumes 中删除。",
-    "volumeMountUndefined": "挂载名「{{name}}」未在运行时模板的 volumes 中定义。请先在 volumes 中声明同名卷，或删掉该 volumeMount。"
+    "volumeMountUndefined": "挂载名「{{name}}」未在运行时模板的 volumes 中定义。请先在 volumes 中声明同名卷，或删掉该 volumeMount。",
+    "periodicRefreshTimezoneLocal": "时区不能填写 local，请从列表中选择 IANA 时区或 UTC。",
+    "periodicRefreshTimezoneUnresolved": "时区「{{value}}」无法识别，请从列表中选择 IANA 时区或 UTC。",
+    "periodicRefreshTimezoneType": "时区须为 IANA 时区名或 UTC。"
   },
   "templateRefEditor": {
     "templatesFailedToLoadRefreshTo": "模版加载失败，请刷新重试",

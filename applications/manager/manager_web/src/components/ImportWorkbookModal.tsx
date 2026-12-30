@@ -6,6 +6,7 @@ import {
   type ImportPreflightReport,
 } from '../services/api';
 import { toast } from '../stores/uiStore';
+import { localizeContractText } from '../utils/templateValidation';
 import { Modal, ModalCancelButton } from './Modal';
 
 interface Props {
@@ -43,6 +44,8 @@ function localizeImportError(
   if (detail.includes('blocking preflight')) {
     return t('importExport.preflightBlocked');
   }
+  const localized = localizeContractText(error.detail || '', t);
+  if (localized !== (error.detail || '')) return localized;
   return t(fallbackKey);
 }
 
@@ -178,7 +181,7 @@ export function ImportWorkbookModal({ open, resourceType, onClose, onImported }:
                       </td>
                       <td>{item.object_type}</td>
                       <td className="mono break-all text-xs">{item.object_id}</td>
-                      <td className="text-xs">{item.detail || '—'}</td>
+                      <td className="text-xs">{item.detail ? localizeContractText(item.detail, t) : '—'}</td>
                     </tr>
                   ))}
                 </tbody>

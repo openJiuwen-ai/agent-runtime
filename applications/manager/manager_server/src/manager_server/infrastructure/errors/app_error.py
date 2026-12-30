@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import Any, Mapping
 
 from fastapi import FastAPI, Request
+from fastapi.exception_handlers import request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 from manager_server.infrastructure.errors.catalog import format_error_message
@@ -85,6 +87,27 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
     )
 
 
+async def request_validation_handler(
+    request: Request, exc: RequestValidationError
+) -> JSONResponse:
+    """可识别的契约校验句升成结构化 400，供管理面按界面语言展示。"""
+    # 延迟导入：core.template 包初始化会再依赖本模块的 AppError。
+    from manager_server.core.template.runtime_validation import (
+        classify_message,
+        validation_http_detail,
+    )
+
+    for item in exc.errors():
+        classified = classify_message(str(item.get("msg") or ""))
+        if classified is not None:
+            return JSONResponse(
+                status_code=400,
+                content={"detail": validation_http_detail(classified)},
+            )
+    return await request_validation_exception_handler(request, exc)
+
+
 def register_error_handlers(app: FastAPI) -> None:
     """在应用工厂中注册；幂等（重复注册会覆盖）。"""
     app.add_exception_handler(AppError, app_error_handler)
+    app.add_exception_handler(RequestValidationError, request_validation_handler)

@@ -1,3 +1,5 @@
+import { INT32_MAX } from '../../utils/intBounds';
+
 /** 执行护栏表单与 body 互转。默认值写在前端，不读取 config.yaml。 */
 
 export interface ExecutionGuardFormState {
@@ -21,7 +23,7 @@ export interface ExecutionGuardFormState {
 }
 
 export type ExecutionGuardFormError =
-  | { code: 'notInteger' | 'belowMinimum'; field: keyof ExecutionGuardFormState; minimum?: number }
+  | { code: 'notInteger' | 'belowMinimum' | 'aboveMaximum'; field: keyof ExecutionGuardFormState; minimum?: number; maximum?: number }
   | { code: 'repeatMax' }
   | { code: 'window'; minimum: number }
   | { code: 'critical' };
@@ -140,6 +142,7 @@ export function validateExecutionGuardForm(form: ExecutionGuardFormState): Execu
       return { code: 'notInteger', field };
     }
     if (value < minimum) return { code: 'belowMinimum', field, minimum };
+    if (value > INT32_MAX) return { code: 'aboveMaximum', field, maximum: INT32_MAX };
   }
   if (form.repeatMaxPatternChars < form.repeatMinPatternChars) return { code: 'repeatMax' };
   const minWindow = Math.max(

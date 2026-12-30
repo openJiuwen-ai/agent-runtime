@@ -1,4 +1,5 @@
 import i18n from '../i18n';
+import { localizeContractDetail } from '../utils/contractErrorI18n';
 import {
   clearFederationSession, PENDING_SERVER_CONNECTION, setFederationToken, setLoginConnection,
 } from '../auth/federation/session';
@@ -205,6 +206,8 @@ function localizeValidationItem(item: FastApiValidationErrorItem): string {
 /** 将 FastAPI / Pydantic 的 detail（string | object[]）转为可读文案。 */
 export function formatApiErrorDetail(detail: unknown): string {
   if (detail == null) return '';
+  const contract = localizeContractDetail(detail, (key, options) => i18n.t(key, options));
+  if (contract) return contract;
   if (typeof detail === 'string') return detail.trim();
   if (Array.isArray(detail)) {
     const messages = detail
