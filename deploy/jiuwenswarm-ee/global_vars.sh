@@ -41,8 +41,10 @@ REPLICAS_VARS=(AGENT_SERVER_REPLICAS GATEWAY_REPLICAS WEB_REPLICAS IDENTITY_REPL
 # - IDENTITY_SSO_* / IDENTITY_FEDERATION_*：企业认证配置可留空
 # - GATEWAY_AGENT_CLIENT_MODE / GATEWAY_RUNTIME_MANAGER_URL / AGENTSERVER_POD_DNS_LIST：
 #   三模式派生变量（routing 注入，off/full 留空 → 对应 env 行删除）
+# - SKILL_ALLOWED_DOWNLOAD_HOSTS：
+#   预置 Skill URL 下载白名单（留空 → ConfigMap 行删除，走 AgentServer 代码默认）
 # - IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS / TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS：
-#   预置 Skill URL / 远程 ZIP 下载白名单（留空 → ConfigMap 行删除，走 AgentServer 代码默认）
+#   远程 ZIP 导入 / TeamSkillsHub 下载白名单（留空 → ConfigMap 行删除，走 AgentServer 代码默认）
 # - TEAM_SKILLS_HUB_BASE_URL：TeamSkills Hub 基址（留空 → 行删除，走代码默认
 #   https://swarmskills.openjiuwen.com；填写 → 注入 gateway/agentserver/manager-server）
 # - AGENT_SERVER_REACT_MAX_ITER：主 Agent 一轮调用的模型往返上限
@@ -61,7 +63,7 @@ OPTIONAL_VARS=(
     IDENTITY_SSO_SERVER_URL IDENTITY_SSO_LOGIN_CLIENT_ID IDENTITY_SSO_TOKEN_AUDIENCE
     IDENTITY_FEDERATION_CONFIG_FILE WEB_NODE_PORT WEB_TLS_HOSTS WEB_REQUEST_TIMEOUT_SECONDS
     GATEWAY_AGENT_CLIENT_MODE GATEWAY_RUNTIME_MANAGER_URL AGENTSERVER_POD_DNS_LIST
-    IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS
+    SKILL_ALLOWED_DOWNLOAD_HOSTS IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS
     TEAM_SKILLS_HUB_BASE_URL TEAM_SKILLS_HUB_AUTH_MODE GATEWAY_IDENTITY_CENTER_ALLOW_INSECURE_HTTP
     AGENT_SERVER_REACT_MAX_ITER
     AGENT_EXTRA_TOOLS AGENT_EXTRA_MODEL_CLIENTS AGENT_EXTRA_RAILS
@@ -233,7 +235,8 @@ declare -A DEPLOY_VARS=(
     # 留空按 CLUSTER_TYPE 派生（k8s→on、openshift→off）；显式设置走 on|off 校验
     ["AGENT_RUNTIME_REDIS_LUA"]=""
     ["SANDBOX_TYPE"]=""                    # 留空按 CLUSTER_TYPE 派生（k8s→jiuwenbox、openshift→off）
-    # 预置 Skill URL / 远程导入下载白名单（逗号分隔）；留空不注入，走 AgentServer 代码默认
+    # 预置 Skill URL / 远程导入 / TeamSkillsHub 下载白名单（逗号分隔）；留空不注入，走 AgentServer 代码默认
+    ["SKILL_ALLOWED_DOWNLOAD_HOSTS"]=""
     ["IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS"]=""
     ["TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS"]=""
     # TeamSkills Hub 基址；留空不注入，走代码默认 https://swarmskills.openjiuwen.com
