@@ -90,15 +90,20 @@ async def app_error_handler(request: Request, exc: AppError) -> JSONResponse:
 async def request_validation_handler(
     request: Request, exc: RequestValidationError
 ) -> JSONResponse:
-    """可识别的契约校验句升成结构化 400，供管理面按界面语言展示。"""
+    """可识别的契约校验句升成结构化 400，供管理面按界面语言展示。
+
+    仅当整次请求只有一条校验错误且可分类时才改写；多条错误保留 FastAPI
+    原始 422 数组，避免丢掉同批其它字段问题。
+    """
     # 延迟导入：core.template 包初始化会再依赖本模块的 AppError。
     from manager_server.core.template.runtime_validation import (
         classify_message,
         validation_http_detail,
     )
 
-    for item in exc.errors():
-        classified = classify_message(str(item.get("msg") or ""))
+    errors = exc.errors()
+    if len(errors) == 1:
+        classified = classify_message(str(errors[0].get("msg") or ""))
         if classified is not None:
             return JSONResponse(
                 status_code=400,

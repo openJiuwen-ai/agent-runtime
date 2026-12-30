@@ -84,4 +84,29 @@ try {
       'Timezone cannot be local. Select an IANA timezone or UTC from the list.',
     );
   });
+
+  test('mixed validation arrays keep unmatched errors beside localized contract messages', async () => {
+    const mixed = [
+      {
+        type: 'value_error',
+        loc: ['body', 'templates', 0],
+        msg: "Value error, periodic_refresh_timezone 'Asia/asss' cannot be resolved; install tzdata or use a valid IANA name / UTC",
+      },
+      {
+        type: 'missing',
+        loc: ['body', 'templates', 1, 'template_name'],
+        msg: 'Field required',
+      },
+    ];
+    await i18n.changeLanguage('zh');
+    assert.equal(
+      formatApiErrorDetail(mixed),
+      '时区「Asia/asss」无法识别，请从列表中选择 IANA 时区或 UTC。, 此项为必填项',
+    );
+    await i18n.changeLanguage('en');
+    assert.equal(
+      formatApiErrorDetail(mixed),
+      'Timezone "Asia/asss" cannot be resolved. Select an IANA timezone or UTC from the list., This field is required',
+    );
+  });
 } finally { await server.close(); }

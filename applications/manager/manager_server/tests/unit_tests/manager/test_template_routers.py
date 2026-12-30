@@ -596,3 +596,32 @@ async def test_runtime_template_invalid_timezone_returns_structured_error(
     unresolved_detail = unresolved_resp.json()["detail"]
     assert unresolved_detail["code"] == "periodic_refresh_timezone_unresolved"
     assert unresolved_detail["value"] == "Asia/asss"
+
+
+@pytest.mark.asyncio
+async def test_runtime_template_import_keeps_mixed_validation_errors(
+    manager_api: ManagerApiHarness,
+):
+    _key, create_body = service_config_templates()[0]
+    unresolved_body = {
+        **create_body,
+        "template_name": "tz-unresolved",
+        "periodic_refresh_enabled": True,
+        "periodic_refresh_times": ["01:00"],
+        "periodic_refresh_timezone": "Asia/asss",
+    }
+    resp = await manager_api.http.post(
+        manager_api.templates_url("/service-config-templates/import"),
+        json={
+            "templates": [
+                unresolved_body,
+                {"namespace": "default", "main_container_id": "c-1"},
+            ]
+        },
+    )
+    assert resp.status_code == 422, resp.text
+    detail = resp.json()["detail"]
+    assert isinstance(detail, list)
+    messages = [str(item.get("msg") or "") for item in detail]
+    assert any("Asia/asss" in msg and "cannot be resolved" in msg for msg in messages)
+    assert any("Field required" in msg for msg in messages)
