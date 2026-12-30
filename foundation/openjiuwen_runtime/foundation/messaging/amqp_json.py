@@ -113,23 +113,29 @@ async def consume_topic_json_forever(
         async with queue.iterator() as queue_iter:
             async for message in queue_iter:
                 routing_key = message.routing_key or ""
-                async with message.process(requeue=False):
-                    try:
-                        raw = message.body.decode("utf-8")
-                        body: Any = json.loads(raw)
-                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-                        logger.warning(
-                            "amqp_bad_encoding_or_json",
-                            extra={"routing_key": routing_key, "error": str(exc)},
-                        )
-                        continue
-                    if not isinstance(body, dict):
-                        logger.warning("amqp_body_not_object", extra={"routing_key": routing_key})
-                        continue
-                    try:
-                        await handler(body, routing_key)
-                    except Exception:  # noqa: BLE001
-                        logger.exception(
-                            "amqp_handler_failed",
-                            extra={"routing_key": routing_key},
-                        )
+                # Explicit ack/reject: a message that could not be handled must not
+                # be acked away, and one bad message must not stop the consumer.
+                try:
+                    raw = message.body.decode("utf-8")
+                    body: Any = json.loads(raw)
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    logger.warning(
+                        "amqp_bad_encoding_or_json",
+                        extra={"routing_key": routing_key, "error": str(exc)},
+                    )
+                    await message.reject(requeue=False)
+                    continue
+                if not isinstance(body, dict):
+                    logger.warning("amqp_body_not_object", extra={"routing_key": routing_key})
+                    await message.reject(requeue=False)
+                    continue
+                try:
+                    await handler(body, routing_key)
+                except Exception:  # noqa: BLE001
+                    logger.exception(
+                        "amqp_handler_failed",
+                        extra={"routing_key": routing_key},
+                    )
+                    await message.reject(requeue=False)
+                    continue
+                await message.ack()
