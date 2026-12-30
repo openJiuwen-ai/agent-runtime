@@ -1,6 +1,6 @@
 # JiuwenSwarm 企业轻量版门禁指南
 
-本文介绍基于 JiuwenSwarm 企业轻量版的代码合入门禁，适用于 agent-serving、agent-gateway、jiuwenswarm 三个仓库的代码提交者。内容包括门禁检测范围、三仓关联关系、兼容性提交规范、门禁失败定位、本地运行冒烟验证、门禁重跑命令。
+本文介绍基于 JiuwenSwarm 企业轻量版的代码合入门禁，适用于 agent-serving、agent-gateway、jiuwenswarm 三个仓库的代码提交者。内容包括门禁检测范围、三仓关联关系、兼容性提交规范、门禁失败定位、本地运行冒烟验证、门禁重跑命令、跨仓原子变更分步操作指引。
 
 ## 1 门禁简介
 
@@ -75,7 +75,7 @@ gateway 直接改为调用新接口，同时在 jiuwenswarm 仓新增新接口�
 
 ### 3.3 逃生通道
 
-接口变更确实无法拆分为兼容步骤时，使用**第 6 节**的门禁重跑命令将其他仓库指向个人分支完成门禁验证。
+接口变更确实无法拆分为兼容步骤时，使用**第 6 节**的门禁重跑命令将其他仓库指向个人分支完成门禁验证；完整操作手册见**第 7 节**跨仓原子变更分步操作指引。
 
 操作步骤：
 
@@ -144,7 +144,7 @@ cd deploy/jiuwenswarm-ee-lite
 
 | 变量              | 说明                   | 默认值                                           |
 | ----------------- | ---------------------- | ------------------------------------------------ |
-| RUNTIME_URL       | agent-serving 仓库地址 | https://gitcode.com/openJiuwen/agent-serving.git |
+| RUNTIME_URL       | agent-serving 仓库地址 | https://gitcode.com/openJiuwen/agent-runtime.git |
 | RUNTIME_BRANCH    | agent-serving 分支     | develop                                          |
 | GATEWAY_URL       | agent-gateway 仓库地址 | https://gitcode.com/openJiuwen/agent-gateway.git |
 | GATEWAY_BRANCH    | agent-gateway 分支     | develop                                          |
@@ -194,7 +194,7 @@ JIUWENSWARM_BRANCH=
 
 | 变量 | 说明 | 默认值 |
 |---|---|---|
-| RUNTIME_URL | agent-serving 仓库地址 | https://gitcode.com/openJiuwen/agent-serving.git |
+| RUNTIME_URL | agent-serving 仓库地址 | https://gitcode.com/openJiuwen/agent-runtime.git |
 | RUNTIME_BRANCH | agent-serving 分支 | develop |
 | GATEWAY_URL | agent-gateway 仓库地址 | https://gitcode.com/openJiuwen/agent-gateway.git |
 | GATEWAY_BRANCH | agent-gateway 分支 | develop |
@@ -217,6 +217,76 @@ JIUWENSWARM_BRANCH=xxx
 -->
 ```
 
-## 7 相关文档
+## 7 跨仓原子变更分步操作指引
+
+适用于变更**无法拆分为兼容步骤**、需要三个仓原子改动的场景（即 3.3 节逃生通道的完整操作手册），由 AI 辅助定位与修复，人为把控修复逻辑的正确性。
+
+### 第一步：准备个人仓三仓
+
+在 GitCode 上把三个官方仓 fork 到个人名下，**个人仓设置为公开状态**，分别检出三仓到本地目录：
+
+- **提 PR 的仓库**：检出/修改修复代码
+
+- **其他仓库**：同步到官方 develop 最新
+
+### 第二步：修改 .env.custom 指向三仓
+
+进入 lite 工具目录：
+```
+cd <agent-serving 个人检出目录>/deploy/jiuwenswarm-ee-lite
+```
+
+修改 .env.custom 文件中的对应变量：
+```
+MODE=dev
+RUNTIME_CODE_PATH=<agent-serving 个人检出目录>
+GATEWAY_CODE_PATH=<agent-gateway 个人检出目录>
+SWARM_CODE_PATH=<jiuwenswarm 个人检出目录>
+```
+
+三仓全部指向本地检出后，冒烟跑的就是你手上这份代码组合。
+
+### 第三步：运行冒烟测试，AI 定位修复
+
+```bash
+./deploy.sh smoke
+```
+
+- 失败后由 AI 按第 4 节的方法定位
+- **修复逻辑的取舍需人为把控**（如果不确认修改的影响严重性或架构合理性，请联系 JiuwenSwarm 企业版 SE 或agent-serving仓库Committer寻求帮助）
+- 迭代至 smoke 全部用例通过
+
+### 第四步：回退 .env.custom，三仓修复提交到个人远端
+
+- `.env.custom` 的改动为本地调试配置，**不要提交！**
+- 三个仓的修复分别 commit 并 push 到对应的个人 fork
+
+### 第五步：提 PR 到主仓，评论区指定个人仓
+
+三个修复分别提 PR 到官方主仓。**不需要等门禁运行完成**，提完直接在每个 PR 下评论：
+
+```
+ci-pipeline
+<!--
+RUNTIME_URL=https://gitcode.com/<个人名>/agent-runtime.git
+RUNTIME_BRANCH=<修复分支>
+GATEWAY_URL=https://gitcode.com/<个人名>/agent-gateway.git
+GATEWAY_BRANCH=<修复分支>
+JIUWENSWARM_URL=https://gitcode.com/<个人名>/jiuwenswarm.git
+JIUWENSWARM_BRANCH=<修复分支>
+-->
+```
+
+- 本仓的 URL/BRANCH 留空或不填（门禁固定使用本仓 PR 检出，填了也无效）
+- 其余两仓填个人 fork 地址与修复分支，**个人仓必须为公开状态**（门禁要在 CI 上克隆）
+- 空值或不填的变量不设置，回落官方 develop
+
+### 第六步：等门禁全绿，知会 committer 合入
+
+- 等三个 PR 的门禁全部运行成功
+- 知会 committer，**三个仓库的 PR 进行合入**
+- **注意：保证各仓 PR 合入中间态持续时间尽可能短（中间态会阻塞其他同学执行门禁，见 3.3 节）**
+
+## 8 相关文档
 
 JiuwenSwarm 企业轻量版介绍 https://gitcode.com/openJiuwen/agent-runtime/blob/develop/deploy/jiuwenswarm-ee-lite/README.md
