@@ -8,6 +8,8 @@ import { useFormDirty } from '../../hooks/useFormDirty';
 import { ExecutionGuardTemplateApi, ApiError } from '../../services/api';
 import { toast } from '../../stores/uiStore';
 import { findUnsafeTextField } from '../../utils/safeText';
+import { INT32_MAX } from '../../utils/intBounds';
+import { templateValidationMessage } from '../../utils/templateValidation';
 import type {
   ExecutionGuardTemplate,
   ExecutionGuardTemplateCreateBody,
@@ -63,6 +65,7 @@ function NumberField({
       <input
         className="input"
         type="number"
+        max={INT32_MAX}
         value={Number.isFinite(value) ? value : ''}
         onChange={(event) => {
           const raw = event.target.value;
@@ -105,11 +108,13 @@ export function ExecutionGuardrailsModal({ open, template, copyFrom, onClose, on
   };
 
   const showError = (error: ExecutionGuardFormError) => {
-    if (error.code === 'notInteger' || error.code === 'belowMinimum') {
+    if (error.code === 'notInteger' || error.code === 'belowMinimum' || error.code === 'aboveMaximum') {
       const field = t(`executionGuardrails.fields.${error.field}`);
       toast('warn', error.code === 'notInteger'
         ? t('executionGuardrails.notInteger', { field })
-        : t('executionGuardrails.belowMinimum', { field, minimum: error.minimum }));
+        : error.code === 'aboveMaximum'
+          ? t('executionGuardrails.aboveMaximum', { field, maximum: error.maximum })
+          : t('executionGuardrails.belowMinimum', { field, minimum: error.minimum }));
       return;
     }
     if (error.code === 'repeatMax') {
@@ -178,7 +183,12 @@ export function ExecutionGuardrailsModal({ open, template, copyFrom, onClose, on
       toast('success', t('success.saved'));
       onSaved(saved);
     } catch (e) {
-      toast('danger', t('errors.saveFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }));
+      const localized = templateValidationMessage(e, t);
+      toast(
+        'danger',
+        localized
+          ?? t('errors.saveFailed', { detail: e instanceof ApiError ? e.detail : (e as Error).message }),
+      );
     } finally {
       setSaving(false);
     }

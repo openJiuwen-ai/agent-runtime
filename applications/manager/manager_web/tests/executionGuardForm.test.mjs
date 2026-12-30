@@ -31,6 +31,10 @@ try {
   assert.equal(windowError.minimum, 384);
   assert.equal(validateExecutionGuardForm({ ...defaults, criticalThreshold: 5 }).code, 'critical');
   assert.equal(validateExecutionGuardForm({ ...defaults, transientMaxRetries: 1.5 }).code, 'notInteger');
+  const overflow = validateExecutionGuardForm({ ...defaults, maxRetries: 2147483648 });
+  assert.equal(overflow.code, 'aboveMaximum');
+  assert.equal(overflow.field, 'maxRetries');
+  assert.equal(overflow.maximum, 2147483647);
 } finally {
   await server.close();
 }

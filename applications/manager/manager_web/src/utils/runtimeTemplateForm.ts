@@ -142,7 +142,7 @@ export function normalizePeriodicRefreshTimes(raw: string[]): {
   return { times: [...slots].sort(), invalid };
 }
 
-/** Curated IANA list for the timezone combobox (searchable via datalist). */
+/** Curated IANA list for the timezone dropdown. */
 export const COMMON_TIMEZONES = [
   'Asia/Shanghai',
   'Asia/Hong_Kong',
@@ -164,6 +164,31 @@ export const COMMON_TIMEZONES = [
   'Pacific/Auckland',
   'UTC',
 ] as const;
+
+/** Keep a previously saved zone visible even if it is outside the curated list. */
+export function timezoneSelectOptions(current: string): string[] {
+  const value = current.trim() || 'Asia/Shanghai';
+  if ((COMMON_TIMEZONES as readonly string[]).includes(value)) {
+    return [...COMMON_TIMEZONES];
+  }
+  return [value, ...COMMON_TIMEZONES];
+}
+
+/** JSON 导入时拦截 local / 无法识别的时区；合法空值留给后端默认 Asia/Shanghai。 */
+export function importTimezoneProblem(value: unknown): 'local' | 'unresolved' | null {
+  if (value == null) return null;
+  if (typeof value !== 'string') return 'unresolved';
+  const text = value.trim();
+  if (!text) return null;
+  if (text.toLowerCase() === 'local') return 'local';
+  if (text.toUpperCase() === 'UTC') return null;
+  try {
+    Intl.DateTimeFormat('en-US', { timeZone: text });
+    return null;
+  } catch {
+    return 'unresolved';
+  }
+}
 
 /** Keep metadata not editable in this form, including deployment provenance. */
 export function runtimeTemplateData(data?: Record<string, unknown> | null): Record<string, unknown> | undefined {

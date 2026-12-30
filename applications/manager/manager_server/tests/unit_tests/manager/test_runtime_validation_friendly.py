@@ -176,3 +176,34 @@ def test_http_from_value_error_classifies_runtime_english_string() -> None:
         )
     )
     assert http_exc.detail["code"] == "duplicate_env_name"
+
+
+def test_classify_execution_guard_int32_overflow() -> None:
+    err = classify_message("max_retries must be <= 2147483647")
+    assert isinstance(err, TemplateValidationError)
+    assert err.code == "execution_guard_above_maximum"
+    assert err.fields["field"] == "max_retries"
+    assert err.fields["maximum"] == 2147483647
+
+
+def test_classify_timezone_local_and_unresolved() -> None:
+    local_err = classify_message(
+        "Value error, periodic_refresh_timezone must be an IANA name or UTC "
+        "(got 'local'); 'local' is not allowed"
+    )
+    assert isinstance(local_err, TemplateValidationError)
+    assert local_err.code == "periodic_refresh_timezone_local"
+    unresolved = classify_message(
+        "periodic_refresh_timezone 'Asia/asss' cannot be resolved; "
+        "install tzdata or use a valid IANA name / UTC"
+    )
+    assert isinstance(unresolved, TemplateValidationError)
+    assert unresolved.code == "periodic_refresh_timezone_unresolved"
+    assert unresolved.fields["value"] == "Asia/asss"
+
+
+def test_http_from_value_error_classifies_guard_overflow() -> None:
+    http_exc = _http_from_value_error(ValueError("max_retries must be <= 2147483647"))
+    assert http_exc.status_code == 400
+    assert http_exc.detail["code"] == "execution_guard_above_maximum"
+    assert http_exc.detail["field"] == "max_retries"
