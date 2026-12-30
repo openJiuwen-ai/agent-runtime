@@ -63,23 +63,39 @@ class TestDockerStopResult(TestCase):
         self.assertNotIn("dep-docker", getattr(deployer, "_containers"))
 
 
+def _kill_fails(pid: int) -> bool:
+    return False
+
+
+def _kill_succeeds(pid: int) -> bool:
+    return True
+
+
+def _process_alive(pid: int) -> bool:
+    return True
+
+
+def _process_gone(pid: int) -> bool:
+    return False
+
+
 class TestSubprocessStopResult(TestCase):
 
     def test_kill_failure_is_reported(self):
         deployer = LocalSubprocessDeployer()
-        deployer._kill_by_pid = lambda pid: False
-        deployer._check_process_by_pid = lambda pid: True
-
-        result = asyncio.run(deployer.stop("dep-sub", pid=4321))
+        with patch.object(deployer, "_kill_by_pid", _kill_fails), patch.object(
+            deployer, "_check_process_by_pid", _process_alive
+        ):
+            result = asyncio.run(deployer.stop("dep-sub", pid=4321))
 
         self.assertFalse(result.success)
         self.assertIn("4321", result.message)
 
     def test_gone_pid_counts_as_stopped(self):
         deployer = LocalSubprocessDeployer()
-        deployer._kill_by_pid = lambda pid: False
-        deployer._check_process_by_pid = lambda pid: False
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, patch.object(
+            deployer, "_kill_by_pid", _kill_fails
+        ), patch.object(deployer, "_check_process_by_pid", _process_gone):
             venv_path = Path(tmp) / "venv"
             venv_path.mkdir()
 
