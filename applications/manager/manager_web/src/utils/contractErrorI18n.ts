@@ -228,16 +228,20 @@ export function localizeContractDetail(detail: unknown, t: Translate): string | 
     return hit ? localizeContractHit(hit, t) : undefined;
   }
   if (Array.isArray(detail)) {
-    const parts = detail
-      .map((item) => {
-        if (typeof item === 'string') return localizeContractDetail(item, t);
-        if (item && typeof item === 'object' && 'msg' in item) {
-          return localizeContractDetail(String((item as { msg?: unknown }).msg || ''), t);
-        }
-        return undefined;
-      })
-      .filter((item): item is string => Boolean(item));
-    return parts.length ? parts.join(', ') : undefined;
+    // 只有全部命中契约规则时才提前返回；混合数组交给 formatApiErrorDetail 逐项保留。
+    if (!detail.length) return undefined;
+    const parts: string[] = [];
+    for (const item of detail) {
+      let localized: string | undefined;
+      if (typeof item === 'string') {
+        localized = localizeContractDetail(item, t);
+      } else if (item && typeof item === 'object' && 'msg' in item) {
+        localized = localizeContractDetail(String((item as { msg?: unknown }).msg || ''), t);
+      }
+      if (!localized) return undefined;
+      parts.push(localized);
+    }
+    return parts.join(', ');
   }
   if (typeof detail === 'object') {
     const obj = detail as Record<string, unknown>;
