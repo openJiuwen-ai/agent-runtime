@@ -6,6 +6,7 @@
 import asyncio
 from datetime import datetime
 from unittest import TestCase
+from unittest.mock import patch
 
 from openjiuwen_runtime.management.deployments.base.models import DeployResult
 from openjiuwen_runtime.management.manager import DeploymentManager
@@ -133,9 +134,8 @@ class TestDeployRollback(TestCase):
         async def fake_wait(deployment_id, *args, **kwargs):
             db.rows[deployment_id] = _ready_row(deployment_id)
 
-        manager._wait_until_deployment_ready = fake_wait
-
-        info = asyncio.run(manager.deploy_agent(_params()))
+        with patch.object(manager, "_wait_until_deployment_ready", fake_wait):
+            info = asyncio.run(manager.deploy_agent(_params()))
 
         self.assertEqual(info.deployment_status, DeploymentStatus.RUNNING)
         self.assertFalse(strategy.stopped)
