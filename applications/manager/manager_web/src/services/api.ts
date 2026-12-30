@@ -1007,7 +1007,12 @@ export const UserApi = {
   get: (id: string) => idpHttp<IamUser>(`/v1/users/${encodeURIComponent(id)}`),
   create: (body: { user_id?: string; display_name: string; username: string; password: string }) =>
     idpHttp<IamUser>('/v1/users/', { method: 'POST', body }),
-  update: (id: string, body: { display_name?: string; status?: string; password?: string }) =>
+  update: (id: string, body: {
+    display_name?: string;
+    status?: string;
+    password?: string;
+    current_password?: string;
+  }) =>
     idpHttp<IamUser>(`/v1/users/${encodeURIComponent(id)}`, { method: 'PATCH', body }),
   remove: async (id: string) => {
     const result = await idpHttp<{ deleted: boolean }>(`/v1/users/${encodeURIComponent(id)}`, { method: 'DELETE' });

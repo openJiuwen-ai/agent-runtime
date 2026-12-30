@@ -23,6 +23,7 @@ import { ResourceExportButton, ResourceImportButton } from '../../components/Res
 import { WorkspaceNote } from '../../components/WorkspaceNote';
 import { useRouter } from '../../router';
 import { admissionClusterReturnPath } from '../../utils/admissionNavigation';
+import { validatePasswordReset } from './userPassword';
 
 function FieldLabel({
   children,
@@ -562,13 +563,69 @@ function BatchImportModal({
   );
 }
 
-function UserModal({ user, onClose, onSaved }: { user: IamUser | null; onClose: () => void; onSaved: () => void }) {
+function PasswordInput({
+  value,
+  onChange,
+  visible,
+  onToggle,
+  autoComplete,
+  placeholder,
+  ariaLabel,
+}: {
+  value: string;
+  onChange: (value: string) => void;
+  visible: boolean;
+  onToggle: () => void;
+  autoComplete: string;
+  placeholder?: string;
+  ariaLabel: string;
+}) {
+  const { t } = useTranslation();
+  const toggleLabel = visible ? t('iam.hidePassword') : t('iam.showPassword');
+  return (
+    <div className="flex items-center gap-1">
+      <input
+        className="input flex-1 min-w-0"
+        type={visible ? 'text' : 'password'}
+        value={value}
+        autoComplete={autoComplete}
+        placeholder={placeholder}
+        aria-label={ariaLabel}
+        onChange={(e) => onChange(e.target.value)}
+      />
+      <button
+        type="button"
+        className="btn sm ghost shrink-0"
+        aria-label={toggleLabel}
+        title={toggleLabel}
+        onClick={onToggle}
+      >
+        {toggleLabel}
+      </button>
+    </div>
+  );
+}
+
+function UserModal({
+  user,
+  onClose,
+  onSaved,
+}: {
+  user: IamUser | null;
+  onClose: () => void;
+  onSaved: (createdUser?: IamUser) => void;
+}) {
   const { t } = useTranslation();
   const isEdit = !!user;
   const { markClean, isDirty } = useFormDirty(true);
   const [displayName, setDisplayName] = useState(user?.display_name ?? '');
   const [username, setUsername] = useState('');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [status, setStatus] = useState(user?.status ?? 'active');
   const [busy, setBusy] = useState(false);
 
@@ -576,15 +633,32 @@ function UserModal({ user, onClose, onSaved }: { user: IamUser | null; onClose: 
     markClean({
       displayName: user?.display_name ?? '',
       username: '',
+      currentPassword: '',
       password: '',
+      confirmPassword: '',
       status: user?.status ?? 'active',
     });
   }, [user, markClean]);
+
+  const resetRequested = isEdit && (password.length > 0 || confirmPassword.length > 0);
+  const passwordValidation = resetRequested
+    ? validatePasswordReset(currentPassword, password, confirmPassword)
+    : null;
+  const resetError = passwordValidation && !passwordValidation.ok
+    ? t(`iam.${passwordValidation.error}`)
+    : '';
 
   async function save() {
     if (!isEdit) {
       if (!isValidIdentityId(username)) {
         toast('warn', t('iam.idCharsetInvalid', { field: t('iam.username') }));
+        return;
+      }
+    }
+    if (resetRequested) {
+      const check = validatePasswordReset(currentPassword, password, confirmPassword);
+      if (!check.ok) {
+        toast('warn', t(`iam.${check.error}`));
         return;
       }
     }
@@ -605,7 +679,7 @@ function UserModal({ user, onClose, onSaved }: { user: IamUser | null; onClose: 
       if (isEdit && user) {
         await UserApi.update(user.user_id, {
           display_name: displayName, status,
-          ...(password ? { password } : {}),
+          ...(resetRequested ? { password, current_password: currentPassword } : {}),
         });
       } else {
         await UserApi.create({
@@ -617,17 +691,28 @@ function UserModal({ user, onClose, onSaved }: { user: IamUser | null; onClose: 
       toast('success', t('success.saved'));
       onSaved();
     } catch (e) {
-      toast('danger', e instanceof ApiError ? e.detail : String(e));
+      const detail = e instanceof ApiError ? e.detail : String(e);
+      const message = detail === 'current_password_invalid'
+        ? t('iam.currentPasswordInvalid')
+        : detail === 'password_too_short'
+          ? t('iam.passwordTooShort')
+          : detail;
+      toast('danger', message);
     } finally {
       setBusy(false);
     }
   }
 
-  const canSave = displayName.trim() && (isEdit || (isValidIdentityId(username) && password));
+  const canSave = displayName.trim()
+    && (isEdit
+      ? (!resetRequested || passwordValidation?.ok === true)
+      : (isValidIdentityId(username) && password));
   const draft = {
     displayName,
     username,
+    currentPassword,
     password,
+    confirmPassword,
     status,
   };
 
@@ -660,10 +745,62 @@ function UserModal({ user, onClose, onSaved }: { user: IamUser | null; onClose: 
       <FieldLabel required style={{ marginTop: isEdit ? 0 : 12 }}>{t('iam.displayName')}</FieldLabel>
       <input className="input" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
 
-      <FieldLabel required={!isEdit} style={{ marginTop: 12 }}>
-        {isEdit ? t('iam.resetPassword') : t('iam.password')}
-      </FieldLabel>
-      <input className="input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} />
+      {!isEdit ? (
+        <>
+          <FieldLabel required style={{ marginTop: 12 }}>{t('iam.password')}</FieldLabel>
+          <PasswordInput
+            value={password}
+            onChange={setPassword}
+            visible={showPassword}
+            onToggle={() => setShowPassword((v) => !v)}
+            autoComplete="new-password"
+            ariaLabel={t('iam.password')}
+          />
+        </>
+      ) : (
+        <>
+          <FieldLabel style={{ marginTop: 12 }}>{t('iam.resetPassword')}</FieldLabel>
+          <div className="text-xs text-muted" style={{ marginTop: 4 }}>{t('iam.resetPasswordHint')}</div>
+
+          <FieldLabel required={resetRequested} style={{ marginTop: 12 }}>{t('iam.currentPassword')}</FieldLabel>
+          <PasswordInput
+            value={currentPassword}
+            onChange={setCurrentPassword}
+            visible={showCurrentPassword}
+            onToggle={() => setShowCurrentPassword((v) => !v)}
+            autoComplete="current-password"
+            placeholder={t('iam.currentPasswordPlaceholder')}
+            ariaLabel={t('iam.currentPassword')}
+          />
+          <div className="text-xs text-muted" style={{ marginTop: 4 }}>{t('iam.currentPasswordHint')}</div>
+
+          <FieldLabel required={resetRequested} style={{ marginTop: 12 }}>{t('iam.newPassword')}</FieldLabel>
+          <PasswordInput
+            value={password}
+            onChange={setPassword}
+            visible={showPassword}
+            onToggle={() => setShowPassword((v) => !v)}
+            autoComplete="new-password"
+            placeholder={t('iam.passwordMinLength')}
+            ariaLabel={t('iam.newPassword')}
+          />
+
+          <FieldLabel required={resetRequested} style={{ marginTop: 12 }}>{t('iam.confirmPassword')}</FieldLabel>
+          <PasswordInput
+            value={confirmPassword}
+            onChange={setConfirmPassword}
+            visible={showConfirmPassword}
+            onToggle={() => setShowConfirmPassword((v) => !v)}
+            autoComplete="new-password"
+            ariaLabel={t('iam.confirmPassword')}
+          />
+          {resetError && (
+            <div className="text-xs text-danger" style={{ marginTop: 4 }} role="alert">
+              {resetError}
+            </div>
+          )}
+        </>
+      )}
 
       {isEdit && (
         <>

@@ -12,7 +12,7 @@ from typing import Any
 
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 
-from identity_center.core.auth.password import hash_password
+from identity_center.core.auth.password import hash_password, verify_password
 from identity_center.core.auth.providers import get_provider
 from identity_center.infrastructure.config import settings
 from identity_center.infrastructure.logger import get_logger
@@ -144,6 +144,18 @@ class IdentityAuthService:
 
     async def get_user(self, user_id: str) -> Any | None:
         return await self._h.get(_IDENTITY_USER, {"user_id": user_id})
+
+    async def verify_password(self, user_id: str, password: str) -> bool:
+        """Verify the local password of an existing user (used for admin re-auth)."""
+        rows = await self._h.list_records(
+            _AUTH_IDENTITY,
+            {"provider": _DEFAULT_PROVIDER, "user_id": user_id},
+            limit=1,
+            offset=0,
+        )
+        if not rows:
+            return False
+        return verify_password(password, getattr(rows[0], "credential", None))
 
     async def list_my_orgs(self, user_id: str) -> list[dict[str, Any]]:
         """自己所属真实组织；仅当不属于任何真实组织时,才附"无组织"入口。"""
