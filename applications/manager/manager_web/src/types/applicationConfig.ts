@@ -401,3 +401,33 @@ export interface AuditLogConfig {
   created_at?: string | null;
   updated_at?: string | null;
 }
+
+export interface SkillSourceProviderType {
+  provider_type: string;
+  default_source_id: string;
+  default_display_name: string;
+  default_endpoint_ref: string;
+  capabilities: string[];
+  default_allowed_hosts: string[];
+}
+
+export interface SkillSourceCatalogItem {
+  skill_id: string;
+  version_id: string;
+  name: string;
+  display_name: string;
+  description?: string;
+  version?: string;
+  all_versions?: string[];
+}
+
+export interface SkillSourceCatalog {
+  source_id: string;
+  items: SkillSourceCatalogItem[];
+  page: number;
+  page_size: number;
+  count: number;
+  total?: number | null;
+  next_page?: number | null;
+  error?: string;
+}

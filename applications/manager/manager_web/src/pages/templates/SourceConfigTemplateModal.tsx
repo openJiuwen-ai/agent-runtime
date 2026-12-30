@@ -5,7 +5,7 @@ import { JsonField, tryParseJson, useInvalidJsonChecker } from '../../components
 import { LimitedTextInput } from '../../components/LimitedTextInput';
 import { Modal, ModalCancelButton } from '../../components/Modal';
 import { useFormDirty } from '../../hooks/useFormDirty';
-import { ApiError, SourceConfigTemplateApi } from '../../services/api';
+import { ApiError, SkillSourceCatalogApi, SourceConfigTemplateApi } from '../../services/api';
 import {
   findProvider,
   joinCapabilityList,
@@ -15,6 +15,7 @@ import {
 } from '../../services/sourceProviderCatalog';
 import { toast } from '../../stores/uiStore';
 import type {
+  SkillSourceProviderType,
   SourceConfigKind,
   SourceConfigTemplate,
   SourceConfigTemplateCreateBody,
@@ -103,6 +104,54 @@ function applyProviderDefaults(
   };
 }
 
+function skillProviderOptions(loaded: SkillSourceProviderType[]): SourceProviderOption[] {
+  if (!loaded.length) return providersForKind('skill');
+  return loaded.map((item) => findProvider('skill', item.provider_type) ?? {
+    provider_type: item.provider_type,
+    labelKey: '',
+    default_source_id: item.default_source_id || item.provider_type,
+    default_display_name: item.default_display_name || item.provider_type,
+    default_endpoint_ref: item.default_endpoint_ref || '',
+    // 留空时运行面使用扩展自身声明的能力
+    capabilities: item.capabilities ?? [],
+    default_allowed_hosts: item.default_allowed_hosts ?? [],
+  });
+}
+
+/** 切换技能源类型：只替换空值或上一个类型的默认值，保留用户已填写的内容 */
+function switchSkillProvider(
+  base: FormState,
+  nextType: string,
+  options: SourceProviderOption[],
+): FormState {
+  const prevType = base.provider_type.trim();
+  if (prevType === nextType) return base;
+  const prev = options.find((p) => p.provider_type === prevType);
+  const next = options.find((p) => p.provider_type === nextType);
+  if (!next) return { ...base, provider_type: nextType };
+  const pick = (current: string, before: string | undefined, after: string | undefined) => {
+    const value = current.trim();
+    return !value || value === (before || '').trim() ? (after || '') : current;
+  };
+  const sameList = (a: string, b: string[] | undefined) => {
+    const left = parseCapabilityList(a);
+    const right = b ?? [];
+    return left.length === right.length && left.every((item) => right.includes(item));
+  };
+  const hosts = parseCapabilityList(base.allowed_hosts);
+  return {
+    ...base,
+    provider_type: nextType,
+    source_id: pick(base.source_id, prev?.default_source_id, next.default_source_id),
+    display_name: pick(base.display_name, prev?.default_display_name, next.default_display_name),
+    endpoint_ref: pick(base.endpoint_ref, prev?.default_endpoint_ref, next.default_endpoint_ref),
+    capabilities: joinCapabilityList(next.capabilities),
+    allowed_hosts: !hosts.length || sameList(base.allowed_hosts, prev?.default_allowed_hosts)
+      ? joinCapabilityList(next.default_allowed_hosts)
+      : base.allowed_hosts,
+  };
+}
+
 function emptyForm(kind: SourceConfigKind): FormState {
   const providers = providersForKind(kind);
   const base: FormState = {
@@ -176,6 +225,19 @@ export function SourceConfigTemplateModal({
   const { markClean, isDirty } = useFormDirty(open);
   const [form, setForm] = useState<FormState>(() => emptyForm(defaultKind));
   const [saving, setSaving] = useState(false);
+  const [skillProviders, setSkillProviders] = useState<SkillSourceProviderType[] | null>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setSkillProviders(null);
+    SkillSourceCatalogApi.providerTypes()
+      .then((data) => { if (!cancelled) setSkillProviders(data.items ?? []); })
+      .catch(() => { if (!cancelled) setSkillProviders([]); });
+    return () => { cancelled = true; };
+  }, [open]);
+
+  const skillOptions = useMemo(() => skillProviderOptions(skillProviders ?? []), [skillProviders]);
 
   useEffect(() => {
     if (!open) return;
@@ -254,7 +316,15 @@ export function SourceConfigTemplateModal({
   }, [open, template, copyFrom, defaultKind, markClean]);
 
   const providerOptions = useMemo(() => {
-    const listed = providersForKind(form.kind);
+    const savedTemplate = template ?? copyFrom;
+    const savedType = form.kind === 'skill' && savedTemplate?.kind === 'skill'
+      ? String(savedTemplate.source_entry?.provider_type || '').trim()
+      : '';
+    const listed = form.kind !== 'skill'
+      ? providersForKind(form.kind)
+      : savedType && !skillOptions.some((p) => p.provider_type === savedType)
+        ? [...skillOptions, { provider_type: savedType, labelKey: '', default_source_id: savedType, capabilities: [], default_allowed_hosts: [] }]
+        : skillOptions;
     const current = form.provider_type.trim();
     if (current && !listed.some((p) => p.provider_type === current)) {
       return [
@@ -269,7 +339,7 @@ export function SourceConfigTemplateModal({
       ];
     }
     return listed;
-  }, [form.kind, form.provider_type, form.capabilities, form.allowed_hosts]);
+  }, [form.kind, form.provider_type, form.capabilities, form.allowed_hosts, skillOptions, template, copyFrom]);
 
   const update = <K extends keyof FormState>(key: K, value: FormState[K]) =>
     setForm((prev) => {
@@ -277,6 +347,15 @@ export function SourceConfigTemplateModal({
         const nextKind = value as SourceConfigKind;
         const next = { ...prev, kind: nextKind, provider_type: '' };
         return applyProviderDefaults(next, providersForKind(nextKind)[0], true);
+      }
+      if (key === 'provider_type' && prev.kind === 'skill') {
+        const next = switchSkillProvider(prev, String(value), skillOptions);
+        const savedTemplate = template ?? copyFrom;
+        const entry = savedTemplate?.source_entry;
+        if (next !== prev && savedTemplate?.kind === 'skill' && String(entry?.provider_type || '').trim() === next.provider_type) {
+          return { ...next, capabilities: Array.isArray(entry?.capabilities) ? entry.capabilities.map(String).join(', ') : '' };
+        }
+        return next;
       }
       if (key === 'provider_type') {
         const provider = findProvider(prev.kind, String(value));
@@ -473,7 +552,11 @@ export function SourceConfigTemplateModal({
                 ))}
               </select>
               <div className="mt-1 text-[11px] text-muted">
-                {form.provider_type
+                {form.kind === 'skill' && form.provider_type && !findProvider('skill', form.provider_type)
+                  ? t(!skillProviders?.length || skillOptions.some((p) => p.provider_type === form.provider_type.trim())
+                    ? 'sourceConfigTemplate.providerSkillLoadedHint'
+                    : 'sourceConfigTemplate.providerSkillMissingHint')
+                  : form.provider_type
                   ? t(
                       findProvider(form.kind, form.provider_type)?.labelKey
                         || 'sourceConfigTemplate.providerHint',
