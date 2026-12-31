@@ -144,11 +144,10 @@ WEB_SERVER_DB_PASSWORD="<用户面后端读取管理库的口令>"
 
 ### 2.3 按安装顺序预览
 
-在控制节点的安装目录中，依次预览数据服务、运行服务和管理面的部署清单。`--render-only` 只生成配置文件，不向集群提交资源。预览过程中工具可能查询集群中的 Service 和 DNS 配置，请先确认 `kubectl` 指向目标集群。
+在控制节点的安装目录中，依次预览数据服务、运行服务和管理面的部署清单。`--render-only` 跳过集群 Service 和 DNS 查询，仍会检查本机监听端口和本次已分配的端口。实际部署时，工具会查询集群，检查端口冲突。未指定端口时，优先复用同一命名空间下同名 Service 已分配的端口。
 
 ```bash
 export DEPLOY_ENV_FILE="$PWD/site.env"
-kubectl config current-context &&
 ./deploy.sh up mariadb minio --render-only &&
 ./deploy.sh up --render-only &&
 ./deploy.sh manager up --render-only &&

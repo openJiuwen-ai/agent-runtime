@@ -321,17 +321,19 @@ ensure_node_port() { # $1=DEPLOY_VARS 变量名（如 MANAGER_WEB_NODE_PORT）[$
   # 占用集合一次性预取（避免逐端口查询 APIServer）；查询失败按空处理（视为无占用）。
   # 复用检查仅排除「本 namespace 的」$reuse_svc：其他 namespace 同名 Service 占用的
   # nodePort 是真实冲突（nodePort 集群级唯一），必须计入占用
-  local local_listens cluster_ports svc_json current_port
+  local local_listens cluster_ports="" svc_json current_port=""
   local ns="${DEPLOY_VARS["NAMESPACE"]}"
   local_listens=$(netstat -tuln 2>/dev/null || ss -tuln 2>/dev/null || true)
-  svc_json=$(kubectl get svc --all-namespaces -o json 2>/dev/null || true)
-  cluster_ports=$(printf '%s' "$svc_json" \
-    | yq '.items[] | select(.metadata.name != "'"$reuse_svc"'" or .metadata.namespace != "'"${ns}"'") | .spec.ports[]? | .nodePort | select(. != null)' 2>/dev/null \
-    | sort -u || true)
-  # 本 namespace 自家 Service 已持有的 nodePort：留空自动分配时优先复用（复跑端口稳定）
-  current_port=$(printf '%s' "$svc_json" \
-    | yq '.items[] | select(.metadata.name == "'"$reuse_svc"'" and .metadata.namespace == "'"${ns}"'") | .spec.ports[]? | .nodePort | select(. != null)' 2>/dev/null \
-    | head -1)
+  if [ "${DEPLOY_VARS["RENDER_ONLY"]:-}" != "true" ]; then
+    svc_json=$(kubectl get svc --all-namespaces -o json 2>/dev/null || true)
+    cluster_ports=$(printf '%s' "$svc_json" \
+      | yq '.items[] | select(.metadata.name != "'"$reuse_svc"'" or .metadata.namespace != "'"${ns}"'") | .spec.ports[]? | .nodePort | select(. != null)' 2>/dev/null \
+      | sort -u || true)
+    # Reuse the existing service port only during deployment.
+    current_port=$(printf '%s' "$svc_json" \
+      | yq '.items[] | select(.metadata.name == "'"$reuse_svc"'" and .metadata.namespace == "'"${ns}"'") | .spec.ports[]? | .nodePort | select(. != null)' 2>/dev/null \
+      | head -1)
+  fi
   if [ -n "$configured" ]; then
     if _port_taken "$configured" "$local_listens" "$cluster_ports" \
       || grep -qx "${configured}" <<<"${_ENSURED_NODE_PORTS:-}"; then

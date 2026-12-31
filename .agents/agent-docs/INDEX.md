@@ -112,6 +112,7 @@ generated: true
 | [F_20261217_1154_ee-agent-memory-deploy](features/F_20261217_1154_ee-agent-memory-deploy.md) | F | JiuwenSwarm 企业版随产品部署 Agent Memory | xy3pe | 无独立 D：按已确认的单副本方案复用产品面组件编排和 Manager 部署参数传递机制，不引入新的调度协议、配置表或页面。 |
 | [F_20261223_1907_pod-level-config-delivery](features/F_20261223_1907_pod-level-config-delivery.md) | F | 企业版 Memory Pod 级配置下发 | robin1217 | [D-20261223-1018-pod-level-config-delivery](designs/active/D-20261223-1018-pod-level-config-delivery/design.md) |
 | [B_20261222_1456_keycloak-skill-publish](bugfix/deploy/B_20261222_1456_keycloak-skill-publish.md) | B | 企业版部署清单遗漏 Keycloak Skill 发布配置 | yandong1109 | 无独立 D：依据 agent-runtime issue 254 补齐已有业务配置的传递与校验。 |
+| [B_20261230_1833_render-only-cluster-lookups](bugfix/deploy/B_20261230_1833_render-only-cluster-lookups.md) | B | Web 离线渲染受当前集群 Service 和 DNS 影响 | sapeurs | 无独立 D：按既有离线渲染约定修复 agent-runtime Issue 275。 |
 | [S_01_lite-user-plane-view-contract](specs/deploy/S_01_lite-user-plane-view-contract.md) | S | lite 部署工具与用户面 Catalog 的视图契约(强耦合) | caoyuzhe | — |
 | [S_02_keycloak-skill-publish](specs/deploy/S_02_keycloak-skill-publish.md) | S | 企业版 Keycloak Skill 发布配置渲染规约 | yandong1109 | — |
 

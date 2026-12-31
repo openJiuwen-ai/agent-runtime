@@ -53,6 +53,7 @@ generated: true
 | ID / 文档 | 类型 | 标题 | 作者 | 关联 D |
 |---|---|---|---|---|
 | [B_20261222_1456_keycloak-skill-publish](deploy/B_20261222_1456_keycloak-skill-publish.md) | B | 企业版部署清单遗漏 Keycloak Skill 发布配置 | yandong1109 | 无独立 D：依据 agent-runtime issue 254 补齐已有业务配置的传递与校验。 |
+| [B_20261230_1833_render-only-cluster-lookups](deploy/B_20261230_1833_render-only-cluster-lookups.md) | B | Web 离线渲染受当前集群 Service 和 DNS 影响 | sapeurs | 无独立 D：按既有离线渲染约定修复 agent-runtime Issue 275。 |
 
 <a id="module-deploy-jiuwenswarm-ee"></a>
 

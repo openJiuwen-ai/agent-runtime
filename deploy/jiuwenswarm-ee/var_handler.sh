@@ -401,12 +401,14 @@ resolve_manager_web_resolver() {
     return 0
   fi
   local dns_ip=""
-  dns_ip=$(kubectl get svc -n kube-system -l k8s-app=kube-dns \
-    -o jsonpath='{.items[0].spec.clusterIP}' 2>/dev/null || true)
-  [ -n "$dns_ip" ] || dns_ip=$(kubectl get svc -n kube-system kube-dns \
-    -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
-  [ -n "$dns_ip" ] || dns_ip=$(kubectl get svc -n kube-system coredns \
-    -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
+  if [ "${DEPLOY_VARS["RENDER_ONLY"]:-}" != "true" ]; then
+    dns_ip=$(kubectl get svc -n kube-system -l k8s-app=kube-dns \
+      -o jsonpath='{.items[0].spec.clusterIP}' 2>/dev/null || true)
+    [ -n "$dns_ip" ] || dns_ip=$(kubectl get svc -n kube-system kube-dns \
+      -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
+    [ -n "$dns_ip" ] || dns_ip=$(kubectl get svc -n kube-system coredns \
+      -o jsonpath='{.spec.clusterIP}' 2>/dev/null || true)
+  fi
   if [ -z "$dns_ip" ] && [ -r /etc/resolv.conf ]; then
     local ns; ns=$(awk '/^nameserver[[:space:]]+/ { print $2; exit }' /etc/resolv.conf 2>/dev/null || true)
     if [[ "$ns" =~ ^10\.([0-9]{1,3}\.){2}[0-9]{1,3}$ ]] \
