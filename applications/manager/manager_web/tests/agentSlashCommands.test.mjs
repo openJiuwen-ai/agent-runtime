@@ -48,10 +48,26 @@ const MCP = {
     },
   ],
 };
+const PLAN = {
+  name: 'plan',
+  description_i18n: {
+    zh: '切换计划模式（只读规划 → 审批 → 执行）',
+    en: 'Toggle plan mode (read-only planning → approval → execution)',
+  },
+  args: [],
+};
 const TEST_CATALOG = [COMPACT, MCP];
 
-test('catalog offers compact and mcp with user-facing descriptions and arguments', () => {
-  assert.deepEqual(AGENT_SLASH_COMMAND_CATALOG, [COMPACT, MCP]);
+test('catalog offers compact, mcp and plan with user-facing descriptions and arguments', () => {
+  assert.deepEqual(AGENT_SLASH_COMMAND_CATALOG, [COMPACT, MCP, PLAN]);
+});
+
+test('a present plan key reads as enabled and writes without arguments', () => {
+  assert.deepEqual(readAgentSlashCommands({ slash_commands: { plan: [] } }), { plan: [] });
+  assert.deepEqual(
+    applyAgentSlashCommands({ other_setting: true }, { plan: [] }),
+    { other_setting: true, slash_commands: { plan: [] } },
+  );
 });
 
 test('default catalog reads and writes mcp argument selection', () => {
