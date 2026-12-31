@@ -21,6 +21,22 @@ async def test_enqueue_consume_ack():
 
 
 @pytest.mark.unit
+async def test_nonblocking_consume_drains_multiple_batches():
+    client = fakeredis.aioredis.FakeRedis()
+    queue = StreamQueue(client, prefix="svc")
+    for number in range(5):
+        await queue.enqueue("tasks", {"n": number})
+
+    received = []
+    async for item in queue.consume("g1", "c1", stream="tasks", block=0, count=2):
+        received.append(item.data["n"])
+        await item.ack()
+
+    assert received == list(range(5))
+    assert (await client.xpending("svc:tasks", "g1"))["pending"] == 0
+
+
+@pytest.mark.unit
 async def test_unacked_message_stays_pending():
     # at-least-once：不 ack → 消息留在消费组 PEL（不丢，可被重新处理/重投）
     # 注：fakeredis 的 XREADGROUP 不能二次重投 pending，故用 xpending 验证「未丢」契约。
