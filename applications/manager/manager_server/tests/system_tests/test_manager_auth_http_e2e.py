@@ -93,6 +93,7 @@ def services_fixture(tmp_path_factory):
             "MANAGER_SQLITE_PATH": str(directory / "manager.db"),
             "MANAGER_DB_TYPE": "sqlite",
             "IDENTITY_PUBLIC_KEY_URL": append_url_path(urls["identity"], "/v1/auth/public_key"),
+            "IDENTITY_PUBLIC_KEY_ALLOW_INSECURE_HTTP": "true",
             "MANAGER_WEB_PROXY_TARGET": urls["manager"],
             "MANAGER_WEB_IDP_TARGET": urls["identity"],
             "REDIS_URL": "",
