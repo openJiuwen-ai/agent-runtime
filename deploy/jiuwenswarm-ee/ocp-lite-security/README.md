@@ -19,9 +19,16 @@ Worker 保留模块 ID `jiuwenbox_lite`，通过同名模块替换旧策略。CI
 共享该 SCC 的所有项目应在同一维护窗口暂停新建会话并排空旧工作负载。
 先用新版工具安装并验证节点与 SCC，再同步更新各项目的
 `JIUWENBOX_LITE_SELINUX_TYPE` 和 `JIUWENBOX_LITE_SECCOMP_LOCALHOST` 并重新渲染、部署和检查新 Pod。
-未迁移的旧模板在创建或重建 Pod 时可能被拒。安装脚本不删除旧 JSON，
-确认没有引用后由管理员清理。回退时先用旧包恢复节点配置及 SCC，
-再恢复旧变量和模板，最后用旧版验证脚本核对。
+重新部署后，在 Manager 中逐一核对已保存的 JiuwenBox 容器模板。
+对仍引用旧值的模板，编辑并保存以下两个字段，确认与 Runtime 批准值一致。
+
+- `securityContext.seLinuxOptions.type` = `jiuwenbox_lite_selinux.process`
+- `securityContext.seccompProfile.localhostProfile` = `jiuwenbox-lite-seccomp.json`（类型为 `Localhost`）
+
+新建会话并检查实际 Pod 的侧车字段，再执行工具命令。未迁移的模板可能在 Runtime
+校验时被拒，或因旧文件名无法通过 SCC。安装脚本不删除旧 JSON，确认没有引用后
+由管理员清理。回退时先排空新版工作负载，用旧包恢复节点配置及 SCC，再恢复旧变量、
+部署清单和已保存的模板，最后用旧版验证脚本核对并新建会话复验。
 
 ## 安装与项目恢复
 
