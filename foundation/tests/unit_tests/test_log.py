@@ -83,6 +83,24 @@ class TestLogRetention(TestCase):
         self.assertFalse(self.path.with_suffix(".log.3.gz").exists())
         self.assertFalse(self.path.with_suffix(".log.4.gz").exists())
 
+    def test_age_removes_only_expired_when_capacity_lenient(self):
+        self.archive("1", 100, 2)
+        self.archive("2", 100, 5)
+        self.archive("3", 100, 1)
+        self.handler(maxAgeDays=3, maxTotalBytes=1000).doRollover()
+        self.assertFalse(self.path.with_suffix(".log.3.gz").exists())
+        self.assertTrue(self.path.with_suffix(".log.2.gz").exists())
+        self.assertTrue(self.path.with_suffix(".log.4.gz").exists())
+
+    def test_capacity_removes_oldest_only(self):
+        self.archive("1", 100, 2)
+        self.archive("2", 100, 5)
+        self.archive("3", 100, 1)
+        self.handler(maxAgeDays=0, maxTotalBytes=280).doRollover()
+        self.assertFalse(self.path.with_suffix(".log.3.gz").exists())
+        self.assertTrue(self.path.with_suffix(".log.2.gz").exists())
+        self.assertTrue(self.path.with_suffix(".log.4.gz").exists())
+
     def test_active_file_survives_budget_smaller_than_one_record(self):
         self.path.write_text("old")
         handler = self.handler(maxTotalBytes=1)

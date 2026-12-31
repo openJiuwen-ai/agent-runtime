@@ -30,7 +30,8 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
         for name, value in (("maxAgeDays", maxAgeDays), ("maxTotalBytes", maxTotalBytes)):
             if isinstance(value, bool) or not isinstance(value, int) or value < 0:
                 raise ValueError(f"{name} must be a non-negative integer")
-        if (maxAgeDays or maxTotalBytes) and (maxBytes <= 0 or backupCount <= 0):
+        has_retention = maxAgeDays or maxTotalBytes
+        if has_retention and (maxBytes <= 0 or backupCount <= 0):
             raise ValueError("log retention requires positive maxBytes and backupCount")
         self.max_age_days = maxAgeDays
         self.max_total_bytes = maxTotalBytes
@@ -84,7 +85,8 @@ class CompressedRotatingFileHandler(RotatingFileHandler):
     def doRollover(self) -> None:
         """Rotate numbered archives, then enforce age and disk usage limits."""
         if self.backupCount <= 0:
-            return super().doRollover()
+            super().doRollover()
+            return
         log = Path(self.baseFilename)
         slots = self._archive_slots()
         # Keep logging to the active file if a reserved slot is not a regular file.
