@@ -237,17 +237,16 @@ class JobRunner:
             )
 
     async def _cancel_and_wait(self, task: asyncio.Task[Any]) -> bool:
-        """取消任务并最多再等 ``cancel_wait_sec``。
+        """Cancel the task and wait up to ``cancel_wait_sec`` for it to finish.
 
-        返回 False 表示任务没结束，调用方必须停止等待。用 ``shield`` 包住，
-        这样超时作用在等待者身上：子任务把取消吞掉时，本函数仍能返回。
+        Return False only if the task is still pending. Check completion before
+        reading the result so a cleanup TimeoutError is not mistaken for a wait timeout.
         """
         if task.done() or task in self._abandoned_tasks:
             return task.done()
         task.cancel()
-        try:
-            await asyncio.wait_for(asyncio.shield(task), timeout=self._cancel_wait_sec)
-        except asyncio.TimeoutError:
+        done, _ = await asyncio.wait({task}, timeout=self._cancel_wait_sec)
+        if not done:
             self._abandoned_tasks.add(task)
             task.add_done_callback(self._abandoned_tasks.discard)
             dropped = _drop_stuck_redis_connections(task)
@@ -258,6 +257,8 @@ class JobRunner:
                 dropped,
             )
             return False
+        try:
+            task.result()
         except asyncio.CancelledError:
             me = asyncio.current_task()
             if me is not None and me.cancelling():
