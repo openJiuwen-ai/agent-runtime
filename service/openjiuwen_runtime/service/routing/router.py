@@ -247,7 +247,8 @@ class MessageRouter:
         spec: HandlerSpec,
     ) -> ResponseEnvelope:
         if isinstance(result, ResponseEnvelope):
-            result.rawdata = MessageRouter._validate_response(spec, result.rawdata)
+            if result.ok:
+                result.rawdata = MessageRouter._validate_response(spec, result.rawdata)
             return result
         if isinstance(result, dict):
             return ResponseEnvelope(
