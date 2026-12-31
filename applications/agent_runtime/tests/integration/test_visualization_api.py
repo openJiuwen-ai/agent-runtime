@@ -84,10 +84,12 @@ def test_visualization_overview(tmp_path, monkeypatch):
         assert body["instance_id"]
         assert body["mode"] == "local"
         assert isinstance(body["readiness"], dict)
-        # 2026-09 起 7 个:5 个编排 job + sys_sample/sys_eval(自评估)
-        assert len(body["jobs"]) == 7
-        job_names = {job["name"] for job in body["jobs"]}
-        assert {"sys_sample", "sys_eval"} <= job_names
+        expected_jobs = {
+            "sm_sweep", "rm_autoscale", "rm_reclaim", "rm_watch",
+            "rm_reconcile", "sys_sample", "sys_eval", "periodic_refresh",
+        }
+        assert len(body["jobs"]) == len(expected_jobs)
+        assert {job["name"] for job in body["jobs"]} == expected_jobs
         for job in body["jobs"]:
             assert job["interval_sec"] >= 1
             assert "tick_timeout_sec" in job
