@@ -272,7 +272,7 @@ class MessageRouter:
             raise FrameworkError(
                 f"invalid handler response for type {spec.msg_type!r}: {exc}"
             ) from exc
-        return dict(value.model_dump(mode="python"))
+        return dict(value.model_dump(mode="json"))
 
     def _wrap_stream(
         self,

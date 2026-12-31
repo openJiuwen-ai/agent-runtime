@@ -5,6 +5,8 @@
 import json
 import asyncio
 import logging
+from datetime import date
+from uuid import UUID
 
 import fakeredis.aioredis
 import httpx
@@ -204,6 +206,33 @@ async def test_rest_typed_request_context_and_validation():
     }
     assert invalid.status_code == 400
     assert invalid.json()["error_code"] == "validation"
+
+
+@pytest.mark.system
+@pytest.mark.parametrize("transport", ["rest", "ws"])
+def test_response_model_serializes_typed_fields(transport):
+    class EventOutput(BaseModel):
+        day: date
+        event_id: UUID
+
+    app = App(_ctx_factory)
+
+    @app.handle("event", response_model=EventOutput)
+    async def event(ctx, env):
+        return {"day": "2026-01-15", "event_id": "12345678123456781234567812345678"}
+
+    with TestClient(app.asgi) as client:
+        if transport == "rest":
+            result = client.post("/api/event", json=_env("event"))
+            assert result.status_code == 200
+            body = result.json()
+        else:
+            with client.websocket_connect("/ws") as ws:
+                ws.send_json(_env("event"))
+                body = ws.receive_json()
+
+    assert body["ok"] is True
+    assert body["rawdata"] == {"day": "2026-01-15", "event_id": "12345678-1234-5678-1234-567812345678"}
 
 
 @pytest.mark.system
