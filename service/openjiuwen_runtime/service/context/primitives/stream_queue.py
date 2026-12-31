@@ -19,6 +19,11 @@ from redis.exceptions import ResponseError
 _DATA_FIELD = "data"
 
 
+def _message_id_text(msg_id: bytes | str) -> str:
+    """Keep stream IDs consistent regardless of the client's decode_responses setting."""
+    return msg_id.decode("ascii") if isinstance(msg_id, bytes) else msg_id
+
+
 class StreamItem:
     """一条队列消息：``item.data`` 为入队载荷，``await item.ack()`` 确认成功。"""
 
@@ -26,7 +31,7 @@ class StreamItem:
         self._redis = redis
         self._stream = stream
         self._group = group
-        self.id = msg_id
+        self.id = _message_id_text(msg_id)
         self.data = data
 
     async def ack(self) -> None:
@@ -43,7 +48,8 @@ class StreamQueue:
 
     async def enqueue(self, stream: str, data: dict) -> str:
         """入队（持久）。返回消息 id。"""
-        return await self._redis.xadd(self._stream(stream), {_DATA_FIELD: json.dumps(data)})
+        msg_id = await self._redis.xadd(self._stream(stream), {_DATA_FIELD: json.dumps(data)})
+        return _message_id_text(msg_id)
 
     async def _ensure_group(self, stream: str, group: str) -> None:
         try:
