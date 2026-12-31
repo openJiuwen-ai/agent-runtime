@@ -892,7 +892,6 @@ resolve_observability_vars() {
 
 check_vars() {
   resolve_web_tls_mode
-  check_cluster_type_var
   check_namespace_var
   resolve_base_svc_ns               # 基础服务所在 ns：k8s→default（共享），openshift→本 ns；须先于 DB/OBS 派生
   resolve_api_server_var           # 校验 + 留空时自动探测回填（oc/kubeconfig）
