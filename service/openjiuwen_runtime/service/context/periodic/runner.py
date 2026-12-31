@@ -399,9 +399,11 @@ class JobRunner:
             return
         task.cancel()
         try:
-            await asyncio.wait_for(task, timeout=self._stop_timeout_sec)
-        except asyncio.TimeoutError:
-            pass
+            # Do not wait for a second cancellation if the loop ignores the first.
+            done, _ = await asyncio.wait({task}, timeout=self._stop_timeout_sec)
+            if not done:
+                return
+            task.result()
         except asyncio.CancelledError:
             # runner 被我们 cancel 后 await 会冒 CancelledError，这是正常停机；
             # 若 stop() 自己被取消，必须继续往上抛，否则关机流程会误以为停干净了。
