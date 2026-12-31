@@ -130,3 +130,75 @@ async def test_timeout_loop_emits_end_timeout_once():
         timeout_ends.append(payload)
     assert len(timeout_ends) <= 1
     await hb.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_agent_end_wins_when_timeout_is_waiting_for_sequence():
+    allocating = asyncio.Event()
+
+    class DelayedRedis:
+        async def incr(self, key):
+            allocating.set()
+            await asyncio.Event().wait()
+
+    queue = EventQueue()
+    hb = HeartbeatRuntimeManager(
+        conv_id="conv-race", task_id="task-race", event_queue=queue,
+        redis=DelayedRedis(), interval_seconds=1, timeout_seconds=2,
+    )
+    await hb.start_heartbeat("conv-race")
+    try:
+        hb._sessions["conv-race"].started_monotonic -= 10
+        await asyncio.wait_for(allocating.wait(), timeout=5)
+        result = await hb.stop_heartbeat("conv-race", mark_end=True)
+        assert result["forward_to_frontend"] is True
+        assert _drain_queue(queue) == []
+        duplicate = await hb.stop_heartbeat("conv-race", mark_end=True)
+        assert duplicate["forward_to_frontend"] is False
+    finally:
+        await hb.cleanup()
+
+
+@pytest.mark.asyncio
+async def test_completed_timeout_suppresses_later_agent_end():
+    queue = EventQueue()
+    hb = HeartbeatRuntimeManager(conv_id="conv-end", task_id="task-end", event_queue=queue)
+    await hb.notify_heartbeat(
+        request_id="conv-end", heartbeat_type="end", status="timeout", source="a2a_service",
+    )
+    result = await hb.stop_heartbeat("conv-end", mark_end=True)
+    assert result["forward_to_frontend"] is False
+    assert len(_drain_queue(queue)) == 1
+
+
+@pytest.mark.asyncio
+async def test_concurrent_end_notifications_recheck_after_sequence_allocation():
+    both_allocating = asyncio.Event()
+
+    class ConcurrentRedis:
+        calls = 0
+
+        async def incr(self, key):
+            self.calls += 1
+            seq = self.calls
+            if seq == 2:
+                both_allocating.set()
+            await asyncio.wait_for(both_allocating.wait(), timeout=5)
+            return seq
+
+    queue = EventQueue()
+    redis = ConcurrentRedis()
+    hb = HeartbeatRuntimeManager(
+        conv_id="conv-pair", task_id="task-pair", event_queue=queue, redis=redis,
+    )
+
+    async def notify():
+        return await hb.notify_heartbeat(
+            request_id="conv-pair", heartbeat_type="end", status="timeout", source="a2a_service",
+        )
+
+    results = await asyncio.gather(notify(), notify())
+    assert sum(result["forward_to_frontend"] for result in results) == 1
+    assert (await notify())["forward_to_frontend"] is False
+    assert redis.calls == 2
+    assert len(_drain_queue(queue)) == 1
