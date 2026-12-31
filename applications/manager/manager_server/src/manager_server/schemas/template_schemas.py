@@ -192,10 +192,11 @@ PRIVATE_AGENT_TEMPLATE_KEYS = ("keycloak_client", "managed_agent_clients")
 AGENT_TEMPLATE_OPERATION_KEY = "_jiuwen_template_operation"
 
 # 可勾选斜杠命令清单。与 manager_web 前端清单 src/utils/agentSlashCommands.ts
-# 保持一致。键为命令名，值为可勾选参数名；compact 无参数，mcp 可勾选 list/show。
+# 保持一致。键为命令名，值为可勾选参数名；compact/plan 无参数，mcp 可勾选 list/show。
 AGENT_SLASH_COMMAND_CATALOG: dict[str, tuple[str, ...]] = {
     "compact": (),
     "mcp": ("list", "show"),
+    "plan": (),
 }
 
 

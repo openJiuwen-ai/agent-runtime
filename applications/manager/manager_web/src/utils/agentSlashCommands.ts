@@ -50,6 +50,14 @@ export const AGENT_SLASH_COMMAND_CATALOG: readonly AgentSlashCommandDefinition[]
       },
     ],
   },
+  {
+    name: 'plan',
+    description_i18n: {
+      zh: '切换计划模式（只读规划 → 审批 → 执行）',
+      en: 'Toggle plan mode (read-only planning → approval → execution)',
+    },
+    args: [],
+  },
 ];
 
 /** 键出现即启用；值为已勾选的参数名（无参数命令为空数组）。 */

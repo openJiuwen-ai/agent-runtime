@@ -53,7 +53,11 @@ async def test_legacy_and_empty_slash_commands_read_as_unchecked(manager_api: Ma
 def test_slash_command_catalog_lists_all_selectable_commands():
     from manager_server.schemas.template_schemas import AGENT_SLASH_COMMAND_CATALOG
 
-    assert AGENT_SLASH_COMMAND_CATALOG == {"compact": (), "mcp": ("list", "show")}
+    assert AGENT_SLASH_COMMAND_CATALOG == {
+        "compact": (),
+        "mcp": ("list", "show"),
+        "plan": (),
+    }
 
 
 @pytest.mark.parametrize("slash_commands", [
@@ -61,6 +65,8 @@ def test_slash_command_catalog_lists_all_selectable_commands():
     {"mcp": ["show"]},
     {"mcp": ["list", "show"]},
     {"mcp": ["show"], "compact": []},
+    {"plan": []},
+    {"plan": [], "compact": [], "mcp": ["list"]},
 ])
 @pytest.mark.asyncio
 async def test_mcp_slash_commands_accept_argument_selections(
@@ -89,6 +95,8 @@ async def test_mcp_slash_commands_accept_argument_selections(
     {"compact": {}},
     {"compact": None},
     {"compact": [1]},
+    {"plan": ["list"]},
+    {"plan": "all"},
     {"fork": []},
     [],
     "text",
