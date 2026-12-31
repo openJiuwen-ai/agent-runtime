@@ -29,7 +29,7 @@ import { LimitedTextInput } from '../components/LimitedTextInput';
 import { Switch } from '../components/Switch';
 import { Modal, ModalCancelButton } from '../components/Modal';
 import { TemplateVersionApi } from '../services/configVersionApi';
-import type { MockHead, MockVersion } from '../mocks/versionUxStore';
+import type { TemplateVersion, TemplateVersionHead } from '../types/templateVersion';
 import {
   findSingleValueTemplateRefViolation,
   normalizeTemplateRefFromApi,
@@ -90,7 +90,7 @@ export function AgentDetailPage({ id }: { id: string }) {
   const [metaDescription, setMetaDescription] = useState('');
   const [savingMeta, setSavingMeta] = useState(false);
   const [revision, setRevision] = useState(0);
-  const [versionHead, setVersionHead] = useState<MockHead | null>(null);
+  const [versionHead, setVersionHead] = useState<TemplateVersionHead | null>(null);
   const [templateRef, setTemplateRef] = useState<TemplateRefMap>({});
   const [uploadLocalSkill, setUploadLocalSkill] = useState(false);
   const [uploadLocalExpert, setUploadLocalExpert] = useState(false);
@@ -105,7 +105,7 @@ export function AgentDetailPage({ id }: { id: string }) {
   const [publishVersion, setPublishVersion] = useState('');
   const [publishing, setPublishing] = useState(false);
   const [versionEpoch, setVersionEpoch] = useState(0);
-  const [viewingVersion, setViewingVersion] = useState<MockVersion | null>(null);
+  const [viewingVersion, setViewingVersion] = useState<TemplateVersion | null>(null);
   const [liveDraftBackup, setLiveDraftBackup] = useState<AgentFormDraft | null>(null);
   const liveDraftBackupRef = useRef<AgentFormDraft | null>(null);
   const viewingLocked = Boolean(viewingVersion);

@@ -77,6 +77,7 @@ try {
           enabled,
           expires_at: binding.expires_at,
           data: binding.data,
+          ref_version: binding.ref_version ?? null,
           ...(kind === 'runtime' ? { priority: binding.priority } : {}),
         });
       }
@@ -102,6 +103,7 @@ try {
         enabled: binding.enabled,
         expires_at: binding.expires_at,
         data: binding.data,
+        ref_version: binding.ref_version ?? null,
         ...(kind === 'runtime' ? { priority: binding.priority } : {}),
       });
       assert.deepEqual(binding, before);

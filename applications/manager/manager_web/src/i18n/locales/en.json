@@ -52,7 +52,6 @@
     "sentenceEnd": ". ",
     "back": "Back",
     "selectPublishedTemplateVersion": "Select a published template version",
-    "mockInitialVersion": "Mock initial version",
     "publishedVersionSummary": "Published {{version}}"
   },
   "importExport": {
@@ -168,7 +167,9 @@
     "operations": "Operations",
     "todo": "To-do",
     "todoWithCount": "To-do, {{count}} pending",
-    "mainNavigation": "Main navigation"
+    "mainNavigation": "Main navigation",
+    "collapse": "Collapse menu",
+    "expand": "Expand menu"
   },
   "guide": {
     "gotoPageLink": "Go to {{page}}",
@@ -625,10 +626,12 @@
     "exportFailed": "Export failed: ",
     "deployCluster": "Deploy Cluster",
     "unbind": "Unbind",
-    "unbindConfirm": "Unbinding only removes the registration record (probing/authorization/config push); the cluster itself keeps running. Unbind this cluster?",
+    "unbindWarningTitle": "Warning",
+    "unbindConfirm": "Unbinding permanently deletes all configuration for this cluster, including the effective config, published versions, and drafts, and clears the config already pushed to Gateway and Runtime. This cannot be recovered; rebinding later requires reconfiguration. Unbind this cluster?",
     "unbindSuccess": "Unbound",
     "undeploy": "Undeploy",
-    "undeployConfirm": "This will undeploy cluster \"{{name}}\": an undeploy task is created for namespace {{namespace}} (reverse-order removal; PVC data is deleted and unrecoverable) and the cluster registration is unbound. Continue?",
+    "undeployWarningTitle": "Warning",
+    "undeployConfirm": "This will undeploy cluster \"{{name}}\": an undeploy task is created for namespace {{namespace}} (reverse-order removal of product components; PVC data is deleted and unrecoverable), and the cluster is unbound (all configuration for this cluster is permanently deleted and unrecoverable) Continue?",
     "undeployStarted": "Undeploy task created, opening task detail"
   },
   "instanceForm": {
@@ -802,6 +805,7 @@
       "subtitle": "Set this cluster's user space quota by match scope",
       "tabs": {
         "policy": "Quota Policies",
+        "grant": "Quota Grant Management",
         "usage": "Usage Statistics"
       },
       "new": "New policy",
@@ -810,7 +814,7 @@
       "policyName": "Policy name",
       "policyDesc": "Description",
       "priority": "Priority",
-      "priorityHint": "Smaller numbers win. Admin policies must be ≥ 0 and unique among enabled policies in a cluster. Negative priorities are reserved for special ops. approval-created policies use -1 (duplicates allowed).",
+      "priorityHint": "Smaller numbers win. Admin policies must be ≥ 0 and unique among enabled policies in a cluster. Approved personal limits are managed on the Quota Grant Management tab.",
       "matchExpr": "Match scope",
       "fullMatch": "Match all",
       "limit": "Quota",
@@ -827,9 +831,6 @@
       "hardPercent": "Block threshold (%)",
       "softPercentHint": "When the warn threshold is reached, remind the user that the quota is almost exceeded.",
       "hardPercentHint": "When the block threshold is reached, block operations that increase user space usage.",
-      "sourceOrder": "Source",
-      "sourceManual": "Manual",
-      "sourceApproval": "Approval",
       "locked": "Locked",
       "lockedHint": "Approval-sourced policies are locked. Quota and match scope cannot be edited; you may disable or delete them. To change the limit, use the expansion approval flow.",
       "disableTitle": "Disable policy",
@@ -844,10 +845,24 @@
       "invalidPriority": "Priority must be an integer from 0 to 2147483647",
       "fieldRequired": "Please fill in {{field}}",
       "updatedAt": "Updated At",
+      "grant": {
+        "subtitle": "Personal limits written after a quota approval. This grant takes priority over quota policies.",
+        "versionHint": "Quota grants are not part of cluster version management; enable, disable, or delete takes effect immediately. Saving a draft, publishing, deploying, or viewing historical versions does not change these grants.",
+        "searchPlaceholder": "Search user, organization, Agent resource, or approval order",
+        "userId": "User",
+        "groupId": "Org",
+        "botId": "Agent resource",
+        "orderNum": "Approval order",
+        "empty": "No approval grants yet. Rows appear after an expansion request is approved.",
+        "disableTitle": "Disable grant",
+        "disableMessage": "After disabling, this subject follows admin policies. Continue?",
+        "deleteTitle": "Delete grant",
+        "deleteMessage": "After deletion, this subject follows admin policies. Continue?"
+      },
       "usage": {
         "title": "User Space Usage",
-        "subtitle": "Shows cached user-space usage for this cluster. Data comes from usage snapshots after users open the workspace page and may lag the latest usage.",
-        "searchPlaceholder": "Search user ID, org ID, or bot ID",
+        "subtitle": "Shows cached user-space usage for this cluster. AgentServer periodically measures and reports usage, and the cache is also updated when users refresh workspace usage, so values may lag the latest usage.",
+        "searchPlaceholder": "Search user, organization, or Agent resource",
         "subjectCount": "Subjects",
         "subjectCountHint": "Counted by (user, org, bot) triples: each cached workspace identity is one subject.",
         "totalUsed": "Total used",
@@ -857,7 +872,7 @@
         "topChart": "Top usage",
         "userId": "User",
         "groupId": "Org",
-        "botId": "Bot",
+        "botId": "Agent resource",
         "used": "Used",
         "limit": "Quota",
         "percent": "Usage %",
@@ -2591,9 +2606,9 @@
       "agentTitle": "Agent resources",
       "agentText": "Bind Agents and choose who can use them.",
       "agentSummary": "{{count}} active Agent resources",
-      "statusTitle": "Check and verify",
-      "statusText": "Check component connectivity, then verify a conversation in the user console.",
-      "statusSummaryConnected": "Components connected · Conversation not verified",
+      "statusTitle": "Check and deploy config",
+      "statusText": "Check component connectivity, then deploy config so the current settings take effect.",
+      "statusSummaryConnected": "Components connected · Config not deployed",
       "statusSummaryPending": "Connectivity needs checking",
       "optionalTitle": "Optional settings",
       "optionalSubtitle": "Add optional settings such as logging and quotas as needed. Each setting saves independently.",
@@ -2791,7 +2806,7 @@
       "clusterAdmission": "Cluster admission",
       "agentResources": "Agent resources",
       "runtimeResources": "Runtime resources",
-      "checkAndVerify": "Check and verify",
+      "checkAndVerify": "Check and deploy config",
       "returnToClusters": "Return to clusters",
       "copyAndCustomize": "Copy and customize"
     },
@@ -2823,8 +2838,8 @@
           "description": "Select or customize a runtime template"
         },
         "verification": {
-          "title": "Check and verify",
-          "description": "Connectivity, access and a real conversation"
+          "title": "Check and deploy config",
+          "description": "Check connectivity and deploy the current config"
         }
       }
     },
@@ -2956,13 +2971,14 @@
       "expirySection": "Expiry and enabled status",
       "expiryBlank": "Expiry (blank means no expiry)",
       "enableBinding": "Enable this binding",
-      "saveAndVerify": "Save and verify →",
+      "saveAndVerify": "Save and check/deploy config →",
       "saveAndRuntime": "Save and configure runtime resources →",
       "backToBinding": "Back to binding"
     },
     "verification": {
-      "probeMessage": "Connection checks were requested. Review the refreshed results below and retry if loading fails.",
-      "description": "Review saved settings and connectivity, then sign in to the separate user console with a test account.",
+      "probeMessage": "This cluster's connection check finished. Gateway is {{gateway}}, Runtime is {{runtime}}.",
+      "checkConnectionsTitle": "Checks this cluster's Gateway / Runtime connectivity.",
+      "description": "Review saved settings and connectivity, then deploy config so the cluster uses the current configuration.",
       "loading": "Loading saved configuration…",
       "retryLoad": "Retry loading settings",
       "admissionAllowRules": "{{users}} user and {{orgs}} organization active allow rules.",
@@ -2970,9 +2986,9 @@
       "runtimeCount": "{{count}} active runtime resources.",
       "reviewAndEdit": "Review and edit",
       "componentConnectivity": "Component connectivity",
-      "connectivityHint": "Checks show whether services are reachable. Correct endpoints in the first step if needed.",
+      "connectivityHint": "Checks show whether services are reachable. Correct endpoints in the first step if needed. Deploy config after connectivity looks healthy.",
       "connectionSettings": "Connection settings",
-      "userConsoleNotice": "Sign in with a test account at the separate user console, then select this cluster and an Agent to verify access and complete a real conversation.",
+      "userConsoleNotice": "Click Deploy config at the bottom right first. After the configuration takes effect, sign in with a test account at the separate user console, then select this cluster and an Agent to verify access and complete a real conversation.",
       "returnToWorkspace": "Return to workspace"
     },
     "deployment": {
@@ -3065,8 +3081,8 @@
           "description": "Bind a runtime template and set its scope"
         },
         "verification": {
-          "title": "Check and verify",
-          "description": "Check connectivity and an actual conversation"
+          "title": "Check and deploy config",
+          "description": "Check connectivity and deploy config"
         }
       }
     }
@@ -3108,7 +3124,7 @@
     "effective": "Effective",
     "author": "Author",
     "notes": "Notes",
-    "historyLoadedOverwrite": "✓ Loaded into editor; edits will overwrite the draft",
+    "historyLoadedOverwrite": "✓ Loaded onto the page as a read-only snapshot",
     "clearDraft": "Clear draft",
     "deleteVersion": "Delete version",
     "publishClusterVersion": "Publish cluster version",
@@ -3168,31 +3184,6 @@
     "saveFailed": "Save failed: {{message}}",
     "effectiveVersionLastDeploy": "Effective version (last deploy)",
     "editNameAndDescription": "Edit name and description"
-  },
-  "mockResourceVersion": {
-    "deletedVersionMock": "Deleted version {{removed}} (mock)",
-    "versions": "Versions",
-    "frontendOnlyDemoNoPersistenceOr": "Frontend-only demo; no persistence or push.",
-    "published": "Published",
-    "draftHasUnpublishedChanges": "Draft has unpublished changes",
-    "draftClean": "Draft clean",
-    "description": "Description",
-    "publishedAt": "Published at",
-    "current": "Current",
-    "versionsMock": "Versions (Mock)",
-    "mock": "Mock",
-    "versionDetails": "Version details",
-    "fullContentSnapshotMockRootsInclude": "Full content snapshot (mock). Roots include resolved_payload with frozen dependency details.",
-    "deleteVersionThisCannotBeUndone": "Delete version {{value}}? This cannot be undone (mock).",
-    "templateVersion": "Template version",
-    "selectAPublishedVersion": "Select a published version",
-    "thisTemplateHasNoPublishedVersion": "This template has no published version",
-    "boundVersion": "Bound version",
-    "publishingANewTemplateVersionDoes": "Publishing a new template version does not rewrite existing bindings.",
-    "publishedVersion": "Published version",
-    "boundVersionNotSet": "Bound version not set",
-    "unspecified": "Unspecified",
-    "boundVersion2": "Bound version"
   },
   "configVersion": {
     "defaultsToTheLatestVersionWith": "Defaults to the latest version with patch + 1, e.g. {{suggested}}. You may enter a greater version.",
@@ -3264,7 +3255,16 @@
     "noVersionsYetClickPublishTo": "No versions yet. Click Publish to create a snapshot.",
     "loadedOntoThePageAsA": "✓ Loaded onto the page as a read-only snapshot",
     "fullContentSnapshotRootsIncludeSnapshot": "Full content snapshot. Roots include snapshot with frozen dependency details.",
-    "deleteVersionThisCannotBeUndone": "Delete version {{value}}? This cannot be undone."
+    "deleteVersionThisCannotBeUndone": "Delete version {{value}}? This cannot be undone.",
+    "versionDetails": "Version details",
+    "pinLabel": "Template version",
+    "selectAPublishedVersion": "Select a published version",
+    "thisTemplateHasNoPublishedVersion": "This template has no published version",
+    "boundVersion": "Bound version",
+    "publishingANewTemplateVersionDoes": "Publishing a new template version does not rewrite existing bindings.",
+    "boundVersionNotSet": "Bound version not set",
+    "unspecified": "Unspecified",
+    "boundVersionLabel": "Bound version"
   },
   "agentDetail": {
     "templateDetails": "Template details",
@@ -3421,9 +3421,9 @@
     "NoAtomicConfigs": "No atomic configs",
     "ThisVersionHasNoAtomicConfigs": "This version has no atomic configs",
     "NoFrozenCompositionToShow": "No frozen composition to show",
-    "unresolvedRuntimeRef": "Runtime reference; catalog details were not resolved at publish (mock)",
-    "unresolvedRefId": "Reference ID only; catalog name was not resolved (mock)",
-    "frozenNote": "Mock: frozen Agent template and related atom fields at publish. Secrets omitted. Select an item on the left to inspect full details."
+    "unresolvedRuntimeRef": "Runtime reference; catalog details were not resolved at publish",
+    "unresolvedRefId": "Reference ID only; catalog name was not resolved",
+    "frozenNote": "Frozen Agent template and related atom fields at publish. Secrets omitted. Select an item on the left to inspect full details."
   },
   "runtimeVersionComposition": {
     "groups": {
@@ -3484,8 +3484,8 @@
     "ConfigOutline": "Config outline",
     "NoContainerTemplates": "No container templates",
     "NoFrozenCompositionToShow": "No frozen composition to show",
-    "unresolvedContainer": "Container ID only; container template details were not resolved (mock)",
+    "unresolvedContainer": "Container ID only; container template details were not resolved",
     "containerMissing": "Container template does not exist or was deleted",
-    "frozenNote": "Mock: frozen runtime template and related container fields at publish. kubeconfig omitted. Select an item on the left to inspect full details."
+    "frozenNote": "Frozen runtime template and related container fields at publish. kubeconfig omitted. Select an item on the left to inspect full details."
   }
 }

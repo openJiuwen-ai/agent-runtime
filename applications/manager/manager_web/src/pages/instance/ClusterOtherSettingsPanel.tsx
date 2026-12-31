@@ -13,7 +13,7 @@ import { OtherConfigTab } from './instanceConfigPanel/OtherConfigTab';
 import { WorkspaceQuotaPanel } from './instanceQuotaPanel/WorkspaceQuotaPanel';
 import { TeamQuotaPanel } from './instanceQuotaPanel/TeamQuotaPanel';
 import { SwarmflowPanel } from './instanceQuotaPanel/SwarmflowPanel';
-import { useClusterVersionView } from '../../mocks/clusterVersionViewContext';
+import { useClusterVersionView } from '../../components/clusterVersionViewContext';
 import { ClusterOtherSettingsHistoryView } from '../../components/ClusterOtherSettingsHistoryView';
 import './ClusterOtherSettingsPanel.css';
 

@@ -76,6 +76,8 @@ import type {
   PackageCatalog,
   AuditLogConfig,
   AuditLogConfigUpsertBody,
+  WorkspaceQuotaGrant,
+  WorkspaceQuotaGrantPatchBody,
   WorkspaceQuotaPolicy,
   WorkspaceQuotaPolicyCreateBody,
   WorkspaceQuotaPolicyPatchBody,
@@ -372,6 +374,8 @@ function withClusterDraftHeader(path: string, headers: Record<string, string>): 
   if (
     path.includes(`/instances/${encoded}`)
     || path.includes(`/instances/${clusterDraftScope}`)
+    || path.includes(`/${encoded}/memory-service`)
+    || path.includes(`/${clusterDraftScope}/memory-service`)
   ) {
     headers['X-Manager-Config-Draft'] = '1';
   }
@@ -1437,11 +1441,11 @@ export const InstanceApi = {
     sort_order?: 'asc' | 'desc';
   }) =>
     http<InstancePageRaw>('/v1/instances/', { query: params }),
-  /** 立即探活所有实例的 Gateway / Runtime，刷新 online/offline 状态。 */
-  probeHealth: () =>
+  /** Probe Gateway / Runtime now. Pass clusterId to limit the scan to one cluster. */
+  probeHealth: (clusterId?: string) =>
     http<{ probed: number; alive: number; dead: number; skipped: number }>(
       '/v1/instances/health-probe',
-      { method: 'POST' },
+      { method: 'POST', query: clusterId ? { cluster_id: clusterId } : undefined },
     ),
   get: (id: string) => http<InstanceDetail>(`/v1/instances/${encodeURIComponent(id)}`),
   componentStatus: (id: string) =>
@@ -2221,6 +2225,43 @@ export const WorkspaceQuotaApi = {
   remove: (instanceId: string, policyId: string) =>
     http<void>(
       `${instanceBase(instanceId)}/workspace-quota/policies/${encodeURIComponent(policyId)}`,
+      { method: 'DELETE' },
+    ),
+  listGrants: (
+    instanceId: string,
+    params?: {
+      grant_id?: string;
+      user_id?: string;
+      group_id?: string;
+      bot_id?: string;
+      enabled?: boolean;
+      search?: string;
+      sort_by?:
+        | 'user_id'
+        | 'group_id'
+        | 'bot_id'
+        | 'limit_bytes'
+        | 'soft_percent'
+        | 'hard_percent'
+        | 'source_order_num'
+        | 'updated_at';
+      sort_order?: 'asc' | 'desc';
+      page?: number;
+      page_size?: number;
+    },
+  ) =>
+    http<PageResult<WorkspaceQuotaGrant>>(
+      `${instanceBase(instanceId)}/workspace-quota/grants`,
+      { query: params },
+    ),
+  updateGrant: (instanceId: string, grantId: string, body: WorkspaceQuotaGrantPatchBody) =>
+    http<WorkspaceQuotaGrant>(
+      `${instanceBase(instanceId)}/workspace-quota/grants/${encodeURIComponent(grantId)}`,
+      { method: 'PATCH', body },
+    ),
+  removeGrant: (instanceId: string, grantId: string) =>
+    http<void>(
+      `${instanceBase(instanceId)}/workspace-quota/grants/${encodeURIComponent(grantId)}`,
       { method: 'DELETE' },
     ),
 };

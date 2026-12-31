@@ -47,7 +47,7 @@ from manager_server.core.skill_source_catalog import (
 )
 from manager_server.infrastructure.cluster_id import validate_cluster_id
 from manager_server.infrastructure.db import get_db_handler
-from manager_server.routers.auth_guards import AdminUser, CurrentUser
+from manager_server.routers.auth_guards import CurrentUser
 from manager_server.schemas.application_config_schemas import (
     LogMaskingRuleCreateBody,
     LogMaskingRuleListQuery,
@@ -956,23 +956,60 @@ class ProfileDelete(BaseModel):
     expected_impact_hash: str | None = None
 
 
-@memory_service_router.get(f"{_MEMORY}/config")
-async def memory_service_config(cluster_id: str, handler: _Handler, query: Annotated[MemoryConfigQuery, Query()]):
+async def _memory_workspace(handler: DBHandler, cluster_id: str, user: Any):
+    ops = _ops(handler, cluster_id, user)
+
+    async def save(profiles):
+        await ops.save_memory_service_profiles(profiles)
+
+    return {"profiles": await ops.memory_service_profiles(), "save": save}
+
+
+async def _memory_config_view(handler: DBHandler, cluster_id: str, query: MemoryConfigQuery,
+                              request: Request, user: Any):
     data = await MemoryService(handler).config(cluster_id, query)
-    return ResponseModel(code=200, data=data)
+    if wants_config_draft(request) and query.release_id is None:
+        data["profiles"] = await _ops(handler, cluster_id, user).memory_service_profiles()
+    return data
+
+
+async def _edit_memory(handler: DBHandler, request: Request, user: Any, change: MemoryEdit):
+    service = MemoryService(handler)
+    if not wants_config_draft(request):
+        return await service.edit(change)
+    workspace = await _memory_workspace(handler, change.cid, user)
+    result = await service.edit(change, workspace=workspace)
+    if change.dry_run:
+        return result
+    return await _memory_config_view(
+        handler, change.cid, MemoryConfigQuery(), request, user
+    )
+
+
+@memory_service_router.get(f"{_MEMORY}/config")
+async def memory_service_config(
+    cluster_id: str,
+    request: Request,
+    handler: _Handler,
+    user: CurrentUser,
+    query: Annotated[MemoryConfigQuery, Query()],
+):
+    return ResponseModel(code=200, data=await _memory_config_view(
+        handler, cluster_id, query, request, user
+    ))
 
 
 @memory_service_router.put(f"{_MEMORY}/profiles/{{target_type}}/{{key}}")
 async def edit_memory_profile(path: Annotated[ProfilePath, Depends()], body: ProfileEdit,
-                              handler: _Handler, user: AdminUser):
+                              request: Request, handler: _Handler, user: CurrentUser):
     change = MemoryEdit(path.cluster_id, path.target_type, path.key, body.expected_revision, user.user_id,
                         patch=body.spec, uid=body.pod_uid, advanced=body.advanced, **body.versions())
-    return ResponseModel(code=200, data=await MemoryService(handler).edit(change))
+    return ResponseModel(code=200, data=await _edit_memory(handler, request, user, change))
 
 
 @memory_service_router.delete(f"{_MEMORY}/profiles/{{target_type}}/{{key}}")
 async def delete_memory_profile(path: Annotated[ProfilePath, Depends()], query: Annotated[ProfileDelete, Query()],
-                                handler: _Handler, user: AdminUser):
+                                request: Request, handler: _Handler, user: CurrentUser):
     raw = query.expected_template_versions
     try:
         versions = json.loads(raw) if raw else None
@@ -982,15 +1019,15 @@ async def delete_memory_profile(path: Annotated[ProfilePath, Depends()], query: 
                         expected_release=query.expected_release_revision, dry_run=query.dry_run,
                         expected_schema_hash=query.expected_schema_hash, expected_template_versions=versions,
                         expected_impact_hash=query.expected_impact_hash)
-    return ResponseModel(code=200, data=await MemoryService(handler).edit(change))
+    return ResponseModel(code=200, data=await _edit_memory(handler, request, user, change))
 
 
 @memory_service_router.post(f"{_MEMORY}/rollback", summary="整服务回滚，影响集群默认和全部单 Pod 配置层")
-async def rollback_memory_service(cluster_id: str, body: ServiceRollback, handler: _Handler,
-                                  user: AdminUser):
+async def rollback_memory_service(cluster_id: str, body: ServiceRollback, request: Request,
+                                  handler: _Handler, user: CurrentUser):
     change = MemoryEdit(cluster_id, "cluster", cluster_id, None, user.user_id,
                         rollback=body.release_id, **body.versions())
-    return ResponseModel(code=200, data=await MemoryService(handler).edit(change))
+    return ResponseModel(code=200, data=await _edit_memory(handler, request, user, change))
 
 
 @memory_service_router.post(f"{_MEMORY}/pods/{{pod_name:path}}/restart")

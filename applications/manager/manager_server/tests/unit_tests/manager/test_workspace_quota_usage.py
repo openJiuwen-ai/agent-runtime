@@ -26,6 +26,7 @@ async def test_list_usage_syncs_gateway_and_returns_manager_rows():
     handler.list_records = AsyncMock(
         side_effect=[
             [],
+            [],
             [
                 {
                     "cluster_id": "cluster_01",
@@ -90,6 +91,7 @@ async def test_list_usage_falls_back_to_local_when_gateway_fails():
     handler.list_records = AsyncMock(
         side_effect=[
             [],
+            [],
             [
                 {
                     "cluster_id": "cluster_01",
@@ -141,6 +143,8 @@ async def test_list_usage_synthesizes_status_when_gateway_omits_fields():
     async def _list(table, filters=None, limit=500, offset=0):
         if table == "workspace_quota_policy":
             return [policy_row] if offset == 0 else []
+        if table == "workspace_quota_grant":
+            return []
         if offset == 0 and stored:
             return [dict(stored)]
         return []

@@ -1,4 +1,4 @@
-"""工作区配额策略：选路与写入校验。Gateway 同步延后到集群配置下发。"""
+"""工作区配额策略：管理员策略选路与写入校验。Gateway 同步延后到集群配置下发。"""
 
 from __future__ import annotations
 
@@ -42,8 +42,10 @@ _ALLOWED_SORT_FIELDS = frozenset({
 _DEFAULT_ORDER_BY: list[tuple[str, bool]] = [("priority", False)]
 _INT_SORT_FIELDS = frozenset({"priority", "limit_bytes", "soft_percent", "hard_percent"})
 _TEXT_SORT_FIELDS = frozenset({"policy_name", "policy_desc", "source", "source_order_num"})
-# 审批来源策略允许管理员改的字段（仅停用/启用）
-_APPROVAL_LOCK_ALLOWED_FIELDS = frozenset({"enabled"})
+
+
+def _is_admin_policy(row: Any) -> bool:
+    return not _is_approval_sourced(row)
 
 
 def _g(row: Any, name: str, default: Any = None) -> Any:
@@ -88,10 +90,10 @@ def select_effective_policy(
     group_id: str,
     bot_id: str,
 ) -> Any | None:
-    """同一集群的启用行里，命中且 priority 最小的一条。"""
+    """同一集群的启用管理员策略里，命中且 priority 最小的一条。"""
     hits: list[Any] = []
     for row in rows:
-        if not _enabled(row):
+        if not _enabled(row) or not _is_admin_policy(row):
             continue
         if evaluate_match_expr(
             _g(row, "match_expr"),
@@ -106,16 +108,31 @@ def select_effective_policy(
     return hits[0]
 
 
+def _select_leftover_approval_policy(
+    rows: list[Any],
+    *,
+    user_id: str,
+    group_id: str,
+    bot_id: str,
+) -> Any | None:
+    """Compatibility path for approval rows not yet moved into the grant table."""
+    for row in rows:
+        if not _enabled(row) or not _is_approval_sourced(row):
+            continue
+        if evaluate_match_expr(
+            _g(row, "match_expr"),
+            user_id=user_id,
+            group_id=group_id,
+            bot_id=bot_id,
+        ):
+            return row
+    return None
+
+
 def _policy_dict(row: Any) -> dict[str, Any]:
     desc = _g(row, "policy_desc")
     if isinstance(desc, str):
         desc = desc.strip() or None
-    source = _normalize_source(row)
-    source_order_num = _g(row, "source_order_num")
-    if isinstance(source_order_num, str):
-        source_order_num = source_order_num.strip() or None
-    if source != SOURCE_APPROVAL:
-        source_order_num = None
     return {
         "policy_id": _g(row, "policy_id"),
         "cluster_id": _g(row, "cluster_id"),
@@ -126,9 +143,9 @@ def _policy_dict(row: Any) -> dict[str, Any]:
         "limit_bytes": int(_g(row, "limit_bytes")),
         "soft_percent": int(_g(row, "soft_percent")),
         "hard_percent": int(_g(row, "hard_percent")),
-        "source": source,
-        "source_order_num": source_order_num,
-        "locked": source == SOURCE_APPROVAL,
+        "source": SOURCE_MANUAL,
+        "source_order_num": None,
+        "locked": False,
         "enabled": _enabled(row),
         "created_at": iso_datetime(_g(row, "created_at")),
         "created_by": _g(row, "created_by"),
@@ -147,8 +164,8 @@ def _gateway_body(row: dict[str, Any]) -> dict[str, Any]:
         "limit_bytes": row["limit_bytes"],
         "soft_percent": row["soft_percent"],
         "hard_percent": row["hard_percent"],
-        "source": row.get("source") or SOURCE_MANUAL,
-        "source_order_num": row["source_order_num"],
+        "source": SOURCE_MANUAL,
+        "source_order_num": None,
         "enabled": row["enabled"],
     }
 
@@ -280,7 +297,7 @@ class WorkspaceQuotaPolicyService:
             filters["policy_id"] = policy_id
         if query.enabled is not None:
             filters["enabled"] = query.enabled
-        rows = await self._list_all(filters)
+        rows = [row for row in await self._list_all(filters) if _is_admin_policy(row)]
         search_query = (query.search or "").strip()
         if search_query:
             rows = [row for row in rows if _matches_search(row, search_query)]
@@ -305,8 +322,47 @@ class WorkspaceQuotaPolicyService:
         group_id: str,
         bot_id: str,
     ) -> dict[str, Any] | None:
+        from manager_server.core.quota.workspace_quota_grant import (
+            WorkspaceQuotaGrantService,
+        )
+
         cid = cluster_id.strip()
+        grant = await WorkspaceQuotaGrantService(self._handler).find_by_triple(
+            cluster_id=cid,
+            user_id=user_id,
+            group_id=group_id,
+            bot_id=bot_id,
+            enabled_only=True,
+        )
+        if grant is not None:
+            return {
+                "cluster_id": cid,
+                "user_id": user_id,
+                "group_id": group_id,
+                "bot_id": bot_id,
+                "limit_bytes": int(_g(grant, "limit_bytes")),
+                "source_policy_id": str(_g(grant, "grant_id") or ""),
+                "soft_percent": int(_g(grant, "soft_percent", 80)),
+                "hard_percent": int(_g(grant, "hard_percent", 100)),
+            }
         rows = await self.list_enabled(cluster_id=cid)
+        leftover = _select_leftover_approval_policy(
+            rows,
+            user_id=user_id,
+            group_id=group_id,
+            bot_id=bot_id,
+        )
+        if leftover is not None:
+            return {
+                "cluster_id": cid,
+                "user_id": user_id,
+                "group_id": group_id,
+                "bot_id": bot_id,
+                "limit_bytes": int(_g(leftover, "limit_bytes")),
+                "source_policy_id": str(_g(leftover, "policy_id") or ""),
+                "soft_percent": int(_g(leftover, "soft_percent", 80)),
+                "hard_percent": int(_g(leftover, "hard_percent", 100)),
+            }
         chosen = select_effective_policy(
             rows,
             user_id=user_id,
@@ -396,15 +452,9 @@ class WorkspaceQuotaPolicyService:
             return None
         if cluster_id is not None and str(_g(existing, "cluster_id") or "") != cluster_id.strip():
             return None
+        if _is_approval_sourced(existing):
+            return None
         current = _policy_dict(existing)
-        locked = _is_approval_sourced(existing)
-        if locked:
-            forbidden = sorted(set(changes) - _APPROVAL_LOCK_ALLOWED_FIELDS)
-            if forbidden:
-                raise ValueError(
-                    "approval-sourced policy is locked; only enabled can be changed "
-                    f"(refused: {', '.join(forbidden)})"
-                )
         merged = dict(current)
         if "policy_name" in changes:
             merged["policy_name"] = _normalize_policy_name(changes["policy_name"])
@@ -414,8 +464,7 @@ class WorkspaceQuotaPolicyService:
             merged["match_expr"] = validate_match_expr(changes["match_expr"])
         if "priority" in changes:
             merged["priority"] = int(changes["priority"])
-            if not locked:
-                _require_admin_priority(merged["priority"])
+            _require_admin_priority(merged["priority"])
         if "limit_bytes" in changes:
             merged["limit_bytes"] = int(changes["limit_bytes"])
             _require_limit(merged["limit_bytes"])
@@ -460,7 +509,7 @@ class WorkspaceQuotaPolicyService:
     async def delete(self, policy_id: str, *, cluster_id: str | None = None) -> None:
         pid = policy_id.strip()
         existing = await self._handler.get(_TABLE, {"policy_id": pid})
-        if existing is None:
+        if existing is None or _is_approval_sourced(existing):
             raise ValueError("workspace quota policy not found")
         if cluster_id is not None and str(_g(existing, "cluster_id") or "") != cluster_id.strip():
             raise ValueError("workspace quota policy not found")
@@ -483,11 +532,12 @@ class WorkspaceQuotaPolicyService:
         key = match_key(match_expr)
         full = _is_full_match(match_expr)
         for row in rows:
+            if not _is_admin_policy(row):
+                continue
             pid = str(_g(row, "policy_id") or "")
             if exclude_policy_id and pid == exclude_policy_id:
                 continue
-            # 负数域可多条同 priority（审批策略统一 -1）；非负 priority 仍集群内唯一
-            if int(priority) >= 0 and int(_g(row, "priority", 0)) == int(priority):
+            if int(_g(row, "priority", 0)) == int(priority):
                 raise ValueError("priority already used by an enabled policy in this cluster")
             if match_key(_g(row, "match_expr")) == key:
                 raise ValueError("match_expr already used by an enabled policy in this cluster")

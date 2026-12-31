@@ -2,7 +2,7 @@ import { useTranslation } from 'react-i18next';
 import { Empty } from './Empty';
 import { formatTime } from '../utils/format';
 import { ClusterContentHeading } from '../pages/instance/ClusterContentHeading';
-import type { ClusterVersionSnapshot } from '../mocks/clusterVersionUxStore';
+import type { ClusterVersionSnapshot } from '../types/clusterVersion';
 import '../pages/instance/instanceAccessPanel/InstanceAdmissionSections.css';
 
 const IA = 'instanceDetail.accessPanel.instance';

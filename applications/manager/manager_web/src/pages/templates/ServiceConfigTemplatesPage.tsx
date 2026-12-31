@@ -15,7 +15,7 @@ import {
 } from '../../components/TableColumnSort';
 import { ListSearchInput } from '../../components/ListSearchInput';
 import { ServiceConfigTemplateModal } from './ServiceConfigTemplateModal';
-import { MockPublishedVersionBadge } from '../../components/MockResourceVersionPanel';
+import { PublishedVersionBadge } from '../../components/TemplateVersionControls';
 import { toast } from '../../stores/uiStore';
 import { bumpGuideRevision } from '../../stores/guideStore';
 import { formatTime, truncate } from '../../utils/format';
@@ -391,7 +391,7 @@ export function ServiceConfigTemplatesPage({
                       >
                         {row.template_name}
                       </button>
-                      <MockPublishedVersionBadge resourceKind="service_config_template" resourceId={row.template_id} />
+                      <PublishedVersionBadge resourceKind="service_config_template" resourceId={row.template_id} />
                       {!!row.data?.deployment_default && <span className="tag shrink-0">{t('serviceConfigTemplate.deploymentDefault')}</span>}
                     </div>
                     <div className="text-[11px] text-muted mono break-all" title={row.template_id}>

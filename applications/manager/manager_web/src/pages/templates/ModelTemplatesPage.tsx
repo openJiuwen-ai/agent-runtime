@@ -28,7 +28,6 @@ import {
 } from '../../utils/templateInUse';
 import { ResourceExportButton, ResourceImportButton } from '../../components/ResourceImportExport';
 import { WorkspaceNote } from '../../components/WorkspaceNote';
-import { MockPublishedVersionBadge } from '../../components/MockResourceVersionPanel';
 
 const MODEL_TYPE_OPTIONS = ['default', 'video', 'audio', 'vision', 'image_gen'] as const;
 const MODEL_PROVIDER_OPTIONS = [
@@ -374,7 +373,6 @@ export function ModelTemplatesPage() {
                     <td className="align-top">
                       <div className="flex flex-wrap items-center gap-2">
                         <div className="text-text-strong font-medium break-words">{row.template_name}</div>
-                        <MockPublishedVersionBadge resourceKind="model_template" resourceId={row.template_id} />
                       </div>
                       <div className="text-[11px] text-muted mono break-all" title={row.template_id}>
                         {row.template_id}

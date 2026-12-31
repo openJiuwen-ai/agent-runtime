@@ -8,7 +8,7 @@ import { ClusterManagementActions } from './ClusterManagementActions';
 import { useGuideMissingLabel } from './GuideLink';
 import { WarnBadge, type WarnBadgeLink } from './WarnBadge';
 import { HeaderVersionTag } from './HeaderVersionTag';
-import { useClusterVersionView } from '../mocks/clusterVersionViewContext';
+import { useClusterVersionView } from './clusterVersionViewContext';
 import { Modal, ModalCancelButton } from './Modal';
 import { LimitedTextInput } from './LimitedTextInput';
 import { InstanceApi, ApiError } from '../services/api';

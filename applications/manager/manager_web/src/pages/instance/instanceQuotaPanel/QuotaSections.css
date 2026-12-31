@@ -5,6 +5,8 @@
 .quota-section__heading { flex: 1 1 280px; min-width: 0; }
 .quota-section__title { font-size: 14px; font-weight: 600; color: var(--text-strong); }
 .quota-section__description { margin-top: 5px; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.quota-section__hint { padding: 12px 18px 0; }
+.quota-section__hint .cost-hint { margin-top: 0; }
 .quota-section__actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
 .quota-section__table { min-width: 0; padding: 8px 10px 10px; overflow: hidden; border-radius: 0 0 10px 10px; }
 .quota-section__footer { padding: 12px 20px 16px; border-top: 1px solid var(--border); border-radius: 0 0 10px 10px; }
@@ -16,6 +18,7 @@
 @media (max-width: 720px) {
   .quota-sections { gap: 16px; }
   .quota-section__header.page-header { padding: 14px; }
+  .quota-section__hint { padding: 12px 14px 0; }
   .quota-section__table { padding: 8px; }
   .quota-section__footer { padding: 10px 14px 14px; }
   .quota-section__content > .quota-section__spaced { padding: 14px; }

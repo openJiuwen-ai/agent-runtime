@@ -12,7 +12,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 
 from manager_server.core.config_version.cluster_draft_ops import draft_ops
 from manager_server.core.config_version.draft_scope import require_user_id, wants_config_draft
-from manager_server.core.instance import InstanceService
+from manager_server.core.instance import InstanceService, get_instance_row
 from manager_server.core.instance.component_status import build_component_status
 from manager_server.core.instance.link_binding_service import (
     InstanceLinkBindingService,
@@ -110,9 +110,13 @@ async def list_instances(
 @instance_router.post("/health-probe", response_model=ResponseModel)
 async def probe_instance_health(
     handler: Annotated[DBHandler, Depends(get_db_handler)],
+    cluster_id: Annotated[str | None, Query()] = None,
 ):
-    """立即对所有实例的 Gateway / Runtime 做一轮探活，更新 online/offline。"""
-    stats = await scan_instance_health_once(handler)
+    """Probe Gateway / Runtime now. Omit cluster_id to scan every instance."""
+    jid = str(cluster_id or "").strip() or None
+    if jid and await get_instance_row(handler, jid) is None:
+        raise HTTPException(status_code=404, detail=f"instance not found: {jid}")
+    stats = await scan_instance_health_once(handler, cluster_id=jid)
     return ResponseModel(code=200, message="success", data=stats)
 
 

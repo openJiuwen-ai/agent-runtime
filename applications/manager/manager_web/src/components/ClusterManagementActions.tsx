@@ -111,20 +111,24 @@ export function ClusterManagementActions({ instanceId, name, namespace, onDelete
     <button type="button" className={quietClass} disabled={busy} onClick={() => { setError(null); setConfirmOpen(true); }}>
       {t('topology.unbind')}
     </button>
-    <Modal open={confirmOpen} title={t('topology.unbind')} onClose={() => { if (!deleting) setConfirmOpen(false); }} footer={<>
+    <Modal open={confirmOpen} title={t('topology.unbindWarningTitle')} tone="warning" onClose={() => { if (!deleting) setConfirmOpen(false); }} footer={<>
       <button type="button" className="btn" disabled={deleting} onClick={() => setConfirmOpen(false)}>{t('common.cancel')}</button>
-      <button type="button" className="btn danger cluster-delete-button" disabled={deleting} onClick={() => void unbindCluster()}>{deleting ? t('clusterManagement.unbinding') : t('common.confirm')}</button>
+      <button type="button" className="btn danger" disabled={deleting} onClick={() => void unbindCluster()}>{deleting ? t('clusterManagement.unbinding') : t('common.confirm')}</button>
     </>}>
-      <p>{t('topology.unbindConfirm')}</p>
-      <p className="text-xs text-muted mono mt-2 break-all">{instanceId}</p>
+      <div className="modal-warning-banner" role="alert">
+        <p>{t('topology.unbindConfirm')}</p>
+      </div>
+      <p className="text-xs text-muted mono mt-3 break-all">{instanceId}</p>
       {error && <p className="text-sm text-danger mt-3" role="alert">{error}</p>}
     </Modal>
-    {namespace && <Modal open={confirmUndeployOpen} title={t('topology.undeploy')} onClose={() => { if (!undeploying) setConfirmUndeployOpen(false); }} footer={<>
+    {namespace && <Modal open={confirmUndeployOpen} title={t('topology.undeployWarningTitle')} tone="warning" onClose={() => { if (!undeploying) setConfirmUndeployOpen(false); }} footer={<>
       <button type="button" className="btn" disabled={undeploying} onClick={() => setConfirmUndeployOpen(false)}>{t('common.cancel')}</button>
-      <button type="button" className="btn danger cluster-delete-button" disabled={undeploying} onClick={() => void undeployCluster()}>{undeploying ? t('clusterManagement.starting') : t('common.confirm')}</button>
+      <button type="button" className="btn danger" disabled={undeploying} onClick={() => void undeployCluster()}>{undeploying ? t('clusterManagement.starting') : t('common.confirm')}</button>
     </>}>
-      <p>{t('topology.undeployConfirm', { namespace, name })}</p>
-      <p className="text-xs text-muted mono mt-2 break-all">{instanceId}</p>
+      <div className="modal-warning-banner" role="alert">
+        <p>{t('topology.undeployConfirm', { namespace, name })}</p>
+      </div>
+      <p className="text-xs text-muted mono mt-3 break-all">{instanceId}</p>
       {error && <p className="text-sm text-danger mt-3" role="alert">{error}</p>}
     </Modal>}
   </>;

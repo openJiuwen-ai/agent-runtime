@@ -5,7 +5,7 @@ import { StatusBadge } from '../../../components/StatusBadge';
 import { LimitedTextInput } from '../../../components/LimitedTextInput';
 import type { InstanceComponentBlock, InstanceComponentStatus, InstanceDetail } from '../../../types';
 import { ClusterContentHeading } from '../ClusterContentHeading';
-import { useClusterVersionView } from '../../../mocks/clusterVersionViewContext';
+import { useClusterVersionView } from '../../../components/clusterVersionViewContext';
 import { ClusterStatusHistoryView } from '../../../components/ClusterVersionHistoryPanels';
 import './ResourceMeter.css';
 import './ConnectivityCard.css';

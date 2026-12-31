@@ -9,8 +9,10 @@ from urllib.parse import urlencode
 
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 
+from manager_server.core.quota.workspace_quota_grant import WorkspaceQuotaGrantService
 from manager_server.core.quota.workspace_quota_policy import (
     WorkspaceQuotaPolicyService,
+    _select_leftover_approval_policy,
     select_effective_policy,
 )
 from manager_server.infrastructure.logger import get_logger
@@ -46,6 +48,22 @@ def _as_str(value: Any, default: str = "") -> str:
     if value is None:
         return default
     return str(value)
+
+
+def _grant_matches_triple(
+    row: Any,
+    *,
+    user_id: str,
+    group_id: str,
+    bot_id: str,
+) -> bool:
+    if _as_str(_g(row, "user_id")) != user_id:
+        return False
+    if _as_str(_g(row, "group_id")) != group_id:
+        return False
+    if _as_str(_g(row, "bot_id")) != bot_id:
+        return False
+    return bool(_g(row, "enabled", True))
 
 
 def _parse_reported_at(value: Any) -> datetime:
@@ -142,6 +160,7 @@ class WorkspaceQuotaUsageService:
     def __init__(self, handler: DBHandler) -> None:
         self._handler = handler
         self._policy_svc = WorkspaceQuotaPolicyService(handler)
+        self._grant_svc = WorkspaceQuotaGrantService(handler)
 
     async def list_usage(
         self,
@@ -216,6 +235,7 @@ class WorkspaceQuotaUsageService:
     ) -> None:
         """拉取 Gateway 用量缓存并 upsert。Gateway 不可用时保留本地缓存。"""
         policies = await self._policy_svc.list_enabled(cluster_id=cluster_id)
+        grants = await self._grant_svc.list_enabled(cluster_id=cluster_id)
         params: dict[str, Any] = {"limit": _GATEWAY_PAGE}
         if user_id:
             params["user_id"] = user_id
@@ -240,6 +260,7 @@ class WorkspaceQuotaUsageService:
                 cluster_id=cluster_id,
                 raw=raw,
                 policies=policies,
+                grants=grants,
                 actor_id=actor_id,
             )
         if batch:
@@ -266,6 +287,7 @@ class WorkspaceQuotaUsageService:
         cluster_id: str,
         raw: dict[str, Any],
         policies: list[Any],
+        grants: list[Any],
         actor_id: str | None,
     ) -> None:
         user_id = _as_str(raw.get("user_id")).strip()
@@ -281,19 +303,37 @@ class WorkspaceQuotaUsageService:
         status = _as_str(raw.get("status")).strip().lower()
 
         if limit_bytes is None or not source_policy_id or status not in _VALID_STATUS:
-            chosen = select_effective_policy(
-                policies,
-                user_id=user_id,
-                group_id=group_id,
-                bot_id=bot_id,
+            chosen_grant = next(
+                (
+                    row
+                    for row in grants
+                    if _grant_matches_triple(row, user_id=user_id, group_id=group_id, bot_id=bot_id)
+                ),
+                None,
             )
+            chosen = chosen_grant
+            source_id_field = "grant_id"
+            if chosen is None:
+                leftover = _select_leftover_approval_policy(
+                    policies,
+                    user_id=user_id,
+                    group_id=group_id,
+                    bot_id=bot_id,
+                )
+                chosen = leftover or select_effective_policy(
+                    policies,
+                    user_id=user_id,
+                    group_id=group_id,
+                    bot_id=bot_id,
+                )
+                source_id_field = "policy_id"
             if chosen is None:
                 limit_bytes = -1
                 source_policy_id = ""
                 status = "ok"
             else:
                 limit_bytes = _as_int(_g(chosen, "limit_bytes"), -1)
-                source_policy_id = _as_str(_g(chosen, "policy_id"))
+                source_policy_id = _as_str(_g(chosen, source_id_field))
                 status = _usage_status(
                     used_bytes=used_bytes,
                     limit_bytes=limit_bytes,

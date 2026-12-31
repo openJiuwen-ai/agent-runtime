@@ -1,30 +1,35 @@
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { ClusterConfigDeployButton } from '../../components/ClusterConfigDeployButton';
 import { StatusBadge } from '../../components/StatusBadge';
 import type { useClusterSetupProgress } from '../../hooks/useClusterSetupProgress';
 import { ApiError, InstanceApi } from '../../services/api';
 import type { GuidedClusterStage } from '../../utils/clusterWizard';
 import { WizardStepHeading } from './WizardStepHeading';
 
-export function WizardVerificationStep({ check, onStage, onBack, onFinish }: { check: ReturnType<typeof useClusterSetupProgress>; onStage: (step: GuidedClusterStage) => void; onBack?: () => void; onFinish: () => void }) {
+export function WizardVerificationStep({ instanceId, check, onStage, onBack, onFinish }: { instanceId: string; check: ReturnType<typeof useClusterSetupProgress>; onStage: (step: GuidedClusterStage) => void; onBack?: () => void; onFinish: () => void }) {
   const { t } = useTranslation();
   const [probing, setProbing] = useState(false);
   const [error, setError] = useState('');
-  const [message, setMessage] = useState('');
+  const [probeResult, setProbeResult] = useState<{ gateway: string; runtime: string } | null>(null);
   const data = check.data;
 
   async function probe() {
     if (probing) return;
-    setProbing(true); setError(''); setMessage('');
+    setProbing(true); setError(''); setProbeResult(null);
     try {
-      await InstanceApi.probeHealth();
+      await InstanceApi.probeHealth(instanceId);
       await check.reload();
-      setMessage(t('clusterWizard.verification.probeMessage'));
+      const instance = await InstanceApi.get(instanceId);
+      setProbeResult({
+        gateway: instance.gateway_status || 'pending',
+        runtime: instance.runtime_status || 'pending',
+      });
     } catch (cause) { setError(cause instanceof ApiError ? cause.detail : String(cause)); }
     finally { setProbing(false); }
   }
   return <>
-    <WizardStepHeading title={t('clusterWizard.common.checkAndVerify')} description={t('clusterWizard.verification.description')} actions={<button type="button" className="btn" disabled={check.loading || probing} onClick={() => void probe()}>{probing ? t('clusterWizard.common.checking') : t('clusterWizard.common.checkConnections')}</button>} />
+    <WizardStepHeading title={t('clusterWizard.common.checkAndVerify')} description={t('clusterWizard.verification.description')} actions={<button type="button" className="btn" title={t('clusterWizard.verification.checkConnectionsTitle')} disabled={check.loading || probing} onClick={() => void probe()}>{probing ? t('clusterWizard.common.checking') : t('clusterWizard.common.checkConnections')}</button>} />
     <section className="card wizard-card">
     {check.loading && !data && <p role="status" className="mt-4 text-muted">{t('clusterWizard.verification.loading')}</p>}
     {check.error && <div className="mt-4"><p className="text-danger" role="alert">{check.error}</p><button type="button" className="btn sm mt-2" onClick={() => void check.reload()}>{t('clusterWizard.verification.retryLoad')}</button></div>}
@@ -38,10 +43,13 @@ export function WizardVerificationStep({ check, onStage, onBack, onFinish }: { c
 
     </div>}
     <div className="wizard-verification__notice">{t('clusterWizard.verification.userConsoleNotice')}</div>
-    {message && <p className="mt-3 text-sm text-muted" role="status">{message}</p>}{error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
+    {probeResult && <p className="mt-3 text-sm text-muted" role="status">{t('clusterWizard.verification.probeMessage', probeResult)}</p>}{error && <p role="alert" className="mt-3 text-sm text-danger">{error}</p>}
     <div className="wizard-actions">
       {onBack ? <button type="button" className="btn" onClick={onBack}>← {t('clusterWizard.common.previousStep')}</button> : <span />}
-      <button type="button" className="btn" onClick={onFinish}>{t('clusterWizard.verification.returnToWorkspace')}</button>
+      <div className="wizard-actions__end">
+        <button type="button" className="btn" onClick={onFinish}>{t('clusterWizard.verification.returnToWorkspace')}</button>
+        <ClusterConfigDeployButton instanceId={instanceId} disabled={check.loading || probing} />
+      </div>
     </div>
     </section>
   </>;

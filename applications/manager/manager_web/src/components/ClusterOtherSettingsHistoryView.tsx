@@ -9,7 +9,7 @@ import {
   normalizeOtherSettings,
   type ClusterOtherSettingsSnapshot,
   type ClusterVersionSnapshot,
-} from '../mocks/clusterVersionUxStore';
+} from '../types/clusterVersion';
 import { Empty } from './Empty';
 import '../pages/instance/ClusterOtherSettingsPanel.css';
 

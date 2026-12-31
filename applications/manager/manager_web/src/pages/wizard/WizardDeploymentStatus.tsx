@@ -121,7 +121,7 @@ export function WizardDeploymentStatus({ deploymentId, onContinue, onLeave }: Pr
     setProbing(true);
     setProbeError('');
     try {
-      await InstanceApi.probeHealth();
+      await InstanceApi.probeHealth(state.detail?.instance_jid || undefined);
       if (mounted.current) refresh();
     } catch (cause) {
       if (mounted.current) setProbeError(messageOf(cause));

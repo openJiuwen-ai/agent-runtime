@@ -52,7 +52,6 @@
     "sentenceEnd": "。",
     "back": "返回上一级",
     "selectPublishedTemplateVersion": "请选择已发布的模板版本",
-    "mockInitialVersion": "Mock 初始版本",
     "publishedVersionSummary": "发布 {{version}}"
   },
   "importExport": {
@@ -168,7 +167,9 @@
     "operations": "运营",
     "todo": "待办",
     "todoWithCount": "待办，{{count}} 条",
-    "mainNavigation": "主导航"
+    "mainNavigation": "主导航",
+    "collapse": "收起菜单",
+    "expand": "展开菜单"
   },
   "guide": {
     "gotoPageLink": "前往 {{page}} 页面",
@@ -625,10 +626,12 @@
     "exportFailed": "导出失败：",
     "deployCluster": "部署集群",
     "unbind": "解绑",
-    "unbindConfirm": "解绑仅移除管理面的注册记录（探活/授权/配置下发），不影响集群本身运行。确认解绑该集群？",
+    "unbindWarningTitle": "警告",
+    "unbindConfirm": "解绑会永久删除该集群的全部配置，包括当前生效配置、已发布版本、草稿，并清理 Gateway 与 Runtime 上已下发的配置。删除后无法恢复，重新纳管需要重新配置。确认解绑该集群？",
     "unbindSuccess": "已解绑",
     "undeploy": "卸载",
-    "undeployConfirm": "将卸载集群「{{name}}」：向命名空间 {{namespace}} 发起卸载任务（倒序删除产品组件，PVC 数据一并删除且不可恢复），并解绑该集群的注册记录。确认继续？",
+    "undeployWarningTitle": "警告",
+    "undeployConfirm": "将卸载集群「{{name}}」：向命名空间 {{namespace}} 发起卸载任务（倒序删除产品组件，删除PVC数据且不可恢复），并解绑该集群（永久删除该集群的全部配置且不可恢复）确认继续？",
     "undeployStarted": "卸载任务已发起，正在跳转任务详情"
   },
   "instanceForm": {
@@ -802,6 +805,7 @@
       "subtitle": "按匹配范围配置本集群的用户空间配额",
       "tabs": {
         "policy": "配额策略管理",
+        "grant": "配额授权管理",
         "usage": "用户空间用量统计"
       },
       "new": "新建策略",
@@ -810,7 +814,7 @@
       "policyName": "策略名称",
       "policyDesc": "策略描述",
       "priority": "优先级",
-      "priorityHint": "越小越优先。管理员策略须 ≥ 0，且同集群启用中不可重复。负数域留给特殊操作。审批通过写入的策略固定为-1（可多条并存）。",
+      "priorityHint": "越小越优先。管理员策略须 ≥ 0，且同集群启用中不可重复。审批通过后的个人额度在「配额授权管理」中管理。",
       "matchExpr": "匹配范围",
       "fullMatch": "全匹配",
       "limit": "配额",
@@ -827,9 +831,6 @@
       "hardPercent": "阻断阈值（%）",
       "softPercentHint": "达到提醒阈值后提醒用户配额即将超限。",
       "hardPercentHint": "达到阻断阈值时阻断增加用户空间用量的操作。",
-      "sourceOrder": "来源",
-      "sourceManual": "手动",
-      "sourceApproval": "审批",
       "locked": "已锁定",
       "lockedHint": "审批来源策略已锁定，不可编辑配额与匹配范围；可停用或删除。改额度请走扩容审批。",
       "invalidPriority": "优先级须为 0～2147483647 的整数",
@@ -844,10 +845,24 @@
       "invalidPercent": "阻断阈值必须大于提醒阈值，且都不能为负",
       "fieldRequired": "请填写{{field}}",
       "updatedAt": "更新时间",
+      "grant": {
+        "subtitle": "配额审批通过后写入的个人额度，该授权优先级高于配额策略。",
+        "versionHint": "配额授权不纳入集群版本管理，启停或删除会立即生效。保存草稿、发布、下发或回看历史版本都不会改写这些授权。",
+        "searchPlaceholder": "搜索用户、组织、Agent资源、审批单号",
+        "userId": "用户",
+        "groupId": "组织",
+        "botId": "Agent资源",
+        "orderNum": "审批单号",
+        "empty": "暂无审批授权。用户扩容申请通过后会出现在此。",
+        "disableTitle": "停用授权",
+        "disableMessage": "停用后，该主体改走管理员策略。确定停用？",
+        "deleteTitle": "删除授权",
+        "deleteMessage": "删除后，该主体改走管理员策略。确定删除？"
+      },
       "usage": {
         "title": "用户空间用量统计",
-        "subtitle": "展示本集群已缓存的用户空间用量。数据来自用户查看工作空间页面后的用量快照，可能略旧于最新用量。",
-        "searchPlaceholder": "搜索用户 ID、组织 ID、Bot ID",
+        "subtitle": "展示本集群已缓存的用户空间用量。AgentServer 会定期计量并上报用量，用户刷新工作空间用量时也会更新缓存，因此可能略旧于最新用量。",
+        "searchPlaceholder": "搜索用户、组织、Agent资源",
         "subjectCount": "主体数",
         "subjectCountHint": "按用户、组织、Bot 三元组计数：每个有用量缓存的工作区身份算 1 个主体。",
         "totalUsed": "总已用",
@@ -857,7 +872,7 @@
         "topChart": "用量 Top",
         "userId": "用户",
         "groupId": "组织",
-        "botId": "Bot",
+        "botId": "Agent资源",
         "used": "已用",
         "limit": "配额",
         "percent": "使用率",
@@ -2590,9 +2605,9 @@
       "agentTitle": "Agent资源",
       "agentText": "绑定 Agent，设置谁可以使用。",
       "agentSummary": "{{count}} 个有效 Agent 资源",
-      "statusTitle": "检查并验证",
-      "statusText": "检查组件连接，再到用户面验证实际对话。",
-      "statusSummaryConnected": "组件已连接 · 对话需实际验证",
+      "statusTitle": "检查和下发配置",
+      "statusText": "检查组件连接，然后下发配置使当前配置生效。",
+      "statusSummaryConnected": "组件已连接 · 待下发配置",
       "statusSummaryPending": "组件连接待检查",
       "optionalTitle": "可选配置",
       "optionalSubtitle": "按需补充日志与配额等可选配置，每项独立保存。",
@@ -2790,7 +2805,7 @@
       "clusterAdmission": "集群准入",
       "agentResources": "Agent资源",
       "runtimeResources": "运行资源",
-      "checkAndVerify": "检查并验证",
+      "checkAndVerify": "检查和下发配置",
       "returnToClusters": "返回集群管理",
       "copyAndCustomize": "复制并自定义"
     },
@@ -2822,8 +2837,8 @@
           "description": "选择或定制运行时模板"
         },
         "verification": {
-          "title": "检查并验证",
-          "description": "连接、权限与真实对话"
+          "title": "检查和下发配置",
+          "description": "检查连接并下发当前配置"
         }
       }
     },
@@ -2955,13 +2970,14 @@
       "expirySection": "有效期与启用状态",
       "expiryBlank": "过期时间（留空永久有效）",
       "enableBinding": "启用此绑定",
-      "saveAndVerify": "保存并验证 →",
+      "saveAndVerify": "保存并检查和下发配置 →",
       "saveAndRuntime": "保存并配置运行资源 →",
       "backToBinding": "返回绑定配置"
     },
     "verification": {
-      "probeMessage": "已发起连接检查，请核对下方重新读取的结果；读取失败时请重试。",
-      "description": "核对保存结果和组件连接，再使用测试账号登录独立用户面验证。",
+      "probeMessage": "本集群连接检查已完成。Gateway 为 {{gateway}}，Runtime 为 {{runtime}}。",
+      "checkConnectionsTitle": "检查本集群 Gateway / Runtime 连接。",
+      "description": "核对保存结果和组件连接，确认后下发配置，使集群按当前配置生效。",
       "loading": "正在读取保存结果…",
       "retryLoad": "重试读取配置",
       "admissionAllowRules": "{{users}} 个用户、{{orgs}} 个组织的有效允许规则。",
@@ -2969,9 +2985,9 @@
       "runtimeCount": "{{count}} 个有效运行资源。",
       "reviewAndEdit": "查看与修改",
       "componentConnectivity": "组件连接",
-      "connectivityHint": "连接检查反映服务是否可达。服务地址有误时返回第一步修改。",
+      "connectivityHint": "连接检查反映服务是否可达。服务地址有误时返回第一步修改。确认连接正常后再下发配置。",
       "connectionSettings": "连接配置",
-      "userConsoleNotice": "请从独立的用户面入口登录测试账号，选择此集群和 Agent，验证权限并完成一次真实对话。",
+      "userConsoleNotice": "请先点击右下角「下发配置」。配置生效后，再从独立的用户面入口登录测试账号，选择此集群和 Agent，验证权限并完成一次真实对话。",
       "returnToWorkspace": "返回配置工作台"
     },
     "deployment": {
@@ -3064,8 +3080,8 @@
           "description": "绑定运行时模板并设置适用范围"
         },
         "verification": {
-          "title": "检查并验证",
-          "description": "检查组件连接和实际对话"
+          "title": "检查和下发配置",
+          "description": "检查连接并下发配置"
         }
       }
     }
@@ -3107,7 +3123,7 @@
     "effective": "当前生效",
     "author": "提交人",
     "notes": "版本说明",
-    "historyLoadedOverwrite": "✓ 已加载到编辑区域，编辑后会覆盖草稿",
+    "historyLoadedOverwrite": "✓ 已加载到页面，当前为只读快照",
     "clearDraft": "清除草稿",
     "deleteVersion": "删除版本",
     "publishClusterVersion": "发布集群版本",
@@ -3167,31 +3183,6 @@
     "saveFailed": "保存失败：{{message}}",
     "effectiveVersionLastDeploy": "当前生效版本（最后下发）",
     "editNameAndDescription": "编辑名称与描述"
-  },
-  "mockResourceVersion": {
-    "deletedVersionMock": "已删除版本 {{removed}}（Mock）",
-    "versions": "版本管理",
-    "frontendOnlyDemoNoPersistenceOr": "仅前端演示，不落库、不下发。",
-    "published": "已发布",
-    "draftHasUnpublishedChanges": "草稿有未发布修改",
-    "draftClean": "草稿已同步",
-    "description": "版本描述",
-    "publishedAt": "发布时间",
-    "current": "当前",
-    "versionsMock": "版本管理（Mock）",
-    "mock": "Mock",
-    "versionDetails": "版本详情",
-    "fullContentSnapshotMockRootsInclude": "完整内容快照（Mock）。组装根会带 resolved_payload，展示冻结后的依赖详情。",
-    "deleteVersionThisCannotBeUndone": "确定删除版本 {{value}}？删除后不可恢复（Mock）。",
-    "templateVersion": "模板版本",
-    "selectAPublishedVersion": "请选择已发布版本",
-    "thisTemplateHasNoPublishedVersion": "该模板尚未发布版本",
-    "boundVersion": "绑定版本",
-    "publishingANewTemplateVersionDoes": "发布新模板版本不会自动改写已绑定版本。",
-    "publishedVersion": "已发布版本",
-    "boundVersionNotSet": "尚未指定绑定版本",
-    "unspecified": "未指定版本",
-    "boundVersion2": "当前绑定版本"
   },
   "configVersion": {
     "defaultsToTheLatestVersionWith": "默认在最新版本号上递增修订号，例如 {{suggested}}。可改为更大的版本号。",
@@ -3263,7 +3254,16 @@
     "noVersionsYetClickPublishTo": "暂无发布记录。先点「发布」生成快照。",
     "loadedOntoThePageAsA": "✓ 已加载到页面，当前为只读快照",
     "fullContentSnapshotRootsIncludeSnapshot": "完整内容快照。组装根会带 snapshot，展示冻结后的依赖详情。",
-    "deleteVersionThisCannotBeUndone": "确定删除版本 {{value}}？删除后不可恢复。"
+    "deleteVersionThisCannotBeUndone": "确定删除版本 {{value}}？删除后不可恢复。",
+    "versionDetails": "版本详情",
+    "pinLabel": "模板版本",
+    "selectAPublishedVersion": "请选择已发布版本",
+    "thisTemplateHasNoPublishedVersion": "该模板尚未发布版本",
+    "boundVersion": "绑定版本",
+    "publishingANewTemplateVersionDoes": "发布新模板版本不会自动改写已绑定版本。",
+    "boundVersionNotSet": "尚未指定绑定版本",
+    "unspecified": "未指定版本",
+    "boundVersionLabel": "当前绑定版本"
   },
   "agentDetail": {
     "templateDetails": "模板详情",
@@ -3420,9 +3420,9 @@
     "NoAtomicConfigs": "未关联原子配置",
     "ThisVersionHasNoAtomicConfigs": "该版本未关联任何原子配置",
     "NoFrozenCompositionToShow": "暂无冻结组成可展示",
-    "unresolvedRuntimeRef": "运行时引用，发布时未解析目录详情（Mock）",
-    "unresolvedRefId": "仅有引用 ID，未解析目录名称（Mock）",
-    "frozenNote": "Mock：发布时冻结 Agent 模板与关联原子配置字段。不含密钥。左侧点选可查看每一项完整信息。"
+    "unresolvedRuntimeRef": "运行时引用，发布时未解析目录详情",
+    "unresolvedRefId": "仅有引用 ID，未解析目录名称",
+    "frozenNote": "发布时冻结 Agent 模板与关联原子配置字段。不含密钥。左侧点选可查看每一项完整信息。"
   },
   "runtimeVersionComposition": {
     "groups": {
@@ -3483,8 +3483,8 @@
     "ConfigOutline": "配置目录",
     "NoContainerTemplates": "未关联容器模板",
     "NoFrozenCompositionToShow": "暂无冻结组成可展示",
-    "unresolvedContainer": "仅有容器 ID，未解析容器模板详情（Mock）",
+    "unresolvedContainer": "仅有容器 ID，未解析容器模板详情",
     "containerMissing": "容器模板不存在或已删除",
-    "frozenNote": "Mock：发布时冻结运行时模板与关联容器模板字段。不含 kubeconfig。左侧点选可查看每一项完整信息。"
+    "frozenNote": "发布时冻结运行时模板与关联容器模板字段。不含 kubeconfig。左侧点选可查看每一项完整信息。"
   }
 }

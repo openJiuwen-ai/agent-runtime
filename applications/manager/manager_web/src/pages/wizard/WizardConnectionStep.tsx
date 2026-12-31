@@ -58,7 +58,7 @@ export function WizardConnectionStep({ instance, onSaved, onBusyChange }: { inst
     try {
       if (dirty) { const saved = await InstanceApi.update(instance.cluster_id, draft); setBaseline(values(saved)); setDraft(values(saved)); }
       if (entry.needsVerification) {
-        if (!allComponentsConnected(instance) || dirty) await InstanceApi.probeHealth();
+        if (!allComponentsConnected(instance) || dirty) await InstanceApi.probeHealth(instance.cluster_id);
         await completeClusterEntry(instance.cluster_id, entry.method);
         setSavedLock(true);
       }

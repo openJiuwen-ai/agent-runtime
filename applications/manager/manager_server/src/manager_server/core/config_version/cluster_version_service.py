@@ -10,6 +10,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 from manager_server.core.application_config.log_masking_rule import (
     assert_unique_enabled_log_masking_priorities,
 )
+from manager_server.core.application_config.memory_service import MemoryService
 from manager_server.core.config_version.cluster_snapshots import (
     apply_cluster_snapshots,
     capture_cluster_snapshots,
@@ -117,6 +118,12 @@ def _normalize_snapshots(raw: dict[str, Any] | None, fallback: dict[str, Any]) -
         out["runtime_resource_snapshot"] = []
     if not isinstance(out.get("other_config_snapshot"), dict):
         out["other_config_snapshot"] = empty_other_config()
+    else:
+        other = dict(out["other_config_snapshot"])
+        fallback_other = as_dict(fallback.get("other_config_snapshot")) or {}
+        if "memory_service" not in other and "memory_service" in fallback_other:
+            other["memory_service"] = fallback_other.get("memory_service")
+            out["other_config_snapshot"] = other
     if not isinstance(out.get("basic_snapshot"), dict):
         out["basic_snapshot"] = {}
     return out
@@ -238,6 +245,10 @@ class ClusterConfigVersionService:
             raise ValueError("draft is required to publish")
         snapshots = {key: draft.get(key) for key in _SNAPSHOT_KEYS}
         other = as_dict(snapshots.get("other_config_snapshot")) or empty_other_config()
+        if "memory_service" not in other:
+            other = dict(other)
+            other["memory_service"] = await MemoryService(self._h).snapshot_profiles(cluster_id)
+            snapshots["other_config_snapshot"] = other
         assert_unique_enabled_log_masking_priorities(
             as_list(other.get("log_masking_rules"))
         )
@@ -292,6 +303,7 @@ class ClusterConfigVersionService:
             await apply_cluster_snapshots(
                 self._h, cluster_id, snapshots, actor_id=user_id
             )
+            await self._publish_memory_service(cluster_id, snapshots, user_id)
             await sync_data_to_gateway(self._h, cluster_id)
             await self._overlay_pinned_templates(cluster_id)
             await self._sync_runtime_with_pins(cluster_id)
@@ -306,6 +318,7 @@ class ClusterConfigVersionService:
                 await apply_cluster_snapshots(
                     self._h, cluster_id, previous, actor_id=user_id
                 )
+                await self._publish_memory_service(cluster_id, previous, user_id)
                 await sync_data_to_gateway(self._h, cluster_id)
                 await self._overlay_pinned_templates(cluster_id)
                 await self._sync_runtime_with_pins(cluster_id)
@@ -339,6 +352,14 @@ class ClusterConfigVersionService:
         if deployed is None:
             raise RuntimeError("cluster version missing after deploy")
         return deployed
+
+    async def _publish_memory_service(
+        self, cluster_id: str, snapshots: dict[str, Any], user_id: str
+    ) -> None:
+        other = as_dict(snapshots.get("other_config_snapshot")) or {}
+        if "memory_service" not in other:
+            return
+        await MemoryService(self._h).publish_if_needed(cluster_id, user_id)
 
     async def _overlay_pinned_templates(self, cluster_id: str) -> None:
         rows = await self._h.list_records(

@@ -5,6 +5,8 @@ import { Modal, ModalCancelButton } from '../../components/Modal';
 import { useAsync } from '../../hooks/useAsync';
 import { ApiError, memoryService, type MemoryChange, type MemoryPreview, type MemorySchema, type MemorySpec, type MemoryState } from '../../services/api';
 import { toast } from '../../stores/uiStore';
+import { useClusterVersionView } from '../../components/clusterVersionViewContext';
+import type { ClusterVersionSnapshot } from '../../types/clusterVersion';
 import { ClusterContentHeading } from './ClusterContentHeading';
 import { MemoryEditor, profileFor } from './MemoryEditor';
 import { nativeConfig, serialize, type Format } from './memoryNative';
@@ -73,7 +75,43 @@ function PreviewContent({ preview, zh, fields }: { preview: Preview; zh: boolean
   </div>;
 }
 
+function MemoryServiceHistoryView({ snapshot }: { snapshot: ClusterVersionSnapshot }) {
+  const { i18n } = useTranslation();
+  const zh = i18n.language.startsWith('zh');
+  const t = (cn: string, en: string) => zh ? cn : en;
+  const [format, setFormat] = useState<Format>('YAML');
+  const profiles = snapshot.other_settings?.memory_service;
+  const missing = !Array.isArray(profiles);
+  const rows = (Array.isArray(profiles) ? profiles : []) as MemoryState['profiles'];
+  return <div className="flex min-w-0 flex-col gap-4">
+    <div className="page-header cluster-resource-list__header w-full min-w-0 flex-wrap gap-3">
+      <ClusterContentHeading section="memory" />
+    </div>
+    <section className="card min-w-0 flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-semibold">{t('该版本冻结的记忆配置声明', 'Memory declarations frozen in this version')}</h3>
+        <select className="select !w-auto" value={format} onChange={e => setFormat(e.target.value as Format)}>
+          <option>YAML</option><option>JSON</option>
+        </select>
+      </div>
+      {missing && <p className="text-muted">{t('此版本未包含记忆配置。', 'This version does not include memory configuration.')}</p>}
+      {!missing && !rows.length && <p className="text-muted">{t('此版本没有配置声明', 'No declarations in this version')}</p>}
+      {rows.map(p => <div key={p.target_type + '/' + p.target_key}>
+        <strong>{p.target_type === 'cluster' ? t('集群默认配置', 'Cluster defaults') : p.target_key}</strong>
+        {p.ephemeral && <span className="text-muted"> · {p.pod_uid}</span>}
+        <pre className="mono text-xs whitespace-pre-wrap break-all">{serialize(nativeConfig(p.spec || {}, {}), format)}</pre>
+      </div>)}
+    </section>
+  </div>;
+}
+
 export function MemoryServicePanel({ id }: { id: string }) {
+  const viewing = useClusterVersionView();
+  if (viewing) return <MemoryServiceHistoryView snapshot={viewing.snapshot} />;
+  return <MemoryServicePanelLive id={id} />;
+}
+
+function MemoryServicePanelLive({ id }: { id: string }) {
   const { i18n, t: translate } = useTranslation();
   const zh = i18n.language.startsWith('zh');
   const t = (cn: string, en: string) => zh ? cn : en;
@@ -151,7 +189,7 @@ export function MemoryServicePanel({ id }: { id: string }) {
   function publish({ change, result }: Preview) {
     return run(async () => {
       await api.publish(change, result);
-      toast('success', t('已创建发布', 'Release created'));
+      toast('success', t('已保存到草稿，发布并下发集群配置后生效', 'Saved to draft. Publish and deploy the cluster config to apply.'));
       setPreview(undefined);
       setEditing(undefined);
       if (change.method === 'POST' || !change.pod) setGeneration(n => n + 1);
@@ -196,7 +234,7 @@ export function MemoryServicePanel({ id }: { id: string }) {
       {blocked && <span>
         {error ? t('刷新失败，已保留草稿', 'Refresh failed. Draft preserved')
           : reasons[data.schema_reason ?? ''] ?? reasons.schema_unavailable}
-        {t('，暂停手工发布。', '. Manual publishing paused. ')}
+        {t('，暂停保存。', '. Saving paused. ')}
         {!error && data.schema_source === 'cache' && t('使用最近缓存编辑草稿。', 'Using cached schema for drafts.')}
         {!data.schema && t('暂无缓存，可编辑 YAML / JSON 草稿。', 'No cached schema. YAML / JSON drafts are available.')}
       </span>}
@@ -318,7 +356,7 @@ export function MemoryServicePanel({ id }: { id: string }) {
       size="lg" onClose={() => { if (!busy) setPreview(undefined); }} footer={<>
         <ModalCancelButton />
         <button className="btn primary" disabled={busy || blocked}
-          onClick={() => preview && publish(preview)}>{t('确认下发', 'Confirm and publish')}</button>
+          onClick={() => preview && publish(preview)}>{t('保存', 'Save')}</button>
       </>}>
       {preview && <PreviewContent preview={preview} zh={zh} fields={fields} />}
     </Modal>

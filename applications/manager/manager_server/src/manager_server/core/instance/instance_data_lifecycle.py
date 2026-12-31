@@ -52,6 +52,14 @@ from manager_server.core.template.push_template_to_gateway import (
     rebuild_jid_template_ref_for_gateway,
     sync_referenced_templates_to_gateway,
 )
+from manager_server.models.approval_models import (
+    APPROVAL_ORDER_TABLE_DEF,
+    APPROVAL_RECORD_TABLE_DEF,
+)
+from manager_server.models.config_version_models import (
+    CLUSTER_CONFIG_DRAFT_TABLE_DEF,
+    CLUSTER_CONFIG_VERSION_TABLE_DEF,
+)
 from manager_server.models.instance_access_models import INSTANCE_GRANT_TABLE_DEF
 from manager_server.models.instance_resource_models import (
     INSTANCE_AGENT_RESOURCE_TABLE_DEF,
@@ -59,6 +67,13 @@ from manager_server.models.instance_resource_models import (
 )
 from manager_server.models.jid_template_ref_models import (
     JID_TEMPLATE_REF_TABLE_DEF,
+)
+from manager_server.models.quota_models import (
+    TEAM_QUOTA_POLICY_TABLE_DEF,
+    TEAM_SWARMFLOW_POLICY_TABLE_DEF,
+    WORKSPACE_QUOTA_GRANT_TABLE_DEF,
+    WORKSPACE_QUOTA_POLICY_TABLE_DEF,
+    WORKSPACE_QUOTA_USAGE_TABLE_DEF,
 )
 from manager_server.models.application_config_models import (
     AUDIT_LOG_CONFIG_TABLE_DEF,
@@ -75,9 +90,8 @@ from manager_server.models.application_config_models import (
 
 logger = logging.getLogger(__name__)
 
-_LIST_ALL_CAP = 10_000
-
-# 按 cluster_id 归属的实例级数据（不含 instance_info 本身）。
+# Instance-scoped Manager rows keyed by cluster_id, excluding instance_info.
+# Rebinding the same cluster creates a new cluster_id, so leftovers cannot be reused.
 _MANAGER_INSTANCE_TABLES = (
     LOG_MASKING_RULE_TABLE_DEF.table_name,
     LOGGING_CONFIG_TABLE_DEF.table_name,
@@ -92,9 +106,19 @@ _MANAGER_INSTANCE_TABLES = (
     INSTANCE_AGENT_RESOURCE_TABLE_DEF.table_name,
     INSTANCE_SERVICE_RESOURCE_TABLE_DEF.table_name,
     INSTANCE_GRANT_TABLE_DEF.table_name,
+    WORKSPACE_QUOTA_POLICY_TABLE_DEF.table_name,
+    WORKSPACE_QUOTA_GRANT_TABLE_DEF.table_name,
+    WORKSPACE_QUOTA_USAGE_TABLE_DEF.table_name,
+    TEAM_QUOTA_POLICY_TABLE_DEF.table_name,
+    TEAM_SWARMFLOW_POLICY_TABLE_DEF.table_name,
+    CLUSTER_CONFIG_VERSION_TABLE_DEF.table_name,
+    CLUSTER_CONFIG_DRAFT_TABLE_DEF.table_name,
+    APPROVAL_ORDER_TABLE_DEF.table_name,
+    JID_TEMPLATE_REF_TABLE_DEF.table_name,
 )
 
-_JID_TEMPLATE_REF_TABLE = JID_TEMPLATE_REF_TABLE_DEF.table_name
+_APPROVAL_ORDER_TABLE = APPROVAL_ORDER_TABLE_DEF.table_name
+_APPROVAL_RECORD_TABLE = APPROVAL_RECORD_TABLE_DEF.table_name
 
 
 async def _seed_log_masking_if_needed(handler: DBHandler, cluster_id: str) -> None:
@@ -228,53 +252,77 @@ async def sync_data_to_gateway(
     return results
 
 
-def _delete_pk_for_row(table: str, row: Any, cluster_id: str) -> dict[str, Any]:
-    if table == _JID_TEMPLATE_REF_TABLE:
-        return {
-            "cluster_id": cluster_id,
-            "slot": getattr(row, "slot"),
-            "template_id": getattr(row, "template_id"),
-        }
-    return {"id": getattr(row, "id")}
-
-
 async def _purge_table_rows(
     handler: DBHandler,
     table: str,
     cluster_id: str,
 ) -> int:
-    rows = await handler.list_records(
-        table,
-        {"cluster_id": cluster_id},
-        limit=_LIST_ALL_CAP,
-        offset=0,
+    """Delete every row of one cluster in a single statement."""
+    from sqlalchemy import delete, func, select
+
+    sa_table = handler.get_table(table)
+    engine = handler.get_engine()
+    cluster_col = sa_table.c.cluster_id
+    async with engine.begin() as conn:
+        count = int(
+            (
+                await conn.execute(
+                    select(func.count())
+                    .select_from(sa_table)
+                    .where(cluster_col == cluster_id)
+                )
+            ).scalar_one()
+        )
+        if count:
+            await conn.execute(delete(sa_table).where(cluster_col == cluster_id))
+    return count
+
+
+async def _purge_approval_records(handler: DBHandler, cluster_id: str) -> int:
+    """Delete approval records that belong to this cluster's orders."""
+    from sqlalchemy import delete, func, select
+
+    record_table = handler.get_table(_APPROVAL_RECORD_TABLE)
+    order_table = handler.get_table(_APPROVAL_ORDER_TABLE)
+    order_nums = select(order_table.c.order_num).where(
+        order_table.c.cluster_id == cluster_id
     )
-    deleted = 0
-    for row in rows:
-        pk = _delete_pk_for_row(table, row, cluster_id)
-        if await handler.delete(table, pk):
-            deleted += 1
-    return deleted
+    engine = handler.get_engine()
+    async with engine.begin() as conn:
+        count = int(
+            (
+                await conn.execute(
+                    select(func.count())
+                    .select_from(record_table)
+                    .where(record_table.c.order_num.in_(order_nums))
+                )
+            ).scalar_one()
+        )
+        if count:
+            await conn.execute(
+                delete(record_table).where(record_table.c.order_num.in_(order_nums))
+            )
+    return count
 
 
 async def purge_manager_instance_data(
     handler: DBHandler,
     cluster_id: str,
 ) -> dict[str, int]:
-    """删除 Manager MDB 中指定实例的全部配置数据（不含 ``instance_info``）。"""
+    """Delete Manager MDB rows for one instance, excluding ``instance_info``."""
     jid = str(cluster_id or "").strip()
     if not jid:
         return {}
 
     deleted_counts: dict[str, int] = {}
+    approval_records = await _purge_approval_records(handler, jid)
+    if approval_records:
+        deleted_counts[_APPROVAL_RECORD_TABLE] = approval_records
+
     for table in _MANAGER_INSTANCE_TABLES:
         count = await _purge_table_rows(handler, table, jid)
         if count:
             deleted_counts[table] = count
-
-    count = await _purge_table_rows(handler, _JID_TEMPLATE_REF_TABLE, jid)
-    if count:
-        deleted_counts[_JID_TEMPLATE_REF_TABLE] = count
 
     logger.info(
         "[InstanceDataLifecycle] purged manager instance data cluster_id=%s counts=%s",

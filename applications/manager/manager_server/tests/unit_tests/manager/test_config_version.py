@@ -490,3 +490,146 @@ async def test_cluster_draft_rejects_duplicate_log_masking_priority(
         f"/api/v1/instances/{cluster_id}/config/versions", json={}
     )
     assert published.status_code == 200, published.text
+
+
+def _memory_runtime(schema):
+    pods = [{
+        "pod_name": "memory-0",
+        "pod_uid": "memory-0-1",
+        "ephemeral": False,
+        "apply_state": "waiting",
+        "has_existing_vector_index": False,
+        "uses_deployment_embedder": True,
+        "embedder": {"provider": "openai", "model": "one", "dimension": 128},
+    }]
+    wire = {"current_release_revision": None, "pods": pods, "expected_replicas": 1}
+
+    async def transport(cid, method, path, payload, **_kwargs):
+        _ = cid, method
+        if str(path).endswith("dispatch"):
+            wire["current_release_revision"] = payload["release_revision"]
+            transport.last = payload
+        result = dict(
+            wire,
+            max_existing_revision=wire["current_release_revision"] or 0,
+        )
+        if str(path).endswith("pods?include_schema=true"):
+            result["schema_result"] = {
+                "consistent": True,
+                "schema": schema,
+                "schema_hash": schema["schema_hash"],
+            }
+        return result
+
+    transport.last = None
+    return transport
+
+
+@pytest.mark.asyncio
+async def test_memory_service_follows_cluster_draft_publish_and_deploy(
+    manager_api: ManagerApiHarness, monkeypatch: pytest.MonkeyPatch
+):
+    from manager_server.core.application_config import memory_service as ms
+
+    def confirmation(preview):
+        keys = ("schema_hash", "template_versions", "impact_hash")
+        return {"expected_" + key: preview[key] for key in keys}
+
+    schema = {
+        "schema_hash": "fixture",
+        "properties": {
+            "max_concurrent": {
+                "type": "integer",
+                "minimum": 1,
+                "default": 4,
+                "native_path": "memory_api.security.default.params.workload_guard.params.max_concurrent",
+                "group": "runtime",
+                "display": "basic",
+                "pod_override": True,
+            }
+        },
+        "deployment_paths": [],
+    }
+
+    h = manager_api
+    cluster_id = await h.create_instance()
+    transport = _memory_runtime(schema)
+    monkeypatch.setattr(ms, "runtime_request", transport)
+
+    async def _noop_runtime(*_args, **_kwargs):
+        return {"success_flag": True, "result": None}
+
+    monkeypatch.setattr(
+        "manager_server.core.config_version.cluster_version_service.sync_runtime_config",
+        _noop_runtime,
+    )
+    monkeypatch.setattr(
+        "manager_server.core.instance_resource.runtime_config_sync.sync_runtime_config",
+        _noop_runtime,
+    )
+
+    headers = {"X-Manager-Config-Draft": "1"}
+    body = {
+        "expected_revision": 0,
+        "expected_release_revision": 0,
+        "spec": {"max_concurrent": 8},
+        "dry_run": True,
+    }
+    preview = await h.http.put(
+        f"/api/v1/{cluster_id}/memory-service/profiles/cluster/{cluster_id}",
+        json=body,
+        headers=headers,
+    )
+    assert preview.status_code == 200, preview.text
+    confirm = dict(body, dry_run=False, **confirmation(preview.json()["data"]))
+    saved = await h.http.put(
+        f"/api/v1/{cluster_id}/memory-service/profiles/cluster/{cluster_id}",
+        json=confirm,
+        headers=headers,
+    )
+    assert saved.status_code == 200, saved.text
+
+    live_profiles = await h.handler.list_records(
+        "pod_config_profile", {"cluster_id": cluster_id}, limit=20, offset=0
+    )
+    live_releases = await h.handler.list_records(
+        "pod_config_release", {"cluster_id": cluster_id}, limit=20, offset=0
+    )
+    assert live_profiles == []
+    assert live_releases == []
+
+    drafted = await h.http.get(
+        f"/api/v1/{cluster_id}/memory-service/config",
+        headers=headers,
+    )
+    assert drafted.status_code == 200, drafted.text
+    assert drafted.json()["data"]["profiles"][0]["spec"]["max_concurrent"] == 8
+
+    live_view = await h.http.get(f"/api/v1/{cluster_id}/memory-service/config")
+    assert live_view.status_code == 200, live_view.text
+    assert live_view.json()["data"]["profiles"] == []
+
+    published = await h.http.post(
+        f"/api/v1/instances/{cluster_id}/config/versions",
+        json={"description": "memory-draft"},
+    )
+    assert published.status_code == 200, published.text
+    snapshot = published.json()["data"]["other_config_snapshot"]["memory_service"]
+    assert snapshot[0]["spec"]["max_concurrent"] == 8
+    still_live = await h.handler.list_records(
+        "pod_config_profile", {"cluster_id": cluster_id}, limit=20, offset=0
+    )
+    assert still_live == []
+
+    deployed = await h.http.post(
+        f"/api/v1/instances/{cluster_id}/config/versions/1.0.0/deploy"
+    )
+    assert deployed.status_code == 200, deployed.text
+    after = await h.handler.list_records(
+        "pod_config_profile", {"cluster_id": cluster_id}, limit=20, offset=0
+    )
+    assert len(after) == 1
+    releases = await h.handler.list_records(
+        "pod_config_release", {"cluster_id": cluster_id}, limit=20, offset=0
+    )
+    assert len(releases) == 1

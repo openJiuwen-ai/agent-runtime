@@ -10,8 +10,8 @@ import {
   type ClusterVersion,
   type ClusterVersionHead,
   type ClusterVersionSnapshot,
-} from '../mocks/clusterVersionUxStore';
-import type { MockHead, MockVersion } from '../mocks/versionUxStore';
+} from '../types/clusterVersion';
+import type { TemplateVersion, TemplateVersionHead } from '../types/templateVersion';
 
 export type TemplateVersionKind = 'agent-templates' | 'service-config-templates';
 
@@ -81,7 +81,7 @@ function asRecord(value: unknown): Record<string, unknown> {
     : {};
 }
 
-export function mapTemplateVersion(row: BackendTemplateVersion): MockVersion {
+export function mapTemplateVersion(row: BackendTemplateVersion): TemplateVersion {
   const payload = asRecord(row.ref_snapshot);
   const snapshot = row.snapshot && typeof row.snapshot === 'object'
     ? (row.snapshot as Record<string, unknown>)
@@ -96,11 +96,11 @@ export function mapTemplateVersion(row: BackendTemplateVersion): MockVersion {
   };
 }
 
-export function emptyTemplateHead(): MockHead {
+export function emptyTemplateHead(): TemplateVersionHead {
   return { published_version: null, draft_dirty: false, draft_updated_at: null, versions: [] };
 }
 
-export function mapTemplateHead(head: BackendTemplateHead): MockHead {
+export function mapTemplateHead(head: BackendTemplateHead): TemplateVersionHead {
   const versions = (head.versions || []).map(mapTemplateVersion);
   return {
     published_version: head.latest_version || null,
@@ -194,11 +194,11 @@ function templateBase(kind: TemplateVersionKind, templateId: string): string {
 }
 
 export const TemplateVersionApi = {
-  head: async (kind: TemplateVersionKind, templateId: string): Promise<MockHead> => {
+  head: async (kind: TemplateVersionKind, templateId: string): Promise<TemplateVersionHead> => {
     const data = await http<BackendTemplateHead>(`${templateBase(kind, templateId)}/versions/head`);
     return mapTemplateHead(data || {});
   },
-  listVersions: async (kind: TemplateVersionKind, templateId: string): Promise<MockVersion[]> => {
+  listVersions: async (kind: TemplateVersionKind, templateId: string): Promise<TemplateVersion[]> => {
     const data = await http<{ items?: BackendTemplateVersion[] }>(
       `${templateBase(kind, templateId)}/versions`,
     );
@@ -208,7 +208,7 @@ export const TemplateVersionApi = {
     kind: TemplateVersionKind,
     templateId: string,
     version: string,
-  ): Promise<MockVersion> => {
+  ): Promise<TemplateVersion> => {
     const data = await http<BackendTemplateVersion>(
       `${templateBase(kind, templateId)}/versions/${encodeURIComponent(version)}`,
     );

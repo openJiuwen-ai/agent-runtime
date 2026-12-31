@@ -16,11 +16,15 @@ import {
   CLUSTER_DRAFT_VERSION,
   type ClusterVersion,
   type ClusterVersionHead,
-} from '../mocks/clusterVersionUxStore';
+} from '../types/clusterVersion';
 import {
   ClusterVersionViewProvider,
   type ClusterVersionViewState,
-} from '../mocks/clusterVersionViewContext';
+} from './clusterVersionViewContext';
+import {
+  readClusterVersionShellSession,
+  writeClusterVersionShellSession,
+} from '../utils/clusterVersionShellSession';
 import './ClusterVersionControls.css';
 
 type Props = {
@@ -122,8 +126,9 @@ type DeployConfirmKind = 'existing' | 'new';
 export function ClusterVersionShell({ instanceId, clusterName, header, children }: Props) {
   void clusterName;
   const { t } = useTranslation();
+  const savedSession = readClusterVersionShellSession(instanceId);
   const [head, setHead] = useState<ClusterVersionHead>(emptyClusterHead);
-  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(() => savedSession?.historyOpen ?? false);
   const [publishOpen, setPublishOpen] = useState(false);
   const [deployOpen, setDeployOpen] = useState(false);
   const [deployMode, setDeployMode] = useState<DeployMode>('existing');
@@ -133,14 +138,20 @@ export function ClusterVersionShell({ instanceId, clusterName, header, children 
   const [summary, setSummary] = useState('');
   const [publishVersion, setPublishVersion] = useState('');
   const [publishing, setPublishing] = useState(false);
-  const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
-  const [draftEditing, setDraftEditing] = useState(false);
+  const [selectedVersion, setSelectedVersion] = useState<string | null>(
+    () => savedSession?.selectedVersion ?? null,
+  );
+  const [draftEditing, setDraftEditing] = useState(() => savedSession?.draftEditing ?? false);
   const [liveEpoch, setLiveEpoch] = useState(0);
   const [deploying, setDeploying] = useState(false);
   const [deployConfirmOpen, setDeployConfirmOpen] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  const [viewingVersion, setViewingVersion] = useState<string | null>(null);
-  const [viewing, setViewing] = useState<ClusterVersion | null>(null);
+  const [viewingVersion, setViewingVersion] = useState<string | null>(
+    () => savedSession?.viewingVersion ?? null,
+  );
+  const [viewing, setViewing] = useState<ClusterVersion | null>(
+    () => savedSession?.viewing ?? null,
+  );
 
   const deployConfirmMessage = t('clusterVersion.deployConfirmMessage');
 
@@ -171,6 +182,16 @@ export function ClusterVersionShell({ instanceId, clusterName, header, children 
   useEffect(() => {
     void reloadHead();
   }, [reloadHead]);
+
+  useEffect(() => {
+    writeClusterVersionShellSession(instanceId, {
+      historyOpen,
+      selectedVersion,
+      draftEditing,
+      viewingVersion,
+      viewing,
+    });
+  }, [instanceId, historyOpen, selectedVersion, draftEditing, viewingVersion, viewing]);
 
   /** 配置保存已直接写入草稿；guide revision 只刷新版本头 */
   useEffect(() => {

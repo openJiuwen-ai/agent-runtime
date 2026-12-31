@@ -1,4 +1,5 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { useTranslation } from 'react-i18next';
 import { useRouter } from '../router';
 import { useDefinitionPresence } from '../hooks/useGuideStatus';
@@ -57,7 +58,13 @@ function Chevron({ open }: { open: boolean }) {
   );
 }
 
-export function Sidebar() {
+export function Sidebar({
+  collapsed,
+  onCollapsedChange,
+}: {
+  collapsed: boolean;
+  onCollapsedChange: (collapsed: boolean) => void;
+}) {
   const { t } = useTranslation();
   const { path, navigate } = useRouter();
   const { user } = useAuth();
@@ -328,6 +335,8 @@ export function Sidebar() {
     iam: true,
     operations: true,
   });
+  const [flyout, setFlyout] = useState<{ key: string; top: number; left: number } | null>(null);
+  const flyoutHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     setOpenGroups((prev) => {
@@ -347,6 +356,24 @@ export function Sidebar() {
   const toggleGroup = (key: string) => {
     setOpenGroups((prev) => ({ ...prev, [key]: !prev[key] }));
   };
+
+  const clearFlyoutHide = () => {
+    if (flyoutHideTimer.current !== null) {
+      clearTimeout(flyoutHideTimer.current);
+      flyoutHideTimer.current = null;
+    }
+  };
+
+  const hideFlyoutSoon = () => {
+    clearFlyoutHide();
+    flyoutHideTimer.current = setTimeout(() => setFlyout(null), 120);
+  };
+
+  useEffect(() => () => clearFlyoutHide(), []);
+
+  useEffect(() => {
+    if (!collapsed) setFlyout(null);
+  }, [collapsed]);
 
   const warnFor = (item: NavItem): WarnBadgeLink[] | undefined => {
     if (item.key === 'instances' && instanceCreated === false) {
@@ -374,6 +401,7 @@ export function Sidebar() {
         onClick={() => navigate(item.href)}
         className={`nav-item ${nested ? 'nav-item--nested' : ''} ${active ? 'active' : ''}`}
         aria-current={active ? 'page' : undefined}
+        title={collapsed ? item.label : undefined}
       >
         {item.icon}
         <span className="nav-item__label">{item.label}</span>
@@ -383,38 +411,108 @@ export function Sidebar() {
   };
 
   const visibleGroups = groups.filter((group) => group.show && group.items.length > 0);
+  const flyoutGroup = visibleGroups.find((group) => group.key === flyout?.key) ?? null;
 
   return (
-    <aside className="nav manager-nav" aria-label={t('nav.mainNavigation')}>
-      {admin && (
-        <div className="space-y-1">
-          {topItems.map((item) => renderItem(item))}
-        </div>
-      )}
-
-      {visibleGroups.map((group) => {
-        const open = openGroups[group.key] ?? true;
-        const active = pathActive(group.items.map((item) => item.pathPrefix), path);
-        return (
-          <div key={group.key} className="nav-subgroup">
-            <button
-              type="button"
-              className={`nav-subgroup__toggle ${active ? 'active' : ''}`}
-              onClick={() => toggleGroup(group.key)}
-              aria-expanded={open}
-            >
-              {group.icon}
-              <span className="nav-subgroup__label">{group.label}</span>
-              <Chevron open={open} />
-            </button>
-            {open && (
-              <div className="nav-subgroup__children space-y-1">
-                {group.items.map((item) => renderItem(item, true))}
-              </div>
-            )}
+    <aside
+      className={`nav manager-nav${collapsed ? ' manager-nav--collapsed' : ''}`}
+      aria-label={t('nav.mainNavigation')}
+    >
+      <div className="manager-nav__scroll">
+        {admin && (
+          <div className="space-y-1">
+            {topItems.map((item) => renderItem(item))}
           </div>
-        );
-      })}
+        )}
+
+        {visibleGroups.map((group) => {
+          const open = openGroups[group.key] ?? true;
+          const active = pathActive(group.items.map((item) => item.pathPrefix), path);
+          return (
+            <div key={group.key} className="nav-subgroup">
+              <button
+                type="button"
+                className={`nav-subgroup__toggle ${active ? 'active' : ''}`}
+                onClick={() => {
+                  if (collapsed) {
+                    onCollapsedChange(false);
+                    setOpenGroups((prev) => ({ ...prev, [group.key]: true }));
+                    setFlyout(null);
+                    return;
+                  }
+                  toggleGroup(group.key);
+                }}
+                onMouseEnter={(event) => {
+                  if (!collapsed) return;
+                  clearFlyoutHide();
+                  const rect = event.currentTarget.getBoundingClientRect();
+                  const top = Math.max(8, Math.min(rect.top, window.innerHeight - 280));
+                  setFlyout({ key: group.key, top, left: rect.right + 8 });
+                }}
+                onMouseLeave={() => {
+                  if (collapsed) hideFlyoutSoon();
+                }}
+                aria-expanded={collapsed ? flyout?.key === group.key : open}
+                title={collapsed ? group.label : undefined}
+              >
+                {group.icon}
+                <span className="nav-subgroup__label">{group.label}</span>
+                <Chevron open={open} />
+              </button>
+              {open && !collapsed && (
+                <div className="nav-subgroup__children space-y-1">
+                  {group.items.map((item) => renderItem(item, true))}
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+
+      <button
+        type="button"
+        className="nav-collapse-toggle"
+        onClick={() => onCollapsedChange(!collapsed)}
+        aria-expanded={!collapsed}
+        aria-label={collapsed ? t('nav.expand') : t('nav.collapse')}
+        title={collapsed ? t('nav.expand') : t('nav.collapse')}
+      >
+        <svg className="nav-collapse-toggle__icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={1.8} aria-hidden="true">
+          <path strokeLinecap="round" strokeLinejoin="round" d={collapsed ? 'M9 5l7 7-7 7' : 'M15 19l-7-7 7-7'} />
+        </svg>
+      </button>
+
+      {collapsed && flyout && flyoutGroup && createPortal(
+        <div
+          className="nav-flyout"
+          style={{ top: flyout.top, left: flyout.left }}
+          onMouseEnter={clearFlyoutHide}
+          onMouseLeave={hideFlyoutSoon}
+          role="menu"
+          aria-label={flyoutGroup.label}
+        >
+          <div className="nav-flyout__title">{flyoutGroup.label}</div>
+          {flyoutGroup.items.map((item) => {
+            const active = isItemActive(item, path);
+            return (
+              <button
+                key={item.key}
+                type="button"
+                role="menuitem"
+                className={`nav-flyout__item ${active ? 'active' : ''}`}
+                onClick={() => {
+                  navigate(item.href);
+                  setFlyout(null);
+                }}
+              >
+                {item.icon}
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>,
+        document.body,
+      )}
     </aside>
   );
 }

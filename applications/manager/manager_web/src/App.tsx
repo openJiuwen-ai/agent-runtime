@@ -2,7 +2,7 @@ import { canonicalAgentPath } from './utils/agentTemplateNavigation';
 import { AgentDetailPage } from './pages/AgentDetailPage';
 import { AgentWorkspacePage } from './pages/AgentWorkspacePage';
 import { ConfigurationWizardPage } from './pages/ConfigurationWizardPage';
-import { Component, ReactNode } from 'react';
+import { Component, ReactNode, useState } from 'react';
 import { Navigate, Route, Routes } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import { Sidebar } from './components/Sidebar';
@@ -318,7 +318,8 @@ function RouteView() {
       access: 'access', 'service-resources': 'serviceResources', 'agent-resources': 'agentResources',
       'memory-service': 'memoryService', 'other-settings': 'otherSettings', status: 'status',
     };
-    return <InstanceDetailPage key={clusterRoute.id + ':' + section} instanceId={clusterRoute.id} tab={tabs[section]} />;
+    // 同一集群内切换区段保持页面挂载，历史查看和草稿查看只由对应退出按钮结束。
+    return <InstanceDetailPage key={clusterRoute.id} instanceId={clusterRoute.id} tab={tabs[section]} />;
   }
   if (path === '/deployments') {
     return <DeploymentListPage />;
@@ -333,10 +334,29 @@ function RouteView() {
   return <OverviewPage />;
 }
 
+const NAV_COLLAPSED_KEY = 'manager_nav_collapsed';
+
+function readNavCollapsed(): boolean {
+  try {
+    return localStorage.getItem(NAV_COLLAPSED_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 function Shell() {
   const { t, i18n } = useTranslation();
+  const [navCollapsed, setNavCollapsed] = useState(readNavCollapsed);
+  const changeNavCollapsed = (collapsed: boolean) => {
+    setNavCollapsed(collapsed);
+    try {
+      localStorage.setItem(NAV_COLLAPSED_KEY, collapsed ? '1' : '0');
+    } catch {
+      /* 隐私模式等无法写入时仍保留当次会话状态 */
+    }
+  };
   return (
-    <div className="shell manager-workspace">
+    <div className={`shell manager-workspace${navCollapsed ? ' manager-workspace--nav-collapsed' : ''}`}>
       <header className="topbar">
         <div className="brand">
           <img src="/logo.svg" alt={getProductName()} className="brand-logo-img" />
@@ -365,7 +385,7 @@ function Shell() {
           <UserMenu />
         </div>
       </header>
-      <Sidebar />
+      <Sidebar collapsed={navCollapsed} onCollapsedChange={changeNavCollapsed} />
       <main className="content">
         <RouteView />
       </main>

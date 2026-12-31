@@ -55,7 +55,7 @@ try {
     globalThis.clearTimeout = id => timers.delete(id) || nativeClearTimeout(id);
     globalThis.fetch = async (url, options = {}) => {
       const path = new URL(url).pathname;
-      requests.push([options.method || 'GET', path]);
+      requests.push([options.method || 'GET', path, new URL(url).search]);
       if (path.endsWith('/deployments/task-one')) return taskError ? reply(taskError, 503) : reply(task);
       if (path.endsWith('/instances/health-probe')) return probeError ? reply(probeError, 503) : reply({ probed: 2, alive: 2, dead: 0, skipped: 0 });
       if (path.endsWith('/instances/cluster-one')) {
@@ -171,7 +171,9 @@ try {
     probeError = '';
     await act(async () => findButton(renderer, 'Check connections again').props.onClick());
     assert.equal(continueButton(renderer).props.disabled, false);
-    assert.equal(requests.filter(([method, path]) => method === 'POST' && path.endsWith('/health-probe')).length, 2);
+    const probes = requests.filter(([method, path]) => method === 'POST' && path.endsWith('/health-probe'));
+    assert.equal(probes.length, 2);
+    assert.deepEqual(probes.map(([, , search]) => search), ['?cluster_id=cluster-one', '?cluster_id=cluster-one']);
   });
 
   await test('admission opens only after saving connection confirmation once', async t => {
