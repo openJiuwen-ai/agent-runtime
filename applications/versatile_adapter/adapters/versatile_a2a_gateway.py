@@ -199,9 +199,10 @@ class VersatileA2AGateway(VersatileProxy):
         所有 key 会被转为小写（如 x-user-id / userid / cust-userid）。
         此处按优先级依次查找：userid > x-user-id > cust-userid。
         """
-        for key, value in self._passed_headers.items():
-            key_lower = key.lower()
-            if key_lower in ("userid", "x-user-id", "cust-userid") and value:
+        normalized = {str(key).lower(): value for key, value in self._passed_headers.items()}
+        for key in ("userid", "x-user-id", "cust-userid"):
+            value = normalized.get(key)
+            if value:
                 return value
         return ""
 

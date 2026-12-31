@@ -272,3 +272,21 @@ class TestResultExtraction:
         gw2._process_chunk(json.dumps(_make_artifact_update("A1", "文本", append=False, last_chunk=True)), ctx)
         gw2._process_chunk(json.dumps(_make_status_update("TASK_STATE_COMPLETED")), ctx)
         assert ctx.execution_result == "文本"
+
+
+class TestExtractUserIdPriority:
+    @pytest.mark.parametrize(
+        ("headers", "expected"),
+        [
+            # 优先级 userid > x-user-id > cust-userid，与字典/请求头的出现顺序无关
+            ({"x-user-id": "u-x", "userid": "u-main", "cust-userid": "u-cust"}, "u-main"),
+            ({"cust-userid": "u-cust", "userid": "u-main"}, "u-main"),
+            ({"cust-userid": "u-cust", "x-user-id": "u-x"}, "u-x"),
+            ({"cust-userid": "u-cust"}, "u-cust"),
+            ({"x-user-id": "u-x", "userid": ""}, "u-x"),
+            ({}, ""),
+        ],
+    )
+    def test_priority_is_independent_of_header_order(self, gw, headers, expected):
+        gw._passed_headers = headers
+        assert gw._extract_user_id() == expected
