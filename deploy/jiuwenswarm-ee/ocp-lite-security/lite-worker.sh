@@ -2,9 +2,9 @@
 # Executed on the Worker via sudo. Keep privileged staging private.
 set -euo pipefail
 op=$1 cil=$2 profile=$3
-dest=/var/lib/kubelet/seccomp/jiuwenbox-lite.json
+dest=/var/lib/kubelet/seccomp/jiuwenbox-lite-seccomp.json
 work=$(mktemp -d)
-trap 'rm -f "$work/jiuwenbox_lite.cil" "$work/profile.json"; rmdir "$work"' EXIT
+trap 'rm -f "$work/jiuwenbox_lite.cil" "$work/jiuwenbox-lite-seccomp.json"; rmdir "$work"' EXIT
 cd "$work"
 modules=$(semodule -lfull)
 installed=false
@@ -27,15 +27,16 @@ extract_module() {
 if $installed; then extract_module; fi
 if [[ $op == install ]]; then
   if ! matches jiuwenbox_lite.cil "$cil"; then
-    install -m 600 "$4/lite-selinux-policy.cil" jiuwenbox_lite.cil
+    # semodule derives the existing module ID from the local CIL basename.
+    install -m 600 "$4/jiuwenbox-lite-selinux.cil" jiuwenbox_lite.cil
     matches jiuwenbox_lite.cil "$cil"
     semodule -i jiuwenbox_lite.cil
     extract_module
   fi
   if ! matches "$dest" "$profile"; then
-    install -m 600 "$4/lite-seccomp-profile.json" profile.json
-    matches profile.json "$profile"
-    install -D -m 644 profile.json "$dest"
+    install -m 600 "$4/jiuwenbox-lite-seccomp.json" jiuwenbox-lite-seccomp.json
+    matches jiuwenbox-lite-seccomp.json "$profile"
+    install -D -m 644 jiuwenbox-lite-seccomp.json "$dest"
   fi
 fi
 matches jiuwenbox_lite.cil "$cil" || { echo "SELinux module missing or differs" >&2; exit 1; }
