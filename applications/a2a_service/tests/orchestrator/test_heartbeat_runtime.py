@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import patch
 
 import pytest
 from a2a.server.events import EventQueue
@@ -146,10 +147,11 @@ async def test_agent_end_wins_when_timeout_is_waiting_for_sequence():
         conv_id="conv-race", task_id="task-race", event_queue=queue,
         redis=DelayedRedis(), interval_seconds=1, timeout_seconds=2,
     )
-    await hb.start_heartbeat("conv-race")
     try:
-        hb._sessions["conv-race"].started_monotonic -= 10
-        await asyncio.wait_for(allocating.wait(), timeout=5)
+        with patch("orchestrator.heartbeat_runtime.time") as clock:
+            clock.monotonic.side_effect = [0.0, 10.0]
+            await hb.start_heartbeat("conv-race")
+            await asyncio.wait_for(allocating.wait(), timeout=5)
         result = await hb.stop_heartbeat("conv-race", mark_end=True)
         assert result["forward_to_frontend"] is True
         assert _drain_queue(queue) == []
