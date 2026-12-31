@@ -113,6 +113,11 @@ apply_run_as_extras() { # $@=本次渲染的清单文件名
   info "runAs 注入：k8s + MODE=${DEPLOY_VARS["MODE"]} → 默认 uid/gid $uid/${gid}，Pod fsGroup $fsg"
 }
 
+# Keep preflight checks and rendering on the same template, including overrides.
+manifest_template() {
+  printf '%s/%s.template.%s' "$TEMPLATE_DIR" "${1%.*}" "${1##*.}"
+}
+
 # 渲染 TARGETS 所需清单 → conf/：只处理本次目标组件关联的模板
 # 渲染单个组件的全部清单 → conf/（供 render_templates 与 down 孤儿回收复用）
 render_component_files() { # $1=组件 → stdout: 渲染的清单文件名（空格分隔）
@@ -120,10 +125,7 @@ render_component_files() { # $1=组件 → stdout: 渲染的清单文件名（�
   local -a files=()
   mkdir -p "$CONF_DIR"
   for f in $(component_files "$comp"); do
-    case "$f" in
-      *.json) t="$TEMPLATE_DIR/${f%.json}.template.json";;
-      *)      t="$TEMPLATE_DIR/${f%.yaml}.template.yaml";;
-    esac
+    t=$(manifest_template "$f")
     [ -f "$t" ] || error "目标组件缺清单模板: $t"
     cp -f "$t" "$CONF_DIR/$f" || error "模板复制失败: $t"
     for ph in $(extract_placeholders "$t"); do

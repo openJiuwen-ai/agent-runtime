@@ -77,8 +77,8 @@ main() {
     filter_targets_by_cluster_type   # k8s 形态：基础服务复用 default 共享实例，禁在本 ns up（-n default 预置放行）；仅 up 生效
     kctl_ensure_namespace "$KCTL_NS"   # 仅 up：目标 ns/Project 缺失时自动创建；无权限降级警告继续；down 不创建
     resolve_builtin_svc_locations   # 内置基础服务实例定位（本 ns → default），渲染前执行
-    resolve_storage_class_vars      # 存储类派生（nfs-sc 在目标或集群已存在时自动填充），渲染前执行
     resolve_targets        # 可拉起依赖（redis）集群缺失时自动纳入
+    resolve_storage_class_vars  # Include volumes from automatically added components.
     info "部署目标: ${TARGETS[*]}"
     if in_array gateway "${TARGETS[@]}" || in_array agentserver "${TARGETS[@]}" || in_array runtime "${TARGETS[@]}"; then
       check_skill_publish_secret
