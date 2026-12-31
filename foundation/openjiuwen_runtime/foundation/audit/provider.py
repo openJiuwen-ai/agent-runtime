@@ -116,7 +116,7 @@ def _http_protocol() -> bool:
 
 def _logs_endpoint() -> str:
     """Logs 专用地址原样使用；只有通用 endpoint 时补上 /v1/logs。"""
-    specific = os.getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "").strip().rstrip("/")
+    specific = os.getenv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "").strip()
     if specific:
         return specific
     base = os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", "").strip().rstrip("/")
