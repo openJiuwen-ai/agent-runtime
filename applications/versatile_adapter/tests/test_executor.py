@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import pytest
 
-from a2a.types.a2a_pb2 import TASK_STATE_INPUT_REQUIRED
+from a2a.types.a2a_pb2 import TASK_STATE_CANCELED, TASK_STATE_INPUT_REQUIRED
 from a2a_facade.executor import A2aVersatileExecutor
 from dispatcher.runner import VersatileAdapterRunner
 from loguru import logger
@@ -169,3 +169,33 @@ class TestInputRequiredLogging:
             or "state=INPUT_REQUIRED" not in r["message"]
             for r in records
         )
+
+
+# ════════════════════════════════════════════════════════════════════
+# cancel：tasks/cancel 的 RequestContext 不带 message
+# ════════════════════════════════════════════════════════════════════
+
+
+class _CancelContextStub:
+    """a2a-sdk 1.0.0 的 on_cancel_task 构造 RequestContext(request=None)，
+    因此 context.message 为 None（见 SDK RequestContext.message 属性）。"""
+
+    context_id = "ctx-cancel-1"
+    task_id = "task-cancel-1"
+    message = None
+
+
+class TestCancel:
+    @staticmethod
+    @pytest.mark.asyncio
+    async def test_cancel_without_message_enqueues_canceled_state():
+        executor = A2aVersatileExecutor(runner=None)
+        queue = _EventQueueStub()
+
+        await executor.cancel(_CancelContextStub(), queue)
+
+        assert len(queue.events) == 1
+        event = queue.events[0]
+        assert event.task_id == "task-cancel-1"
+        assert event.context_id == "ctx-cancel-1"
+        assert event.status.state == TASK_STATE_CANCELED
