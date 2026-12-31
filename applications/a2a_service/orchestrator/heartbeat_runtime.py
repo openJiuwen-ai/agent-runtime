@@ -134,16 +134,23 @@ class HeartbeatRuntimeManager:
         heartbeat_type = str(heartbeat_type or "")
 
         if heartbeat_type == "end":
+            suppressed = {
+                "success": True,
+                "code": "HEARTBEAT_END_SUPPRESSED",
+                "forward_to_frontend": False,
+            }
+            if request_id in self._end_forwarded:
+                return suppressed
+            # A normal end can cancel the timeout task while Redis allocates
+            # the sequence. Claim delivery only after that await completes.
+            seq = await self._next_seq(request_id)
             async with self._lock:
                 if request_id in self._end_forwarded:
-                    return {
-                        "success": True,
-                        "code": "HEARTBEAT_END_SUPPRESSED",
-                        "forward_to_frontend": False,
-                    }
+                    return suppressed
                 self._end_forwarded.add(request_id)
+        else:
+            seq = await self._next_seq(request_id)
 
-        seq = await self._next_seq(request_id)
         frame = {
             "type": "heartbeat",
             "data": {
