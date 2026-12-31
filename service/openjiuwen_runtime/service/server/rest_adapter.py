@@ -17,6 +17,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field, SkipValidation, create_model
+from starlette.types import Receive, Scope, Send
 
 from ..envelope import Envelope
 from ..errors import ErrorCode, http_status_for
@@ -46,11 +47,21 @@ class MetadataBody(BaseModel):
 
 
 async def _sse(result: StreamResult):
-    try:
-        async for chunk in result.chunks:
-            yield f"data: {json.dumps(chunk.to_dict(), ensure_ascii=False)}\n\n"
-    finally:
-        await result.aclose()
+    async for chunk in result.chunks:
+        yield f"data: {json.dumps(chunk.to_dict(), ensure_ascii=False)}\n\n"
+
+
+class _SseResponse(StreamingResponse):
+    def __init__(self, result: StreamResult) -> None:
+        super().__init__(_sse(result), media_type="text/event-stream")
+        self._result = result
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            # Sending headers can fail before the first iteration of _sse.
+            await self._result.aclose()
 
 
 async def _wait_for_disconnect(request: Request) -> None:
@@ -257,7 +268,7 @@ class RestAdapter:
                 await request_context.close()
 
         try:
-            return StreamingResponse(_sse(result), media_type="text/event-stream")
+            return _SseResponse(result)
         except BaseException:
             await result.aclose()
             raise
