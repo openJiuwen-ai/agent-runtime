@@ -550,7 +550,7 @@ class ConfigStore:
 
     @property
     def rpc_rollout_enabled(self) -> bool:
-        return self._deploy_mode == "full" and bool(agent_rpc_secret_name())
+        return self._deploy_mode in {"full", "adx"} and bool(agent_rpc_secret_name())
 
     async def ensure_snapshot(self) -> RoutingSnapshot:
         """启动时按已提交模板对齐 RPC 暖池和候选集，不等待管理面再次同步。"""

@@ -194,7 +194,7 @@ def _env_scope_reindex(name: str) -> str:
 
 
 def _env_deploy_mode(name: str) -> str:
-    """AGENT_RUNTIME_DEPLOY_MODE 专用解析：仅显式 full|routing|subprocess，非法值启动 raise。
+    """AGENT_RUNTIME_DEPLOY_MODE 专用解析：仅显式 full|routing|subprocess|adx，非法值启动 raise。
 
     full=自建/自删 agent-server Pod（缺省，行为不变）；routing=客户 StatefulSet
     预建 + 注册，本服务只分配不建删、零 K8s API 调用（2026-10 routing 供给模式）；
@@ -206,10 +206,10 @@ def _env_deploy_mode(name: str) -> str:
     raw = (os.getenv(name) or "").strip().lower()
     if not raw:
         return "full"
-    if raw in ("full", "routing", "subprocess"):
+    if raw in ("full", "routing", "subprocess", "adx"):
         return raw
     raise ValueError(
-        f"invalid {name}={os.getenv(name)!r}: 仅接受 full|routing|subprocess（默认 full）"
+        f"invalid {name}={os.getenv(name)!r}: 仅接受 full|routing|subprocess|adx（默认 full）"
     )
 
 
@@ -220,7 +220,7 @@ class AgentRuntimeConfig:
     mode: str = "server"                       # server | local（local=fake 依赖）
     kubeconfig: str | None = None              # 空 = 集群内 ServiceAccount
     default_namespace: str = "default"
-    # agent-server Pod 供给模式（AGENT_RUNTIME_DEPLOY_MODE=full|routing|subprocess，
+    # agent-server Pod 供给模式（AGENT_RUNTIME_DEPLOY_MODE=full|routing|subprocess|adx，
     # 默认 full）：full=自建/自删；routing=客户 StatefulSet 预建 + register_pods
     # 注册，只分配不建删（零 K8s API 调用，SA 无需任何 pods 权限）；
     # subprocess=本机进程级拉起（轻量单机，无 K8s 依赖）

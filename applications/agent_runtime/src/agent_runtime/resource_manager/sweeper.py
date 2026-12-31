@@ -384,6 +384,9 @@ class ResourceSweeper:
                         await self._purge_and_notify(pod_id)
                         await self._emit(info.get("scope_id", ""), "ev_pod_dead")
                         continue
+                    if self.deploy_mode == "adx" and not pod.ready:
+                        # 入口探活会唤醒暂停实例，也不应重置连续失败计数。
+                        continue
                     await self._health_probe(pod_id, info)
                 except Exception:  # noqa: BLE001 - per-Pod 隔离，下拍重试
                     failed += 1

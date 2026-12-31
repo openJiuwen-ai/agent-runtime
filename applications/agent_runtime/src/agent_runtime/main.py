@@ -115,6 +115,13 @@ def build_resources(
     server 模式：真 Redis（from_url）+ MySQL + kubernetes_asyncio；
     local 模式：进程内 fakeredis + SQLite + FakeK8s（仅供开发调试）。
     """
+    adx = None
+    if arc.deploy_mode == "adx":
+        from .resource_manager.adx_client import AdxPodClient
+
+        if (link_mtls or LinkMTLSConfig.from_env()).enforced:
+            raise ValueError("AGENT_RUNTIME_DEPLOY_MODE=adx 与 link mTLS enforce 不兼容")
+        adx = AdxPodClient.from_env()
     if arc.mode == "local":
         import os
 
@@ -126,6 +133,8 @@ def build_resources(
         db = SQLiteHandler(
             os.getenv("AGENT_RUNTIME_SQLITE_PATH", "./agent_runtime_local.db")
         )
+        if adx is not None:
+            return redis_client, db, adx
         if arc.deploy_mode == "subprocess":
             # 轻量单机形态：进程级拉起 AgentServer（无 K8s 依赖）
             from .resource_manager.subprocess_client import SubprocessPodClient
@@ -147,6 +156,8 @@ def build_resources(
             "agent-runtime server 模式必须配置 DB"
             "（OPENJIUWEN_SERVICE_DB_TYPE=mysql|postgresql）"
         )
+    if adx is not None:
+        return redis_client, db, adx
     if arc.deploy_mode == "subprocess":
         from .resource_manager.subprocess_client import SubprocessPodClient
 
