@@ -322,6 +322,11 @@
     "unsafeText": "{{field}} contains unsafe content",
     "notInteger": "{{field}} must be an integer",
     "belowMinimum": "{{field}} must be at least {{minimum}}",
+    "aboveMaximum": "{{field}} must be at most {{maximum}}",
+    "notBoolean": "{{field}} must be on or off",
+    "notObject": "{{field}} must be an object",
+    "missingFields": "{{field}} is missing fields: {{fields}}",
+    "unknownFields": "{{field}} contains unknown fields: {{fields}}",
     "repeatMaxMin": "Maximum repeat length must be at least the minimum length",
     "windowMin": "Detection window must be at least {{minimum}}",
     "criticalMin": "Force-finish threshold must be at least the warning threshold",
@@ -1642,7 +1647,9 @@
     "periodicRefreshEnabled": "Periodic AgentServer rebuild",
     "periodicRefreshHint": "At the times below, gracefully roll AgentServer pods for this template only (drain old pods, then warm min-idle replacements). Pods from other runtime templates are not rebuilt. Prefer off-peak hours.",
     "periodicRefreshTimezone": "Timezone",
-    "periodicRefreshTimezoneHint": "IANA timezone (e.g. Asia/Shanghai, Europe/Berlin). Trigger times are wall-clock in this zone. Type to search common zones.",
+    "periodicRefreshTimezoneHint": "Select a timezone from the list. Trigger times are wall-clock in this zone.",
+    "periodicRefreshTimezoneLocal": "Timezone cannot be local. Select an IANA timezone or UTC from the list.",
+    "periodicRefreshTimezoneUnresolved": "Timezone \"{{value}}\" cannot be resolved. Select an IANA timezone or UTC from the list.",
     "periodicRefreshTimezoneRequired": "Timezone is required when periodic rebuild is enabled",
     "periodicRefreshTimes": "Trigger times",
     "periodicRefreshTimesHint": "One or more daily HH:MM values (e.g. 01:00). Each time independently rebuilds pods for this template.",
@@ -2185,7 +2192,10 @@
   "templateValidation": {
     "duplicateEnvName": "Environment variable \"{{name}}\" is duplicated. Keep only one entry, then save again.",
     "volumesNotMounted": "Volume(s) \"{{names}}\" are declared but not mounted by any container. Reference them by name in the main or Sandbox volumeMounts, or remove them from volumes.",
-    "volumeMountUndefined": "Mount name \"{{name}}\" is not defined in the runtime template volumes. Declare a matching volume first, or remove this volumeMount."
+    "volumeMountUndefined": "Mount name \"{{name}}\" is not defined in the runtime template volumes. Declare a matching volume first, or remove this volumeMount.",
+    "periodicRefreshTimezoneLocal": "Timezone cannot be local. Select an IANA timezone or UTC from the list.",
+    "periodicRefreshTimezoneUnresolved": "Timezone \"{{value}}\" cannot be resolved. Select an IANA timezone or UTC from the list.",
+    "periodicRefreshTimezoneType": "Timezone must be an IANA name or UTC."
   },
   "templateRefEditor": {
     "templatesFailedToLoadRefreshTo": "Templates failed to load. Refresh to retry.",

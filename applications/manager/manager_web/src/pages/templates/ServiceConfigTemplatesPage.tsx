@@ -27,6 +27,7 @@ import {
 import { useRouter } from '../../router';
 import { runtimeCatalogPath, runtimeClusterReturnPath } from '../../utils/runtimeResourceNavigation';
 import { formI18nMessage } from '../../utils/formI18n';
+import { templateValidationMessage } from '../../utils/templateValidation';
 import {
   downloadJson,
   exportFilename,
@@ -200,7 +201,7 @@ export function ServiceConfigTemplatesPage({
             console.debug('service config import JSON parse failed', err);
             toast('danger', t('errors.invalidJson'));
           } else {
-            const localized = formI18nMessage(err, t);
+            const localized = formI18nMessage(err, t) ?? templateValidationMessage(err, t);
             toast(
               'danger',
               localized

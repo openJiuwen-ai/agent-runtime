@@ -1,4 +1,5 @@
 import i18n from '../i18n';
+import { localizeContractDetail } from '../utils/contractErrorI18n';
 import {
   clearFederationSession, PENDING_SERVER_CONNECTION, setFederationToken, setLoginConnection,
 } from '../auth/federation/session';
@@ -202,16 +203,25 @@ function localizeValidationItem(item: FastApiValidationErrorItem): string {
   return String(item.msg || '').trim().replace(/^Value error,\s*/i, '');
 }
 
+function localizeContractError(detail: unknown): string | undefined {
+  return localizeContractDetail(detail, (key, options) => i18n.t(key, options));
+}
+
 /** 将 FastAPI / Pydantic 的 detail（string | object[]）转为可读文案。 */
 export function formatApiErrorDetail(detail: unknown): string {
   if (detail == null) return '';
+  const contract = localizeContractError(detail);
+  if (contract) return contract;
   if (typeof detail === 'string') return detail.trim();
   if (Array.isArray(detail)) {
     const messages = detail
       .map((item) => {
-        if (typeof item === 'string') return item.trim();
+        if (typeof item === 'string') {
+          return localizeContractError(item) ?? item.trim();
+        }
         if (item && typeof item === 'object' && 'msg' in item) {
-          return localizeValidationItem(item as FastApiValidationErrorItem);
+          const msg = String((item as FastApiValidationErrorItem).msg || '');
+          return localizeContractError(msg) ?? localizeValidationItem(item as FastApiValidationErrorItem);
         }
         return '';
       })

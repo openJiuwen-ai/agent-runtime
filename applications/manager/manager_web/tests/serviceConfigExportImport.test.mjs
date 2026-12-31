@@ -238,6 +238,30 @@ test('templateToWire exports init marks only when configured (ordered)', () => {
   assert.deepEqual(withInit.sidecar_container_ids, ['a', 'b']);
 });
 
+test('parseConfigSyncImport rejects local or unresolved timezone', () => {
+  const base = {
+    templates: [{
+      template_name: 'tz-import',
+      main_container_id: 'c-1',
+      periodic_refresh_enabled: true,
+      periodic_refresh_times: ['01:00'],
+      periodic_refresh_timezone: 'local',
+    }],
+    containers: [{ container_id: 'c-1', name: 'agent', image: 'example/agent:dev' }],
+  };
+  assert.throws(
+    () => parseConfigSyncImport(base),
+    (err) => err instanceof FormI18nError && err.key === 'serviceConfigTemplate.periodicRefreshTimezoneLocal',
+  );
+  base.templates[0].periodic_refresh_timezone = 'Asia/asss';
+  assert.throws(
+    () => parseConfigSyncImport(base),
+    (err) => err instanceof FormI18nError
+      && err.key === 'serviceConfigTemplate.periodicRefreshTimezoneUnresolved'
+      && err.params?.value === 'Asia/asss',
+  );
+});
+
 test('parseConfigSyncImport rejects invalid structure with FormI18nError keys', () => {
   assert.throws(
     () => parseConfigSyncImport([]),
