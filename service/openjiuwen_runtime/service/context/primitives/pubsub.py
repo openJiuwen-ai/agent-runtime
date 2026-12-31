@@ -31,19 +31,22 @@ class PubSub:
     async def _subscribe(self, channel: str) -> AsyncIterator[dict]:
         ch = self._chan(channel)
         pubsub = self._redis.pubsub()
-        await pubsub.subscribe(ch)
+        # subscribe 取得连接后也可能失败或被取消，外层 finally 始终归还连接。
         try:
-            async for msg in pubsub.listen():
-                if msg.get("type") == "message":
-                    raw = msg.get("data")
-                    if isinstance(raw, (bytes, bytearray)):
-                        raw = raw.decode()
-                    yield json.loads(raw) if raw else {}
-        finally:
+            await pubsub.subscribe(ch)
             try:
-                await pubsub.unsubscribe(ch)
-            except Exception:  # noqa: BLE001 - 订阅清理容错
-                pass
+                async for msg in pubsub.listen():
+                    if msg.get("type") == "message":
+                        raw = msg.get("data")
+                        if isinstance(raw, (bytes, bytearray)):
+                            raw = raw.decode()
+                        yield json.loads(raw) if raw else {}
+            finally:
+                try:
+                    await pubsub.unsubscribe(ch)
+                except Exception:  # noqa: BLE001 - 订阅清理容错
+                    pass
+        finally:
             close = getattr(pubsub, "aclose", None) or getattr(pubsub, "close", None)
             if close is not None:
                 try:
