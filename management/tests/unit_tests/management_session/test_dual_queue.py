@@ -40,3 +40,44 @@ async def test_maxsize() -> None:
     with pytest.raises(asyncio.TimeoutError):
         await asyncio.wait_for(q.put_system(2), timeout=0.1)
     q.mark_closed()
+
+
+@pytest.mark.asyncio
+async def test_cancelled_get_cannot_consume_later_messages() -> None:
+    q: PriorityDualAsyncQueues[str] = PriorityDualAsyncQueues(1, 1)
+    reader = asyncio.create_task(q.get())
+    await asyncio.sleep(0)
+    reader.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await reader
+
+    await q.put_user("u1")
+    await q.put_system("s1")
+    await asyncio.sleep(0)
+    assert (q.system_qsize(), q.user_qsize()) == (1, 1)
+    assert await q.get() == "s1"
+    assert await q.get() == "u1"
+
+
+@pytest.mark.asyncio
+async def test_simultaneous_arrivals_preserve_user_fifo() -> None:
+    q: PriorityDualAsyncQueues[str] = PriorityDualAsyncQueues(1, 2)
+    reader = asyncio.create_task(q.get())
+    await asyncio.sleep(0)
+    await q.put_user("u1")
+    await q.put_user("u2")
+    await q.put_system("s1")
+
+    assert await asyncio.wait_for(reader, timeout=1) == "s1"
+    assert await q.get() == "u1"
+    assert await q.get() == "u2"
+
+
+@pytest.mark.asyncio
+async def test_close_wakes_blocked_reader() -> None:
+    q: PriorityDualAsyncQueues[str] = PriorityDualAsyncQueues(1, 1)
+    reader = asyncio.create_task(q.get())
+    await asyncio.sleep(0)
+    q.mark_closed()
+    with pytest.raises(RuntimeError, match="closed and empty"):
+        await asyncio.wait_for(reader, timeout=1)

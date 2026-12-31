@@ -114,7 +114,7 @@ flowchart TB
 | `service_manager.py` | 双队列消费循环、用户消息独立 task 路由、`_pick_or_create` 亲和/选实例/新 deploy、`_bootstrap_min_idle`、autoscale、session 与 service 空闲计时器、`_fail` 写错误。 |
 | `service_handler.py` | `ServiceHandler`：`deploy`→`on_pod_ready`、`invoke_channel`→`channel.send`、`dispatch_inbound_chunk` 按 `request_id` 写回、`delete` 先关通道再删资源。 |
 | `session_handler.py` | `SessionHandler`：会话内 `BoundedSemaphore` + `invoke_channel`。 |
-| `dual_queue.py` | 系统优先的 `get()`：先 `drain` 系统队列，再与阻塞用户队列用 `asyncio.wait(FIRST_COMPLETED)`。 |
+| `dual_queue.py` | `get()` 优先读取系统队列，再读取用户队列。两侧都为空时等待入队或关闭通知，取消等待不会留下后台取消息的任务。 |
 | `router.py` | `ServiceRouter`：`session_id -> service_id`；`SessionRouter`：`request_id -> session_id`（在 ServiceHandler 上用于下行匹配）。 |
 | `ws_client_channel.py` | `WSServiceMessageChannel`：`serialize_request_payload` / `wire_dict` 上行业务、`ensure_connected`、`on_pod_ready` 中预建链、`send` 内等待 `is_completed` 与 `cancel`、`close`。 |
 | `k8s_service_handler.py` | `K8sServiceHandler` 创建/等待 Pod Ready、`cleanup_all_agentserver_pods` 按 label 批量删 Pod；`K8sDeployController` 适配 `IDeployController`、`PodDeployInfo`。 |
