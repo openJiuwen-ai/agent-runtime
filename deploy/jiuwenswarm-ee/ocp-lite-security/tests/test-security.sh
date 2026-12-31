@@ -2,6 +2,10 @@
 # Offline smoke test. Never contact a cluster or change host policy.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The concrete CIL namespace determines the type requested by the sidecar.
+block=$(awk '$1 == "(block" && $2 !~ /_base$/ {print $2}' jiuwenbox-lite-selinux.cil)
+[[ $block == jiuwenbox_lite_selinux ]]
+grep -Fq "JIUWENBOX_LITE_SELINUX_TYPE=\"$block.process\"" ../.env.example
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export LOG="$tmp/log"
@@ -10,7 +14,7 @@ cat > "$tmp/oc" <<'EOF'
 echo "$*" >> "$LOG"
 case "$*" in
   *"apply -f -"*) cat >> "$LOG";;
-  *"get scc jiuwenbox-lite-scc -o json"*) echo '{"seccompProfiles":["localhost/jiuwenbox-lite.json"]}';;
+  *"get scc jiuwenbox-lite-scc -o json"*) echo '{"seccompProfiles":["localhost/jiuwenbox-lite-seccomp.json"]}';;
   *"get rolebindings"*) echo '{"items":[{"roleRef":{"name":"jiuwenbox-lite-scc-use"}}]}';;
   *"delete --ignore-not-found -f -"*) cat >> "$LOG";;
   *"get secret"*) echo kubernetes.io/dockerconfigjson;;
@@ -58,8 +62,8 @@ case "$1" in
 esac
 EOF
 chmod +x "$tmp/"{getenforce,semodule}
-cil=$(sha256sum lite-selinux-policy.cil | cut -d' ' -f1)
-profile=$(sha256sum lite-seccomp-profile.json | cut -d' ' -f1)
+cil=$(sha256sum jiuwenbox-lite-selinux.cil | cut -d' ' -f1)
+profile=$(sha256sum jiuwenbox-lite-seccomp.json | cut -d' ' -f1)
 for op in install install verify; do
   bash "$tmp/worker" "$op" "$cil" "$profile" "$PWD"
 done
