@@ -19,7 +19,7 @@ import { isValidUnixAbsPath } from '../../utils/path';
 import { findUnsafeTextField } from '../../utils/safeText';
 import { collectPages } from '../../utils/overview';
 import {
-  COMMON_TIMEZONES,
+  timezoneSelectOptions,
   foldPodLabelRows,
   intFieldProblem,
   normalizePeriodicRefreshTimes,
@@ -742,19 +742,16 @@ export function ServiceConfigTemplateModal({ open, template, copyFrom, onClose, 
                       <FieldLabel required={form.periodic_refresh_enabled}>
                         {t('serviceConfigTemplate.periodicRefreshTimezone')}
                       </FieldLabel>
-                      <input
+                      <select
                         className="input"
-                        list={`${fieldId}-tz-list`}
                         aria-label={t('serviceConfigTemplate.periodicRefreshTimezone')}
-                        value={form.periodic_refresh_timezone}
+                        value={form.periodic_refresh_timezone || 'Asia/Shanghai'}
                         onChange={(e) => update('periodic_refresh_timezone', e.target.value)}
-                        placeholder="Asia/Shanghai"
-                      />
-                      <datalist id={`${fieldId}-tz-list`}>
-                        {COMMON_TIMEZONES.map((tz) => (
-                          <option key={tz} value={tz} />
+                      >
+                        {timezoneSelectOptions(form.periodic_refresh_timezone).map((tz) => (
+                          <option key={tz} value={tz}>{tz}</option>
                         ))}
-                      </datalist>
+                      </select>
                       <p className="runtime-template-field__hint">{t('serviceConfigTemplate.periodicRefreshTimezoneHint')}</p>
                     </div>
                     <div className="runtime-template-field">
