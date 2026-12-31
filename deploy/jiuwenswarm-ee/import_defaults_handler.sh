@@ -34,7 +34,8 @@ _defaults_tcp_ok() { # $1=host $2=port
 _defaults_nodeport() { # $1=db_type → stdout: host:port 或空
   local db_type="$1" cli svc_name ns host port json
   cli=$(_defaults_cli) || return 1
-  ns="${DEPLOY_VARS["BASE_SVC_NS"]:-default}"
+  # Look up the Service in the same namespace as the selected built-in database.
+  ns=$(component_ns "$db_type") || return 1
   case "$db_type" in
     mariadb) svc_name=mariadb-nodeport;;
     mysql)   svc_name=mysql-nodeport;;
