@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import time
 from collections import deque
@@ -167,6 +168,9 @@ def request_metrics_middleware(
                 if not ok:
                     detail = str(getattr(response, "error_message", "") or "")
             return result
+        except asyncio.CancelledError:
+            ok, error_code, detail = False, "CANCELLED", "Request cancelled"
+            raise
         except Exception as exc:  # noqa: BLE001 - 防御：信封构造前抛错的极端路径
             ok, error_code, detail = False, "INTERNAL", f"{type(exc).__name__}: {exc}"
             raise
