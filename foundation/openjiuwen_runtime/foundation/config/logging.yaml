@@ -21,6 +21,10 @@ handlers:
     filename: logs/deployment_service.log
     maxBytes: 10485760
     backupCount: 20
+    # Optional limits apply at rotation and require positive maxBytes and backupCount.
+    # Set either to zero to disable that limit. Only numbered backups are removed.
+    maxAgeDays: 0       # archive age in days
+    maxTotalBytes: 0    # active file plus compressed archives, in bytes
     encoding: utf-8
 
 root:
