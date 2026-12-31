@@ -71,9 +71,14 @@ class StreamQueue:
         await self._ensure_group(stream, group)
 
         # 1) 排干本 consumer 的 pending（未 ack 重投）
-        pending = await self._redis.xreadgroup(group, consumer, {key: "0"}, count=count)
-        for _stream_name, messages in pending:
-            for msg_id, fields in messages:
+        cursor: str | bytes = "0"
+        while True:
+            pending = await self._redis.xreadgroup(group, consumer, {key: cursor}, count=count)
+            if not pending or not pending[0][1]:
+                break
+            # XREADGROUP returns pending IDs strictly after the cursor, even if a previous item is unacked.
+            for msg_id, fields in pending[0][1]:
+                cursor = msg_id
                 yield self._to_item(key, group, msg_id, fields)
 
         # 2) 读新消息
