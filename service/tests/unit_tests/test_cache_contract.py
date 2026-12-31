@@ -147,17 +147,18 @@ async def test_cache_rejects_values_over_utf8_size_limit(kind):
 
 @pytest.mark.unit
 async def test_redis_cache_is_shared_and_clear_is_namespaced():
-    server = fakeredis.aioredis.FakeServer()
-    redis_a = fakeredis.aioredis.FakeRedis(server=server)
+    server = fakeredis.FakeServer()
+    entry_count = 150
+    redis_a = fakeredis.aioredis.FakeRedis(server=server, max_connections=entry_count)
     redis_b = fakeredis.aioredis.FakeRedis(server=server)
     users = RedisCacheBackend(redis_a, prefix="users", default_ttl=None)
     sessions = RedisCacheBackend(redis_b, prefix="sessions", default_ttl=None)
     users_replica = RedisCacheBackend(redis_b, prefix="users", default_ttl=None)
-    await asyncio.gather(*(users.set(str(index), str(index)) for index in range(150)))
+    await asyncio.gather(*(users.set(str(index), str(index)) for index in range(entry_count)))
     await sessions.set("7", "active")
 
     assert await users_replica.get("7") == "7"
-    assert await users.clear_namespace() == 150
+    assert await users.clear_namespace() == entry_count
     assert await users_replica.get("7") is None
     assert await sessions.get("7") == "active"
 
