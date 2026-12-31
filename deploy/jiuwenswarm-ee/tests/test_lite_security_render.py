@@ -16,8 +16,8 @@ import unittest
 from pathlib import Path
 
 TOOL_DIR = Path(__file__).resolve().parents[1]
-TYPE = "jiuwenbox_lite.process"
-PROFILE = "jiuwenbox-lite.json"
+TYPE = "jiuwenbox_lite_selinux.process"
+PROFILE = "jiuwenbox-lite-seccomp.json"
 
 BASE_ENV = """\
 NAMESPACE="zgs"
@@ -123,8 +123,8 @@ class LiteSecurityRenderTest(unittest.TestCase):
                          ["SANDBOX_TYPE=off"])
         example = [
             '# SANDBOX_TYPE="jiuwenbox-lite"',
-            '# JIUWENBOX_LITE_SELINUX_TYPE="jiuwenbox_lite.process"',
-            '# JIUWENBOX_LITE_SECCOMP_LOCALHOST="jiuwenbox-lite.json"',
+            '# JIUWENBOX_LITE_SELINUX_TYPE="jiuwenbox_lite_selinux.process"',
+            '# JIUWENBOX_LITE_SECCOMP_LOCALHOST="jiuwenbox-lite-seccomp.json"',
         ]
         start = lines.index(example[0])
         self.assertEqual(lines[start:start + len(example)], example)
@@ -226,10 +226,10 @@ class LiteSecurityRenderTest(unittest.TestCase):
     def test_invalid_combinations_render_nonzero(self):
         cases = [
             dict(mode="full", stage="off",
-                 extra="JIUWENBOX_LITE_SELINUX_TYPE=jiuwenbox_lite.process\n",
+                 extra="JIUWENBOX_LITE_SELINUX_TYPE=jiuwenbox_lite_selinux.process\n",
                  cluster_type="k8s", sandbox_type="jiuwenbox"),
             dict(mode="full", stage="off",
-                 extra="JIUWENBOX_LITE_SELINUX_TYPE=jiuwenbox_lite.process\n",
+                 extra="JIUWENBOX_LITE_SELINUX_TYPE=jiuwenbox_lite_selinux.process\n",
                  sandbox_type="off"),
             dict(mode="full", stage="off",
                  extra=f"JIUWENBOX_LITE_SECCOMP_LOCALHOST={PROFILE}\n"),
