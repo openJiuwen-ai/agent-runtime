@@ -17,7 +17,7 @@ from pathlib import Path
 
 TOOL_DIR = Path(__file__).resolve().parents[1]
 TYPE = "jiuwenbox_lite.process"
-PROFILE = "jiuwenbox-lite.json"
+PROFILE = "jiuwenbox-lite-seccomp.json"
 
 BASE_ENV = """\
 NAMESPACE="zgs"
@@ -124,7 +124,7 @@ class LiteSecurityRenderTest(unittest.TestCase):
         example = [
             '# SANDBOX_TYPE="jiuwenbox-lite"',
             '# JIUWENBOX_LITE_SELINUX_TYPE="jiuwenbox_lite.process"',
-            '# JIUWENBOX_LITE_SECCOMP_LOCALHOST="jiuwenbox-lite.json"',
+            '# JIUWENBOX_LITE_SECCOMP_LOCALHOST="jiuwenbox-lite-seccomp.json"',
         ]
         start = lines.index(example[0])
         self.assertEqual(lines[start:start + len(example)], example)

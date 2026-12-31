@@ -10,7 +10,7 @@ cat > "$tmp/oc" <<'EOF'
 echo "$*" >> "$LOG"
 case "$*" in
   *"apply -f -"*) cat >> "$LOG";;
-  *"get scc jiuwenbox-lite-scc -o json"*) echo '{"seccompProfiles":["localhost/jiuwenbox-lite.json"]}';;
+  *"get scc jiuwenbox-lite-scc -o json"*) echo '{"seccompProfiles":["localhost/jiuwenbox-lite-seccomp.json"]}';;
   *"get rolebindings"*) echo '{"items":[{"roleRef":{"name":"jiuwenbox-lite-scc-use"}}]}';;
   *"delete --ignore-not-found -f -"*) cat >> "$LOG";;
   *"get secret"*) echo kubernetes.io/dockerconfigjson;;
@@ -58,8 +58,8 @@ case "$1" in
 esac
 EOF
 chmod +x "$tmp/"{getenforce,semodule}
-cil=$(sha256sum lite-selinux-policy.cil | cut -d' ' -f1)
-profile=$(sha256sum lite-seccomp-profile.json | cut -d' ' -f1)
+cil=$(sha256sum jiuwenbox-lite-selinux.cil | cut -d' ' -f1)
+profile=$(sha256sum jiuwenbox-lite-seccomp.json | cut -d' ' -f1)
 for op in install install verify; do
   bash "$tmp/worker" "$op" "$cil" "$profile" "$PWD"
 done

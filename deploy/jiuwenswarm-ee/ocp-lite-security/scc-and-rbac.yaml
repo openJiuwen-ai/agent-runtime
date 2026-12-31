@@ -82,7 +82,7 @@ items:
       # allows runtime/default for ordinary containers and the Localhost profile
       # for the lite sidecar; unconfined is deliberately not allowed.
       - runtime/default
-      - localhost/jiuwenbox-lite.json
+      - localhost/jiuwenbox-lite-seccomp.json
     supplementalGroups:
       type: RunAsAny
     # userNamespaceLevel is omitted on purpose: AllowHostLevel is the OCP 4.22

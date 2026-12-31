@@ -130,20 +130,20 @@ try {
     row.security_context = {
       ...row.security_context,
       seLinuxOptions: { type: 'jiuwenbox_lite.process' },
-      seccompProfile: { type: 'Localhost', localhostProfile: 'jiuwenbox-lite.json' },
+      seccompProfile: { type: 'Localhost', localhostProfile: 'jiuwenbox-lite-seccomp.json' },
     };
     const form = containerTemplateForm(row);
     form.cpu_request = '750m';
     const result = containerTemplateBody(form, row);
     assert.deepEqual(result.security_context.seLinuxOptions, { type: 'jiuwenbox_lite.process' });
-    assert.deepEqual(result.security_context.seccompProfile, { type: 'Localhost', localhostProfile: 'jiuwenbox-lite.json' });
+    assert.deepEqual(result.security_context.seccompProfile, { type: 'Localhost', localhostProfile: 'jiuwenbox-lite-seccomp.json' });
   });
   test('switching seccomp type away from Localhost clears localhostProfile but keeps seLinuxOptions', () => {
     const row = source();
     row.security_context = {
       ...row.security_context,
       seLinuxOptions: { type: 'jiuwenbox_lite.process' },
-      seccompProfile: { type: 'Localhost', localhostProfile: 'jiuwenbox-lite.json' },
+      seccompProfile: { type: 'Localhost', localhostProfile: 'jiuwenbox-lite-seccomp.json' },
     };
     const form = containerTemplateForm(row);
     form.seccomp_type = 'Unconfined';

@@ -130,9 +130,9 @@ def test_lite_security_stage_a_and_b_parse(monkeypatch):
     assert cfg.seccomp_localhost_profile is None
     assert cfg.approved_image == "sandbox:0.0.1@sha256:abc"
 
-    monkeypatch.setenv("AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST", "jiuwenbox-lite.json")
+    monkeypatch.setenv("AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST", "jiuwenbox-lite-seccomp.json")
     cfg = AgentRuntimeConfig.from_env().lite_security
-    assert cfg.seccomp_localhost_profile == "jiuwenbox-lite.json"
+    assert cfg.seccomp_localhost_profile == "jiuwenbox-lite-seccomp.json"
 
 
 @pytest.mark.parametrize("env,match", [

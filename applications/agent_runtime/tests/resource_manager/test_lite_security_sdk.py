@@ -16,7 +16,7 @@ from agent_runtime.config import LiteSecurityApproval
 from agent_runtime.resource_manager.k8s import RealK8sPodClient
 
 TYPE = "jiuwenbox_lite.process"
-PROFILE = "jiuwenbox-lite.json"
+PROFILE = "jiuwenbox-lite-seccomp.json"
 IMAGE = "sandbox:0.0.1@sha256:abcd"
 POLICY_PATH = (
     "/app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml")

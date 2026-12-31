@@ -1119,7 +1119,7 @@ def test_reject_material_helper_name_collision(name):
 from agent_runtime.config import LiteSecurityApproval  # noqa: E402
 
 LITE_TYPE = "jiuwenbox_lite.process"
-LITE_PROFILE = "jiuwenbox-lite.json"
+LITE_PROFILE = "jiuwenbox-lite-seccomp.json"
 LITE_IMAGE = "sandbox:0.0.1@sha256:abcd"
 LITE_POLICY_PATH = (
     "/app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml")
