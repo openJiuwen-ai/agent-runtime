@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from unittest.mock import AsyncMock
 
 import pytest
 
@@ -270,6 +271,47 @@ async def test_job_runner_tick_timeout_aborts_stuck_tick():
     assert elapsed < 5  # 没有被 60s sleep 拖住
     assert started.is_set()  # tick 确实进入过（是超时取消，不是没执行）
     assert runner._coordinator.released is True  # 超时路径也放锁
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("timeout", [None, 60.0])
+async def test_cancelled_tick_is_aborted_and_releases_claim(timeout):
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+    coordinator = _StubCoordinator()
+    redis = AsyncMock()
+    redis.time.return_value = (1_700_000_000, 0)
+
+    async def tick() -> None:
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    runner = JobRunner(
+        name="cancel-job",
+        schedule=IntervalSchedule(1),
+        coordinator=coordinator,
+        on_tick=tick,
+        instance_id="test-instance",
+        redis=redis,
+        run_on_start=True,
+        tick_timeout_sec=timeout,
+    )
+    await runner.start()
+    try:
+        await asyncio.wait_for(started.wait(), timeout=2)
+    finally:
+        await runner.stop()
+
+    stats = runner.snapshot()
+    assert cancelled.is_set()
+    assert not stats["running"]
+    assert coordinator.released
+    assert stats["ticks"] == stats["aborted_ticks"] == 1
+    assert stats["ok_ticks"] == stats["error_ticks"] == stats["timedout_ticks"] == 0
 
 
 @pytest.mark.unit
