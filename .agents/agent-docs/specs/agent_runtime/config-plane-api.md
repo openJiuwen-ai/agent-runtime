@@ -18,6 +18,8 @@ files:
   - applications/manager/manager_server/src/manager_server/core/application_config/memory_fields.py
   - applications/manager/manager_server/src/manager_server/core/application_config/memory_native.py
   - applications/manager/manager_server/src/manager_server/core/application_config/memory_service.py
+  - applications/manager/manager_server/src/manager_server/core/config_version/cluster_snapshots.py
+  - applications/manager/manager_server/src/manager_server/core/config_version/cluster_version_service.py
   - applications/manager/manager_server/src/manager_server/routers/application_config_routers.py
   - applications/manager/manager_server/src/manager_server/manager_config_push/client.py
 created: 2026-09-04
@@ -1487,11 +1489,13 @@ Pod 的 `/apply` 返回 400 或 422 时，Runtime 记录拒绝该发布号的 Po
 
 前缀为 `/api/v1/{cluster_id}/memory-service`。原有 Gateway 客户端开关仍由独立的 `memory` 接口管理。当前配置、历史查询、原生配置解析及配置编辑均在访问 Runtime 前核对集群，缺失时返回 `404 CLUSTER_NOT_FOUND`。
 
+集群工作台请求带 `X-Manager-Config-Draft: 1` 时，GET `/config` 的 `profiles` 读取当前用户集群草稿中的 `other_config_snapshot.memory_service`；PUT / DELETE / rollback 只更新该草稿，不写 `pod_config_profile`、不创建 `pod_config_release`、也不推送 Runtime。预览仍按实时 Schema 与 Pod 状态计算。集群发布把草稿中的记忆声明冻结进版本快照；集群下发把声明写回 `pod_config_profile`，声明变化时创建新的 Memory 发布并推送。旧版本快照缺少 `memory_service` 时，下发保持现网记忆声明不变。Pod 重启和滚动重启仍是即时运维操作。不带草稿头的调用保持原有立即发布行为，供心跳清理和兼容调用使用。
+
 | 方法和路径 | 参数与语义 |
 |---|---|
 | GET `/config` | 返回当前声明、脱敏模板选项、版本与 Pod 状态，透传 `expected_replicas`、`rollout_in_progress`，另含 `schema_source`、`schema_hash`、`schema_consistent`、`schema_reason` 和 `publish_allowed`。离线时 `online=false`，保留最近观测的版本和状态。传 `include_fields=true` 附带 `schema`，字段定义只在 `schema.properties` 返回。`limit=0`（默认）省略发布列表。打开发布历史时传 `limit`（1～100）和 `offset`，按发布版本倒序分页。列表中的当前发布与页面顶部使用同一份实时状态。 |
 | GET `/config?release_id=…` | 仅从当前集群的发布记录读取指定版本，返回 `history`（完整历史声明数组）。无匹配记录返回 404 `RELEASE_NOT_FOUND`。不访问 Runtime，也不查询模板和发布列表。 |
-| PUT `/profiles/{cluster\|pod}/{key}` | JSON 包含 `expected_revision`（新建为 0）、整份本层 `spec` 和可选的高级参数对象 `advanced`。集群键为集群 ID，单 Pod 键为名称，Deployment 必须同时传当前 `pod_uid`。省略原覆盖项即恢复继承。单 Pod 合并 `spec` 与 `advanced` 后不得为空，空覆盖返回 `400 INVALID_POD_OVERRIDE`，撤销全部覆盖使用 DELETE。单 Pod 历史回填使用当前编辑版本走此接口。 |
+| PUT `/profiles/{cluster\|pod}/{key}` | JSON 包含 `expected_revision`（新建为 0）、整份本层 `spec` 和可选的高级参数对象 `advanced`。集群键为集群 ID，单 Pod 键为名称，Deployment 必须同时传当前 `pod_uid`。省略原覆盖项即恢复继承。单 Pod 合并 `spec` 与 `advanced` 后不得为空，空覆盖返回 `400 INVALID_POD_OVERRIDE`，撤销全部覆盖使用 DELETE。单 Pod 历史回填使用当前编辑版本走此接口。带草稿头时确认保存只写入集群草稿。 |
 | DELETE `/profiles/pod/{key}` | 查询参数传 `expected_revision`，撤销该 Pod 全部覆盖。 |
 | POST `/rollback` | JSON 传 `release_id`，替换所有配置层，忽略失效的临时 UID，按当前模板解析并校验启用态。 |
 | POST `/pods/{name}/restart` | 仅重建指定 Pod。名称须符合 DNS 子域名格式且不超过 253 个字符，非法名称返回 `400 INVALID_POD_NAME`。透传 `404 UNKNOWN_POD`、`409 POD_CHANGED`、`409 POD_BUSY` 和 `409 ROLLOUT_IN_PROGRESS`，滚动期间保留未就绪副本的恢复入口。 |
@@ -1499,9 +1503,9 @@ Pod 的 `/apply` 返回 400 或 422 时，Runtime 记录拒绝该发布号的 Po
 
 「记忆配置 → 实例与灰度」仅在 `online=true` 且 `expected_replicas > 1` 时展示「滚动重启」。建议先重启一个 Pod，确认已达到目标版本且状态为 `synced`，再确认全量滚动。页面刷新 Pod 列表观察收敛，关闭页面不影响 K8s 推进。副本回退至上次可用配置后即使已 Ready，仍按上报的 `apply_failed` 展示。
 
-当前配置查询、预览与确认各自调用一次 `/pods?include_schema=true`。Manager 发出的 GET 不带请求体。查询只计算当前状态，不写发布表或触发下发。提交事务后推送。已有发布记录的集群由心跳通过普通 `/pods` 查询版本、补推和更新发布状态。没有发布记录时心跳跳过 Memory 控制面查询，管理台仍可主动读取实时 Schema 并按 Runtime 的 `max_existing_revision` 首次接管。
+当前配置查询、预览与确认各自调用一次 `/pods?include_schema=true`。Manager 发出的 GET 不带请求体。查询只计算当前状态，不写发布表或触发下发。不带草稿头时，提交事务后推送。带草稿头时，确认只保存集群草稿，集群下发后再写发布表并推送。已有发布记录的集群由心跳通过普通 `/pods` 查询版本、补推和更新发布状态。没有发布记录时心跳跳过 Memory 控制面查询，管理台仍可主动读取实时 Schema 并按 Runtime 的 `max_existing_revision` 首次接管。
 
-Schema 来源依次为 Runtime 实时查询（`runtime`）及当前 Manager 进程按数据库和集群保存的上次一致结果（`cache`）。两者均不可用时来源为 `none`，Schema 为 null，仍可查看原声明和编辑本地原生草稿。仅实时查询一致且副本在线时允许预览与手工发布。混跑、缺副本、`schema_result` 缺失、为 null 或格式异常 或 Runtime 离线时，手工发布返回 503，禁止使用缓存授权发布。已有模板禁用、临时 UID 清理、心跳补推与对账继续工作。
+Schema 来源依次为 Runtime 实时查询（`runtime`）及当前 Manager 进程按数据库和集群保存的上次一致结果（`cache`）。两者均不可用时来源为 `none`，Schema 为 null，仍可查看原声明和编辑本地原生草稿。仅实时查询一致且副本在线时允许预览与保存。混跑、缺副本、`schema_result` 缺失、为 null 或格式异常 或 Runtime 离线时，手工发布返回 503，禁止使用缓存授权发布。已有模板禁用、临时 UID 清理、心跳补推与对账继续工作。
 
 保存、撤销与整服务恢复均先传 `dry_run=true`（DELETE 用查询参数，其余用请求体）。预览不写库、不下发，返回脱敏模板解析结果 `templates`、逐 Pod 影响 `pods`、`counts` 和按配置层列出的 `diff`。每层含 `before`、`after` 和 `changes`，每项的 `action` 为 `added`、`modified`、`deleted` 或 `reset`。集群层省略原有参数时按 Schema 默认值展示「恢复默认」。替换集群层保留单 Pod 覆盖。
 

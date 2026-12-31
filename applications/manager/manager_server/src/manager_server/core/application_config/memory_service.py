@@ -70,6 +70,24 @@ class ReleaseDraft:
     report: dict | None = None
 
 
+def profile_snapshot_item(row):
+    item = {key: row.get(key) for key in FIELDS}
+    refs = row.get("template_refs") or {}
+    if refs:
+        item["template_refs"] = refs
+    return item
+
+
+def profile_identity(row):
+    return (
+        row.get("target_type"),
+        row.get("target_key"),
+        row.get("pod_uid"),
+        bool(row.get("ephemeral")),
+        row.get("spec") or {},
+    )
+
+
 def template_refs(spec, bindings):
     result = {key: spec[name] for name, key in bindings.items() if name in spec}
     aliases = {name: key for name, key in bindings.items() if name in spec and name != key}
@@ -441,7 +459,7 @@ class MemoryService:
                     schema_source="runtime" if consistent else "cache" if doc else "none",
                     schema_reason=None if consistent else live.get("reason", "schema_unavailable"))
 
-    async def edit(self, request: MemoryEdit):
+    async def edit(self, request: MemoryEdit, *, workspace=None):
         cid, target, key = request.cid, request.target, request.key
         patch, uid, rollback = request.patch, request.uid, request.rollback
         cleanup, dry_run = request.cleanup, request.dry_run
@@ -452,7 +470,10 @@ class MemoryService:
             await self.require_cluster(read, cid)
             history = await self.history(read, cid, rollback) if rollback else []
             old = await self.latest(read, cid)
-        baseline = old.profiles_spec_snapshot if old else []
+        if workspace is not None:
+            baseline = [dict(item) for item in workspace["profiles"] if isinstance(item, dict)]
+        else:
+            baseline = old.profiles_spec_snapshot if old else []
         # Read the live contract on every edit, before acquiring any DB locks.
         fields, bindings = {}, {}
         if not cleanup:
@@ -485,6 +506,7 @@ class MemoryService:
             if change is not None:
                 change["template_refs"] = template_refs(change["spec"], bindings)
         required = required_templates([*baseline, *changes.values()])
+        saved_workspace = None
         async with self.db.session_factory.begin() as session:
             await self.sqlite_lock(session)
             try:
@@ -493,10 +515,24 @@ class MemoryService:
                 if exc.detail == "TEMPLATE_NOT_FOUND" and not dry_run and not cleanup:
                     raise HTTPException(409, "REVISION_CONFLICT") from None
                 raise
-            profiles = await self.locked(session, cid)
             previous = await self.latest(session, cid, lock=True)
-            if (previous and previous.release_id) != (old and old.release_id):
-                raise HTTPException(409, "REVISION_CONFLICT")
+            if workspace is not None:
+                await self.require_cluster(session, cid, lock=True)
+                profiles = {}
+                for item in workspace["profiles"]:
+                    if not isinstance(item, dict):
+                        continue
+                    row = dict(item)
+                    row.setdefault("revision", 0)
+                    row.setdefault("template_refs", {})
+                    row.setdefault("ephemeral", False)
+                    row.setdefault("pod_uid", None)
+                    row.setdefault("spec", {})
+                    profiles[(row.get("target_type"), row.get("target_key"))] = row
+            else:
+                profiles = await self.locked(session, cid)
+                if (previous and previous.release_id) != (old and old.release_id):
+                    raise HTTPException(409, "REVISION_CONFLICT")
             if cleanup and not previous:
                 raise HTTPException(409, "REVISION_CONFLICT")
             revision = previous.release_revision if previous else report["max_existing_revision"]
@@ -504,7 +540,8 @@ class MemoryService:
             profile_changed = not rollback and request.expected != current.get("revision", 0)
             if profile_changed or (not dry_run and request.expected_release != revision):
                 raise HTTPException(409, "REVISION_CONFLICT")
-            if target == "pod" and not previous:
+            cluster_ready = previous if workspace is None else ("cluster", cid) in profiles
+            if target == "pod" and not cluster_ready:
                 raise HTTPException(400, "CLUSTER_PROFILE_REQUIRED")
             stale_uid = cleanup and uid != current.get("pod_uid")
             if rollback:
@@ -541,26 +578,47 @@ class MemoryService:
             if dry_run:
                 return impact
 
-            for (level, name), change in changes.items():
-                existing = profiles.get((level, name))
-                if change is None:
-                    await session.execute(self.p.delete().where(self.p.c.id == existing["id"]))
-                    continue
-                data = {"target_type": level, "target_key": name, "spec": change["spec"],
+            if workspace is not None:
+                for (level, name), change in changes.items():
+                    existing = profiles.get((level, name))
+                    if change is None:
+                        candidate.pop((level, name), None)
+                        continue
+                    data = {
+                        "target_type": level, "target_key": name, "spec": change["spec"],
                         "pod_uid": change["pod_uid"], "ephemeral": change["ephemeral"],
-                        "revision": revision + 1, "template_refs": change["template_refs"],
-                        "updated_by": request.actor, "updated_at": utc_now()}
-                if existing:
-                    stmt = self.p.update().where(self.p.c.id == existing["id"])
-                else:
-                    stmt = self.p.insert().values(profile_id=new_uuid4(), cluster_id=cid,
-                        service_kind=KIND, created_at=utc_now(), created_by=request.actor)
-                await session.execute(stmt.values(**data))
-                candidate[level, name] = data
-            selector = {"target_type": target, "target_key": key,
-                        "pod_uid": uid if ephemeral else current.get("pod_uid")}
-            draft = ReleaseDraft(cid, request.actor, selector, rollback, None if cleanup else report)
-            await self.release(session, candidate, previous, draft)
+                        "revision": (existing or {}).get("revision", 0) + 1,
+                        "template_refs": change["template_refs"],
+                    }
+                    candidate[level, name] = data
+                saved_workspace = [
+                    profile_snapshot_item(row)
+                    for _, row in sorted(candidate.items())
+                ]
+            else:
+                for (level, name), change in changes.items():
+                    existing = profiles.get((level, name))
+                    if change is None:
+                        await session.execute(self.p.delete().where(self.p.c.id == existing["id"]))
+                        continue
+                    data = {"target_type": level, "target_key": name, "spec": change["spec"],
+                            "pod_uid": change["pod_uid"], "ephemeral": change["ephemeral"],
+                            "revision": revision + 1, "template_refs": change["template_refs"],
+                            "updated_by": request.actor, "updated_at": utc_now()}
+                    if existing:
+                        stmt = self.p.update().where(self.p.c.id == existing["id"])
+                    else:
+                        stmt = self.p.insert().values(profile_id=new_uuid4(), cluster_id=cid,
+                            service_kind=KIND, created_at=utc_now(), created_by=request.actor)
+                    await session.execute(stmt.values(**data))
+                    candidate[level, name] = data
+                selector = {"target_type": target, "target_key": key,
+                            "pod_uid": uid if ephemeral else current.get("pod_uid")}
+                draft = ReleaseDraft(cid, request.actor, selector, rollback, None if cleanup else report)
+                await self.release(session, candidate, previous, draft)
+        if saved_workspace is not None:
+            await workspace["save"](saved_workspace)
+            return saved_workspace
         return await self.sync(cid, push=True)
 
     async def sqlite_lock(self, session):
@@ -692,6 +750,87 @@ class MemoryService:
                     stmt = stmt.where(self.r.c.status == "applying")
                 await session.execute(stmt.values(status=status, result_summary=report))
         return {**(report or {"pods": []}), "online": online, "release_revision": rev, "status": status}
+
+    async def snapshot_profiles(self, cid):
+        async with self.db.session_factory() as session:
+            await self.require_cluster(session, cid)
+            stmt = select(self.p).where(self.where(self.p, cid)).order_by(
+                self.p.c.target_type, self.p.c.target_key)
+            rows = (await session.execute(stmt)).mappings()
+            return [profile_snapshot_item(dict(row)) for row in rows]
+
+    async def replace_profiles(self, cid, items, actor):
+        wanted = {}
+        for item in items or []:
+            if not isinstance(item, dict):
+                continue
+            target_type = str(item.get("target_type") or "")
+            target_key = str(item.get("target_key") or "")
+            if target_type not in ("cluster", "pod") or not target_key:
+                continue
+            wanted[(target_type, target_key)] = item
+        async with self.db.session_factory.begin() as session:
+            await self.sqlite_lock(session)
+            existing = await self.locked(session, cid)
+            for scope, row in existing.items():
+                if scope not in wanted:
+                    await session.execute(self.p.delete().where(self.p.c.id == row["id"]))
+            now = utc_now()
+            actor_id = actor or "system"
+            for (level, name), item in wanted.items():
+                data = {
+                    "target_type": level,
+                    "target_key": name,
+                    "spec": item.get("spec") or {},
+                    "pod_uid": item.get("pod_uid"),
+                    "ephemeral": bool(item.get("ephemeral")),
+                    "revision": int(item.get("revision") or 1),
+                    "template_refs": item.get("template_refs") or {},
+                    "updated_by": actor_id,
+                    "updated_at": now,
+                }
+                current = existing.get((level, name))
+                if current:
+                    await session.execute(
+                        self.p.update().where(self.p.c.id == current["id"]).values(**data)
+                    )
+                    continue
+                await session.execute(self.p.insert().values(
+                    profile_id=new_uuid4(), cluster_id=cid, service_kind=KIND,
+                    created_at=now, created_by=actor_id, **data))
+
+    async def publish_if_needed(self, cid, actor):
+        async with self.db.session_factory() as session:
+            await self.require_cluster(session, cid)
+            latest = await self.latest(session, cid)
+            stmt = select(self.p).where(self.where(self.p, cid)).order_by(
+                self.p.c.target_type, self.p.c.target_key)
+            profiles = {
+                (row["target_type"], row["target_key"]): dict(row)
+                for row in (await session.execute(stmt)).mappings()
+            }
+        current = [profile_identity(profile_snapshot_item(row)) for _, row in sorted(profiles.items())]
+        previous = [profile_identity(item) for item in (latest.profiles_spec_snapshot if latest else [])]
+        if current == previous:
+            if latest:
+                return await self.sync(cid)
+            return {"status": "unconfigured", "release_revision": 0, "pods": []}
+        if ("cluster", cid) not in profiles:
+            return await self.sync(cid) if latest else {
+                "status": "unconfigured", "release_revision": 0, "pods": []}
+        report = {}
+        if latest is None:
+            try:
+                report = await self.runtime(cid, "pods")
+            except HTTPException:
+                report = {}
+        async with self.db.session_factory.begin() as session:
+            await self.sqlite_lock(session)
+            locked = await self.locked(session, cid)
+            previous_row = await self.latest(session, cid, lock=True)
+            draft = ReleaseDraft(cid, actor or "system", {"target_type": "cluster", "target_key": cid}, None, report)
+            await self.release(session, locked, previous_row, draft)
+        return await self.sync(cid, push=True)
 
     async def config(self, cid, query: MemoryConfigQuery | None = None):
         query = query or MemoryConfigQuery()

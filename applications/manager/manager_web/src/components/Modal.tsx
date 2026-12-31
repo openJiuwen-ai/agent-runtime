@@ -59,6 +59,8 @@ interface ModalProps {
   dirty?: boolean;
   /** 内嵌详情页：隐藏卡片顶部标题栏，标题改由页面区块展示 */
   hideHeader?: boolean;
+  /** 警告确认框：使用警示色标题栏和边框 */
+  tone?: 'default' | 'warning';
 }
 
 export function Modal({
@@ -70,6 +72,7 @@ export function Modal({
   size = 'md',
   dirty = false,
   hideHeader = false,
+  tone = 'default',
 }: ModalProps) {
   const { t } = useTranslation();
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -156,11 +159,22 @@ export function Modal({
     <ModalRequestCloseContext.Provider value={requestClose}>
       <div className="modal-mask" onClick={requestClose}>
         <div
-          className={`modal-panel ${size === 'lg' ? 'lg' : ''} animate-rise`}
+          className={`modal-panel ${size === 'lg' ? 'lg' : ''} ${tone === 'warning' ? 'warning' : ''} animate-rise`}
           onClick={(e) => e.stopPropagation()}
+          role={tone === 'warning' ? 'alertdialog' : undefined}
+          aria-modal={tone === 'warning' ? true : undefined}
         >
           <div className="modal-header">
-            <div className="modal-title">{title}</div>
+            <div className="modal-title">
+              {tone === 'warning' ? (
+                <span className="modal-warning-icon" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M12 9v4m0 4h.01M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z" />
+                  </svg>
+                </span>
+              ) : null}
+              {title}
+            </div>
             <button className="btn ghost sm" onClick={requestClose} aria-label="close">
               <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth={2}>
                 <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />

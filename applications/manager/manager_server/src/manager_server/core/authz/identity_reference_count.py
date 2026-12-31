@@ -18,6 +18,7 @@ from manager_server.models.instance_resource_models import (
 )
 from manager_server.models.quota_models import (
     TEAM_QUOTA_POLICY_TABLE_DEF,
+    WORKSPACE_QUOTA_GRANT_TABLE_DEF,
     WORKSPACE_QUOTA_POLICY_TABLE_DEF,
 )
 
@@ -43,6 +44,30 @@ async def _count_match_expr_refs(
             if match_expr_mentions_value(
                 _g(row, "match_expr"), field=field, literal=literal
             ):
+                count += 1
+        if len(rows) < _CAP:
+            break
+        offset += _CAP
+    return count
+
+
+async def _count_grant_refs(
+    handler: DBHandler, *, field: str, literal: str
+) -> int:
+    count = 0
+    offset = 0
+    while True:
+        rows = await handler.list_records(
+            WORKSPACE_QUOTA_GRANT_TABLE_DEF.table_name,
+            {},
+            limit=_CAP,
+            offset=offset,
+            order_by=[("id", False)],
+        )
+        if not rows:
+            break
+        for row in rows:
+            if str(_g(row, field) or "") == literal:
                 count += 1
         if len(rows) < _CAP:
             break
@@ -88,6 +113,11 @@ async def _count_identity_references(
         field=match_field,
         literal=sid,
     )
+    workspace_quota_grants = await _count_grant_refs(
+        handler,
+        field=match_field,
+        literal=sid,
+    )
     team_quota_policies = await _count_match_expr_refs(
         handler,
         TEAM_QUOTA_POLICY_TABLE_DEF.table_name,
@@ -100,6 +130,7 @@ async def _count_identity_references(
         + agent_resources
         + service_resources
         + workspace_quota_policies
+        + workspace_quota_grants
         + team_quota_policies
     )
     return {
@@ -109,6 +140,7 @@ async def _count_identity_references(
         "agent_resources": agent_resources,
         "service_resources": service_resources,
         "workspace_quota_policies": workspace_quota_policies,
+        "workspace_quota_grants": workspace_quota_grants,
         "team_quota_policies": team_quota_policies,
     }
 

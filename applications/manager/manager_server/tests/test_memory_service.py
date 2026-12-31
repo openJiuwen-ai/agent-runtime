@@ -225,6 +225,7 @@ def memory_app_fixture(service):
     app.include_router(memory_service_router, prefix="/api/v1")
     app.dependency_overrides[get_db_handler] = database
     app.dependency_overrides[require_admin] = admin
+    app.dependency_overrides[get_current_user] = admin
     return app
 
 

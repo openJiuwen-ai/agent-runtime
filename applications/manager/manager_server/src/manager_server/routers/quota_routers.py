@@ -12,6 +12,7 @@ from manager_server.core.config_version.draft_scope import require_user_id, want
 from manager_server.core.quota import (
     TeamQuotaPolicyService,
     TeamSwarmflowPolicyService,
+    WorkspaceQuotaGrantService,
     WorkspaceQuotaPolicyService,
     WorkspaceQuotaUsageService,
 )
@@ -23,6 +24,8 @@ from manager_server.schemas.quota_schemas import (
     TeamQuotaPolicyUpsertBody,
     TeamSwarmflowPolicyUpsertBody,
     WorkspaceQuotaEffectiveQuery,
+    WorkspaceQuotaGrantListQuery,
+    WorkspaceQuotaGrantPatchBody,
     WorkspaceQuotaPolicyCreateBody,
     WorkspaceQuotaPolicyListQuery,
     WorkspaceQuotaPolicyPatchBody,
@@ -48,6 +51,10 @@ def _workspace_quota_svc(handler: DBHandler) -> WorkspaceQuotaPolicyService:
 
 def _workspace_quota_usage_svc(handler: DBHandler) -> WorkspaceQuotaUsageService:
     return WorkspaceQuotaUsageService(handler)
+
+
+def _workspace_quota_grant_svc(handler: DBHandler) -> WorkspaceQuotaGrantService:
+    return WorkspaceQuotaGrantService(handler)
 
 
 def _actor(user: Any) -> str | None:
@@ -176,6 +183,107 @@ async def delete_workspace_quota_policy(
         return ResponseModel(code=200, message="success", data=None)
     try:
         await _workspace_quota_svc(handler).delete(policy_id, cluster_id=cluster_id)
+    except ValueError as exc:
+        message = str(exc)
+        status = 404 if "not found" in message else 400
+        raise HTTPException(status_code=status, detail=message) from exc
+    return ResponseModel(code=200, message="success", data=None)
+
+
+@quota_router.get(
+    "/{cluster_id}/workspace-quota/grants",
+    response_model=ResponseModel,
+)
+async def list_workspace_quota_grants(
+    cluster_id: str,
+    _user: _ReadQuota,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+    query: Annotated[WorkspaceQuotaGrantListQuery, Query()],
+):
+    _require_workspace_quota_feature()
+    data = await _workspace_quota_grant_svc(handler).list_grants(
+        cluster_id=cluster_id,
+        grant_id=query.grant_id,
+        user_id=query.user_id,
+        group_id=query.group_id,
+        bot_id=query.bot_id,
+        enabled=query.enabled,
+        search=query.search,
+        sort_by=query.sort_by,
+        sort_order=query.sort_order,
+        page=query.page,
+        page_size=query.page_size,
+    )
+    return ResponseModel(code=200, message="success", data=data)
+
+
+@quota_router.patch(
+    "/{cluster_id}/workspace-quota/grants/{grant_id}",
+    response_model=ResponseModel,
+)
+async def patch_workspace_quota_grant(
+    cluster_id: str,
+    grant_id: str,
+    user: _WriteQuota,
+    body: WorkspaceQuotaGrantPatchBody,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    _require_workspace_quota_feature()
+    changes = body.model_dump(exclude_unset=True)
+    if not changes:
+        raise HTTPException(status_code=400, detail="at least one field is required")
+    for field in (
+        "user_id",
+        "group_id",
+        "bot_id",
+        "limit_bytes",
+        "soft_percent",
+        "hard_percent",
+        "source_order_num",
+        "enabled",
+    ):
+        if field in changes and changes[field] is None:
+            raise HTTPException(status_code=400, detail=f"{field} cannot be null")
+    svc = _workspace_quota_grant_svc(handler)
+    try:
+        data = await svc.update(
+            grant_id,
+            changes,
+            cluster_id=cluster_id,
+            actor_id=_actor(user),
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if data is None:
+        raise HTTPException(status_code=404, detail="workspace quota grant not found")
+    try:
+        await svc.push_upsert(cluster_id, data)
+    except Exception as exc:  # noqa: BLE001 - Manager row is kept so the write can be retried
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    return ResponseModel(code=200, message="success", data=data)
+
+
+@quota_router.delete(
+    "/{cluster_id}/workspace-quota/grants/{grant_id}",
+    response_model=ResponseModel,
+)
+async def delete_workspace_quota_grant(
+    cluster_id: str,
+    grant_id: str,
+    _user: _WriteQuota,
+    handler: Annotated[DBHandler, Depends(get_db_handler)],
+):
+    _require_workspace_quota_feature()
+    svc = _workspace_quota_grant_svc(handler)
+    existing = await svc.get(grant_id, cluster_id=cluster_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="workspace quota grant not found")
+    try:
+        await svc.push_delete(cluster_id, grant_id)
+    except Exception as exc:  # noqa: BLE001 - keep Manager row until Gateway copy is gone
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
+    try:
+        await svc.delete(grant_id, cluster_id=cluster_id)
     except ValueError as exc:
         message = str(exc)
         status = 404 if "not found" in message else 400

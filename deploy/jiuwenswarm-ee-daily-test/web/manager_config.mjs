@@ -1,8 +1,9 @@
-// 步骤 6：manager-web 配置（admin 登录）
-//   组织管理：建组织 + 加 user1
-//   导入模型：上传 conf/model.xlsx（访问配置在运行副本中注入，内存盘暂存、上传即删）
-//   Agent模板：新建 + 关联模型
-//   新建集群：接入服务→准入→运行资源→Agent绑定
+// Step 6: manager-web setup (admin)
+//   Organization: create org and add user1
+//   Import model workbook from conf/model.xlsx
+//   Agent template: create, save draft, publish a version
+//   Runtime template: import if needed, publish a version
+//   Cluster wizard: admission, Agent bind, runtime bind, then deploy config
 //
 // 用法: node manager_config.mjs [--headed]
 // 依赖: runs/<TS>/.endpoints（先 ./run.sh discover）
@@ -187,7 +188,10 @@ export async function configureMemory(page) {
       if (change.release_revision !== state.release_revision) throw new Error('Memory release changed before preview');
       const confirm = page.locator('.modal-panel .modal-footer').getByRole('button', { name: S.memory.confirmPublishBtn });
       state = await clickAndRead(confirm, 30000, 'publish');
-      if (!(state.release_revision > change.release_revision)) throw new Error('Memory publication did not create a new revision');
+      info('Saved Memory draft');
+      await deployClusterConfig(page);
+      state = await clickAndRead(refresh, 30000);
+      if (!(state.release_revision > change.release_revision)) throw new Error('Memory deploy did not create a new revision');
       info('Created Memory release', state.release_revision);
     } else {
       info('Using existing Memory release', state.release_revision, state.status);
@@ -209,6 +213,178 @@ export async function configureMemory(page) {
     });
     await shot(page, 'memory-config-published');
   });
+}
+
+const PUBLISH_TIMEOUT_MS = Number(process.env.PUBLISH_TIMEOUT_MS || 30000);
+const DEPLOY_TIMEOUT_MS = Number(process.env.DEPLOY_TIMEOUT_MS || 180000);
+
+function sleep(ms) {
+  return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+function blankVersion(value) {
+  return !value || S.version.none.test(String(value).trim());
+}
+
+async function headerHasPublishedVersion(page) {
+  const header = page.locator('.cluster-workspace-header').first();
+  if (!(await header.isVisible({ timeout: 5000 }).catch(() => false))) return false;
+  const tag = header.locator('.cluster-workspace-header__title-group .tag').first();
+  if (!(await tag.isVisible({ timeout: 2000 }).catch(() => false))) return false;
+  return /^\d+\.\d+\.\d+$/.test((await tag.innerText()).trim());
+}
+
+async function openTemplateDetail(page, { name, exact }) {
+  const matcher = name instanceof RegExp ? name : (exact ? name : new RegExp(name));
+  const row = page.locator('tr').filter({ hasText: matcher }).first();
+  if (await row.isVisible({ timeout: 3000 }).catch(() => false)) {
+    await row.locator('button.agent-name-link, button').first().click({ timeout: 10000 });
+    return;
+  }
+  const opener = exact && typeof name === 'string'
+    ? page.getByRole('button', { name, exact: true }).first()
+    : page.getByRole('button', { name: matcher }).first();
+  await opener.click({ timeout: 10000 });
+}
+
+/** Save a draft if needed, then publish the first template version. */
+export async function ensureTemplatePublished(page, { nav, name, exact = true }) {
+  await clickNav(page, nav);
+  await settle(page, 1500);
+  await openTemplateDetail(page, { name, exact });
+  await settle(page, 2000);
+  await page.locator('.cluster-workspace-header').first().waitFor({ state: 'visible', timeout: 15000 });
+
+  const publishBtn = page.getByRole('button', { name: S.version.publishBtn }).first();
+  await publishBtn.waitFor({ state: 'visible', timeout: 10000 });
+  if (await publishBtn.isDisabled()) {
+    if (await headerHasPublishedVersion(page)) {
+      info(`Template ${name} already has a published version`);
+      return;
+    }
+    await page.getByRole('button', { name: S.version.saveBtn }).last().click({ timeout: 10000 });
+    const saveDeadline = Date.now() + PUBLISH_TIMEOUT_MS;
+    while (Date.now() < saveDeadline && await publishBtn.isDisabled()) {
+      await sleep(300);
+    }
+    if (await publishBtn.isDisabled()) {
+      throw new Error(`Template ${name} still cannot be published after saving a draft`);
+    }
+  }
+
+  await publishBtn.click({ timeout: 10000 });
+  const dialog = page.locator('.modal-panel').filter({ has: page.getByRole('button', { name: S.version.confirmPublish }) }).last();
+  await dialog.getByRole('button', { name: S.version.confirmPublish }).click({ timeout: 10000 });
+  const deadline = Date.now() + PUBLISH_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (await publishBtn.isDisabled() && await headerHasPublishedVersion(page)) {
+      info(`Published template ${name}`);
+      return;
+    }
+    await sleep(500);
+  }
+  throw new Error(`Template ${name} publish did not finish`);
+}
+
+function statusValue(dialogText, labels) {
+  for (const label of labels) {
+    const match = dialogText.match(new RegExp(label + '\\s*([^\\n]+)'));
+    if (match) return match[1].trim();
+  }
+  return '';
+}
+
+/** Deploy the current cluster draft, or an already published version that is not effective. */
+export async function deployClusterConfig(page) {
+  const lastStep = page.locator('button.wizard-step', { hasText: S.cluster.lastStep }).first();
+  if (await lastStep.isVisible({ timeout: 5000 }).catch(() => false)) {
+    await lastStep.click({ timeout: 8000 });
+    await settle(page, 2000);
+  }
+  const openBtn = page.getByRole('button', { name: S.version.deployBtn }).last();
+  await openBtn.waitFor({ state: 'visible', timeout: 15000 });
+  const enableDeadline = Date.now() + 15000;
+  while (Date.now() < enableDeadline && await openBtn.isDisabled()) {
+    await sleep(300);
+  }
+  await openBtn.click({ timeout: 10000 });
+  const dialog = page.locator('.modal-panel').filter({ has: page.getByRole('tab', { name: S.version.createAndDeploy }) }).last();
+  await dialog.waitFor({ state: 'visible', timeout: 15000 });
+  const text = await dialog.innerText();
+  const effective = statusValue(text, ['当前生效', 'Effective']);
+  const draft = statusValue(text, ['草稿', 'Draft']);
+  const latest = statusValue(text, ['最新发布', 'Latest']);
+  const hasDraft = S.version.unpublished.test(draft);
+  const hasEffective = !blankVersion(effective);
+  const hasLatest = !blankVersion(latest);
+
+  if (hasEffective && !hasDraft) {
+    info(`Cluster config ${effective} is already effective`);
+    await dialog.getByRole('button', { name: S.version.cancel }).click({ timeout: 8000 });
+    await dialog.waitFor({ state: 'hidden', timeout: 8000 }).catch(() => {});
+    return { skipped: true, version: effective };
+  }
+
+  if (hasDraft) {
+    await dialog.getByRole('tab', { name: S.version.createAndDeploy }).click({ timeout: 8000 });
+  } else if (hasLatest) {
+    await dialog.getByRole('tab', { name: S.version.deployExisting }).click({ timeout: 8000 });
+    const selected = dialog.locator('[role="option"][aria-selected="true"]').first();
+    if (!(await selected.isVisible({ timeout: 3000 }).catch(() => false))) {
+      await dialog.getByRole('option').first().click({ timeout: 8000 });
+    }
+  } else {
+    throw new Error('Cluster has neither a draft nor a published version to deploy');
+  }
+
+  const deployResponse = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return response.request().method() === 'POST'
+      && /\/config\/versions\/[^/]+\/deploy$/.test(url.pathname);
+  }, { timeout: DEPLOY_TIMEOUT_MS });
+  await dialog.getByRole('button', { name: S.version.deployBtn }).click({ timeout: 8000 });
+  await page.getByRole('button', { name: S.version.confirmDeploy }).click({ timeout: 8000 });
+  const response = await deployResponse;
+  if (!response.ok()) {
+    throw new Error(`Cluster config deploy failed (HTTP ${response.status()})`);
+  }
+  await dialog.waitFor({ state: 'hidden', timeout: 15000 }).catch(() => {});
+  info('Cluster config deploy request finished');
+  return { skipped: false };
+}
+
+function podReady(pod) {
+  if (pod.metadata?.deletionTimestamp) return false;
+  return (pod.status?.conditions || []).some(cond => cond.type === 'Ready' && cond.status === 'True');
+}
+
+/** Wait until Gateway, Runtime and at least one AgentServer pod are Ready after deploy. */
+export async function waitForClusterRuntimeReady() {
+  const deadline = Date.now() + DEPLOY_TIMEOUT_MS;
+  const labels = [
+    'app=jiuwenswarm-gateway',
+    'app=jiuwenswarm-agent-runtime',
+    'jiuwenswarm-component=agentserver',
+  ];
+  while (Date.now() < deadline) {
+    let ready = true;
+    for (const label of labels) {
+      const payload = JSON.parse(execFileSync('kubectl', ['get', 'pod', '-l', label, '-n', NS, '-o', 'json'], {
+        encoding: 'utf8', timeout: 30000,
+      }));
+      const items = payload.items || [];
+      if (!items.length || !items.every(podReady)) {
+        ready = false;
+        break;
+      }
+    }
+    if (ready) {
+      info('Gateway, Runtime and AgentServer pods are Ready after config deploy');
+      return;
+    }
+    await sleep(3000);
+  }
+  throw new Error('Timed out waiting for Gateway, Runtime and AgentServer pods after config deploy');
 }
 
 async function main() {
@@ -301,7 +477,12 @@ async function main() {
     await step(page, 'Agent模板：新建并关联模型', async () => {
       await dismissModal(page);
       await clickNav(page, S.agentTemplate.nav);
-      await settle(page);       await clickText(page, S.agentTemplate.newBtn);
+      await settle(page);
+      const existingTpl = page.getByRole('button', { name: AGENT_TPL, exact: true }).first();
+      if (await existingTpl.isVisible({ timeout: 3000 }).catch(() => false)) {
+        info(`Agent模板 ${AGENT_TPL} 已存在，跳过新建`);
+      } else {
+        await clickText(page, S.agentTemplate.newBtn);
       await settle(page, 1500);       // 填模板名称（label"模板名称*"）
       await fillField(page, /模板名称/, AGENT_TPL);   // 字段缺失即抛，禁止空名保存
       // 默认模型多选下拉：button[aria-label="默认模型"] → popover → 勾选模型
@@ -335,11 +516,14 @@ async function main() {
         throw new Error(`保存后列表未出现模板 ${AGENT_TPL}（Agent模板创建失败）`);
       }
       await shot(page, 'agenttpl-created');
+      }
+      await ensureTemplatePublished(page, { nav: S.agentTemplate.nav, name: AGENT_TPL, exact: true });
+      await shot(page, 'agenttpl-published');
     });
 
     await step(page, '导入运行时模板', async () => {
       await dismissModal(page);
-      await clickNav(page, /运行时模板/);
+      await clickNav(page, /运行时模板|Runtime Templates/);
       const jsonPath = resolveAgentserverJson();
       info('运行时模板导入文件:', jsonPath);
       // 幂等：新版部署自带同名模板（agentserver.json 的 template_name=default），已存在则跳过，避免每日重跑堆积重名模板
@@ -347,8 +531,7 @@ async function main() {
       if (await rtRow().isVisible({ timeout: 4000 }).catch(() => false)) {
         info(`运行时模板 ${RUNTIME} 已存在，跳过导入`);
         await shot(page, 'runtime-imported');
-        return;
-      }
+      } else {
       // 点导入 → file input 设文件 → 确认（新版 UI 上传即导入、无确认弹窗；旧版需点确认——按钮可能不存在，忽略）
       const fcPromise = page.waitForEvent('filechooser', { timeout: 6000 }).catch(() => null);
       await clickText(page, /^导入$/).catch(e => {
@@ -371,9 +554,12 @@ async function main() {
         throw new Error(`导入后列表未出现运行时模板 ${RUNTIME}（导入失败）`);
       }
       await settle(page, 1500); await shot(page, 'runtime-imported');
+      }
+      await ensureTemplatePublished(page, { nav: /运行时模板|Runtime Templates/, name: new RegExp(RUNTIME), exact: false });
+      await shot(page, 'runtime-published');
     });
 
-    await step(page, '新建集群（接入服务→准入→运行资源→Agent绑定）', async () => {
+    await step(page, '新建集群（接入服务→准入→Agent资源→运行资源→下发配置）', async () => {
       await dismissModal(page);
       await clickNav(page, S.cluster.nav);
       await settle(page, 2000);
@@ -383,14 +569,10 @@ async function main() {
       const existingCluster = clusterCard(page);
       const clusterExists = await existingCluster.isVisible({ timeout: 3000 }).catch(() => false);
 
-      // 从配置工作台进入向导（工作台里无"继续配置向导"入口 = 各步骤已全部配置完成）
       const enterWizard = async () => {
         await existingCluster.getByRole('button', { name: S.cluster.workspace }).click({ timeout: 8000 });
         await settle(page, 3000);
-        const wizBtn = page.locator('button:visible', { hasText: /继续配置向导/ }).first();
-        if (!(await wizBtn.isVisible({ timeout: 3000 }).catch(() => false))) {
-          return false; // 已全部配置完成
-        }
+        const wizBtn = page.locator('button:visible', { hasText: /继续配置向导|Continue guided setup/ }).first();
         await wizBtn.click({ timeout: 8000 });
         await settle(page, 3000);
         return true;
@@ -417,13 +599,8 @@ async function main() {
         }
         await shot(page, 'cluster-step1-service-connected');
       } else {
-        const entered = await enterWizard();
-        if (!entered) {
-          info(`集群 ${CLUSTER} 已存在且配置完成（Agent/准入/运行资源齐全），跳过向导`);
-          await shot(page, 'cluster-already-done');
-          return; // step 完成
-        }
-        info(`集群 ${CLUSTER} 已存在，继续配置未完成的步骤`);
+        await enterWizard();
+        info(`集群 ${CLUSTER} 已存在，继续配置并在最后一步下发`);
       }
 
       // 判断是否已在向导内（不在则从工作台进入）
@@ -498,6 +675,12 @@ async function main() {
       } else {
         info('运行资源已完成，跳过');
       }
+
+      await gotoStep(S.cluster.lastStep);
+      await shot(page, 'cluster-step5-before-deploy');
+      await deployClusterConfig(page);
+      await waitForClusterRuntimeReady();
+      await shot(page, 'cluster-step5-config-deployed');
     });
 
     await configureMemory(page);

@@ -195,3 +195,14 @@ async def init_all_tables(handler: DBHandler) -> None:
 
     await seed_authz_defaults(handler)
     await seed_builtin_skill_source(handler)
+    from manager_server.core.quota.workspace_quota_grant import (
+        migrate_approval_policies_to_grants,
+    )
+
+    try:
+        await migrate_approval_policies_to_grants(handler)
+    except Exception:
+        _log.warning(
+            "workspace quota grant migration failed after table init; continuing",
+            exc_info=True,
+        )

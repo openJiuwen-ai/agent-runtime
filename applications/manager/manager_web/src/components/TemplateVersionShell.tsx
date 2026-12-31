@@ -12,7 +12,7 @@ import {
   TemplateVersionApi,
   templateVersionKind,
 } from '../services/configVersionApi';
-import type { MockHead, MockVersion } from '../mocks/versionUxStore';
+import type { TemplateVersion, TemplateVersionHead } from '../types/templateVersion';
 import './ClusterVersionControls.css';
 
 export const TEMPLATE_DRAFT_VERSION = '__draft__';
@@ -30,8 +30,8 @@ type Props = {
   refreshToken?: number;
   boundVersions?: string[];
   onPublish: () => void;
-  onHeadChange?: (head: MockHead) => void;
-  onViewingChange?: (viewing: MockVersion | null) => void;
+  onHeadChange?: (head: TemplateVersionHead) => void;
+  onViewingChange?: (viewing: TemplateVersion | null) => void;
   header: (chrome: Chrome) => ReactNode;
   children: ReactNode;
 };
@@ -126,14 +126,14 @@ export function TemplateVersionShell({
 }: Props) {
   const { t } = useTranslation();
   const apiKind = templateVersionKind(resourceKind);
-  const [head, setHead] = useState<MockHead>(emptyTemplateHead);
+  const [head, setHead] = useState<TemplateVersionHead>(emptyTemplateHead);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [selectedVersion, setSelectedVersion] = useState<string | null>(null);
   const [viewingVersion, setViewingVersion] = useState<string | null>(null);
   const [draftEditing, setDraftEditing] = useState(false);
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false);
-  const [detail, setDetail] = useState<MockVersion | null>(null);
-  const [viewingDetail, setViewingDetail] = useState<MockVersion | null>(null);
+  const [detail, setDetail] = useState<TemplateVersion | null>(null);
+  const [viewingDetail, setViewingDetail] = useState<TemplateVersion | null>(null);
 
   const reloadHead = useCallback(async () => {
     if (!apiKind || !resourceId) {
@@ -224,7 +224,7 @@ export function TemplateVersionShell({
       ? t('clusterVersion.saveDraftBeforePublish')
       : undefined;
 
-  const openDetail = async (row: MockVersion) => {
+  const openDetail = async (row: TemplateVersion) => {
     if (!apiKind) {
       setDetail(row);
       return;
@@ -485,7 +485,7 @@ export function TemplateVersionShell({
         <Modal
           open
           size="lg"
-          title={`${t('mockResourceVersion.versionDetails')} ${detail.version}`}
+          title={`${t('templateVersion.versionDetails')} ${detail.version}`}
           onClose={() => setDetail(null)}
           footer={<ModalCancelButton>{t('common.close')}</ModalCancelButton>}
         >

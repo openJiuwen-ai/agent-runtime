@@ -1,8 +1,6 @@
 /**
- * Agent 版本「原子配置组成」Mock 结构。
- * 发布时把 template_ref 解析为可读的冻结快照（仅前端，不落库）。
- *
- * 注意：不要在此处 import versionUxStore，以免与 publish 路径形成循环依赖。
+ * Agent 版本「原子配置组成」。
+ * 把发布快照里的 template_ref 与冻结槽位行转成详情页可读结构。
  */
 
 import i18n from '../i18n';
@@ -107,69 +105,19 @@ export type LiveReferenceRow = {
   snapshot?: Record<string, unknown>;
 };
 
-function mockHighlights(slot: string, name: string, templateId: string): Array<{ label: string; value: string }> {
-  const kind = SLOT_KIND[slot] || 'other';
-  if (kind === 'model') {
-    return [
-      { label: 'provider', value: 'mock-provider' },
-      { label: 'model_id', value: `mock/${name || templateId}`.slice(0, 48) },
-    ];
-  }
-  if (kind === 'skill') {
-    return [
-      { label: 'skill_id', value: templateId.slice(0, 12) },
-      { label: 'package', value: 'frozen@publish' },
-    ];
-  }
-  if (kind === 'mcp') {
-    return [
-      { label: 'transport', value: 'streamable-http' },
-      { label: 'url', value: 'https://mcp.example.local/mock' },
-    ];
-  }
-  if (kind === 'policy' || kind === 'config') {
-    return [{ label: 'scope', value: 'template' }];
-  }
-  return [{ label: 'id', value: templateId.slice(0, 16) }];
-}
-
-function mockSnapshot(slot: string, row: LiveReferenceRow): Record<string, unknown> {
-  const kind = SLOT_KIND[slot] || 'other';
-  const base = {
+function unresolvedSnapshot(
+  slot: string,
+  row: Pick<LiveReferenceRow, 'id' | 'name' | 'enabled' | 'dynamic'>,
+): Record<string, unknown> {
+  return {
     template_id: row.id,
     template_name: row.name,
     enabled: row.enabled,
     slot,
+    note: row.dynamic
+      ? i18n.t('agentVersionComposition.unresolvedRuntimeRef')
+      : i18n.t('agentVersionComposition.unresolvedRefId'),
   };
-  if (kind === 'model') {
-    return {
-      ...base,
-      model_provider: 'mock-provider',
-      model_id: `mock/${row.name || row.id}`,
-      model_type: slot === 'embedding_model' ? 'embedding' : 'chat',
-      api_base: 'https://api.example.local/v1',
-      // 故意不放 api_key
-    };
-  }
-  if (kind === 'skill') {
-    return {
-      ...base,
-      skill_id: row.id.slice(0, 12),
-      package_url: 'mock://skill-package',
-      version_id: 'frozen',
-    };
-  }
-  if (kind === 'mcp') {
-    return {
-      ...base,
-      mcp_entry: {
-        name: row.name,
-        transport: 'streamable-http',
-        url: 'https://mcp.example.local/mock',
-      },
-    };
-  }
-  return base;
 }
 
 /** 组内槽位顺序对齐管理面左侧 Agent 资源菜单（技能 → 连接器 → 专家 …）。 */
@@ -202,7 +150,71 @@ function liveKey(slot: string, id: string): string {
   return `${slot}::${id}`;
 }
 
+const SNAPSHOT_ID_KEYS = ['template_id', 'policy_id', 'container_id', 'id'] as const;
+const SNAPSHOT_NAME_KEYS = ['template_name', 'policy_name', 'name'] as const;
+
+function firstNonEmpty(row: Record<string, unknown>, keys: readonly string[]): string {
+  for (const key of keys) {
+    const text = String(row[key] ?? '').trim();
+    if (text) return text;
+  }
+  return '';
+}
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return value as Record<string, unknown>;
+}
+
+function highlightValue(value: unknown): string {
+  if (value === null || value === undefined || value === '') return '—';
+  if (typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean') {
+    return String(value);
+  }
+  return JSON.stringify(value);
+}
+
+/** Compact-card highlights derived from a frozen snapshot. */
+export function highlightsFromSnapshot(
+  slot: string,
+  snapshot: Record<string, unknown>,
+): Array<{ label: string; value: string }> {
+  const kind = SLOT_KIND[slot] || 'other';
+  if (kind === 'model') {
+    return [
+      { label: 'provider', value: highlightValue(snapshot.model_provider) },
+      { label: 'model_id', value: highlightValue(snapshot.model_id) },
+      ...(snapshot.model_type != null && snapshot.model_type !== ''
+        ? [{ label: 'type', value: highlightValue(snapshot.model_type) }]
+        : []),
+    ];
+  }
+  if (kind === 'skill') {
+    return [
+      { label: 'skill_id', value: highlightValue(snapshot.skill_id) },
+      { label: 'version_id', value: highlightValue(snapshot.version_id) },
+    ];
+  }
+  if (kind === 'mcp') {
+    const entry = asRecord(snapshot.mcp_entry) || {};
+    return [
+      { label: 'transport', value: highlightValue(entry.transport) },
+      { label: 'url', value: highlightValue(entry.url) },
+    ];
+  }
+  if (kind === 'source') {
+    return [{ label: 'kind', value: highlightValue(snapshot.kind) }];
+  }
+  if (kind === 'expert') {
+    const packages = snapshot.packages;
+    return [{ label: 'packages', value: Array.isArray(packages) ? String(packages.length) : highlightValue(packages) }];
+  }
+  const id = firstNonEmpty(snapshot, SNAPSHOT_ID_KEYS);
+  return id ? [{ label: 'id', value: id }] : [];
+}
+
 function atomFromLive(row: LiveReferenceRow): FrozenAtom {
+  const snapshot = row.snapshot || unresolvedSnapshot(row.slot, row);
   return {
     slot: row.slot,
     kind: SLOT_KIND[row.slot] || 'other',
@@ -212,12 +224,15 @@ function atomFromLive(row: LiveReferenceRow): FrozenAtom {
     dynamic: row.dynamic,
     error: row.error,
     catalog_path: row.path || null,
-    highlights: row.highlights?.length ? row.highlights : mockHighlights(row.slot, row.name, row.id),
-    snapshot: row.snapshot || mockSnapshot(row.slot, row),
+    highlights: row.highlights?.length
+      ? row.highlights
+      : highlightsFromSnapshot(row.slot, snapshot),
+    snapshot,
   };
 }
 
 function atomFromRef(slot: string, id: string, dynamic = false): FrozenAtom {
+  const snapshot = unresolvedSnapshot(slot, { id, name: id, enabled: true, dynamic });
   return {
     slot,
     kind: SLOT_KIND[slot] || 'other',
@@ -225,16 +240,8 @@ function atomFromRef(slot: string, id: string, dynamic = false): FrozenAtom {
     template_name: id,
     enabled: true,
     dynamic,
-    highlights: mockHighlights(slot, id, id),
-    snapshot: {
-      template_id: id,
-      template_name: id,
-      enabled: true,
-      slot,
-      note: dynamic
-        ? i18n.t('agentVersionComposition.unresolvedRuntimeRef')
-        : i18n.t('agentVersionComposition.unresolvedRefId'),
-    },
+    highlights: highlightsFromSnapshot(slot, snapshot),
+    snapshot,
   };
 }
 
@@ -292,21 +299,22 @@ export function buildAgentResolvedComposition(
     atoms.push(atomFromLive(row));
   }
 
-  const flags = (payload.data && typeof payload.data === 'object'
+  const flags = (payload.data && typeof payload.data === 'object' && !Array.isArray(payload.data)
     ? payload.data
     : {}) as Record<string, unknown>;
 
   return {
     self: {
+      ...payload,
       template_id: payload.template_id,
       template_name: payload.template_name,
       description: payload.description ?? null,
       enabled: payload.enabled ?? true,
       template_ref: payload.template_ref ?? {},
       custom_config: payload.custom_config ?? flags.custom_config ?? null,
-      upload_local_skill: flags.upload_local_skill === true,
-      allow_skill_publish: flags.allow_skill_publish === true,
-      allow_custom_connector: flags.allow_custom_connector === true,
+      upload_local_skill: payload.upload_local_skill === true || flags.upload_local_skill === true,
+      allow_skill_publish: payload.allow_skill_publish === true || flags.allow_skill_publish === true,
+      allow_custom_connector: payload.allow_custom_connector === true || flags.allow_custom_connector === true,
     },
     atoms,
     groups: groupAtoms(atoms),
@@ -334,19 +342,67 @@ function liveRefsFromComposition(composition: AgentResolvedComposition): LiveRef
   }));
 }
 
+function isBackendSlotSnapshot(value: unknown): value is Record<string, unknown> {
+  const row = asRecord(value);
+  if (!row || isAgentResolvedComposition(row)) return false;
+  return Object.values(row).some((item) => Array.isArray(item));
+}
+
+/** Convert published `{slot: [frozen rows]}` snapshots into live-ref rows. */
+export function liveRefsFromBackendSnapshot(snapshot: unknown): LiveReferenceRow[] {
+  if (!isBackendSlotSnapshot(snapshot)) return [];
+  const rows: LiveReferenceRow[] = [];
+  for (const [slot, value] of Object.entries(snapshot)) {
+    if (!Array.isArray(value)) continue;
+    for (const item of value) {
+      const rec = asRecord(item);
+      if (!rec) continue;
+      const id = firstNonEmpty(rec, SNAPSHOT_ID_KEYS);
+      if (!id) continue;
+      rows.push({
+        slot,
+        id,
+        name: firstNonEmpty(rec, SNAPSHOT_NAME_KEYS) || id,
+        enabled: rec.enabled !== false,
+        error: null,
+        dynamic: false,
+        highlights: highlightsFromSnapshot(slot, rec),
+        snapshot: rec,
+      });
+    }
+  }
+  return rows;
+}
+
+function payloadFromBackendRefs(rows: LiveReferenceRow[]): Record<string, unknown> {
+  const templateRef: Record<string, string[]> = {};
+  for (const row of rows) {
+    const list = templateRef[row.slot] || [];
+    list.push(row.id);
+    templateRef[row.slot] = list;
+  }
+  return { template_ref: templateRef };
+}
+
 /**
- * 展示时：优先用已冻结 snapshot，但按 payload.template_ref 补齐缺失槽位，
- * 避免旧版本/错误发布只留下模型与技能。
+ * Show frozen snapshot details. Backend versions store `{slot: [rows]}`;
+ * frozen compositions store `{atoms, groups}`. Fill missing slots from payload.template_ref.
  */
 export function coerceAgentComposition(
   resolved: unknown,
   fallbackPayload?: Record<string, unknown> | null,
 ): AgentResolvedComposition | null {
   if (!fallbackPayload && isAgentResolvedComposition(resolved)) return resolved;
-  if (!fallbackPayload) return null;
   const existing = isAgentResolvedComposition(resolved) ? resolved : null;
-  return buildAgentResolvedComposition(
-    fallbackPayload,
-    existing ? liveRefsFromComposition(existing) : null,
-  );
+  const backendRefs = existing ? [] : liveRefsFromBackendSnapshot(resolved);
+  const liveRefs = existing
+    ? liveRefsFromComposition(existing)
+    : backendRefs.length
+      ? backendRefs
+      : null;
+  if (!fallbackPayload) {
+    if (!liveRefs) return null;
+    return buildAgentResolvedComposition(payloadFromBackendRefs(liveRefs), liveRefs);
+  }
+  return buildAgentResolvedComposition(fallbackPayload, liveRefs);
 }

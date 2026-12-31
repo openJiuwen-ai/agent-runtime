@@ -109,6 +109,35 @@ export interface WorkspaceQuotaPolicyPatchBody {
   enabled?: boolean;
 }
 
+export interface WorkspaceQuotaGrant {
+  grant_id: string;
+  cluster_id: string;
+  user_id: string;
+  group_id: string;
+  bot_id: string;
+  limit_bytes: number;
+  soft_percent: number;
+  hard_percent: number;
+  source_order_num: string;
+  locked?: boolean;
+  enabled: boolean;
+  created_at?: string | null;
+  created_by?: string | null;
+  updated_at?: string | null;
+  updated_by?: string | null;
+}
+
+export interface WorkspaceQuotaGrantPatchBody {
+  user_id?: string;
+  group_id?: string;
+  bot_id?: string;
+  limit_bytes?: number;
+  soft_percent?: number;
+  hard_percent?: number;
+  source_order_num?: string;
+  enabled?: boolean;
+}
+
 export type WorkspaceQuotaUsageStatus = 'ok' | 'warn' | 'block';
 
 export interface WorkspaceQuotaUsage {

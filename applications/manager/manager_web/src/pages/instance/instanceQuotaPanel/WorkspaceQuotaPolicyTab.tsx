@@ -63,8 +63,6 @@ type WorkspaceQuotaSortField =
   | 'limit_bytes'
   | 'soft_percent'
   | 'hard_percent'
-  | 'source'
-  | 'source_order_num'
   | 'updated_at';
 
 /** 缺省与「默认排序」都是优先级升序，和列表接口一致。 */
@@ -554,14 +552,6 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                       </div>
                     </th>
                     <th>
-                      <TableColumnSort
-                        label={t('instanceDetail.workspaceQuota.sourceOrder')}
-                        value={sortBy === 'source' ? sortOrder : ''}
-                        options={sortOptions}
-                        onChange={(value) => handleSortChange('source', value)}
-                      />
-                    </th>
-                    <th>
                       <TableColumnFilter
                         label={t('common.enabled')}
                         value={enabledFilter}
@@ -590,7 +580,7 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                 <tbody>
                   {rows.length === 0 ? (
                     <tr>
-                      <td colSpan={11}>
+                      <td colSpan={10}>
                         <Empty text={t('common.empty')} />
                       </td>
                     </tr>
@@ -637,23 +627,6 @@ export function WorkspaceQuotaPolicyTab({ instanceId, onChange }: { instanceId: 
                           </td>
                           <td className="whitespace-nowrap tabular-nums">{row.soft_percent}</td>
                           <td className="whitespace-nowrap tabular-nums">{row.hard_percent}</td>
-                          <td className="mono text-[11px] max-w-[10rem]">
-                            {row.source === 'approval' || row.locked ? (
-                              <span
-                                className="inline-flex max-w-full flex-col gap-0.5"
-                                title={row.source_order_num || undefined}
-                              >
-                                <span className="badge w-fit">{t('instanceDetail.workspaceQuota.sourceApproval')}</span>
-                                {row.source_order_num ? (
-                                  <span className="text-muted truncate" title={row.source_order_num}>
-                                    {row.source_order_num}
-                                  </span>
-                                ) : null}
-                              </span>
-                            ) : (
-                              t('instanceDetail.workspaceQuota.sourceManual')
-                            )}
-                          </td>
                           <td className="whitespace-nowrap">
                             <Switch
                               checked={row.enabled}

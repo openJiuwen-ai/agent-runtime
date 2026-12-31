@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { WorkspaceQuotaGrantTab } from './WorkspaceQuotaGrantTab';
 import { WorkspaceQuotaPolicyTab } from './WorkspaceQuotaPolicyTab';
 import { WorkspaceQuotaUsageTab } from './WorkspaceQuotaUsageTab';
 import './QuotaSections.css';
@@ -17,6 +18,9 @@ export function WorkspaceQuotaPanel({ instanceId }: Props) {
     <div className="quota-sections">
       <section className="quota-section" aria-label={t('instanceDetail.workspaceQuota.tabs.policy')}>
         <WorkspaceQuotaPolicyTab instanceId={instanceId} onChange={refreshUsage} />
+      </section>
+      <section className="quota-section" aria-label={t('instanceDetail.workspaceQuota.tabs.grant')}>
+        <WorkspaceQuotaGrantTab instanceId={instanceId} onChange={refreshUsage} />
       </section>
       <section className="quota-section" aria-label={t('instanceDetail.workspaceQuota.tabs.usage')}>
         <WorkspaceQuotaUsageTab instanceId={instanceId} refreshKey={usageRevision} />

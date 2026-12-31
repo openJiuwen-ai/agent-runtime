@@ -14,10 +14,9 @@ from sqlalchemy import and_, insert, or_, select, update
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncConnection
 
-from manager_server.core.quota.workspace_quota_policy import (
-    APPROVAL_POLICY_PRIORITY,
-    SOURCE_APPROVAL,
-    _gateway_body,
+from manager_server.core.quota.workspace_quota_grant import (
+    WorkspaceQuotaGrantService,
+    gateway_body as grant_gateway_body,
 )
 from manager_server.infrastructure.utils import iso_datetime, new_uuid4, strip_optional, utc_now
 from manager_server.manager_config_push import gateway_request
@@ -25,11 +24,9 @@ from manager_server.models.approval_models import (
     APPROVAL_ORDER_TABLE_DEF,
     APPROVAL_RECORD_TABLE_DEF,
 )
-from manager_server.models.quota_models import WORKSPACE_QUOTA_POLICY_TABLE_DEF
 
 _ORDER_TABLE = APPROVAL_ORDER_TABLE_DEF.table_name
 _RECORD_TABLE = APPROVAL_RECORD_TABLE_DEF.table_name
-_POLICY_TABLE = WORKSPACE_QUOTA_POLICY_TABLE_DEF.table_name
 _CAP = 100_000
 _SUBMIT_TRANSACTION_ATTEMPTS = 5
 _log = get_logger(__name__)
@@ -1286,75 +1283,43 @@ class ApprovalService:
             raise ValueError("requested_limit_bytes must be greater than current_limit_bytes")
         cluster_id = str(_g(order, "cluster_id"))
         order_num = str(_g(order, "order_num"))
-        match_expr = _personal_match_expr(
-            str(_g(order, "applicant_id")),
-            str(_g(order, "group_id") or ""),
-            str(_g(order, "bot_id")),
+        user_id = str(_g(order, "applicant_id"))
+        group_id = str(_g(order, "group_id") or "")
+        bot_id = str(_g(order, "bot_id"))
+        grants = WorkspaceQuotaGrantService(self._h)
+        existing = await grants.find_by_triple(
+            cluster_id=cluster_id,
+            user_id=user_id,
+            group_id=group_id,
+            bot_id=bot_id,
         )
-        rows = await self._h.list_records(
-            _POLICY_TABLE, {"cluster_id": cluster_id}, limit=_CAP, offset=0
+        before_grant = existing
+        grant = await grants.upsert_from_approval(
+            cluster_id=cluster_id,
+            user_id=user_id,
+            group_id=group_id,
+            bot_id=bot_id,
+            limit_bytes=requested,
+            source_order_num=order_num,
+            actor_id=operator_id,
         )
-        existing = _find_enabled_policy_by_match(rows, match_expr)
-        now = utc_now()
-        if existing is not None:
-            policy_id = str(_g(existing, "policy_id"))
-            before_policy = _policy_out(existing)
-            await self._h.update(
-                _POLICY_TABLE,
-                {"policy_id": policy_id},
-                {
-                    "limit_bytes": requested,
-                    "priority": APPROVAL_POLICY_PRIORITY,
-                    "source": SOURCE_APPROVAL,
-                    "source_order_num": order_num,
-                    "updated_at": now,
-                    "updated_by": operator_id,
-                },
-            )
-        else:
-            before_policy = None
-            policy_id = f"qp_{new_uuid4().replace('-', '')}"
-            await self._h.create(
-                _POLICY_TABLE,
-                {
-                    "cluster_id": cluster_id,
-                    "policy_id": policy_id,
-                    "policy_name": f"quota-expand-{order_num}",
-                    "policy_desc": "Created by workspace quota approval",
-                    "match_expr": match_expr,
-                    "priority": APPROVAL_POLICY_PRIORITY,
-                    "limit_bytes": requested,
-                    "soft_percent": 80,
-                    "hard_percent": 100,
-                    "source": SOURCE_APPROVAL,
-                    "source_order_num": order_num,
-                    "enabled": True,
-                    "created_at": now,
-                    "created_by": operator_id,
-                    "updated_at": now,
-                    "updated_by": operator_id,
-                },
-            )
-        stored = await self._h.get(_POLICY_TABLE, {"policy_id": policy_id})
-        policy = _policy_out(stored)
+        policy_id = str(grant["grant_id"])
+        policy = {"policy_id": policy_id, **grant}
         _log.info(
-            "workspace quota policy changed operator_id=%s policy_id=%s "
+            "workspace quota grant changed operator_id=%s grant_id=%s "
             "order_num=%s before=%s after=%s",
             operator_id,
             policy_id,
             order_num,
-            before_policy,
-            policy,
+            before_grant,
+            grant,
         )
-        # Gateway PUT 与管理面手写策略共用同一 body 契约（含必填 policy_name）。
-        if not policy.get("policy_name"):
-            policy["policy_name"] = f"quota-expand-{order_num}"
-        gateway_body = _gateway_body(policy)
+        gateway_body = grant_gateway_body(grant)
         try:
             ack = await gateway_request(
                 cluster_id,
                 "PUT",
-                "/api/v1/workspace-quota/policies",
+                "/api/v1/workspace-quota/grants",
                 gateway_body,
             )
             sync_status = "success"

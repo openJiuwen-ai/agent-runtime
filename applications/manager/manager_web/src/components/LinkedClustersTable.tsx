@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next';
 import { Empty } from './Empty';
-import { MockBindingVersionBadge } from './MockResourceVersionPanel';
+import { BindingVersionBadge } from './TemplateVersionControls';
 import { bindingExpiry } from '../utils/agentDraft';
 import { formatTime } from '../utils/format';
 import { matchExprToEditorString } from '../utils/matchExpr';
@@ -156,7 +156,7 @@ export function LinkedClustersTable({
                   return (
                     <tr key={`${instance.cluster_id}:${resource.resource_id}`}>
                       <td className="align-top whitespace-nowrap">
-                        <MockBindingVersionBadge
+                        <BindingVersionBadge
                           clusterId={instance.cluster_id}
                           resourceId={resource.resource_id}
                           templateKind={templateKind}

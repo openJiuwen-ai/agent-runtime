@@ -7,7 +7,7 @@ import {
   type FrozenContainer,
   type RuntimeContainerGroupId,
   type RuntimeResolvedComposition,
-} from '../mocks/runtimeVersionComposition';
+} from '../utils/runtimeVersionComposition';
 import { loadRuntimeContainers } from '../services/agentWorkspace';
 import type { ContainerTemplate } from '../types';
 

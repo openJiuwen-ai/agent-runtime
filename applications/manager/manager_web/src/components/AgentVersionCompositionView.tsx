@@ -5,7 +5,7 @@ import {
   type AgentResolvedComposition,
   type AtomGroupId,
   type FrozenAtom,
-} from '../mocks/agentVersionComposition';
+} from '../utils/agentVersionComposition';
 import { SLOT_HINT_PAGE_KEY, slotCatalogHref } from '../utils/slotCatalogNav';
 
 const GROUP_LABEL: Record<AtomGroupId, string> = {
@@ -103,7 +103,7 @@ function FullFieldTable({
   data: Record<string, unknown>;
   t: (key: string, opts?: Record<string, unknown>) => string;
 }) {
-  const entries = Object.entries(data).filter(([key]) => key !== 'note' && key !== 'ref_version');
+  const entries = Object.entries(data);
   if (!entries.length) {
     return <p className="text-sm text-muted">{t('agentVersionComposition.NoFields')}</p>;
   }

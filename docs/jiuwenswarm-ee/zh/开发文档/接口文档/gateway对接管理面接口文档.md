@@ -942,7 +942,7 @@ Manager REST 写
 | `op` | string | 否 | 仅支持 `"purge"`（默认）；其它值 **400** |
 
 
-- **行为**：清空本 Gateway 企业库中的实例级配置与相关表（不可逆；每网关独立 DB）。涵盖模板、实例资源、配额、日志脱敏、logging/task-memory/memory/audit/cron/user_preference 等；细节见 `InstanceDataLifecycleService`。
+- **行为**：清空本 Gateway 企业库中的实例级配置与相关表（不可逆；每网关独立 DB）。涵盖模板、实例资源、工作区/团队配额、SwarmFlow 策略、日志脱敏、内容脱敏、logging/task-memory/memory/audit/cron/user_preference 等；细节见 `InstanceDataLifecycleService`。
 - **副作用**：**不**调用 `trigger_runtime_config_update`
 - **请求示例**：
 

@@ -326,10 +326,17 @@ async def test_list_policies_filters_sorts_and_pages_on_server():
             priority=50,
             match_expr="group_id == 'g_sales'",
             limit_bytes=5 * 1024**3,
-            source="approval",
-            source_order_num="ORD-9",
             policy_name="销售组组织额度",
             policy_desc="组织级",
+        ),
+        _quota_row(
+            "qp_apr",
+            priority=-1,
+            match_expr="user_id == 'u_123' and group_id == 'g_sales' and bot_id == 'bot_writer'",
+            limit_bytes=20 * 1024**3,
+            source="approval",
+            source_order_num="ORD-9",
+            policy_name="审批额度",
         ),
         _quota_row(
             "person",
@@ -449,39 +456,7 @@ async def test_create_rejects_admin_setting_source_order_num():
 
 
 @pytest.mark.asyncio
-async def test_assert_unique_allows_duplicate_negative_priority():
-    from manager_server.core.quota.workspace_quota_policy import (
-        APPROVAL_POLICY_PRIORITY,
-        WorkspaceQuotaPolicyService,
-    )
-
-    handler = AsyncMock()
-    handler.list_records = AsyncMock(
-        return_value=[
-            {
-                "policy_id": "apr_a",
-                "priority": APPROVAL_POLICY_PRIORITY,
-                "match_expr": "user_id == 'u_a' and group_id == 'g' and bot_id == 'b'",
-                "enabled": True,
-                "source": "approval",
-                "source_order_num": "apr_01",
-            }
-        ]
-    )
-    svc = WorkspaceQuotaPolicyService(handler)
-    # 另一条审批策略同为 -1、不同 match_expr，应允许。
-    # 管理面 create 禁止 priority<0，故用 getattr 覆盖白盒校验（避免 G.CLS.11）。
-    assert_unique = getattr(svc, "_assert_unique")
-    await assert_unique(
-        cluster_id="cluster_01",
-        match_expr="user_id == 'u_b' and group_id == 'g' and bot_id == 'b'",
-        priority=APPROVAL_POLICY_PRIORITY,
-        enabled=True,
-    )
-
-
-@pytest.mark.asyncio
-async def test_update_locks_approval_sourced_policy():
+async def test_update_ignores_leftover_approval_policy_rows():
     from manager_server.core.quota.workspace_quota_policy import (
         WorkspaceQuotaPolicyService,
     )
@@ -510,10 +485,6 @@ async def test_update_locks_approval_sourced_policy():
     handler.update = AsyncMock(return_value={**row, "enabled": False})
 
     svc = WorkspaceQuotaPolicyService(handler)
-    with pytest.raises(ValueError, match="locked"):
-        await svc.update("qp_apr", {"limit_bytes": 30_000}, cluster_id="cluster_01")
-
     updated = await svc.update("qp_apr", {"enabled": False}, cluster_id="cluster_01")
-    assert updated is not None
-    assert updated["locked"] is True
-    assert updated["enabled"] is False
+    assert updated is None
+    handler.update.assert_not_awaited()

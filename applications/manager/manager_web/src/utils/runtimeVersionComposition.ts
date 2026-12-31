@@ -1,8 +1,6 @@
 /**
- * 运行时模板版本「容器组成」Mock 结构。
- * 发布时把主容器 / SideCar / Init 解析为可读的冻结快照（仅前端，不落库）。
- *
- * 注意：不要在此处 import versionUxStore，以免与 publish 路径形成循环依赖。
+ * 运行时模板版本「容器组成」。
+ * 把发布快照里的主容器 / SideCar / Init 转成详情页可读结构。
  */
 
 import i18n from '../i18n';

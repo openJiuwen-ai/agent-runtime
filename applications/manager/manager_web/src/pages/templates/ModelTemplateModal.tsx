@@ -19,7 +19,6 @@ import type {
   ModelTemplateCreateBody,
   ModelTemplateUpdateBody,
 } from '../../types';
-import { MockResourceVersionPanel } from '../../components/MockResourceVersionPanel';
 
 interface Props {
   open: boolean;
@@ -503,20 +502,6 @@ export function ModelTemplateModal({ open, template, copyFrom, onClose, onSaved 
         </div>
       </div>
       {template && <ConfigRefreshCostHint scope="template" />}
-      {template?.template_id ? (
-        <MockResourceVersionPanel
-          compact
-          resourceKind="model_template"
-          resourceId={template.template_id}
-          draftPayload={{
-            template_id: template.template_id,
-            template_name: form.template_name,
-            model_id: form.model_id,
-            model_provider: form.model_provider,
-            api_base: form.api_base,
-          }}
-        />
-      ) : null}
     </Modal>
     <ConfirmDialog
       open={validationFailure !== null}

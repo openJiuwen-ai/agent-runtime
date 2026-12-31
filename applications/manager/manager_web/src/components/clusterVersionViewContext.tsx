@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import type { ClusterVersion, ClusterVersionSnapshot } from './clusterVersionUxStore';
+import type { ClusterVersion, ClusterVersionSnapshot } from '../types/clusterVersion';
 
 export type ClusterVersionViewState = {
   version: ClusterVersion;

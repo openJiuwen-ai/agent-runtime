@@ -48,9 +48,12 @@ async def _probe_one_side(
     return cluster_id, side, alive
 
 
-async def scan_instance_health_once(handler: DBHandler) -> dict[str, int]:
-    """对所有带探活地址的实例做一轮探活。"""
-    rows = await handler.list_records(_TABLE, {}, limit=10_000, offset=0)
+async def scan_instance_health_once(
+    handler: DBHandler, *, cluster_id: str | None = None
+) -> dict[str, int]:
+    """Probe Gateway / Runtime hosts. Limit to one cluster when cluster_id is set."""
+    filters = {"cluster_id": cluster_id} if cluster_id else {}
+    rows = await handler.list_records(_TABLE, filters, limit=10_000, offset=0)
     if offline_dev_enabled():
         skipped = sum(
             bool(getattr(row, f"{side}_host", None))

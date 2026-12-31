@@ -67,6 +67,20 @@ export const cluster = {
   addRuntime: /添加\s*运行\s*时\s*模板|添加\s*运行\s*资源|add\s*runtime/i,
   step4Agent: /Agent\s*绑\s*定|智能体\s*绑定|agent\s*bind/i,
   addAgent: /添加\s*Agent|绑定\s*Agent|add\s*agent/i,
+  lastStep: /检查和下发配置|Check and deploy config/i,
+};
+
+export const version = {
+  publishBtn: /^(发布版本|Publish version)$/i,
+  confirmPublish: /^(确认发布|Confirm publish)$/i,
+  saveBtn: /^(保存|Save)$/i,
+  deployBtn: /^(下发配置|Deploy config)$/i,
+  confirmDeploy: /^(确认下发|Confirm deploy)$/i,
+  createAndDeploy: /^(新建版本并下发|Create a version and deploy)$/i,
+  deployExisting: /^(下发已有版本|Deploy an existing version)$/i,
+  unpublished: /未发布|Unpublished/i,
+  none: /^(无|None|—|-|–)$/i,
+  cancel: /^(取消|Cancel)$/i,
 };
 
 export const memory = {
@@ -74,7 +88,7 @@ export const memory = {
   form: /^(表单视图|Form)$/i,
   llmSelect: 'select[aria-label="记忆抽取模型"], select[aria-label="Extraction LLM"]',
   previewBtn: /^(预览变更|Preview changes)$/i,
-  confirmPublishBtn: /^(确认下发|Confirm and publish)$/i,
+  confirmPublishBtn: /^(保存|Save)$/i,
   refreshBtn: /^(刷新|Refresh)$/i,
   allApplied: /全部已生效|All applied/i,
 };

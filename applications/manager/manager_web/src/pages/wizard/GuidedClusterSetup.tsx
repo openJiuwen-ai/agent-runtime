@@ -143,7 +143,7 @@ export function GuidedClusterSetup({ instanceId, stage }: { instanceId: string; 
           {visited.has(2) && <div hidden={stage !== 2}><WizardAdmissionStep instanceId={instanceId} active={stage === 2} revision={revision} onSaved={() => saved(2, 3)} onBack={() => go(1)} onDeferred={() => go(3)} onBusyChange={pending2} /></div>}
           {visited.has(3) && <div hidden={stage !== 3}><WizardAgentStep instanceId={instanceId} active={stage === 3} revision={revision} initialTemplateId={params.get('template') || params.get('templateId') || undefined} onSaved={() => saved(3, 4)} onBack={() => go(2)} onBusyChange={pending3} /></div>}
           {visited.has(4) && <div hidden={stage !== 4}><WizardRuntimeStep instanceId={instanceId} active={stage === 4} revision={revision} onSaved={() => saved(4, 5)} onBack={() => go(3)} onBusyChange={pending4} /></div>}
-          {stage === 5 && <WizardVerificationStep check={progress} onStage={go} onBack={() => go(4)} onFinish={leave} />}
+          {stage === 5 && <WizardVerificationStep instanceId={instanceId} check={progress} onStage={go} onBack={() => go(4)} onFinish={leave} />}
         </>}
       </main>
     </div>

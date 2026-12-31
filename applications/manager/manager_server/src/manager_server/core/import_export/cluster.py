@@ -14,11 +14,7 @@ from sqlalchemy import insert, update
 
 from manager_server.core.application_config.content_masking_config import _normalize_rules
 from manager_server.core.instance.instance_service import _find_config_host_conflict, _public_instance_data
-from manager_server.core.quota.workspace_quota_policy import (
-    APPROVAL_POLICY_PRIORITY,
-    SOURCE_APPROVAL,
-    _require_percents,
-)
+from manager_server.core.quota.workspace_quota_policy import _require_percents
 from manager_server.core.template.extension_config_template import _validate_hook_config
 from manager_server.core.template.model_template import MODEL_TEMPLATE_STORED_RETRY_COUNT
 from manager_server.core.template.push_template_to_gateway import (
@@ -59,6 +55,7 @@ from manager_server.models.instance_resource_models import (
 from manager_server.models.quota_models import (
     TEAM_QUOTA_POLICY_TABLE_DEF,
     TEAM_SWARMFLOW_POLICY_TABLE_DEF,
+    WORKSPACE_QUOTA_GRANT_TABLE_DEF,
     WORKSPACE_QUOTA_POLICY_TABLE_DEF,
 )
 from manager_server.models.template_models import (
@@ -97,6 +94,7 @@ from manager_server.schemas.execution_guard_body import validate_execution_guard
 from manager_server.schemas.quota_schemas import (
     TeamQuotaPolicyUpsertBody,
     TeamSwarmflowPolicyUpsertBody,
+    WorkspaceQuotaGrantPatchBody,
     WorkspaceQuotaPolicyCreateBody,
 )
 from manager_server.schemas.template_schemas import (
@@ -197,6 +195,7 @@ TABLE_SPECS: tuple[TableSpec, ...] = (
     ),
     TableSpec("08_LogRedactionRules", LOG_MASKING_RULE_TABLE_DEF, ("cluster_id", "rule_id")),
     TableSpec("35_WorkspaceQuotaPolicies", WORKSPACE_QUOTA_POLICY_TABLE_DEF, ("policy_id",)),
+    TableSpec("38_WorkspaceQuotaGrants", WORKSPACE_QUOTA_GRANT_TABLE_DEF, ("grant_id",)),
     TableSpec("36_TeamQuotaPolicies", TEAM_QUOTA_POLICY_TABLE_DEF, ("policy_id",)),
     TableSpec("37_TeamSwarmflowPolicies", TEAM_SWARMFLOW_POLICY_TABLE_DEF, ("policy_id",)),
     TableSpec(
@@ -277,10 +276,16 @@ _OPTIONAL_CLUSTER_TABLES = {
     "a2ui_template",
     "recommendation_template",
     "workspace_quota_policy",
+    "workspace_quota_grant",
     "team_quota_policy",
     "team_swarmflow_policy",
 }
-_QUOTA_POLICY_TABLES = {"workspace_quota_policy", "team_quota_policy", "team_swarmflow_policy"}
+_QUOTA_POLICY_TABLES = {
+    "workspace_quota_policy",
+    "workspace_quota_grant",
+    "team_quota_policy",
+    "team_swarmflow_policy",
+}
 DEF_BY_TABLE = {spec.table: spec.table_def for spec in TABLE_SPECS}
 DEF_BY_TABLE.update({item.table_name: item for item in SETTINGS_DEFS})
 
@@ -336,6 +341,7 @@ _IMPORT_ORDER = (
     "audit_log_config",
     "content_masking_config",
     "workspace_quota_policy",
+    "workspace_quota_grant",
     "team_quota_policy",
     "team_swarmflow_policy",
     "log_masking_rule",
@@ -386,6 +392,7 @@ _SHEET_ORDER = (
     "33_ContainerTemplates",
     "34_ContainerDetails",
     "35_WorkspaceQuotaPolicies",
+    "38_WorkspaceQuotaGrants",
     "36_TeamQuotaPolicies",
     "37_TeamSwarmflowPolicies",
     "35_ReactTemplates",
@@ -420,9 +427,24 @@ _CREATE_SCHEMAS: dict[str, Any] = {
     "agent_template": AgentTemplateCreateBody,
     "service_config_template": ServiceConfigTemplateCreateBody,
     "workspace_quota_policy": WorkspaceQuotaPolicyCreateBody,
+    "workspace_quota_grant": WorkspaceQuotaGrantPatchBody,
     "team_quota_policy": TeamQuotaPolicyUpsertBody,
     "team_swarmflow_policy": TeamSwarmflowPolicyUpsertBody,
 }
+
+
+def _row_field(row: Any, name: str) -> Any:
+    value = getattr(row, name, None)
+    if value is None and isinstance(row, dict):
+        return row.get(name)
+    return value
+
+
+def _is_exportable_admin_quota_policy(item: Any) -> bool:
+    source = str(_row_field(item, "source") or "manual").strip().lower()
+    if source == "approval":
+        return False
+    return not str(_row_field(item, "source_order_num") or "").strip()
 
 
 def _row_dict(row: Any, table_def: Any) -> dict[str, Any]:
@@ -647,11 +669,16 @@ async def _collect_rows(handler: DBHandler, cluster_id: str) -> dict[str, list[d
         INSTANCE_SERVICE_RESOURCE_TABLE_DEF,
         LOG_MASKING_RULE_TABLE_DEF,
         WORKSPACE_QUOTA_POLICY_TABLE_DEF,
+        WORKSPACE_QUOTA_GRANT_TABLE_DEF,
         TEAM_QUOTA_POLICY_TABLE_DEF,
         TEAM_SWARMFLOW_POLICY_TABLE_DEF,
         *SETTINGS_DEFS,
     ):
         table_rows = await _list(handler, table_def.table_name, {"cluster_id": cluster_id})
+        if table_def.table_name == "workspace_quota_policy":
+            table_rows = [
+                item for item in table_rows if _is_exportable_admin_quota_policy(item)
+            ]
         rows[table_def.table_name] = [_row_dict(item, table_def) for item in table_rows]
 
     agent_ids = {str(item.get("ref_template_id")) for item in rows["instance_agent_resource"]}
@@ -1318,19 +1345,30 @@ async def _manager_actions(
 
 def _validate_quota_policy(table: str, body: dict[str, Any], row: dict[str, Any]) -> dict:
     if table == "workspace_quota_policy":
-        source = row.get("source", "manual")
-        if source == SOURCE_APPROVAL:
-            if body.get("priority") != APPROVAL_POLICY_PRIORITY or not body.get("source_order_num"):
-                raise ValueError("approval policy requires reserved priority and source order number")
-            body = {**body, "priority": 0}
-        elif source != "manual":
+        source = str(row.get("source") or "manual").strip().lower()
+        if source == "approval":
+            raise ValueError("approval-sourced workspace quota rows belong to workspace_quota_grant")
+        if source != "manual":
             raise ValueError("unknown workspace quota policy source")
         normalized = WorkspaceQuotaPolicyCreateBody.model_validate(body).model_dump()
-        if source == SOURCE_APPROVAL:
-            normalized["priority"] = APPROVAL_POLICY_PRIORITY
         _require_percents(normalized["soft_percent"], normalized["hard_percent"])
         normalized["match_expr"] = validate_match_expr(normalized["match_expr"])
         return normalized
+    if table == "workspace_quota_grant":
+        normalized = WorkspaceQuotaGrantPatchBody.model_validate(
+            {
+                "user_id": row.get("user_id"),
+                "group_id": row.get("group_id") or "",
+                "bot_id": row.get("bot_id"),
+                "limit_bytes": row.get("limit_bytes"),
+                "soft_percent": row.get("soft_percent", 80),
+                "hard_percent": row.get("hard_percent", 100),
+                "source_order_num": row.get("source_order_num"),
+                "enabled": bool(row.get("enabled", True)),
+            }
+        ).model_dump()
+        _require_percents(int(normalized["soft_percent"]), int(normalized["hard_percent"]))
+        return {**row, **normalized}
 
     normalized = _CREATE_SCHEMAS[table].model_validate(body).model_dump()
     normalized["match_expr"] = validate_match_expr(normalized["match_expr"])

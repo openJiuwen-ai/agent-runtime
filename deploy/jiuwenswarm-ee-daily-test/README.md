@@ -11,7 +11,7 @@
 | 3. 下载部署 | 下载部署工具 zip，`up` + `manager up` 拉起全部组件 |
 | 4. 健康检查 | 所有 Pod 均须 Running 且未进入删除流程。仅受管 `agent-memory` 在启动探针通过后可等待首次配置，其余容器均须 Ready |
 | 5. 发现地址 | 获取管理面和用户面的 Route 或 NodePort |
-| 6. 配置管理面 | 创建组织、导入模型、创建 Agent 模板、导入运行时模板、完成集群向导。部署受管 Memory 时首次发布记忆配置并验收 Ready |
+| 6. 配置管理面 | 创建组织、导入模型、创建并发布 Agent 模板、导入并发布运行时模板、完成集群向导后下发配置，并等待 Gateway、Runtime 与 AgentServer Ready。部署受管 Memory 时把记忆配置写入集群草稿，再发布并下发集群配置，验收 Memory Ready |
 | 7. 用户面冒烟 | user1 登录用户面：发送「你好」验证对话；`bash` 工具执行 `ls -la` 验证沙箱；`write-file` 工具写文件验证沙箱，每步展开工具调用详情截图 |
 
 ## 快速开始
@@ -59,10 +59,10 @@ echo 'sk-xxxx' > conf/model-api-key && chmod 600 conf/model-api-key
 
 `./run.sh health` 每轮只读取一次 Pod 列表。对于带有 `app=jiuwenswarm-agent-memory` 标签的 Pod，只有名为 `agent-memory` 且显式配置非空 `AGENT_RUNTIME_URL` 的容器适用例外。若该容器尚未 Ready，但 `started=true` 且 `state.running.startedAt` 非空，日志会单列待配置状态。历史重启次数大于零时会告警。已经 Ready 的容器按普通就绪统计。
 
-第 4 步只确认受管 Memory 通过了控制端口 `8138` 的启动探针。第 6 步 `./run.sh config` 在集群向导完成后执行以下验收。
+第 4 步只确认受管 Memory 通过了控制端口 `8138` 的启动探针。第 6 步 `./run.sh config` 按管理面版本管理流程配置：模板保存只写草稿，绑定前必须发布版本；集群向导保存同样只写草稿，最后一步要点「下发配置」。向导勾选只表示配置已保存和组件可连通。已有集群会重新进入向导，在最后一步下发；当前生效且没有草稿时跳过下发。下发后等待 Gateway、Runtime 和至少一个 AgentServer Pod Ready，再执行以下 Memory 验收。
 
 - 未部署 Memory 或使用独立模式时跳过记忆配置。查询 Pod 失败会中止测试。
-- 首次配置时最多等待 30 秒获取可发布的配置规范。随后用独立的 30 秒选择记忆抽取模型 `jiuwenswarm-model` 并「预览变更」，保留部署默认向量模型。预览成功后点击「确认下发」。遇到 `MEMORY_BASELINE_UNKNOWN` 时，需核实部署侧向量索引状态。
+- 首次配置时最多等待 30 秒获取可发布的配置规范。随后用独立的 30 秒选择记忆抽取模型 `jiuwenswarm-model` 并「预览变更」，保留部署默认向量模型。预览成功后点击「保存」写入集群草稿，再发布并下发集群配置。遇到 `MEMORY_BASELINE_UNKNOWN` 时，需核实部署侧向量索引状态。
 - 重跑时沿用已有发布版本。最多等待 60 秒确认该版本生效，再给页面 5 秒显示「全部已生效」。随后通过 `kubectl wait` 等待所有 Memory Pod Ready（最多 60 秒），成功后保存 `memory-config-published` 截图。此流程验证配置下发和业务端口 `8137` 就绪，未验证记忆读写或向量检索效果。
 
 ```bash
@@ -76,13 +76,14 @@ echo 'sk-xxxx' > conf/model-api-key && chmod 600 conf/model-api-key
 ./run.sh chat --headed   # 有头浏览器（调试用）
 ```
 
-## Memory 离线回归
+## 离线回归
 
-在本目录下运行。浏览器测试使用本仓 Manager Web 的记忆配置面板，模拟管理接口和 `kubectl`。测试前需安装 pytest、`web/` 与 `applications/manager/manager_web/` 的 npm 依赖，并准备 Playwright Chromium 或本机 Chrome。
+在本目录下运行。浏览器测试模拟管理面页面、管理接口和 `kubectl`。测试前需安装 pytest、`web/` 与 `applications/manager/manager_web/` 的 npm 依赖，并准备 Playwright Chromium 或本机 Chrome。
 
 ```bash
 python3 -m pytest -q tests/test_health_check.py
 node --test web/tests/memory_config.test.mjs
+node --test web/tests/config_deploy.test.mjs
 ```
 
 ## 运行产物
@@ -100,7 +101,7 @@ runs/20261209-153206/
 └── .endpoints             # 各环境 NodePort 地址
 ```
 
-截图即验收依据：每个配置步骤一张成功后的图（集群四步各一张），失败时自动追加带 `-fail` 后缀的现场图。运行目录按 `LOG_RETENTION_DAYS`（默认 30 天）自动滚动清理。
+截图即验收依据：每个配置步骤一张成功后的图（模板发布、集群向导各步和下发配置各一张），失败时自动追加带 `-fail` 后缀的现场图。运行目录按 `LOG_RETENTION_DAYS`（默认 30 天）自动滚动清理。
 
 ## 配置
 

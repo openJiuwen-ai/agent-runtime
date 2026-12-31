@@ -22,7 +22,7 @@ import {
 import { ListSearchInput } from '../components/ListSearchInput';
 import { ResourceImportButton, ResourceExportButton } from '../components/ResourceImportExport';
 import { WorkspaceNote } from '../components/WorkspaceNote';
-import { MockPublishedVersionBadge } from '../components/MockResourceVersionPanel';
+import { PublishedVersionBadge } from '../components/TemplateVersionControls';
 import { formatTime, truncate } from '../utils/format';
 import { toast } from '../stores/uiStore';
 import { bumpGuideRevision } from '../stores/guideStore';
@@ -291,7 +291,7 @@ export function AgentWorkspacePage() {
                             <button className="agent-name-link text-text-strong font-medium break-words" onClick={() => navigate(detailPath(agent.template_id))}>
                               {agent.template_name}
                             </button>
-                            <MockPublishedVersionBadge resourceKind="agent_template" resourceId={agent.template_id} />
+                            <PublishedVersionBadge resourceKind="agent_template" resourceId={agent.template_id} />
                           </div>
                           <div className="text-[11px] text-muted mono break-all" title={agent.template_id}>
                             {agent.template_id}

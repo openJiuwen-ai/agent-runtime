@@ -372,44 +372,40 @@ async def test_submit_rejects_when_pending_exists():
 @pytest.mark.asyncio
 async def test_approve_records_sync_failure_and_allows_retry():
     handler = AsyncMock()
-    row = _order_row()
-    policy_stored = {
-        "policy_id": "qp_01",
+    row = _order_row(approver_id="u_admin")
+    grant_stored = {
+        "grant_id": "qp_01",
         "cluster_id": "cluster_01",
-        "policy_name": "quota-expand-apr_01",
-        "policy_desc": "Created by workspace quota approval",
-        "match_expr": "user_id == 'u_app'",
-        "priority": 10,
+        "user_id": "u_app",
+        "group_id": "g_sales",
+        "bot_id": "bot_writer",
         "limit_bytes": 20_000,
         "soft_percent": 80,
         "hard_percent": 100,
         "source_order_num": "apr_01",
-        "source": "approval",
         "enabled": True,
+        "created_at": None,
+        "created_by": "u_admin",
+        "updated_at": None,
+        "updated_by": "u_admin",
     }
-    handler.get = AsyncMock(
-        side_effect=[
-            row,
-            policy_stored,
-            {
-                **row,
-                "status": "approved",
-                "result_data": {
-                    "policy_id": "qp_01",
-                    "limit_bytes": 20_000,
-                    "sync_status": "failed",
-                    "sync_detail": "gw down",
-                },
-            },
-            policy_stored,
-        ]
-    )
+    created_grants: list[dict] = []
+
+    async def _create(_table, payload):
+        stored = {**payload, "grant_id": payload.get("grant_id") or "qp_01"}
+        created_grants.append(stored)
+        return stored
+
+    handler.get = AsyncMock(return_value=row)
     handler.list_records = AsyncMock(return_value=[])
-    handler.create = AsyncMock()
+    handler.create = AsyncMock(side_effect=_create)
     handler.update = AsyncMock()
     svc = ApprovalService(handler)
 
-    with patch(_GW, new_callable=AsyncMock, side_effect=RuntimeError("gw down")) as gw_fail:
+    with patch(
+        "manager_server.core.quota.workspace_quota_grant.new_grant_id",
+        return_value="qp_01",
+    ), patch(_GW, new_callable=AsyncMock, side_effect=RuntimeError("gw down")) as gw_fail:
         approved = await svc.act(
             order_num="apr_01",
             operator_id="u_admin",
@@ -419,8 +415,10 @@ async def test_approve_records_sync_failure_and_allows_retry():
     assert approved["status"] == "approved"
     assert approved["policy_id"] == "qp_01"
     fail_body = gw_fail.await_args.args[3]
-    assert fail_body["policy_name"] == "quota-expand-apr_01"
+    assert fail_body["grant_id"] == "qp_01"
+    assert fail_body["user_id"] == "u_app"
     assert "cluster_id" not in fail_body
+    assert gw_fail.await_args.args[2] == "/api/v1/workspace-quota/grants"
     update_payload = handler.update.await_args_list[-1].args[2]
     assert update_payload["result_data"]["sync_status"] == "failed"
 
@@ -431,32 +429,9 @@ async def test_approve_records_sync_failure_and_allows_retry():
         "approver_id": "u_admin",
         "result_data": update_payload["result_data"],
     }
-    handler.get = AsyncMock(
-        side_effect=[
-            failed_row,
-            policy_stored,
-        ]
-    )
-    handler.list_records = AsyncMock(
-        return_value=[
-            {
-                "policy_id": "qp_01",
-                "cluster_id": "cluster_01",
-                "policy_name": "quota-expand-apr_01",
-                "policy_desc": "Created by workspace quota approval",
-                "match_expr": (
-                    "user_id == 'u_app' and group_id == 'g_sales' and bot_id == 'bot_writer'"
-                ),
-                "priority": 10,
-                "limit_bytes": 5_000,
-                "soft_percent": 80,
-                "hard_percent": 100,
-                "source": "approval",
-                "source_order_num": "apr_01",
-                "enabled": True,
-            }
-        ]
-    )
+    handler.get = AsyncMock(return_value=failed_row)
+    handler.list_records = AsyncMock(return_value=[grant_stored])
+    handler.update = AsyncMock(side_effect=lambda _table, _key, changes: {**grant_stored, **changes})
     with patch(_GW, new_callable=AsyncMock, return_value={"success_flag": True}) as gw:
         retried = await svc.act(
             order_num="apr_01",
@@ -467,8 +442,7 @@ async def test_approve_records_sync_failure_and_allows_retry():
     assert retried["status"] == "approved"
     assert gw.await_count == 1
     retry_body = gw.await_args.args[3]
-    assert retry_body["policy_name"] == "quota-expand-apr_01"
-    assert retry_body["policy_id"] == "qp_01"
+    assert retry_body["grant_id"] == "qp_01"
     retry_payload = handler.update.await_args_list[-1].args[2]
     assert retry_payload["result_data"]["sync_status"] == "success"
 

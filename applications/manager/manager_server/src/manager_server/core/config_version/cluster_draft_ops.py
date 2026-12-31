@@ -10,6 +10,7 @@ from openjiuwen_runtime.foundation.db.handler import DBHandler
 from manager_server.core.application_config.log_masking_rule import (
     assert_unique_enabled_log_masking_priorities,
 )
+from manager_server.core.application_config.memory_service import MemoryService
 from manager_server.core.config_version.cluster_snapshots import (
     capture_cluster_snapshots,
     empty_admission,
@@ -49,6 +50,15 @@ def _now() -> str:
     return iso_datetime(utc_now()) or ""
 
 
+def _is_listed_admin_quota_policy(item: Any) -> bool:
+    if not isinstance(item, dict):
+        return False
+    source = str(item.get("source") or "manual").strip().lower()
+    if source == "approval":
+        return False
+    return not str(item.get("source_order_num") or "").strip()
+
+
 class ClusterDraftOps:
     def __init__(self, handler: DBHandler, cluster_id: str, user_id: str) -> None:
         self._h = handler
@@ -59,12 +69,18 @@ class ClusterDraftOps:
     async def working_snapshots(self) -> dict[str, Any]:
         draft = await self._svc.get_draft(self._cluster_id, self._user_id)
         if draft is not None:
+            other = as_dict(draft.get("other_config_snapshot")) or empty_other_config()
+            if "memory_service" not in other:
+                other = dict(other)
+                other["memory_service"] = await MemoryService(self._h).snapshot_profiles(
+                    self._cluster_id
+                )
             return {
                 "basic_snapshot": as_dict(draft.get("basic_snapshot")),
                 "admission_snapshot": as_dict(draft.get("admission_snapshot")) or empty_admission(),
                 "agent_resource_snapshot": as_list(draft.get("agent_resource_snapshot")),
                 "runtime_resource_snapshot": as_list(draft.get("runtime_resource_snapshot")),
-                "other_config_snapshot": as_dict(draft.get("other_config_snapshot")) or empty_other_config(),
+                "other_config_snapshot": other,
             }
         return await capture_cluster_snapshots(self._h, self._cluster_id)
 
@@ -420,6 +436,12 @@ class ClusterDraftOps:
     async def other(self) -> dict[str, Any]:
         return as_dict((await self.working_snapshots()).get("other_config_snapshot")) or empty_other_config()
 
+    async def memory_service_profiles(self) -> list[Any]:
+        return as_list((await self.other()).get("memory_service"))
+
+    async def save_memory_service_profiles(self, profiles: list[Any]) -> list[Any]:
+        return await self.set_other_key("memory_service", profiles)
+
     async def set_other_key(self, key: str, value: Any) -> Any:
         snapshots = await self.working_snapshots()
         other = as_dict(snapshots.get("other_config_snapshot")) or empty_other_config()
@@ -484,7 +506,7 @@ class ClusterDraftOps:
         items = [
             item
             for item in as_list((await self.other()).get("workspace_quota_policies"))
-            if isinstance(item, dict)
+            if _is_listed_admin_quota_policy(item)
         ]
         if getattr(query, "enabled", None) is not None:
             items = [item for item in items if bool(item.get("enabled", True)) is query.enabled]

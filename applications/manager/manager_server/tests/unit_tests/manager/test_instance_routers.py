@@ -4,11 +4,14 @@
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
 
 import pytest
 
 from conftest import ManagerApiHarness
 from demo_payloads import instance_create_body
+from manager_server.schedulers import heartbeat_scanner
 
 pytestmark = pytest.mark.unit
 
@@ -157,6 +160,15 @@ async def test_instance_health_probe(manager_api: ManagerApiHarness):
 
 
 @pytest.mark.asyncio
+async def test_instance_health_probe_unknown_cluster(manager_api: ManagerApiHarness):
+    resp = await manager_api.http.post(
+        manager_api.instances_url("/health-probe"),
+        params={"cluster_id": "sp-does-not-exist"},
+    )
+    assert resp.status_code == 404
+
+
+@pytest.mark.asyncio
 async def test_instance_get_not_found(manager_api: ManagerApiHarness):
     resp = await manager_api.http.get(
         manager_api.instances_url("/sp-does-not-exist"),
@@ -272,3 +284,41 @@ async def test_instance_update_rejects_duplicate_config_host(
     finally:
         await h.http.delete(h.instances_url(f"/{first_jid}"))
         await h.http.delete(h.instances_url(f"/{second_jid}"))
+
+
+@pytest.mark.asyncio
+async def test_scan_instance_health_once_limits_to_one_cluster(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    cluster_one = SimpleNamespace(
+        cluster_id="cluster-1", gateway_host="http://gw-1", runtime_host="http://rt-1",
+    )
+    cluster_two = SimpleNamespace(
+        cluster_id="cluster-2", gateway_host="http://gw-2", runtime_host="http://rt-2",
+    )
+
+    async def list_records(_table, filters, limit, offset):
+        del limit, offset
+        if filters.get("cluster_id") == "cluster-1":
+            return [cluster_one]
+        return [cluster_one, cluster_two]
+
+    probed: list[str] = []
+
+    async def alive(host, *, side, timeout):
+        del side, timeout
+        probed.append(host)
+        return True
+
+    handler = SimpleNamespace(list_records=list_records)
+    monkeypatch.setattr(heartbeat_scanner, "offline_dev_enabled", lambda: False)
+    monkeypatch.setattr(heartbeat_scanner, "check_config_host_alive", alive)
+    monkeypatch.setattr(
+        heartbeat_scanner, "apply_health_probe_result", AsyncMock(return_value=True),
+    )
+
+    stats = await heartbeat_scanner.scan_instance_health_once(
+        handler, cluster_id="cluster-1",
+    )
+    assert stats == {"probed": 2, "alive": 2, "dead": 0, "skipped": 0}
+    assert probed == ["http://gw-1", "http://rt-1"]

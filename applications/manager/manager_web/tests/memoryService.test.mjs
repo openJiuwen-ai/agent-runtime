@@ -275,7 +275,7 @@ test('往返 YAML 和 JSON 后按内容比较数组，修改基础字段保留�
   const expected = { ...saved, over_fetch_floor: 18 };
   assert.deepEqual(page.writes[0].change.spec, { max_concurrent: 16 });
   assert.deepEqual(page.writes[0].change.advanced, expected);
-  await page.click('确认下发');
+  await page.click('保存');
   assert.deepEqual(page.writes[1].change.advanced, expected);
 });
 
@@ -351,7 +351,7 @@ test('旧版已同步与缺少的副本计入待同步，离线只读展示重�
   const page = await mount(t, { online: false });
   const summary = page.text();
   assert.doesNotMatch(summary, /已锁定/);
-  assert.match(summary, /待重启 1待同步 2Runtime 离线，暂停手工发布。使用最近缓存编辑草稿/);
+  assert.match(summary, /待重启 1待同步 2Runtime 离线，暂停保存。使用最近缓存编辑草稿/);
   await page.click('发布历史');
   assert.equal(page.button('恢复历史配置声明').props.disabled, true);
   await page.click('实例与灰度');
@@ -510,11 +510,11 @@ test('集群预览分离高级参数，版本冲突刷新差异并等待再次�
   assert.deepEqual(page.writes[0].change, {
     spec: { max_concurrent: 8 }, advanced: { over_fetch_floor: 12 }, expected_revision: 1, dry_run: true,
   });
-  await page.click('确认下发');
+  await page.click('保存');
   assert.deepEqual(page.writes.map(r => r.change.dry_run), [true, false, true]);
   assert.deepEqual(page.writes[1].change, { ...page.writes[0].change, ...versions,
     dry_run: false, expected_release_revision: 5 });
-  await page.click('确认下发');
+  await page.click('保存');
   assert.equal(page.writes[3].change.expected_release_revision, 6);
 });
 
@@ -533,7 +533,7 @@ test('临时 Pod 只列出可覆盖项，撤销全部先预览并携带双版本
   assert.equal(form.findByProps({ 'aria-label': '日志级别' }).props.value, 'INFO');
   await page.click('撤销全部覆盖');
   assert.deepEqual(page.writes[0].change, { expected_revision: '3', dry_run: 'true' });
-  await page.click('确认下发');
+  await page.click('保存');
   assert.deepEqual(page.writes[1], {
     method: 'DELETE', pathname: '/api/v1/c/memory-service/profiles/pod/pod-a',
     change: { expected_revision: '3', dry_run: 'false', expected_release_revision: '5',
@@ -629,7 +629,7 @@ test('整服务恢复预览提示所有配置层，确认时回传预览版本',
   await page.click('发布历史');
   await page.click('恢复历史配置声明');
   assert.match(page.text(), /将替换集群默认及全部 Pod 覆盖/);
-  await page.click('确认下发');
+  await page.click('保存');
   assert.deepEqual(page.writes.map(r => r.change), [
     { release_id: 'r2', dry_run: true },
     { release_id: 'r2', dry_run: false, expected_release_revision: 5, ...versions },
@@ -966,7 +966,7 @@ test('轮询失败保留编辑中的 YAML，刷新成功后才允许预览', asy
 test('混跑和缺副本可用缓存编辑，未缓存时保留已有声明并允许编辑原生草稿，均暂停发布', async t => {
   const report = { schema_consistent: false, schema_source: 'cache', schema_reason: 'mixed_versions', publish_allowed: false };
   const page = await mount(t, { report });
-  assert.match(page.text(), /版本混跑，暂停手工发布/);
+  assert.match(page.text(), /版本混跑，暂停保存/);
   await page.change(page.all('input')[0], '22');
   await page.click(nativeTab);
   assert.match(page.all('textarea')[0].props.value, /max_concurrent: 22/);

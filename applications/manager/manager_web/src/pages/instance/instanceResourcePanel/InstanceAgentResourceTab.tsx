@@ -50,10 +50,10 @@ import {
   sanitizeResourceIdInput,
 } from '../../../utils/resourceId';
 import {
-  MockBindingVersionBadge,
-  MockVersionPinField,
-} from '../../../components/MockResourceVersionPanel';
-import { useClusterVersionView } from '../../../mocks/clusterVersionViewContext';
+  BindingVersionBadge,
+  VersionPinField,
+} from '../../../components/TemplateVersionControls';
+import { useClusterVersionView } from '../../../components/clusterVersionViewContext';
 import { ClusterAgentHistoryView } from '../../../components/ClusterVersionHistoryPanels';
 
 interface Props {
@@ -519,7 +519,7 @@ function InstanceAgentResourceTabLive({ instanceId }: Props) {
                     <td className="align-top">
                       <div className="flex flex-wrap items-center gap-2">
                         <a className="agent-name-link break-words" href={`/manager/agent-templates/${encodeURIComponent(a.ref_template_id)}?${new URLSearchParams({ cluster: instanceId, returnTo: agentPreparationCatalogPath(instanceId, params), ...(params.get('setup') === '1' ? { setup: '1' } : {}) })}`} target="_blank" rel="noopener noreferrer">{tplName} ↗</a>
-                        <MockBindingVersionBadge
+                        <BindingVersionBadge
                           clusterId={instanceId}
                           resourceId={a.resource_id}
                           templateKind="agent_template"
@@ -667,7 +667,7 @@ function InstanceAgentResourceTabLive({ instanceId }: Props) {
           />
           {canChooseTemplate ? (
             <div className="mt-4">
-              <MockVersionPinField
+              <VersionPinField
                 clusterId={instanceId}
                 templateKind="agent_template"
                 templateId={addAgentId}
@@ -806,7 +806,7 @@ function InstanceAgentResourceTabLive({ instanceId }: Props) {
             </div>
           </label>
           {editAgentId ? (
-            <MockVersionPinField
+            <VersionPinField
               clusterId={instanceId}
               resourceId={editing.resource_id}
               templateKind="agent_template"

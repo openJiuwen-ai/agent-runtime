@@ -8,7 +8,7 @@ import { ClusterHistoryUnsupportedNote } from '../../components/ClusterVersionHi
 import { ClusterReadinessPanel } from './ClusterReadinessPanel';
 import { WorkspaceNote } from '../../components/WorkspaceNote';
 import { guidedClusterResumeStage, guidedClusterWizardPath } from '../../utils/clusterWizard';
-import { useClusterVersionView } from '../../mocks/clusterVersionViewContext';
+import { useClusterVersionView } from '../../components/clusterVersionViewContext';
 import './ClusterConfigWorkbenchPage.css';
 
 function WorkbenchHistoryNote() {

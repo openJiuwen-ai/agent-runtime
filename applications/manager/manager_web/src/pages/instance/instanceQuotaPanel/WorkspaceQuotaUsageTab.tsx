@@ -7,8 +7,19 @@ import { Pagination } from '../../../components/Pagination';
 import { TableColumnFilter } from '../../../components/TableColumnFilter';
 import { useAsync } from '../../../hooks/useAsync';
 import { useListSearch } from '../../../hooks/useListSearch';
-import { WorkspaceQuotaApi, isNoOrgGroupId } from '../../../services/api';
-import type { WorkspaceQuotaUsage, WorkspaceQuotaUsageStatus } from '../../../types';
+import {
+  InstanceAgentResourceApi,
+  isNoOrgGroupId,
+  OrgApi,
+  UserApi,
+  WorkspaceQuotaApi,
+} from '../../../services/api';
+import type {
+  WorkspaceQuotaUsage,
+  WorkspaceQuotaUsageListResult,
+  WorkspaceQuotaUsageStatus,
+  WorkspaceQuotaUsageSummary,
+} from '../../../types';
 import { formatTime } from '../../../utils/format';
 
 const STATUS_PILL: Record<WorkspaceQuotaUsageStatus, string> = {
@@ -43,6 +54,173 @@ function usagePercent(used: number, limit: number): number | null {
   if (limit < 0) return null;
   if (limit === 0) return used > 0 ? 100 : 0;
   return Math.min(999, Math.round((used / limit) * 1000) / 10);
+}
+
+type SubjectNameMaps = {
+  users: Record<string, string>;
+  groups: Record<string, string>;
+  bots: Record<string, string>;
+};
+
+const EMPTY_SUBJECT_NAMES: SubjectNameMaps = { users: {}, groups: {}, bots: {} };
+const USAGE_LIST_PAGE_SIZE = 100;
+const SUMMARY_TOP = 5;
+
+function NameIdCell({ name, id }: { name: string; id: string }) {
+  return (
+    <td className="align-top max-w-[12rem]">
+      <div className="text-text-strong font-medium truncate" title={name || undefined}>
+        {name || '—'}
+      </div>
+      <div className="text-[11px] text-muted mono truncate" title={id || undefined}>
+        {id || '—'}
+      </div>
+    </td>
+  );
+}
+
+async function lookupEach(
+  ids: string[],
+  load: (id: string) => Promise<string>,
+): Promise<Record<string, string>> {
+  const names: Record<string, string> = {};
+  await Promise.all(
+    ids.map(async (id) => {
+      try {
+        const name = (await load(id)).trim();
+        if (name) names[id] = name;
+      } catch {
+        /* Missing identities still show the ID. */
+      }
+    }),
+  );
+  return names;
+}
+
+async function loadAgentResourceNames(instanceId: string): Promise<Record<string, string>> {
+  const names: Record<string, string> = {};
+  let page = 1;
+  const pageSize = 200;
+  for (;;) {
+    const data = await InstanceAgentResourceApi.listInstanceAgentResources(instanceId, {
+      page,
+      page_size: pageSize,
+    });
+    const items = data.items ?? [];
+    for (const item of items) {
+      const name = (item.resource_name || '').trim();
+      if (item.resource_id && name) names[item.resource_id] = name;
+    }
+    if (items.length < pageSize || page * pageSize >= (data.total ?? 0)) break;
+    page += 1;
+  }
+  return names;
+}
+
+async function resolveUsageSubjectNames(
+  instanceId: string,
+  rows: Array<Pick<WorkspaceQuotaUsage, 'user_id' | 'group_id' | 'bot_id'>>,
+): Promise<SubjectNameMaps> {
+  const userIds = [...new Set(rows.map((row) => row.user_id).filter(Boolean))];
+  const groupIds = [
+    ...new Set(rows.map((row) => row.group_id).filter((id) => id && !isNoOrgGroupId(id))),
+  ];
+  const [users, groups, bots] = await Promise.all([
+    lookupEach(userIds, async (id) => {
+      const user = await UserApi.get(id);
+      return user.display_name || user.username || '';
+    }),
+    lookupEach(groupIds, async (id) => {
+      const org = await OrgApi.get(id);
+      return org.display_name || '';
+    }),
+    loadAgentResourceNames(instanceId).catch(() => ({})),
+  ]);
+  return { users, groups, bots };
+}
+
+async function listAllUsage(
+  instanceId: string,
+  status?: WorkspaceQuotaUsageStatus,
+): Promise<{ items: WorkspaceQuotaUsage[]; summary: WorkspaceQuotaUsageSummary }> {
+  const items: WorkspaceQuotaUsage[] = [];
+  let page = 1;
+  let summary: WorkspaceQuotaUsageSummary | undefined;
+  for (;;) {
+    const data = await WorkspaceQuotaApi.listUsage(instanceId, {
+      page,
+      page_size: USAGE_LIST_PAGE_SIZE,
+      status,
+    });
+    if (page === 1) summary = data.summary;
+    const batch = data.items ?? [];
+    items.push(...batch);
+    if (batch.length < USAGE_LIST_PAGE_SIZE || items.length >= (data.total ?? 0)) break;
+    page += 1;
+  }
+  return {
+    items,
+    summary: summary ?? {
+      subject_count: items.length,
+      total_used_bytes: 0,
+      ok_count: 0,
+      warn_count: 0,
+      block_count: 0,
+      top_items: [],
+    },
+  };
+}
+
+function usageMatchesSearch(
+  row: WorkspaceQuotaUsage,
+  query: string,
+  names: SubjectNameMaps,
+  noOrgLabel: string,
+): boolean {
+  const needle = query.trim().toLowerCase();
+  if (!needle) return true;
+  const orgName = isNoOrgGroupId(row.group_id) ? noOrgLabel : names.groups[row.group_id] || '';
+  const fields = [
+    names.users[row.user_id] || '',
+    row.user_id,
+    orgName,
+    row.group_id,
+    names.bots[row.bot_id] || '',
+    row.bot_id,
+  ];
+  return fields.some((field) => field.toLowerCase().includes(needle));
+}
+
+function buildUsageSummary(rows: WorkspaceQuotaUsage[]): WorkspaceQuotaUsageSummary {
+  let okCount = 0;
+  let warnCount = 0;
+  let blockCount = 0;
+  let totalUsed = 0;
+  for (const row of rows) {
+    totalUsed += row.used_bytes;
+    if (row.status === 'warn') warnCount += 1;
+    else if (row.status === 'block') blockCount += 1;
+    else okCount += 1;
+  }
+  const topItems = [...rows]
+    .sort((a, b) => b.used_bytes - a.used_bytes)
+    .slice(0, SUMMARY_TOP)
+    .map((row) => ({
+      user_id: row.user_id,
+      group_id: row.group_id,
+      bot_id: row.bot_id,
+      used_bytes: row.used_bytes,
+      limit_bytes: row.limit_bytes,
+      status: row.status,
+    }));
+  return {
+    subject_count: rows.length,
+    total_used_bytes: totalUsed,
+    ok_count: okCount,
+    warn_count: warnCount,
+    block_count: blockCount,
+    top_items: topItems,
+  };
 }
 
 function StatusDonut({
@@ -185,24 +363,50 @@ export function WorkspaceQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanc
   const [pageSize, setPageSize] = useState(5);
   const [statusFilter, setStatusFilter] = useState('');
   const { searchInput, setSearchInput, searchQuery } = useListSearch();
+  const noOrgLabel = t('approvals.noOrg');
+  const statusValue = (statusFilter || undefined) as WorkspaceQuotaUsageStatus | undefined;
 
   useEffect(() => {
     setPage(1);
   }, [instanceId, searchQuery, statusFilter]);
 
   const { data, loading, error, reload } = useAsync(
-    () =>
-      WorkspaceQuotaApi.listUsage(instanceId, {
+    async (): Promise<WorkspaceQuotaUsageListResult> => {
+      if (!searchQuery) {
+        return WorkspaceQuotaApi.listUsage(instanceId, {
+          page,
+          page_size: pageSize,
+          status: statusValue,
+        });
+      }
+      const all = await listAllUsage(instanceId, statusValue);
+      const names = await resolveUsageSubjectNames(instanceId, all.items);
+      const filtered = all.items.filter((row) =>
+        usageMatchesSearch(row, searchQuery, names, noOrgLabel),
+      );
+      const start = (page - 1) * pageSize;
+      return {
+        items: filtered.slice(start, start + pageSize),
+        total: filtered.length,
         page,
         page_size: pageSize,
-        status: (statusFilter || undefined) as WorkspaceQuotaUsageStatus | undefined,
-        search: searchQuery || undefined,
-      }),
-    [instanceId, page, pageSize, statusFilter, searchQuery, refreshKey],
+        summary: buildUsageSummary(filtered),
+      };
+    },
+    [instanceId, page, pageSize, statusFilter, searchQuery, refreshKey, noOrgLabel],
   );
 
   const rows = data?.items ?? [];
   const summary = data?.summary;
+  const subjectKey = rows
+    .map((row) => `${row.user_id}\0${row.group_id}\0${row.bot_id}`)
+    .join('\n');
+  const { data: subjectNames } = useAsync(
+    () => (rows.length === 0 ? Promise.resolve(EMPTY_SUBJECT_NAMES) : resolveUsageSubjectNames(instanceId, rows)),
+    [instanceId, subjectKey],
+    { keepPreviousData: true },
+  );
+  const names = subjectNames ?? EMPTY_SUBJECT_NAMES;
 
   useEffect(() => {
     if (!data || loading) return;
@@ -332,9 +536,16 @@ export function WorkspaceQuotaUsageTab({ instanceId, refreshKey = 0 }: { instanc
                     const pct = usagePercent(row.used_bytes, row.limit_bytes);
                     return (
                       <tr key={`${row.user_id}|${row.group_id}|${row.bot_id}`}>
-                        <td className="mono text-[12px]">{row.user_id}</td>
-                        <td className="mono text-[12px]">{row.group_id || '—'}</td>
-                        <td className="mono text-[12px]">{row.bot_id}</td>
+                        <NameIdCell name={names.users[row.user_id] || ''} id={row.user_id} />
+                        <NameIdCell
+                          name={
+                            isNoOrgGroupId(row.group_id)
+                              ? noOrgLabel
+                              : names.groups[row.group_id] || ''
+                          }
+                          id={row.group_id}
+                        />
+                        <NameIdCell name={names.bots[row.bot_id] || ''} id={row.bot_id} />
                         <td className="whitespace-nowrap tabular-nums">{formatBytes(row.used_bytes)}</td>
                         <td className="whitespace-nowrap tabular-nums">
                           {row.limit_bytes < 0

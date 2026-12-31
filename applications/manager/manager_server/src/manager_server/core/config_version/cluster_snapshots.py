@@ -18,6 +18,7 @@ from manager_server.core.application_config.log_masking_rule import (
 )
 from manager_server.core.application_config.logging_config import LoggingConfigService
 from manager_server.core.application_config.memory_config import MemoryConfigService
+from manager_server.core.application_config.memory_service import MemoryService
 from manager_server.core.application_config.model_response_language_default import (
     ModelResponseLanguageDefaultService,
 )
@@ -84,6 +85,7 @@ def empty_other_config() -> dict[str, Any]:
         "cron_policy": None,
         "memory": None,
         "task_memory": None,
+        "memory_service": [],
         "workspace_quota_policies": [],
         "team_quota_policies": [],
         "team_swarmflow_policies": [],
@@ -161,6 +163,7 @@ async def capture_cluster_snapshots(handler: DBHandler, cluster_id: str) -> dict
     ).get(cluster_id)
     other["cron_policy"] = await CronPolicyService(handler).get(cluster_id)
     other["memory"] = await MemoryConfigService(handler).get(cluster_id)
+    other["memory_service"] = await MemoryService(handler).snapshot_profiles(cluster_id)
     try:
         other["task_memory"] = await TaskMemoryConfigService(handler).get(cluster_id)
     except ValueError:
@@ -197,9 +200,29 @@ async def capture_cluster_snapshots(handler: DBHandler, cluster_id: str) -> dict
     )
 
 
+def _is_leftover_approval_quota_row(row: Any) -> bool:
+    source = str(row_get(row, "source") or "").strip().lower()
+    order_num = str(row_get(row, "source_order_num") or "").strip()
+    return source == "approval" or bool(order_num)
+
+
 async def _delete_cluster_rows(handler: DBHandler, table: str, cluster_id: str) -> None:
     rows = await _list_rows(handler, table, cluster_id)
     for row in rows:
+        pk = row_get(row, "id")
+        if pk is not None:
+            await handler.delete(table, {"id": pk})
+
+
+async def _delete_admin_workspace_quota_rows(
+    handler: DBHandler, cluster_id: str,
+) -> None:
+    """Replace admin policies only; leftover approval rows stay until migrated."""
+    table = WORKSPACE_QUOTA_POLICY_TABLE_DEF.table_name
+    rows = await _list_rows(handler, table, cluster_id)
+    for row in rows:
+        if _is_leftover_approval_quota_row(row):
+            continue
         pk = row_get(row, "id")
         if pk is not None:
             await handler.delete(table, {"id": pk})
@@ -407,6 +430,11 @@ async def apply_cluster_snapshots(
             "summary_algo",
         ),
     )
+    # Older versions omit memory_service and must leave live Memory declarations unchanged.
+    if "memory_service" in other:
+        await MemoryService(handler).replace_profiles(
+            cluster_id, as_list(other.get("memory_service")), actor_id or ""
+        )
 
     await _delete_cluster_rows(handler, LOG_MASKING_RULE_TABLE_DEF.table_name, cluster_id)
     for item in as_list(other.get("log_masking_rules")):
@@ -497,7 +525,10 @@ async def _replace_policies(
     columns: tuple[str, ...],
     actor_id: str | None,
 ) -> None:
-    await _delete_cluster_rows(handler, table, cluster_id)
+    if table == WORKSPACE_QUOTA_POLICY_TABLE_DEF.table_name:
+        await _delete_admin_workspace_quota_rows(handler, cluster_id)
+    else:
+        await _delete_cluster_rows(handler, table, cluster_id)
     now = utc_now()
     for item in items:
         if not isinstance(item, dict):
@@ -505,6 +536,18 @@ async def _replace_policies(
         row = {key: item.get(key) for key in columns}
         if not row.get("policy_id"):
             continue
+        if table == WORKSPACE_QUOTA_POLICY_TABLE_DEF.table_name:
+            source = str(item.get("source") or "").strip().lower()
+            order_num = str(item.get("source_order_num") or "").strip()
+            if source == "approval" or order_num:
+                continue
+            row["source"] = "manual"
+            row["source_order_num"] = None
+            try:
+                if int(row.get("priority") or 0) < 0:
+                    continue
+            except (TypeError, ValueError):
+                continue
         row.update(
             {
                 "cluster_id": cluster_id,

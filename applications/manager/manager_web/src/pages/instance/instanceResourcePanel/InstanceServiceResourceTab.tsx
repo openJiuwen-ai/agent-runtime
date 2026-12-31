@@ -48,15 +48,15 @@ import {
   writeRuntimeBindingDraft, type RuntimeBindingDraft,
 } from '../../../utils/runtimeBindingDraft';
 import {
-  MockBindingVersionBadge,
-  MockVersionPinField,
-} from '../../../components/MockResourceVersionPanel';
+  BindingVersionBadge,
+  VersionPinField,
+} from '../../../components/TemplateVersionControls';
 import {
   isValidOptionalResourceId,
   RESOURCE_ID_MAX_LENGTH,
   sanitizeResourceIdInput,
 } from '../../../utils/resourceId';
-import { useClusterVersionView } from '../../../mocks/clusterVersionViewContext';
+import { useClusterVersionView } from '../../../components/clusterVersionViewContext';
 import { ClusterRuntimeHistoryView } from '../../../components/ClusterVersionHistoryPanels';
 
 interface Props {
@@ -620,7 +620,7 @@ function InstanceServiceResourceTabLive({ instanceId }: Props) {
                         <td className="align-top">
                           <div className="flex flex-wrap items-center gap-2">
                             <div className="text-text-strong font-medium break-words">{tplName}</div>
-                            <MockBindingVersionBadge
+                            <BindingVersionBadge
                               clusterId={instanceId}
                               resourceId={row.resource_id}
                               templateKind="service_config_template"
@@ -802,7 +802,7 @@ function InstanceServiceResourceTabLive({ instanceId }: Props) {
           />
           {canChooseTemplate ? (
             <div className="mt-4">
-              <MockVersionPinField
+              <VersionPinField
                 clusterId={instanceId}
                 templateKind="service_config_template"
                 templateId={addTemplateId}
@@ -956,7 +956,7 @@ function InstanceServiceResourceTabLive({ instanceId }: Props) {
             <div className="text-[11px] text-muted mt-1">{t(`${sr}.rebindHint`)}</div>
           </label>
           {editTemplateId ? (
-            <MockVersionPinField
+            <VersionPinField
               clusterId={instanceId}
               resourceId={editing.resource_id}
               templateKind="service_config_template"

@@ -23,7 +23,7 @@ import {
   InlineEditorProvider,
 } from '../components/InlineEditorContext';
 import { ServiceConfigTemplateModal } from './templates/ServiceConfigTemplateModal';
-import type { MockHead, MockVersion } from '../mocks/versionUxStore';
+import type { TemplateVersion, TemplateVersionHead } from '../types/templateVersion';
 import { toast } from '../stores/uiStore';
 import { bumpGuideRevision } from '../stores/guideStore';
 import type { ServiceConfigTemplate } from '../types';
@@ -89,9 +89,9 @@ export function ServiceConfigDetailPage({ id }: { id: string }) {
 
   const [tab, setTab] = useState<DetailTab>('details');
   const [revision, setRevision] = useState(0);
-  const [versionHead, setVersionHead] = useState<MockHead | null>(null);
+  const [versionHead, setVersionHead] = useState<TemplateVersionHead | null>(null);
   const [versionEpoch, setVersionEpoch] = useState(0);
-  const [viewingVersion, setViewingVersion] = useState<MockVersion | null>(null);
+  const [viewingVersion, setViewingVersion] = useState<TemplateVersion | null>(null);
   const viewingLocked = Boolean(viewingVersion);
   const [metaOpen, setMetaOpen] = useState(false);
   const [metaName, setMetaName] = useState('');

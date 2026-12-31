@@ -31,7 +31,7 @@ export function parseConfigVersion(raw: string | null | undefined): SemVer | nul
   if (legacy) {
     const n = Number(legacy[1]);
     if (n >= 1) {
-      // 旧 Mock：v1 → 1.0.0，v2 → 1.0.1
+      // 旧版本号：v1 → 1.0.0，v2 → 1.0.1
       return { major: 1, minor: 0, patch: n - 1 };
     }
   }

@@ -142,13 +142,13 @@ Go to **Cluster Management**, click **+ Create cluster**, and follow the guided 
 
   ![Cluster Agent configuration](../assets/Getting%20Started/Quick%20Start/gs-10-cluster-agent.png)
 
-4) Configure runtime resources: select the runtime template you configured earlier, then click **Save and verify**.
+4) Configure runtime resources: select the runtime template you configured earlier, then click **Save and check/deploy config**.
 
   ![Cluster runtime configuration](../assets/Getting%20Started/Quick%20Start/gs-11-cluster-runtime.png)
 
-5) Check and verify: review the current cluster configuration status, then click **Return to workspace**.
+5) Check and deploy config: review the current cluster configuration status and component connectivity, then click **Deploy config** at the bottom right to push the current configuration to the cluster, or click **Return to workspace**.
 
- ![Check and verify](../assets/Getting%20Started/Quick%20Start/gs-08-cluster-status.png)
+ ![Check and deploy config](../assets/Getting%20Started/Quick%20Start/gs-08-cluster-status.png)
 
 6) In the configuration workspace, you can continue editing cluster settings as needed.
 

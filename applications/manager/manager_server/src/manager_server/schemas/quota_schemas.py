@@ -68,6 +68,42 @@ class WorkspaceQuotaPolicyPatchBody(BaseModel):
     enabled: bool | None = None
 
 
+class WorkspaceQuotaGrantListQuery(BaseModel):
+    grant_id: str | None = None
+    user_id: str | None = Field(default=None, max_length=64)
+    group_id: str | None = Field(default=None, max_length=64)
+    bot_id: str | None = Field(default=None, max_length=64)
+    enabled: bool | None = None
+    search: str | None = Field(
+        default=None,
+        max_length=256,
+        description="搜索用户、组织、Bot、审批单号、配额与阈值",
+    )
+    sort_by: str | None = Field(
+        default=None,
+        description=(
+            "排序字段：user_id、group_id、bot_id、limit_bytes、soft_percent、"
+            "hard_percent、source_order_num、updated_at。缺省按 updated_at 降序"
+        ),
+    )
+    sort_order: str | None = Field(default=None, description="排序方向：asc、desc")
+    page: int = Field(1, ge=1)
+    page_size: int = Field(20, ge=1, le=200)
+
+
+class WorkspaceQuotaGrantPatchBody(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: str | None = Field(default=None, min_length=1, max_length=64)
+    group_id: str | None = Field(default=None, max_length=64)
+    bot_id: str | None = Field(default=None, min_length=1, max_length=64)
+    limit_bytes: int | None = Field(default=None, ge=-1, le=QUOTA_MAX_BYTES)
+    soft_percent: int | None = Field(default=None, ge=0, le=100)
+    hard_percent: int | None = Field(default=None, ge=0, le=100)
+    source_order_num: str | None = Field(default=None, min_length=1, max_length=64)
+    enabled: bool | None = None
+
+
 class WorkspaceQuotaUsageListQuery(BaseModel):
     """管理面用量查询。先同步 Gateway 缓存，再查 Manager 表。"""
 
