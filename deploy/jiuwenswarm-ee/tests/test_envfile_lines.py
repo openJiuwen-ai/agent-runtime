@@ -24,11 +24,16 @@ def test_env_line_endings(tmp_path, newline, final_newline):
     ]
     env_file.write_bytes(newline.join(lines) + (newline if final_newline else b""))
 
+    bash = shutil.which("bash")
+    if not bash:
+        pytest.skip("bash not available")
+
     result = subprocess.run(
         [
-            shutil.which("bash") or "bash",
+            bash,
             "-c",
             r"""
+            if (( BASH_VERSINFO[0] < 4 || (BASH_VERSINFO[0] == 4 && BASH_VERSINFO[1] < 3) )); then exit 77; fi
             set -e
             source ./common.sh
             source ./global_vars.sh
@@ -49,6 +54,8 @@ def test_env_line_endings(tmp_path, newline, final_newline):
         timeout=10,
     )
 
+    if result.returncode == 77:
+        pytest.skip("bash < 4.3, nameref not supported")
     assert result.returncode == 0, result.stderr
     assert result.stdout.split(b"\0") == [
         b"office-ee",
