@@ -373,14 +373,26 @@ class LocalSubprocessDeployer(Deployer[SubprocessParams]):
                         try:
                             await asyncio.wait_for(asyncio.to_thread(process.wait), timeout=10)
                         except asyncio.TimeoutError:
-                            logger.warning(
+                            logger.error(
                                 "Process still alive after kill: deployment_id=%s",
                                 deployment_id,
                             )
+                            # keep it registered so the next stop or status check still sees it
+                            self._processes[deployment_id] = process
+                            return DeployResult(
+                                success=False,
+                                deployment_id=deployment_id,
+                                message="Stop failed: process is still running after kill",
+                            )
             elif pid:
-                success = self._kill_by_pid(pid)
-                if not success:
-                    logger.warning("Failed to kill process by pid: %s", pid)
+                # kill -9 on a gone pid fails, so confirm the process is really alive
+                if not self._kill_by_pid(pid) and self._check_process_by_pid(pid):
+                    logger.error("Failed to kill process by pid: %s", pid)
+                    return DeployResult(
+                        success=False,
+                        deployment_id=deployment_id,
+                        message=f"Stop failed: process {pid} is still running",
+                    )
 
             if venv_path and os.path.exists(venv_path):
                 logger.debug("Deleting virtual environment: %s", venv_path)
