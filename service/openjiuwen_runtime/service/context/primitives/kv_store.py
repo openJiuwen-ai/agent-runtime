@@ -11,6 +11,8 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from .._redis_pattern import namespace_pattern
+
 
 class KVStore:
     def __init__(self, redis: Any, prefix: str = "kv") -> None:
@@ -54,7 +56,7 @@ class KVStore:
 
     async def scan(self, pattern: str) -> list[str]:
         """按用户空间 pattern 扫描键（剥离前缀后返回）。"""
-        full = self._key(pattern)
+        full = namespace_pattern(self._prefix, pattern)
         keys: list[str] = []
         cursor = 0
         while True:
