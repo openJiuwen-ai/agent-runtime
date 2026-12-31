@@ -6,7 +6,7 @@
 //
 // 用法: node manager_config.mjs [--headed]
 // 依赖: runs/<TS>/.endpoints（先 ./run.sh discover）
-import { execSync } from 'node:child_process';
+import { execFileSync, execSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -102,6 +102,114 @@ const CLUSTER   = 'jiuwenswarm-cluster';
 const RUNTIME   = 'default';   // 部署后系统自带的默认运行时模板
 
 const headed = process.argv.includes('--headed');
+
+function clusterCard(page) {
+  return page.locator('.cluster-card').filter({ has: page.getByRole('heading', { name: CLUSTER, exact: true }) });
+}
+
+const memoryPods = ['pod', '-l', 'app=jiuwenswarm-agent-memory', '-n', NS];
+
+export async function configureMemory(page) {
+  const { items } = JSON.parse(execFileSync('kubectl', ['get', ...memoryPods, '-o', 'json'], {
+    encoding: 'utf8', timeout: 30000,
+  }));
+  if (!items.length) {
+    info('Skipping Memory configuration because no Memory pods are deployed in', NS);
+    return;
+  }
+  const managed = items.some(pod => pod.spec.containers.some(c => c.name === 'agent-memory'
+    && c.env?.some(e => e.name === 'AGENT_RUNTIME_URL' && e.value?.trim())));
+  if (!managed) {
+    info('Skipping Memory configuration for standalone Memory in', NS);
+    return;
+  }
+
+  await step(page, 'Memory configuration and readiness', async () => {
+    await clickNav(page, S.cluster.nav);
+    const card = clusterCard(page);
+    const identity = await card.locator('.cluster-card__identity p').innerText({ timeout: 10000 });
+    if (!identity.trim().endsWith(' · ' + NS)) {
+      throw new Error(`Cluster ${CLUSTER} does not match the Memory namespace ${NS}`);
+    }
+    await card.getByRole('button', { name: S.cluster.workspace }).click({ timeout: 10000 });
+    const id = encodeURIComponent((await page.locator('.cluster-workspace-header__id').innerText({ timeout: 10000 })).trim());
+    const base = '/v1/' + id + '/memory-service';
+    const panel = page.locator('.cluster-detail-page--memoryService');
+    const refresh = panel.getByRole('button', { name: S.memory.refreshBtn });
+    const applied = panel.getByText(S.memory.allApplied);
+
+    // Ignore polls and post-publish reloads already in flight when the action starts.
+    async function clickAndRead(button, timeout, action = 'refresh') {
+      const read = action === 'refresh';
+      const path = base + (read ? '/config' : '/profiles/cluster/' + id);
+      const sent = new Set();
+      const track = request => sent.add(request);
+      page.on('request', track);
+      try {
+        const [response] = await Promise.all([
+          page.waitForResponse(r => sent.has(r.request()) && new URL(r.url()).pathname.endsWith(path)
+            && r.request().method() === (read ? 'GET' : 'PUT')
+            && (read || r.request().postDataJSON().dry_run === (action === 'preview')), { timeout }),
+          button.click({ timeout }),
+        ]);
+        const body = await response.json().catch(() => null);
+        if (!response.ok() || body?.code !== 200 || !body.data) {
+          const reason = typeof body?.detail === 'string' ? body.detail : body?.detail?.code ?? body?.code ?? 'invalid response';
+          throw new Error(`Memory ${action} failed (HTTP ${response.status()}, ${reason})`);
+        }
+        return body.data;
+      } finally {
+        page.off('request', track);
+      }
+    }
+
+    let deadline = Date.now() + 30000;
+    const remaining = () => Math.max(1, deadline - Date.now());
+    const nav = page.locator('.cluster-workspace-nav').getByRole('button', { name: S.memory.nav });
+    let state = await clickAndRead(nav, remaining());
+    while (!state.publish_allowed) {
+      if (remaining() <= 2000) throw new Error(`Memory publishing blocked: ${state.schema_reason || state.status}`);
+      await page.waitForTimeout(2000);
+      state = await clickAndRead(refresh, remaining());
+    }
+
+    if (state.status === 'unconfigured') {
+      deadline = Date.now() + 30000;
+      // The editor stays in native mode if the initial read had no schema.
+      const form = panel.getByRole('button', { name: S.memory.form });
+      if (await form.getAttribute('aria-pressed', { timeout: remaining() }) === 'false') {
+        await form.click({ timeout: remaining() });
+      }
+      const model = panel.locator(S.memory.llmSelect);
+      await model.selectOption({ label: MODEL_NAME }, { timeout: remaining() });
+      const preview = panel.getByRole('button', { name: S.memory.previewBtn });
+      const change = await clickAndRead(preview, remaining(), 'preview');
+      if (change.release_revision !== state.release_revision) throw new Error('Memory release changed before preview');
+      const confirm = page.locator('.modal-panel .modal-footer').getByRole('button', { name: S.memory.confirmPublishBtn });
+      state = await clickAndRead(confirm, 30000, 'publish');
+      if (!(state.release_revision > change.release_revision)) throw new Error('Memory publication did not create a new revision');
+      info('Created Memory release', state.release_revision);
+    } else {
+      info('Using existing Memory release', state.release_revision, state.status);
+    }
+
+    const revision = state.release_revision;
+    deadline = Date.now() + 60000;
+    while (state.status !== 'succeeded' || !state.publish_allowed) {
+      if (state.status === 'partial_failed' || remaining() <= 2000) {
+        throw new Error(`Memory release ${revision} not applied (${state.schema_reason || state.status})`);
+      }
+      await page.waitForTimeout(2000);
+      state = await clickAndRead(refresh, remaining());
+      if (state.release_revision !== revision) throw new Error(`Memory release changed while waiting for ${revision}`);
+    }
+    await applied.waitFor({ state: 'visible', timeout: 5000 });
+    execFileSync('kubectl', ['wait', '--for=condition=Ready', ...memoryPods, '--timeout=60s'], {
+      stdio: 'inherit', timeout: 65000,
+    });
+    await shot(page, 'memory-config-published');
+  });
+}
 
 async function main() {
   const ep = loadEndpoints();
@@ -272,12 +380,12 @@ async function main() {
       // 等集群卡片渲染完成（列表异步加载，防止 clusterExists 误判为不存在）
       await page.locator('.cluster-card').first().waitFor({ state: 'visible', timeout: 10000 }).catch(() => {});
       // 幂等：集群已存在则进向导补配置；否则新建（集群列表是 article.cluster-card 卡片，不是表格行）
-      const existingCluster = page.locator('.cluster-card', { hasText: CLUSTER }).first();
+      const existingCluster = clusterCard(page);
       const clusterExists = await existingCluster.isVisible({ timeout: 3000 }).catch(() => false);
 
       // 从配置工作台进入向导（工作台里无"继续配置向导"入口 = 各步骤已全部配置完成）
       const enterWizard = async () => {
-        await page.locator('button:visible', { hasText: /配置工作台/ }).first().click({ timeout: 8000 });
+        await existingCluster.getByRole('button', { name: S.cluster.workspace }).click({ timeout: 8000 });
         await settle(page, 3000);
         const wizBtn = page.locator('button:visible', { hasText: /继续配置向导/ }).first();
         if (!(await wizBtn.isVisible({ timeout: 3000 }).catch(() => false))) {
@@ -294,9 +402,7 @@ async function main() {
         await page.locator('button.cluster-entry-method').first().click();
         await settle(page, 2000);         // 集群名（placeholder: 例如：测试集群）
         await page.locator('input[placeholder="例如：测试集群"]').fill(CLUSTER);   // 填充失败即抛，禁止空名集群
-        // 快捷填 namespace 和标准地址
-        try { await page.getByText(/填入\s*jiuwenswarmtest/).first().click(); await page.waitForTimeout(500); }
-        catch (e) { info(`填入 namespace 快捷按钮未命中：${e.message}`); }
+        await page.locator('#cluster-create-namespace').fill(NS, { timeout: 8000 });
         try { await page.getByText(/重置为标准地址/).first().click(); await page.waitForTimeout(500); }
         catch (e) { info(`重置地址快捷按钮未命中：${e.message}`); }
                 await clickText(page, /保存并检查连接/).catch(e => {
@@ -394,6 +500,7 @@ async function main() {
       }
     });
 
+    await configureMemory(page);
     ok('manager-web 配置全部完成');
   } catch (e) {
     err('manager-web 配置失败：', e.message);

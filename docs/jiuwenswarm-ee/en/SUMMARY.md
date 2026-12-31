@@ -17,7 +17,6 @@
       - [Advanced Configuration](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Advanced%20Configuration.md)
       - [Vector Models](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Vector%20Models.md)
       - [Expert Packs](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Expert%20Packs.md)
-      - [Extension Configuration](Core%20Features/Unified%20Management%20Platform/Agent%20Resources/Extension%20Configuration.md)
     - Runtime Resources
       - [Runtime Templates](Core%20Features/Unified%20Management%20Platform/Runtime%20Resources/Runtime%20Templates.md)
       - [Container Templates](Core%20Features/Unified%20Management%20Platform/Runtime%20Resources/Container%20Templates.md)
@@ -46,7 +45,7 @@
     - [Scheduled Tasks](Core%20Features/User%20Guide/Scheduled%20Tasks.md)
     - [Experts](Core%20Features/User%20Guide/Experts.md)
     - [Workspace](Core%20Features/User%20Guide/Workspace.md)
-    - [Team and Cluster Mode](Core%20Features/User%20Guide/Team%20and%20Cluster%20Mode.md)
+    - [Cluster Mode](Core%20Features/User%20Guide/Cluster%20Mode.md)
     - [Skills](Core%20Features/User%20Guide/Skills.md)
     - [Skill Creator User Guide](Core%20Features/User%20Guide/Skill%20Creator%20User%20Guide.md)
     - [SwarmSkill vs SwarmFlow Selection Guide](Core%20Features/User%20Guide/SwarmSkill%20vs%20SwarmFlow%20Selection%20Guide.md)
@@ -54,6 +53,7 @@
   - [Resource Elasticity](Core%20Features/Resource%20Elasticity.md)
   - [End-to-End Security](Core%20Features/End-to-End%20Security.md)
 - Developer Guide
+  - [Extension Configuration and Custom Rails](Developer%20Guide/Extension%20Configuration%20and%20Custom%20Rails.md)
   - API Reference
     - [Enterprise Authentication Service Integration](Developer%20Guide/API%20Reference/Enterprise%20Authentication%20Service%20Integration.md)
     - [Enterprise Self-Hosted SkillHub Integration](Developer%20Guide/API%20Reference/Enterprise%20Self-Hosted%20SkillHub%20Integration.md)

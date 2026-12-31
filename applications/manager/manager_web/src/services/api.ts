@@ -26,6 +26,8 @@ import type {
   SkillPrebuiltTemplate,
   SkillPrebuiltTemplateCreateBody,
   SkillPrebuiltTemplateUpdateBody,
+  SkillSourceCatalog,
+  SkillSourceProviderType,
   McpTemplate,
   McpTemplateCreateBody,
   McpTemplateUpdateBody,
@@ -2154,6 +2156,13 @@ export const ModelResponseLanguageDefaultApi = {
 
 export const PackageCatalogApi = {
   catalog: () => http<PackageCatalog>('/v1/package-catalog'),
+};
+
+export const SkillSourceCatalogApi = {
+  catalog: (params: { source_id: string; q?: string; page?: number; page_size?: number }) =>
+    http<SkillSourceCatalog>('/v1/skill-source-catalog', { query: params }),
+  providerTypes: () =>
+    http<{ items: SkillSourceProviderType[] }>('/v1/skill-source-provider-types'),
 };
 
 export const WorkspaceQuotaApi = {

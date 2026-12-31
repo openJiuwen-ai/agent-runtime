@@ -459,10 +459,16 @@ export function TemplateRefEditor({
       </ReadOnlyEditorActions>}
       {resourceEditor && <TemplateResourceEditor key={`${resourceEditor.slot}:${resourceEditor.templateId ?? 'new'}`} {...resourceEditor}
         onClose={() => setResourceEditor(null)}
-        onSaved={(id, name) => {
+        onSaved={(id, name, batch) => {
           const slot = resourceEditor.slot;
-          setTemplateOptions(current => ({ ...current, [slot]: [...(Array.isArray(current[slot]) ? current[slot] : []).filter(item => item.template_id !== id), { template_id: id, label: `${name} (${id})` }] }));
-          setSlotIds(slot, isMultiValueTemplateRefSlot(slot) ? [...new Set([...(editor[slot] ?? []), id])] : [id]);
+          const multi = isMultiValueTemplateRefSlot(slot);
+          const saved = multi && batch?.length ? batch : [{ id, label: name }];
+          const savedIds = saved.map(item => item.id);
+          setTemplateOptions(current => ({ ...current, [slot]: [
+            ...(Array.isArray(current[slot]) ? current[slot] : []).filter(item => !savedIds.includes(item.template_id)),
+            ...saved.map(item => ({ template_id: item.id, label: `${item.label} (${item.id})` })),
+          ] }));
+          setSlotIds(slot, multi ? [...new Set([...(editor[slot] ?? []), ...savedIds])] : [id]);
           setResourceEditor(null);
           setRevision(current => current + 1);
           bumpGuideRevision();

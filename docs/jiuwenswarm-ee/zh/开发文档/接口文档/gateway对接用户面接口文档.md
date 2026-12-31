@@ -741,6 +741,165 @@ SSE 的 `event` 是事件名，`data` 是事件内容，不再包 `{request_id, 
 | `teammates_default_limit` | int | 是 | 队员默认上限 |
 | `org` | object | 否 | 有组织配额时出现：`group_id`、`used`、`limit` |
 
+### 5.7 创建团队
+
+5.7–5.11 为企业版团队控制面接口（创建、查询与成员管理）。租户身份与参数位置遵循 **§2.3**。
+
+- **接口名称**：创建团队（`team.create`）
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/teams`
+
+- **请求参数**（Body）：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `session_id` | string | 是 | 团队归属会话。缺省回退请求 envelope 的 session_id；两者皆空 → `BAD_REQUEST "session_id is required"` |
+| `team_name` | string | 条件 | 与 `template_id` 成对出现：按模板创建 |
+| `template_id` | string | 条件 | 与 `team_name` 成对出现：按模板创建 |
+| `description` | string | 条件 | 别名 `prompt`。按描述生成团队：LLM 生成团队名、取默认模板。与 `team_name + template_id` 二选一，两组皆缺 → `BAD_REQUEST "either team_name+template_id or description is required"` |
+| `mode` | string | 否 | 会话模式，缺省 `team` |
+
+- **说明**：一次调用完成三步——创建团队绑定（按模板或按描述生成）→ 绑定到 `session_id` → 落一条 `creating` 状态的控制面实体；中途失败自动回滚绑定、实体与配额占用。同一会话已有未删除团队时拒绝。创建时按当前命中的团队配额预校验（每用户团队数、每组织团队数、团队人数上限含 Leader 与模板预置成员），超限为 `QUOTA_EXCEEDED` 且响应另附 `quota` 明细，文案随用户语言。生成式创建遇同名冲突会追加 `_2`…`_100` 后缀重试。
+- **返回参数**：失败时另附 `error` 与 `code`。
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `team` | object | 是 | 团队实体，见下表 |
+| `binding` | object | 是 | 团队绑定，见下表 |
+| `session_id` | string | 是 | 团队归属会话 |
+| `mode` | string | 是 | 规范化后的会话模式 |
+| `template` | object | 否 | 生成式创建时返回所选默认模板摘要 |
+
+`team`：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `team_id` | string | 是 | 团队 id |
+| `team_name` | string | 是 | 团队名 |
+| `owner_user_id` | string | 是 | 创建者用户 id；另有 `owner_group_id`、`owner_bot_id` |
+| `status` | string | 是 | 创建后为 `creating`；随生命周期转为 `running`、`paused`、`stopping`、`stopped` 或 `deleted` |
+| `runtime_mode` | string | 是 | 当前为 `local` |
+| `template_id` | string | 否 | 模板 id |
+| `team_session_id` | string | 是 | 团队会话 id |
+| `runtime_active` | bool | 是 | 团队运行时是否活跃 |
+| `runtime_pending` | bool | 是 | 团队运行时是否待启 |
+| `created_at` | number | 是 | 创建时间戳；另有 `updated_at` |
+
+`binding`：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `team_name` | string | 是 | 团队名 |
+| `template_id` | string | 否 | 模板 id |
+| `session_ids` | array | 是 | 绑定的会话列表 |
+| `last_session_id` | string | 否 | 最近绑定的会话 |
+| `model_selection` | object | 否 | 业务级模型选择 |
+
+- **常见错误**：`BAD_REQUEST`（缺参 / 非法 `session_id`）、`FORBIDDEN`（无用户身份）、`NOT_FOUND`（会话不存在 / 无可用团队模板）、`CONFLICT`（会话已有团队 / 团队名耗尽）、`QUOTA_EXCEEDED`（超配额）、`INTERNAL_ERROR`（内部失败，已回滚）。
+
+### 5.8 查询团队
+
+- **接口名称**：查询团队（`team.get`）
+- **请求方法**：`GET`
+- **请求路径**：`/api/v1/teams/lookup`
+
+- **请求参数**（Query）：`team_id`、`session_id`、`team_name` 至少传一个，服务端按此顺序解析定位团队。租户身份见 **§2.3**。
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `team_id` | string | 条件 | 与 `session_id`、`team_name` 至少传一个 |
+| `session_id` | string | 条件 | 与 `team_id`、`team_name` 至少传一个 |
+| `team_name` | string | 条件 | 与 `team_id`、`session_id` 至少传一个 |
+
+- **返回参数**：仅团队 Owner 或在队成员（`active` / `pending`）可见。
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `team` | object | 是 | 团队实体，字段同 §5.7 的 `team`，另附 `memberships[]`（元素形状同 §5.9） |
+| `teammate_quota` | object | 否 | 队员配额快照：`used`（含 Leader）、`limit`、`default`。配额服务不可用时缺省 |
+
+- **常见错误**：`NOT_FOUND`（团队不存在）、`FORBIDDEN`（无用户身份 / 非团队成员）。
+
+### 5.9 列出团队成员
+
+- **接口名称**：列出团队成员（`team.members.list`）
+- **请求方法**：`GET`
+- **请求路径**：`/api/v1/teams/memberships`
+
+- **请求参数**（Query）：与 §5.8 相同，`team_id`、`session_id`、`team_name` 至少传一个。租户身份见 **§2.3**。
+
+- **返回参数**：仅 Owner 或在队成员可见。
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `team_id` | string | 是 | 团队 id |
+| `session_id` | string | 否 | 团队会话 id |
+| `memberships` | array | 是 | 成员记录，元素见下表 |
+| `my_membership` | object | 否 | 调用者本人的成员记录，形状同元素 |
+| `is_owner` | bool | 是 | 调用者是否为团队 Owner |
+
+`memberships` 元素：
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `membership_id` | string | 是 | 成员记录 id |
+| `team_id` | string | 是 | 团队 id |
+| `user_id` | string | 是 | 成员用户 id；另有 `group_id`、`bot_id` |
+| `member_name` | string | 是 | 座位名（格式约束见 §5.10） |
+| `member_type` | string | 是 | 当前为 `human` |
+| `display_name` | string | 否 | 展示名 |
+| `permissions` | array | 是 | 默认 `team:view`、`team:send`、`team:task:read`、`team:task:claim`、`team:member:leave` |
+| `status` | string | 是 | `pending`、`active`、`left`、`revoked`、`expired` |
+| `joined_at` | number | 否 | 加入时间戳；另有 `updated_at`、`expires_at` |
+
+- **常见错误**：`NOT_FOUND`（团队不存在）、`FORBIDDEN`（无用户身份 / 非团队成员）。
+
+### 5.10 加入团队
+
+- **接口名称**：加入团队（`team.member.join`）
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/teams/memberships/actions/join`
+
+- **请求参数**（Body）：`team_id`、`session_id`、`team_name` 至少传一个定位团队。租户身份见 **§2.3**。
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `team_id` | string | 条件 | 与 `session_id`、`team_name` 至少传一个 |
+| `session_id` | string | 条件 | 与 `team_id`、`team_name` 至少传一个；缺省回退请求 envelope 的 session_id |
+| `team_name` | string | 条件 | 与 `team_id`、`session_id` 至少传一个 |
+| `member_name` | string | 否 | 座位名：小写字母开头，仅小写字母 / 数字 / 连字符；缺省由 user_id 派生 `human-<hash>` |
+| `display_name` | string | 否 | 展示名 |
+
+- **说明**：团队运行时活跃时立即拉起人形座位，成员资格置 `active`；团队休眠时记 `pending`，待运行时启动后物化（`seat_ready` 为 false 即 `pending`）。已在队（`active` / `pending`）时不传座位名或传原座位名则幂等复用。跨租户（不同 group + bot 范围）加入被拒绝，邀请凭证机制尚未开放。
+- **返回参数**：失败时另附 `error` 与 `code`。
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `membership` | object | 是 | 调用者的成员记录，形状同 §5.9 元素 |
+| `team` | object | 是 | 团队实体，字段同 §5.7 的 `team` |
+| `session_id` | string | 是 | 团队会话 id |
+| `seat_ready` | bool | 是 | 座位是否已物化 |
+| `reused_seat` | bool | 是 | 是否复用了已有座位 |
+
+- **常见错误**：`NOT_FOUND`（团队不存在 / 已删除）、`FORBIDDEN`（无用户身份 / 跨租户）、`CONFLICT`（座位被他人占用 / 指定座位名与本人已有座位不符 / 座位属非人形成员）、`SPAWN_FAILED`（座位拉起失败）、`BAD_REQUEST`（`member_name` 非法）。
+
+### 5.11 离开团队
+
+- **接口名称**：离开团队（`team.member.leave`）
+- **请求方法**：`POST`
+- **请求路径**：`/api/v1/teams/memberships/actions/leave`
+
+- **请求参数**（Body）：与 §5.10 相同，`team_id`、`session_id`、`team_name` 至少传一个定位团队。租户身份见 **§2.3**。
+
+- **返回参数**：失败时另附 `error` 与 `code`。
+
+| 字段名 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `membership` | object | 是 | 调用者的成员记录，形状同 §5.9 元素，`status` 已置为 `left` |
+
+- **说明**：离开只置状态，座位行保留，团队归属不变；Owner 也可离开。成员快照可按 §5.9 重建。
+- **常见错误**：`NOT_FOUND`（非成员 / 已离开 / 团队不存在）、`FORBIDDEN`（无用户身份）。
+
 ---
 
 ## 6. 会话与附件
@@ -3083,12 +3242,24 @@ Hub 卡片另含 `packageName`、`version`，`source` 为 `hub`，`installed` �
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `relative_path` | string | 否 | 相对租户根。空表示根目录，不能跳出根 |
-- **返回参数**：目录不存在为 `NOT_FOUND`。路径逃出租户根为 `FORBIDDEN`，消息为 `path escapes tenant root`。
+| `deletable_only` | bool | 否 | 为真时按「仅可删除」规则过滤当前层。缺省不过滤 |
+| `offset` | int | 否 | 仅在 `deletable_only` 且 `relative_path=agent/sessions` 时生效。按已命中的可删会话计数，缺省 `0`，范围 `0`～`100000` |
+| `limit` | int | 否 | 仅在 `deletable_only` 且 `relative_path=agent/sessions` 时生效。缺省 `20`，范围 `1`～`100` |
+- **返回参数**：目录不存在为 `NOT_FOUND`。路径逃出租户根为 `FORBIDDEN`，消息为 `path escapes tenant root`。`offset` / `limit` 非法时为 `BAD_REQUEST`。
+
+`deletable_only` 为真时：
+- 其它目录只返回本层可删条目，以及通往可删区域的祖先目录。可删区域根为 `agent/workspace/projects`、`agent/workspace/todo`、`agent/workspace/prompt_attachment`、`agent/workspace/received_files`、`agent/workspace/uploads`。
+- `agent/sessions` 只返回 `uploads` 下确有条目的会话，并分页。会话目录本身 `deletable=false`，可删的是其下 `uploads`。
+- 会话目录尚未创建时返回空列表。
 
 | 字段名 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `relative_path` | string | 是 | 当前目录 |
 | `entries` | array | 是 | 目录项，见下表 |
+| `offset` | int | 否 | 仅 `deletable_only` 且当前目录为 `agent/sessions` 时返回 |
+| `limit` | int | 否 | 同上 |
+| `has_more` | bool | 否 | 同上。后面还有命中会话时为 `true` |
+| `next_offset` | int \| null | 否 | 同上。有下一页时为下一页 `offset`，否则为 `null` |
 
 `entries` 元素：
 

@@ -22,6 +22,8 @@
 
 非目标：不替代自装与广场；单独建模板不装包；不与个人版「内置不可切换」混用规则。
 
+管理面按技能源选择并回填 `skill_id` / `version_id` 的配置期方案，见[管理面技能源目录设计](./管理面技能源目录设计.md)。
+
 
 ## 2. 整体方案
 
@@ -100,7 +102,7 @@ Manager DB 与 Gateway GDB 同构（权威在 Manager，运行面读 GDB）。
 | `template_name` | VARCHAR(128) | 管理面展示名 |
 | `description` | VARCHAR(512) | 可选说明 |
 | `skill_id` | VARCHAR(512) | 远端 / 本地定位 ID；两种模式均必填 |
-| `package_url` | VARCHAR(2048) | **仅 url**：合法 `http(s)://` 且含主机；生产建议 `https`。运行面：import-local 白名单仅 HTTPS，TeamSkillsHub 白名单允许 http/https |
+| `package_url` | VARCHAR(2048) | **仅 url**：合法 `http(s)://` 且含主机；生产建议 `https`。运行面优先按 `SKILL_ALLOWED_DOWNLOAD_HOSTS` 校验（仅 HTTPS）；该变量未配置时回落旧白名单 |
 | `source_id` | VARCHAR(64) | **仅 provider**：已注册技能源实例 ID |
 | `version_id` | VARCHAR(128) | **仅 provider**：精确制品版本 |
 | `enabled` | BOOLEAN | `false` 时不进入租户预置清单 |
@@ -180,7 +182,7 @@ URL / 版本更新后用户侧拿新包：管理员改 `package_url`（或改 `d
 
 | 方式 | 白名单 | 失败 |
 |------|--------|------|
-| URL | `IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS`（仅 HTTPS）**或** `TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS`（http/https），命中其一即可 | 未命中拒绝 |
+| URL | 优先 `SKILL_ALLOWED_DOWNLOAD_HOSTS`（仅 HTTPS）；未配置时回落 `IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS` 或 `TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS` | 未命中拒绝 |
 | SPI | 源 `download_policy.allowed_hosts` 或 Provider 默认 | 皆空 fail-closed；不回落环境变量 |
 
 

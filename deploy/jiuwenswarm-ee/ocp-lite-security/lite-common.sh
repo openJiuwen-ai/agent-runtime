@@ -65,17 +65,17 @@ worker() (
   if [[ $op == install ]]; then
     tmp=$(remote 'mktemp -d /tmp/jiuwenbox.XXXXXXXXXX' </dev/null)
     [[ $tmp =~ ^/tmp/jiuwenbox\.[a-zA-Z0-9]{10}$ ]] || die "invalid staging directory"
-    trap 'remote "rm -f $tmp/lite-selinux-policy.cil $tmp/lite-seccomp-profile.json && rmdir $tmp" </dev/null' EXIT
+    trap 'remote "rm -f $tmp/jiuwenbox-lite-selinux.cil $tmp/jiuwenbox-lite-seccomp.json && rmdir $tmp" </dev/null' EXIT
     if [[ $ip == *:* ]]; then dest_scp="$user@[$ip]"; else dest_scp=$dest; fi
-    timeout 60 scp -q "${opts[@]}" "$ROOT"/lite-{selinux-policy.cil,seccomp-profile.json} "$dest_scp:$tmp/"
+    timeout 60 scp -q "${opts[@]}" "$ROOT"/jiuwenbox-lite-{selinux.cil,seccomp.json} "$dest_scp:$tmp/"
   fi
   remote "sudo -n bash -s -- $op $cil $profile $tmp" < "$ROOT/lite-worker.sh"
 )
 
 workers() {
   local list ip cil profile
-  cil=$(sha256sum "$ROOT/lite-selinux-policy.cil" | cut -d' ' -f1)
-  profile=$(sha256sum "$ROOT/lite-seccomp-profile.json" | cut -d' ' -f1)
+  cil=$(sha256sum "$ROOT/jiuwenbox-lite-selinux.cil" | cut -d' ' -f1)
+  profile=$(sha256sum "$ROOT/jiuwenbox-lite-seccomp.json" | cut -d' ' -f1)
   list=$(oc get nodes -l node-role.kubernetes.io/worker -o json |
     jq -er 'if (.items|length)==0 then error("no Workers") else .items[] |
       ([.status.addresses[] | select(.type=="InternalIP") | .address][0] // error("missing InternalIP")) end')
