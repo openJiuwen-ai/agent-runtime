@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import patch
 
 import fakeredis.aioredis
 import pytest
@@ -97,6 +98,23 @@ async def test_memory_cache_lazily_removes_expired_entries():
     assert backend.metrics.expirations == 1
     assert backend.metrics.evictions == 0
     assert await backend.exists("expired") is False
+
+
+@pytest.mark.unit
+async def test_memory_cache_clear_counts_only_live_entries():
+    backend = MemoryCacheBackend(default_ttl=None)
+    with patch("openjiuwen_runtime.service.context.cache.memory.time") as clock:
+        clock.monotonic.return_value = 10
+        await backend.set("temporary", "1", ttl=2)
+        await backend.set("permanent", "2")
+        clock.monotonic.return_value = 12
+
+        assert await backend.clear_namespace() == 1
+        assert backend.metrics.expirations == 1
+        assert backend.metrics.evictions == 0
+        assert await backend.exists("permanent") is False
+        assert await backend.clear_namespace() == 0
+        assert backend.metrics.expirations == 1
 
 
 @pytest.mark.unit

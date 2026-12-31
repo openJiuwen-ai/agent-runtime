@@ -78,6 +78,7 @@ class MemoryCacheBackend(BaseCacheBackend):
     async def _clear_namespace(self) -> int:
         async with self._lock:
             self._ensure_open()
+            self._purge_expired(time.monotonic())
             count = len(self._entries)
             self._entries.clear()
             return count
