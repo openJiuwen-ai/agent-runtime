@@ -2,6 +2,7 @@
 # Copyright (c) Huawei Technologies Co., Ltd. 2026-2026. All rights reserved
 
 """SystemContext / RequestContext 单测（设计 §8）：进程级/请求级、start/stop、for_request、transaction。"""
+import asyncio
 import logging
 from unittest.mock import AsyncMock
 
@@ -105,6 +106,39 @@ async def test_lock_owner_unique_per_request():
     a = ctx.for_request(Metadata(request_id="r1"))
     b = ctx.for_request(Metadata(request_id="r2"))
     assert a.lock_owner != b.lock_owner
+
+
+@pytest.mark.unit
+async def test_start_preserves_timeout_from_resource_ping():
+    cache = AsyncMock()
+    failure = TimeoutError("cache connection timed out")
+    cache.ping.side_effect = failure
+    ctx = SystemContext()
+    ctx.set_cache_backend(cache, owned=True)
+
+    with pytest.raises(TimeoutError) as exc:
+        await ctx.start()
+
+    assert exc.value is failure
+    cache.close.assert_awaited_once()
+
+
+@pytest.mark.unit
+async def test_start_times_out_stalled_resource_ping(monkeypatch):
+    monkeypatch.setattr(
+        "openjiuwen_runtime.service.context.system_context._STARTUP_CHECK_TIMEOUT_SEC",
+        0.05,
+    )
+    cache = AsyncMock()
+    cache.ping.side_effect = asyncio.Event().wait
+    ctx = SystemContext()
+    ctx.set_cache_backend(cache, owned=True)
+
+    with pytest.raises(TimeoutError, match="cache backend readiness check timed out"):
+        await asyncio.wait_for(ctx.start(), timeout=2)
+
+    cache.ping.assert_awaited_once()
+    cache.close.assert_awaited_once()
 
 
 @pytest.mark.unit
