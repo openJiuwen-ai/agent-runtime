@@ -55,7 +55,8 @@ export const agentTemplate = {
 // ---- 6.4 集群创建向导 ----
 // 左导航：集群管理；新建按钮：+ 新建集群
 export const cluster = {
-  nav: /集群管理/,
+  nav: /^(集群管理|Cluster Management)$/i,
+  workspace: /^(配置工作台|Configuration workspace)$/i,
   createBtn: /\+?\s*新建\s*集群/,
   nameField: /集群\s*名\s*称|名称|name/i,
   step1AccessService: /接入\s*服务|连接\s*已有\s*服务|access\s*service|connect\s*exist/i,
@@ -66,6 +67,16 @@ export const cluster = {
   addRuntime: /添加\s*运行\s*时\s*模板|添加\s*运行\s*资源|add\s*runtime/i,
   step4Agent: /Agent\s*绑\s*定|智能体\s*绑定|agent\s*bind/i,
   addAgent: /添加\s*Agent|绑定\s*Agent|add\s*agent/i,
+};
+
+export const memory = {
+  nav: /^(记忆配置|Memory configuration)$/i,
+  form: /^(表单视图|Form)$/i,
+  llmSelect: 'select[aria-label="记忆抽取模型"], select[aria-label="Extraction LLM"]',
+  previewBtn: /^(预览变更|Preview changes)$/i,
+  confirmPublishBtn: /^(确认下发|Confirm and publish)$/i,
+  refreshBtn: /^(刷新|Refresh)$/i,
+  allApplied: /全部已生效|All applied/i,
 };
 
 // ---- 7 用户面聊天 ----

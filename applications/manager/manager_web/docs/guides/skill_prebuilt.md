@@ -199,17 +199,25 @@ Get-FileHash .\your-skill.zip -Algorithm SHA256   # Windows
 
 | 安装方式 | 白名单配在哪里 | 说明 |
 | -------- | -------------- | ---- |
-| **URL**（`package_url`） | AgentServer 环境变量 | 两个变量**任一命中**即可；须 **HTTPS** |
-| **SPI**（技能源 ID + 版本 ID） | 技能源 `download_policy.allowed_hosts` | 不读下面两个环境变量；未配置且 Provider 也无默认白名单时直接拒绝 |
+| **URL**（`package_url`） | 优先 `SKILL_ALLOWED_DOWNLOAD_HOSTS` | 须 **HTTPS**；该变量未配置时回落远程导入或 TeamSkillsHub 白名单，兼容旧环境升级 |
+| **SPI**（技能源 ID + 版本 ID） | 技能源 `download_policy.allowed_hosts` | 不读 `SKILL_ALLOWED_DOWNLOAD_HOSTS`；未配置且 Provider 也无默认白名单时直接拒绝 |
 
 ### URL 方式：环境变量
 
-在部署工具的 `.env.custom`（或等价环境配置）中设置，渲染进 ConfigMap `jiuwenswarm-agentserver-env`，经 `envFrom` 注入 AgentServer：
+在部署工具的 `.env.custom`（或等价环境配置）中设置，渲染进 ConfigMap `jiuwenswarm-agentserver-env`，经 `envFrom` 注入 AgentServer。也可在管理面 AgentServer 主容器模板的环境变量中配置；容器 `env` 会覆盖 ConfigMap 同名键。
+
+生效方式：
+
+- 新环境改 `.env.custom` 后执行 `./deploy.sh up` 即可。
+- Kubernetes 已有环境执行 `./deploy.sh up` 后，ConfigMap 会合并新名单；已运行的 AgentServer 仍需重启，或等待旧 Pod 排空。
+- OpenShift 已有环境执行 `./deploy.sh up` 时，已存在的 ConfigMap 会被跳过。请先 `./deploy.sh up --render-only`，再执行 `./kubectl.sh replace -f conf/agentserver-env.configmap.yaml` 更新 `jiuwenswarm-agentserver-env`。随后 `off` / `routing` 模式重启 StatefulSet `jiuwenswarm-agentserver`，`full` 模式等待旧执行实例排空。
+- 改容器模板后等待旧 Pod 排空，让 AgentServer 使用新名单。
+
+变量说明：
 
 | 变量 | 作用 | 留空时 |
 | ---- | ---- | ------ |
-| `IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS` | 预置 Skill URL 安装、远程 ZIP 导入等 | 走代码默认（如 `*.obs.*.myhuaweicloud.com`） |
-| `TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS` | 同上（与上一项 OR）；也覆盖 TeamSkillsHub 市场下载 | 走代码默认（官方 OBS 等） |
+| `SKILL_ALLOWED_DOWNLOAD_HOSTS` | 预置 Skill URL 安装 | 回落 `IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS` / `TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS`；二者也留空时走各自代码默认 |
 
 规则写法：
 
@@ -220,9 +228,7 @@ Get-FileHash .\your-skill.zip -Algorithm SHA256   # Windows
 `.env.custom` 示例：
 
 ```bash
-IMPORT_LOCAL_ALLOWED_DOWNLOAD_HOSTS="cdn.example.com,*.obs.*.myhuaweicloud.com"
-# 可选；与上一行 OR，命中其一即可
-# TEAM_SKILLS_HUB_ALLOWED_DOWNLOAD_HOSTS="cdn.example.com,openjiuwen-market.obs.*.myhuaweicloud.com"
+SKILL_ALLOWED_DOWNLOAD_HOSTS="cdn.example.com,*.obs.*.myhuaweicloud.com"
 ```
 
 ### SPI 方式：技能源 `allowed_hosts`

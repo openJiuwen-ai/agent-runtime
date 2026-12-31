@@ -9,9 +9,10 @@
 | 1. 清理环境 | 删除旧版本镜像（kubectl 起一次性特权 Pod 进节点清理，免 SSH）、namespace、数据库，保证干净起点 |
 | 2. 流水线检查 | 预拉取 9 个组件镜像，核对是否为当日构建（仅每日构建版本） |
 | 3. 下载部署 | 下载部署工具 zip，`up` + `manager up` 拉起全部组件 |
-| 4. 健康检查 | 所有 pod Running + Ready |
-| 5. 配置管理面 | 自动创建组织（user1 加入）、导入模型、创建 Agent模板、导入运行时模板、集群四步向导（接入服务/集群准入/Agent资源/运行资源） |
-| 6. 用户面冒烟 | user1 登录用户面：发送「你好」验证对话；`bash` 工具执行 `ls -la` 验证沙箱；`write-file` 工具写文件验证沙箱，每步展开工具调用详情截图 |
+| 4. 健康检查 | 所有 Pod 均须 Running 且未进入删除流程。仅受管 `agent-memory` 在启动探针通过后可等待首次配置，其余容器均须 Ready |
+| 5. 发现地址 | 获取管理面和用户面的 Route 或 NodePort |
+| 6. 配置管理面 | 创建组织、导入模型、创建 Agent 模板、导入运行时模板、完成集群向导。部署受管 Memory 时首次发布记忆配置并验收 Ready |
+| 7. 用户面冒烟 | user1 登录用户面：发送「你好」验证对话；`bash` 工具执行 `ls -la` 验证沙箱；`write-file` 工具写文件验证沙箱，每步展开工具调用详情截图 |
 
 ## 快速开始
 
@@ -56,6 +57,14 @@ echo 'sk-xxxx' > conf/model-api-key && chmod 600 conf/model-api-key
 
 ## 分步执行
 
+`./run.sh health` 每轮只读取一次 Pod 列表。对于带有 `app=jiuwenswarm-agent-memory` 标签的 Pod，只有名为 `agent-memory` 且显式配置非空 `AGENT_RUNTIME_URL` 的容器适用例外。若该容器尚未 Ready，但 `started=true` 且 `state.running.startedAt` 非空，日志会单列待配置状态。历史重启次数大于零时会告警。已经 Ready 的容器按普通就绪统计。
+
+第 4 步只确认受管 Memory 通过了控制端口 `8138` 的启动探针。第 6 步 `./run.sh config` 在集群向导完成后执行以下验收。
+
+- 未部署 Memory 或使用独立模式时跳过记忆配置。查询 Pod 失败会中止测试。
+- 首次配置时最多等待 30 秒获取可发布的配置规范。随后用独立的 30 秒选择记忆抽取模型 `jiuwenswarm-model` 并「预览变更」，保留部署默认向量模型。预览成功后点击「确认下发」。遇到 `MEMORY_BASELINE_UNKNOWN` 时，需核实部署侧向量索引状态。
+- 重跑时沿用已有发布版本。最多等待 60 秒确认该版本生效，再给页面 5 秒显示「全部已生效」。随后通过 `kubectl wait` 等待所有 Memory Pod Ready（最多 60 秒），成功后保存 `memory-config-published` 截图。此流程验证配置下发和业务端口 `8137` 就绪，未验证记忆读写或向量检索效果。
+
 ```bash
 ./run.sh clean        # 1. 仅清理
 ./run.sh prefetch     # 2. 仅预拉取+流水线检查
@@ -65,6 +74,15 @@ echo 'sk-xxxx' > conf/model-api-key && chmod 600 conf/model-api-key
 ./run.sh config       # 6. 仅管理面配置（admin）
 ./run.sh chat         # 7. 仅用户面聊天冒烟（user1）
 ./run.sh chat --headed   # 有头浏览器（调试用）
+```
+
+## Memory 离线回归
+
+在本目录下运行。浏览器测试使用本仓 Manager Web 的记忆配置面板，模拟管理接口和 `kubectl`。测试前需安装 pytest、`web/` 与 `applications/manager/manager_web/` 的 npm 依赖，并准备 Playwright Chromium 或本机 Chrome。
+
+```bash
+python3 -m pytest -q tests/test_health_check.py
+node --test web/tests/memory_config.test.mjs
 ```
 
 ## 运行产物
