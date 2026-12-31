@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import inspect
 from abc import ABC, abstractmethod
+from contextlib import aclosing
 from dataclasses import dataclass, field
 from typing import (
     TYPE_CHECKING,
@@ -139,8 +140,9 @@ class FunctionStreamMessageHandler(StreamMessageHandler[Any]):
         ctx: "RequestContext[Any]",
         env: Envelope[Any],
     ) -> AsyncIterator[StreamChunk | dict]:
-        async for item in self._handler(ctx, env):
-            yield item
+        async with aclosing(self._handler(ctx, env)) as stream:
+            async for item in stream:
+                yield item
 
 
 class HandlerModule(Protocol):

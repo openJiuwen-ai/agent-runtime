@@ -10,6 +10,7 @@ from pydantic import BaseModel
 from openjiuwen_runtime.service.context.system_context import SystemContext
 from openjiuwen_runtime.service.envelope import Envelope, Metadata, ResponseEnvelope
 from openjiuwen_runtime.service.errors import ValidationError
+from openjiuwen_runtime.service.routing.handlers import HandlerSpec, StreamMessageHandler
 from openjiuwen_runtime.service.routing.router import MessageRouter
 from openjiuwen_runtime.service.routing.result import UnaryResult, StreamResult
 
@@ -293,3 +294,39 @@ async def test_unconsumed_stream_can_be_closed_explicitly():
     await result.aclose()
 
     assert cleaned == ["closed"]
+
+
+@pytest.mark.unit
+@pytest.mark.parametrize("use_decorator", [False, True])
+async def test_early_close_finishes_stream_handler_before_context(use_decorator):
+    router = MessageRouter()
+    env = _env(t="gen")
+    ctx = SystemContext().for_request(env)
+    cleaned = []
+    ctx.add_cleanup(lambda: cleaned.append("context"))
+
+    class Handler(StreamMessageHandler):
+        spec = HandlerSpec(msg_type="gen")
+
+        async def handle_stream(self, ctx, env):
+            try:
+                yield {"n": 1}
+                yield {"n": 2}
+            finally:
+                await asyncio.sleep(0)
+                cleaned.append("handler")
+
+    handler = Handler()
+    if use_decorator:
+        router.stream("gen")(handler.handle_stream)
+    else:
+        router.register(handler)
+
+    result = await router.dispatch(env, ctx)
+    first = await result.chunks.__anext__()
+    assert first.rawdata == {"n": 1}
+    assert first.is_final is False
+    await result.aclose()
+    assert cleaned == ["handler", "context"]
+    await result.aclose()
+    assert cleaned == ["handler", "context"]
