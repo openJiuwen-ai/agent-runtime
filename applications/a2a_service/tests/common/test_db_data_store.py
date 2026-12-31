@@ -14,8 +14,9 @@ from __future__ import annotations
 
 import unittest
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any, Optional
+from unittest.mock import patch
 
 from common.data_store import DataRecord
 from common.db_data_store import DbDataStore
@@ -26,6 +27,12 @@ from common.kv_adapter import KvAdapter
 # ---------------------------------------------------------------------------
 # Mock helpers
 # ---------------------------------------------------------------------------
+
+class _FixedDatetime(datetime):
+    @classmethod
+    def utcnow(cls):
+        return cls(2026, 1, 1)
+
 
 @dataclass
 class _MockRow:
@@ -187,6 +194,28 @@ class TestCacheBackedDataStoreRead(unittest.IsolatedAsyncioTestCase):
         # 验证回填
         cached = await self.cache.get_json("runtime:task:t1")
         self.assertEqual(cached, {"task_id": "abc"})
+
+    @patch("common.db_data_store.datetime", _FixedDatetime)
+    async def test_expired_db_row_is_a_miss_without_backfill(self):
+        for key, delta in (("past", timedelta(seconds=-1)), ("now", timedelta(0))):
+            with self.subTest(key=key):
+                await self.db_store.write("task", key, {"task_id": "old"})
+                row = await self.db_handler.get("runtime_kv_state", {"state_domain": "task", "state_key": key})
+                row.data["expire_at"] = _FixedDatetime.utcnow() + delta
+
+                self.assertIsNone(await self.store.read("task", key))
+                self.assertIsNone(await self.cache.get_json(f"runtime:task:{key}"))
+
+    @patch("common.db_data_store.datetime", _FixedDatetime)
+    async def test_last_fractional_second_is_readable_without_backfill(self):
+        await self.db_store.write("task", "t1", {"task_id": "active"})
+        row = await self.db_handler.get("runtime_kv_state", {"state_domain": "task", "state_key": "t1"})
+        row.data["expire_at"] = _FixedDatetime.utcnow() + timedelta(milliseconds=500)
+
+        record = await self.store.read("task", "t1")
+        self.assertEqual(record.value, {"task_id": "active"})
+        self.assertEqual(record.ttl_seconds, 0)
+        self.assertIsNone(await self.cache.get_json("runtime:task:t1"))
 
     async def test_read_cache_miss_db_miss(self):
         """读取时 cache miss 且 DB miss，返回 None"""

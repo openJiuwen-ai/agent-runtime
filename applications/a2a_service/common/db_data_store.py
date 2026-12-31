@@ -68,13 +68,16 @@ class DbDataStore(DataStore):
         return {"value": payload}
 
     @staticmethod
-    def _to_record(row: _RecordLike) -> DataRecord:
+    def _to_record(row: _RecordLike) -> Optional[DataRecord]:
         data = row.to_dict() if hasattr(row, "to_dict") else dict(row)
-        payload = DbDataStore._normalize_payload(data.get("payload"))
         ttl_seconds = None
         expire_at = data.get("expire_at")
         if isinstance(expire_at, datetime):
-            ttl_seconds = max(int((expire_at - datetime.utcnow()).total_seconds()), 0)
+            remaining = (expire_at - datetime.utcnow()).total_seconds()
+            if remaining <= 0:
+                return None
+            ttl_seconds = int(remaining)
+        payload = DbDataStore._normalize_payload(data.get("payload"))
         return DataRecord(
             namespace=str(data.get("state_domain") or ""),
             key=str(data.get("state_key") or ""),

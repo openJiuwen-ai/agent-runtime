@@ -120,6 +120,9 @@ class CacheBackedDataStore(DataStore):
             record.ttl_seconds,
             sorted(record.value.keys()) if isinstance(record.value, dict) else [],
         )
+        # A live row with less than one second left cannot use Redis EX.
+        if record.ttl_seconds == 0:
+            return record
         try:
             await self._cache.set_json(cache_key, record.value, ex=record.ttl_seconds)
             logger.debug(
