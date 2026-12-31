@@ -33,6 +33,31 @@ const GUARD_FIELD_KEYS: Record<string, string> = {
   periodic_refresh_times: 'serviceConfigTemplate.periodicRefreshTimes',
 };
 
+// 通用句式只认执行护栏字段，避免把其它模板校验误标成 execution_guard_*。
+const GUARD_CLASSIFY_FIELDS = new Set([
+  'body',
+  'model_anomaly_detection_rail',
+  'tool_loop_compact',
+  'circuit_breaker',
+  'model_anomaly_detection_rail.enabled',
+  'tool_loop_compact.enabled',
+  'circuit_breaker.enabled',
+  'max_retries',
+  'transient_max_retries',
+  'repeat_min_pattern_chars',
+  'repeat_max_pattern_chars',
+  'repeat_min_count',
+  'repeat_min_total_chars',
+  'repeat_window_chars',
+  'single_char_repeat_count',
+  'consecutive_threshold',
+  'bailout_threshold',
+  'warning_threshold',
+  'critical_threshold',
+  'global_breaker_threshold',
+  'unknown_tool_threshold',
+]);
+
 const CODE_TO_KEY: Record<string, string> = {
   duplicate_env_name: 'templateValidation.duplicateEnvName',
   volumes_not_mounted: 'templateValidation.volumesNotMounted',
@@ -171,34 +196,40 @@ function classifyOneContractMessage(text: string, original: string): ContractErr
     return { code: 'execution_guard_critical', params: { field: 'critical_threshold' } };
   }
   match = EG_MISSING.exec(text);
-  if (match) {
+  if (match && GUARD_CLASSIFY_FIELDS.has(match[1])) {
     return {
       code: 'execution_guard_missing_fields',
       params: { field: match[1], fields: match[2] },
     };
   }
   match = EG_UNKNOWN.exec(text);
-  if (match) {
+  if (match && GUARD_CLASSIFY_FIELDS.has(match[1])) {
     return {
       code: 'execution_guard_unknown_fields',
       params: { field: match[1], fields: match[2] },
     };
   }
   match = EG_NOT_OBJECT.exec(text);
-  if (match) return { code: 'execution_guard_not_object', params: { field: match[1] } };
+  if (match && GUARD_CLASSIFY_FIELDS.has(match[1])) {
+    return { code: 'execution_guard_not_object', params: { field: match[1] } };
+  }
   match = EG_BOOL.exec(text);
-  if (match) return { code: 'execution_guard_not_boolean', params: { field: match[1] } };
+  if (match && GUARD_CLASSIFY_FIELDS.has(match[1])) {
+    return { code: 'execution_guard_not_boolean', params: { field: match[1] } };
+  }
   match = EG_INT.exec(text);
-  if (match) return { code: 'execution_guard_not_integer', params: { field: match[1] } };
+  if (match && GUARD_CLASSIFY_FIELDS.has(match[1])) {
+    return { code: 'execution_guard_not_integer', params: { field: match[1] } };
+  }
   match = EG_MAX.exec(text);
-  if (match) {
+  if (match && GUARD_CLASSIFY_FIELDS.has(match[1])) {
     return {
       code: 'execution_guard_above_maximum',
       params: { field: match[1], maximum: Number(match[2]) },
     };
   }
   match = EG_MIN.exec(text);
-  if (match) {
+  if (match && GUARD_CLASSIFY_FIELDS.has(match[1])) {
     return {
       code: 'execution_guard_below_minimum',
       params: { field: match[1], minimum: Number(match[2]) },

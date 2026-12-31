@@ -625,3 +625,28 @@ async def test_runtime_template_import_keeps_mixed_validation_errors(
     messages = [str(item.get("msg") or "") for item in detail]
     assert any("Asia/asss" in msg and "cannot be resolved" in msg for msg in messages)
     assert any("Field required" in msg for msg in messages)
+
+
+@pytest.mark.asyncio
+async def test_model_template_invalid_headers_keeps_fastapi_validation_error(
+    manager_api: ManagerApiHarness,
+):
+    _key, create_body = model_templates()[0]
+    body = {
+        **create_body,
+        "template_name": "invalid-headers",
+        "data": {"headers": "text"},
+    }
+    resp = await manager_api.http.post(
+        manager_api.templates_url("/model-templates"),
+        json=body,
+    )
+    assert resp.status_code == 422, resp.text
+    detail = resp.json()["detail"]
+    assert isinstance(detail, list)
+    messages = [str(item.get("msg") or "") for item in detail]
+    assert any("data.headers must be an object" in msg for msg in messages)
+    assert all(
+        not (isinstance(item, dict) and item.get("code") == "execution_guard_not_object")
+        for item in detail
+    )
