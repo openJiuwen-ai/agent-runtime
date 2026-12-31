@@ -1,7 +1,7 @@
 ; Dedicated SELinux domain for the JiuwenSwarm jiuwenbox-lite sidecar on OCP.
 ; Derived from the SELinux module that passed the Enclio suite (306/306) on
 ; ocp-worker-1 (RHCOS, SELinux Enforcing). Also support NFS workspace remounts.
-; Runtime config JIUWENBOX_LITE_SELINUX_TYPE must be: jiuwenbox_lite.process
+; Runtime config JIUWENBOX_LITE_SELINUX_TYPE must be: jiuwenbox_lite_selinux.process
 ;
 ; Groups: 1) base domain  2) file access  3) filesystem mount
 ;         4) devpts device  5) listen/bind  6) outbound connect
@@ -29,7 +29,7 @@
 )
 (blockabstract jiuwenbox_lite_base)
 
-(block jiuwenbox_lite
+(block jiuwenbox_lite_selinux
   (blockinherit jiuwenbox_lite_base)
 
   ; --- 3. 文件系统挂载权限 ---------------------------------------------

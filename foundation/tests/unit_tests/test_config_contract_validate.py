@@ -101,8 +101,8 @@ def test_error_factory_injection_switches_exception_type():
 
 # ---- Lite/OCP 专用安全字段（seLinuxOptions.type / Localhost seccomp） ----
 
-TYPE = "jiuwenbox_lite.process"
-PROFILE = "jiuwenbox-lite.json"
+TYPE = "jiuwenbox_lite_selinux.process"
+PROFILE = "jiuwenbox-lite-seccomp.json"
 POLICY_PATH = (
     "/app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml")
 

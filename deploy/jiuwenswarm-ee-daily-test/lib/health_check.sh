@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 步骤 4：检查所有组件是否启动成功（所有 pod Running 且 Ready）
+# Step 4 runs before the first managed Memory configuration can be published.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source ./conf/config.env
@@ -8,48 +8,102 @@ c_info() { printf "\033[36m[INFO]\033[0m %s\n" "$*"; }
 c_ok()   { printf "\033[32m[ OK ]\033[0m %s\n" "$*"; }
 c_err()  { printf "\033[31m[ERR ]\033[0m %s\n" "$*" >&2; }
 
-# 返回未就绪 pod 列表（每行：podname ready状态 运行状态）
-not_ready_pods() {
-  kubectl get pods -n "$NAMESPACE" --no-headers 2>/dev/null | awk '
-    {
-      pod=$1; ready=$2; status=$3;
-      n=split(ready,a,"/");
-      if (status!="Running" || a[1]!=a[2]) printf "%s\t%s\t%s\n", pod, ready, status;
-    }'
+# Inspect one snapshot. Exit 2 for image errors and 3 while waiting for pods.
+check_pods() {
+  kubectl get pods -n "$NAMESPACE" -o json | python3 -c '
+import json
+import sys
+
+try:
+    pods = json.load(sys.stdin)["items"]
+except (ValueError, KeyError, TypeError):
+    sys.exit(1)
+if not pods:
+    sys.exit(3)
+
+blocked = []
+waiting = []
+warnings = []
+rows = []
+image_error = False
+for pod in pods:
+    meta, spec = pod["metadata"], pod["spec"]
+    name = meta["name"]
+    status = pod.get("status", {})
+    phase = "Terminating" if meta.get("deletionTimestamp") else status.get("phase", "Unknown")
+    states = {s["name"]: s for s in status.get("containerStatuses", [])}
+    all_states = [*states.values(), *status.get("initContainerStatuses", [])]
+    reasons = [s.get("state", {}).get("waiting", {}).get("reason") for s in all_states]
+    reasons = [r for r in reasons if r]
+    if any(r in ("ImagePullBackOff", "ErrImagePull", "InvalidImageName") for r in reasons):
+        image_error = True
+
+    # Restartable init containers are sidecars and must also be ready.
+    containers = {c["name"]: c for c in spec["containers"]}
+    expected = set(containers)
+    expected.update(c["name"] for c in spec.get("initContainers", []) if c.get("restartPolicy") == "Always")
+    unready = expected - {s["name"] for s in all_states if s.get("ready") is True}
+    total = len(expected)
+    ready = total - len(unready)
+    ip, node = status.get("podIP", "-"), spec.get("nodeName", "-")
+    row = f"{name}\t{ready}/{total}\t{phase}\t{ip}\t{node}"
+    rows.append(row)
+
+    # Only the managed container may wait for publication. Its startup probe checks port 8138.
+    if meta.get("labels", {}).get("app") == "jiuwenswarm-agent-memory":
+        env = containers.get("agent-memory", {}).get("env", [])
+        managed = any(e["name"] == "AGENT_RUNTIME_URL" and (e.get("value") or "").strip() for e in env)
+        memory = states.get("agent-memory", {})
+        restarts = memory.get("restartCount", 0)
+        if managed and restarts > 0:
+            warnings.append(f"[WARN] {name}/agent-memory restartCount={restarts}")
+        if (managed and unready == {"agent-memory"} and memory.get("started") is True
+                and memory.get("state", {}).get("running", {}).get("startedAt")):
+            waiting.append(name)
+            unready.clear()
+
+    if phase != "Running" or reasons or unready or not total:
+        blocked.append(" ".join([row, *sorted(unready), *reasons]))
+
+if blocked:
+    print("Pods not ready", *blocked, *warnings, sep="\n    ")
+    sys.exit(2 if image_error else 3)
+print(f"Health check passed ({len(pods) - len(waiting)}/{len(pods)} pods ready)")
+for name in waiting:
+    print(f"[INFO] {name}/agent-memory control port :8138 is ready, waiting for configuration "
+          "in step 6 before serving on :8137 and becoming Ready")
+for warning in warnings:
+    print(warning)
+print("NAME\tREADY\tSTATUS\tIP\tNODE", *rows, sep="\n")
+'
 }
 
-c_step() { printf "\n\033[1;35m==== %s ====\033[0m\n" "$*"; }
-c_step "4. 健康检查：等待 $NAMESPACE 下所有 pod Running+Ready（最多 ${HEALTH_TIMEOUT}s）"
-
+printf "\n\033[1;35m==== 4. Health check for %s (timeout %ss) ====\033[0m\n" "$NAMESPACE" "$HEALTH_TIMEOUT"
 deadline=$(( SECONDS + HEALTH_TIMEOUT ))
-last_bad=""
+last_report=""
 spin='|/-\'; i=0
-while [ $SECONDS -lt $deadline ]; do
-  total="$(kubectl get pods -n "$NAMESPACE" --no-headers 2>/dev/null | wc -l)"
-  if [ "$total" -eq 0 ]; then
-    printf "\r\033[36m[INFO]\033[0m 等待 pod 创建... %s   " "${spin:i%4:1}"; i=$((i+1))
-    sleep 3; continue
-  fi
-  bad="$(not_ready_pods)"
-  if [ -z "$bad" ]; then
-    printf "\r\033[K"; c_ok "所有 $total 个 pod 已就绪"
-    kubectl get pods -n "$NAMESPACE" -o wide 2>/dev/null
-    exit 0
-  fi
-  if [ "$bad" != "$last_bad" ]; then
-    printf "\n\033[36m[INFO]\033[0m 未就绪 pod:\n%s\n" "$bad" | sed 's/^/    /'
-    last_bad="$bad"
+while [ "$SECONDS" -lt "$deadline" ]; do
+  delay=5
+  report="$(check_pods)"
+  case $? in
+    0) printf "\r\033[K"; c_ok "$report"; exit 0 ;;
+    2) c_err "Image pull failed"; printf "%s\n" "$report"; exit 2 ;;
+    3)
+      if [ -z "$report" ]; then
+        report="Waiting for pods to be created"
+        delay=3
+      fi ;;
+    *) report="Failed to read pod status from Kubernetes" ;;
+  esac
+  if [ "$report" != "$last_report" ]; then
+    printf "\r\033[K"; c_info "$report"
+    last_report="$report"
   else
-    printf "\r\033[36m[INFO]\033[0m 等待就绪... %s   " "${spin:i%4:1}"; i=$((i+1))
+    printf "\r\033[36m[INFO]\033[0m Waiting for pods... %s   " "${spin:i%4:1}"; i=$((i+1))
   fi
-  # 若出现不可恢复状态直接失败
-  if echo "$bad" | grep -qiE 'ImagePullBackOff|ErrImagePull|InvalidImageName'; then
-    c_err "存在镜像拉取失败，无法通过健康检查："; echo "$bad" | sed 's/^/    /'
-    exit 2
-  fi
-  sleep 5
+  sleep "$delay"
 done
 
-c_err "超时：以下 pod 仍未就绪："; echo "$last_bad" | sed 's/^/    /'
-kubectl get pods -n "$NAMESPACE" -o wide 2>/dev/null
+c_err "Health check timed out"
+printf "%s\n" "$last_report"
 exit 1
