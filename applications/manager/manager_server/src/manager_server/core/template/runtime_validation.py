@@ -63,6 +63,35 @@ _EG_BOOL = re.compile(r"^(?P<field>[\w.]+) must be a boolean$")
 _EG_INT = re.compile(r"^(?P<field>[\w.]+) must be an integer$")
 _EG_MIN = re.compile(r"^(?P<field>[\w.]+) must be >= (?P<minimum>-?\d+)$")
 _EG_MAX = re.compile(r"^(?P<field>[\w.]+) must be <= (?P<maximum>-?\d+)$")
+# 通用句式只认执行护栏字段，避免把其它模板校验误标成 execution_guard_*。
+_EG_FIELDS = frozenset({
+    "body",
+    "model_anomaly_detection_rail",
+    "tool_loop_compact",
+    "circuit_breaker",
+    "model_anomaly_detection_rail.enabled",
+    "tool_loop_compact.enabled",
+    "circuit_breaker.enabled",
+    "max_retries",
+    "transient_max_retries",
+    "repeat_min_pattern_chars",
+    "repeat_max_pattern_chars",
+    "repeat_min_count",
+    "repeat_min_total_chars",
+    "repeat_window_chars",
+    "single_char_repeat_count",
+    "consecutive_threshold",
+    "bailout_threshold",
+    "warning_threshold",
+    "critical_threshold",
+    "global_breaker_threshold",
+    "unknown_tool_threshold",
+})
+
+
+def _execution_guard_field(match: re.Match[str]) -> str | None:
+    field = match.group("field")
+    return field if field in _EG_FIELDS else None
 
 
 def _parse_name_list(raw: str) -> list[str]:
@@ -188,64 +217,73 @@ def _classify_one(text: str) -> TemplateValidationError | None:
         )
     match = _EG_MISSING.fullmatch(text)
     if match:
-        return TemplateValidationError(
-            "execution_guard_missing_fields",
-            f"{match.group('field')} 缺少字段：{match.group('fields')}",
-            field=match.group("field"),
-            fields=match.group("fields"),
-        )
+        field = _execution_guard_field(match)
+        if field:
+            return TemplateValidationError(
+                "execution_guard_missing_fields",
+                f"{field} 缺少字段：{match.group('fields')}",
+                field=field,
+                fields=match.group("fields"),
+            )
     match = _EG_UNKNOWN.fullmatch(text)
     if match:
-        return TemplateValidationError(
-            "execution_guard_unknown_fields",
-            f"{match.group('field')} 含有未知字段：{match.group('fields')}",
-            field=match.group("field"),
-            fields=match.group("fields"),
-        )
+        field = _execution_guard_field(match)
+        if field:
+            return TemplateValidationError(
+                "execution_guard_unknown_fields",
+                f"{field} 含有未知字段：{match.group('fields')}",
+                field=field,
+                fields=match.group("fields"),
+            )
     match = _EG_NOT_OBJECT.fullmatch(text)
     if match:
-        field = match.group("field")
-        return TemplateValidationError(
-            "execution_guard_not_object",
-            f"{field} 须为对象",
-            field=field,
-        )
+        field = _execution_guard_field(match)
+        if field:
+            return TemplateValidationError(
+                "execution_guard_not_object",
+                f"{field} 须为对象",
+                field=field,
+            )
     match = _EG_BOOL.fullmatch(text)
     if match:
-        field = match.group("field")
-        return TemplateValidationError(
-            "execution_guard_not_boolean",
-            f"{field} 须为开关值",
-            field=field,
-        )
+        field = _execution_guard_field(match)
+        if field:
+            return TemplateValidationError(
+                "execution_guard_not_boolean",
+                f"{field} 须为开关值",
+                field=field,
+            )
     match = _EG_INT.fullmatch(text)
     if match:
-        field = match.group("field")
-        return TemplateValidationError(
-            "execution_guard_not_integer",
-            f"{field} 须为整数",
-            field=field,
-        )
+        field = _execution_guard_field(match)
+        if field:
+            return TemplateValidationError(
+                "execution_guard_not_integer",
+                f"{field} 须为整数",
+                field=field,
+            )
     match = _EG_MAX.fullmatch(text)
     if match:
-        field = match.group("field")
-        maximum = int(match.group("maximum"))
-        return TemplateValidationError(
-            "execution_guard_above_maximum",
-            f"{field} 不能大于 {maximum}",
-            field=field,
-            maximum=maximum,
-        )
+        field = _execution_guard_field(match)
+        if field:
+            maximum = int(match.group("maximum"))
+            return TemplateValidationError(
+                "execution_guard_above_maximum",
+                f"{field} 不能大于 {maximum}",
+                field=field,
+                maximum=maximum,
+            )
     match = _EG_MIN.fullmatch(text)
     if match:
-        field = match.group("field")
-        minimum = int(match.group("minimum"))
-        return TemplateValidationError(
-            "execution_guard_below_minimum",
-            f"{field} 不能小于 {minimum}",
-            field=field,
-            minimum=minimum,
-        )
+        field = _execution_guard_field(match)
+        if field:
+            minimum = int(match.group("minimum"))
+            return TemplateValidationError(
+                "execution_guard_below_minimum",
+                f"{field} 不能小于 {minimum}",
+                field=field,
+                minimum=minimum,
+            )
     match = _DUP_ENV.search(text)
     if match:
         name = match.group("name")

@@ -85,6 +85,26 @@ try {
     );
   });
 
+  test('non-guard generic validation messages are not rewritten as execution guard errors', async () => {
+    await i18n.changeLanguage('zh');
+    assert.equal(
+      formatApiErrorDetail([{
+        type: 'value_error',
+        loc: ['body', 'data'],
+        msg: 'Value error, data.headers must be an object',
+      }]),
+      'data.headers must be an object',
+    );
+    assert.equal(
+      formatApiErrorDetail('source_entry.verify_ssl must be a boolean'),
+      'source_entry.verify_ssl must be a boolean',
+    );
+    assert.equal(
+      formatApiErrorDetail('body must be an object'),
+      '执行护栏须为对象',
+    );
+  });
+
   test('mixed validation arrays keep unmatched errors beside localized contract messages', async () => {
     const mixed = [
       {
