@@ -81,6 +81,9 @@ class UserUpdateBody(BaseModel):
     is_admin: bool | None = None
     status: str | None = Field(default=None, max_length=16)
     password: str | None = Field(default=None, max_length=256)
+    # Required when ``password`` is present: proves the reset was initiated by
+    # the currently logged-in administrator.
+    current_password: str | None = Field(default=None, max_length=256)
 
 
 class SetMembershipBody(BaseModel):

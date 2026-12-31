@@ -7,6 +7,7 @@ from typing import Annotated, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from openjiuwen_runtime.foundation.db.handler import DBHandler
 
+from identity_center.core.auth import IdentityAuthService
 from identity_center.core.iam import OrgService, UserService
 from identity_center.infrastructure.db import get_db_handler
 from identity_center.routers.deps import require_admin
@@ -219,7 +220,21 @@ async def get_user(user_id: str, handler: _Handler):
 
 
 @user_router.patch("/{user_id}")
-async def update_user(user_id: str, body: UserUpdateBody, handler: _Handler):
+async def update_user(
+    user_id: str,
+    body: UserUpdateBody,
+    handler: _Handler,
+    claims: Annotated[dict[str, Any], Depends(require_admin)],
+):
+    if body.password is not None:
+        current_password = body.current_password or ""
+        verified = bool(current_password) and await IdentityAuthService(handler).verify_password(
+            str(claims.get("sub") or ""), current_password
+        )
+        if not verified:
+            raise HTTPException(status_code=403, detail="current_password_invalid")
+        if len(body.password) < 8:
+            raise HTTPException(status_code=400, detail="password_too_short")
     user = await UserService(handler).update(
         user_id, display_name=body.display_name, is_admin=body.is_admin,
         status=body.status, password=body.password,

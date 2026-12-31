@@ -155,3 +155,47 @@ def test_only_access_tokens_with_valid_subject_are_accepted(directory_client, ch
     for path in ("/v1/auth/me", "/v1/auth/user-session", "/v1/users/"):
         assert ctx.client.get(path, headers={"Authorization": "Bearer " + token}).status_code == 401
     assert ctx.calls == []
+
+
+def test_password_reset_requires_current_admin_password(directory_client):
+    ctx = directory_client
+    admin_headers = ctx.headers["admin_manager"]
+    old_password = "old-password-1"
+    new_password = "new-password-2"
+
+    created = ctx.client.post("/v1/users/", headers=admin_headers, json={
+        "username": "reset_target", "password": old_password, "display_name": "Reset Target",
+    })
+    assert created.status_code == 200
+
+    missing_current = ctx.client.patch("/v1/users/reset_target", headers=admin_headers, json={
+        "password": new_password,
+    })
+    assert missing_current.status_code == 403
+    assert missing_current.json()["detail"] == "current_password_invalid"
+
+    wrong_current = ctx.client.patch("/v1/users/reset_target", headers=admin_headers, json={
+        "password": new_password, "current_password": "not-the-admin-password",
+    })
+    assert wrong_current.status_code == 403
+    assert wrong_current.json()["detail"] == "current_password_invalid"
+
+    too_short = ctx.client.patch("/v1/users/reset_target", headers=admin_headers, json={
+        "password": "short", "current_password": "directory-test-password",
+    })
+    assert too_short.status_code == 400
+    assert too_short.json()["detail"] == "password_too_short"
+
+    reset = ctx.client.patch("/v1/users/reset_target", headers=admin_headers, json={
+        "password": new_password, "current_password": "directory-test-password",
+    })
+    assert reset.status_code == 200
+
+    old_login = ctx.client.post("/v1/auth/token", data={
+        "username": "reset_target", "password": old_password,
+    })
+    assert old_login.status_code == 401
+    new_login = ctx.client.post("/v1/auth/token", data={
+        "username": "reset_target", "password": new_password,
+    })
+    assert new_login.status_code == 200
