@@ -115,6 +115,8 @@ def build_resources(
     server 模式：真 Redis（from_url）+ MySQL + kubernetes_asyncio；
     local 模式：进程内 fakeredis + SQLite + FakeK8s（仅供开发调试）。
     """
+    # 这里打印一下当前构造共享资源的模式，方便排查初始化问题
+    logger.info("开始构造共享资源，当前运行模式：%s", arc.mode)
     if arc.mode == "local":
         import os
 
@@ -432,6 +434,13 @@ class OrchestratorSystemContext(SystemContext):
             else "disabled",
             "set" if self.arc.kubeconfig else "in-cluster",
         )
+        # 启动完成后打印一条中文日志，便于确认服务状态
+        self.logger.info(
+            "Agent Runtime 服务启动完成，实例编号：%s，运行模式：%s，监听端口：%s",
+            self.instance_id,
+            self.arc.mode,
+            getattr(self.settings, "port", "?"),
+        )
         self.logger.info(
             "agent-runtime started: instance=%s mode=%s port=%s",
             self.instance_id,
@@ -586,6 +595,8 @@ class OrchestratorSystemContext(SystemContext):
             await super().stop()
         except Exception:  # noqa: BLE001
             self.logger.exception("sm sysctx stop failed")
+        # 停机流程结束，记录一条中文日志方便排查下线问题
+        self.logger.info("Agent Runtime 服务已停止，实例编号：%s", self.instance_id)
         self.logger.info("agent-runtime stopped: instance=%s", self.instance_id)
 
 
