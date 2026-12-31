@@ -14,12 +14,16 @@ attach/detach 的配对由「execute 正常完成 / 异常均不泄漏 context�
 # pylint: disable=protected-access
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import pytest
 from a2a.server.events import EventQueue
 from a2a.types.a2a_pb2 import Message, Part
 from google.protobuf.json_format import MessageToDict
+from opentelemetry.context import get_current
+from opentelemetry.trace import get_current_span
 
 import orchestrator.handlers.remote_agent_handler as remote_module
 from tests.framework_parallel._helpers import (
@@ -161,3 +165,31 @@ async def test_execute_completes_when_dispatch_raises_with_traceparent():
     finally:
         await queue.close()
     assert raised, "异常应向上抛"
+
+
+@pytest.mark.parametrize(
+    ("stage", "error"),
+    [
+        ("_init_session_context_if_needed", RuntimeError),
+        ("_resolve_root_task_id", asyncio.CancelledError),
+        ("_cleanup_heartbeat_runtime_if_terminal", RuntimeError),
+    ],
+)
+async def test_execute_restores_caller_context_on_failure(stage, error):
+    """初始化、取消或心跳清理失败时，恢复调用方的 OTel 上下文。"""
+    executor = make_executor()
+    _stub_dispatch(executor, {})
+    caller = get_current()
+
+    async def fail(*_args, **_kwargs):
+        assert get_current_span().get_span_context().trace_id == int("a" * 32, 16)
+        raise error("interrupted")
+
+    setattr(executor, stage, fail)
+    queue = EventQueue()
+    try:
+        with pytest.raises(error, match="interrupted"):
+            await executor.execute(_context_with_traceparent(_TP, "orig-conv"), queue)
+        assert get_current() is caller
+    finally:
+        await queue.close()
