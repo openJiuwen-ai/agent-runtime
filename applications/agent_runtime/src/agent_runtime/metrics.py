@@ -40,7 +40,6 @@ class _EndpointStats:
     error: int = 0
     by_error_code: dict[str, int] = field(default_factory=dict)
     durations: deque[float] = field(default_factory=lambda: deque(maxlen=_LATENCY_WINDOW))
-    duration_ms_max: float = 0.0
 
 
 def _percentile(sorted_values: list[float], ratio: float) -> float:
@@ -101,7 +100,6 @@ class MetricsRegistry:
                 "detail": (detail or "")[:_DETAIL_MAX],
             })
         stats.durations.append(duration_ms)
-        stats.duration_ms_max = max(stats.duration_ms_max, duration_ms)
 
     # -------------------------------------------------------------- 读取
 
@@ -118,7 +116,7 @@ class MetricsRegistry:
                 "by_error_code": dict(sorted(stats.by_error_code.items())),
                 "p50_ms": round(_percentile(ordered, 0.50), 1),
                 "p95_ms": round(_percentile(ordered, 0.95), 1),
-                "max_ms": round(stats.duration_ms_max, 1),
+                "max_ms": round(ordered[-1], 1) if ordered else 0.0,
             }
             total_req += stats.total
             total_ok += stats.ok

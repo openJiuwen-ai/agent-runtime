@@ -47,6 +47,22 @@ def test_latency_window_trimming():
     assert snap["p95_ms"] == 9.0
 
 
+def test_max_latency_expires_only_after_last_peak_leaves_window():
+    reg = MetricsRegistry(latency_window=3)
+    for duration, expected in [(50, 50), (50, 50), (4, 50), (3, 50), (1, 4)]:
+        reg.observe_request(endpoint="route", ok=True, error_code=None, duration_ms=duration)
+        assert reg.snapshot()["endpoints"]["route"]["max_ms"] == expected
+    assert reg.snapshot()["requests"] == {"total": 5, "ok": 5, "error": 0}
+
+
+def test_empty_latency_window_keeps_counters():
+    reg = MetricsRegistry(latency_window=0)
+    reg.observe_request(endpoint="route", ok=False, error_code="E", duration_ms=5)
+    route = reg.snapshot()["endpoints"]["route"]
+    assert route["max_ms"] == route["p50_ms"] == route["p95_ms"] == 0.0
+    assert route["by_error_code"] == {"E": 1}
+
+
 def test_recent_errors_capacity_and_order():
     reg = MetricsRegistry(error_capacity=3)
     for i in range(5):

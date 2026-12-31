@@ -1112,7 +1112,7 @@ curl -s "http://127.0.0.1:8091/visualization/config"
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `started_at` / `uptime_sec` / `pid` | float/float/int | 实例启动时间(epoch)/ 存活秒数 / 进程号 |
-| `latency_window` | int | 延迟分位数的滑动窗口(请求数) |
+| `latency_window` | int | 每个端点最近保留的请求数上限，`p50_ms`、`p95_ms` 和 `max_ms` 共用此窗口。请求计数仍按实例启动以来累计 |
 | `requests` | object | `{total, ok, error}` 汇总 |
 | `endpoints` | object | 逐端点(命中实例视角):`total`、`ok`、`error`、`by_error_code`(错误码→次数)、`p50_ms`、`p95_ms`、`max_ms` |
 | `scopes` | object | 逐 scope 全局计数(有值的 scope 才出现):`route_total`/`route_ok`/`route_err_scope_full_timeout`/`route_err_scope_queue_full`/`route_err_no_pod_available`/`acq_deployed`/`acq_reuse`/`acq_need_acquire`/`ev_reclaimed`/`ev_pod_dead`/`ev_autoscale_deployed` 等(单调递增累计值) |
