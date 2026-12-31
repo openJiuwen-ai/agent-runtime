@@ -71,7 +71,7 @@ items:
       - ALL
     runAsUser:
       type: MustRunAsRange
-    # The lite sidecar carries a dedicated SELinux type (jiuwenbox_lite.process).
+    # The lite sidecar carries a dedicated SELinux type (jiuwenbox_lite_selinux.process).
     # MustRunAs would force the namespace default container_t, so RunAsAny is
     # required here; the exact type is still pinned by the runtime approval.
     seLinuxContext:

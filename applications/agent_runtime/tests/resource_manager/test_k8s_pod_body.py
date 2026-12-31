@@ -1118,7 +1118,7 @@ def test_reject_material_helper_name_collision(name):
 # -------------------------------------------------------------- Lite/OCP 专用安全字段（A/B）
 from agent_runtime.config import LiteSecurityApproval  # noqa: E402
 
-LITE_TYPE = "jiuwenbox_lite.process"
+LITE_TYPE = "jiuwenbox_lite_selinux.process"
 LITE_PROFILE = "jiuwenbox-lite-seccomp.json"
 LITE_IMAGE = "sandbox:0.0.1@sha256:abcd"
 LITE_POLICY_PATH = (

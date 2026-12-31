@@ -265,7 +265,7 @@ async def test_sync_runtime_config_posts_to_instance_runtime_host(monkeypatch):
 
 # ---- Lite/OCP 专用安全字段（Manager 保存/重新打开/同步） ----
 
-_LITE_TYPE = "jiuwenbox_lite.process"
+_LITE_TYPE = "jiuwenbox_lite_selinux.process"
 _LITE_PROFILE = "jiuwenbox-lite-seccomp.json"
 _LITE_POLICY = (
     "/app/jiuwenswarm/jiuwenbox/src/jiuwenbox/configs/lite-policy.yaml")

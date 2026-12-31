@@ -10,13 +10,15 @@
 ## 从旧文件名升级
 
 交付包和 SCP 使用 `jiuwenbox-lite-selinux.cil` 与 `jiuwenbox-lite-seccomp.json`。
-Worker 在私有临时目录中仍以 `jiuwenbox_lite.cil` 导入和导出策略，保留已安装的
-`jiuwenbox_lite` 模块及 `jiuwenbox_lite.process` 域，避免重复注册相同的类型。
+Worker 保留模块 ID `jiuwenbox_lite`，通过同名模块替换旧策略。CIL 具体块改为
+`jiuwenbox_lite_selinux`，进程域从 `jiuwenbox_lite.process` 迁移至
+`jiuwenbox_lite_selinux.process`，块内 socket 类型也随之更名。更新前确认无其他策略
+引用旧类型，排空所有使用旧域的工作负载。若外部模块依赖旧类型，先协调迁移。
 
 旧版 seccomp 文件名为 `jiuwenbox-lite.json`。新 SCC 只接受新的本地文件名。
 共享该 SCC 的所有项目应在同一维护窗口暂停新建会话并排空旧工作负载。
-先用新版工具安装并验证节点与 SCC，再更新各项目的
-`JIUWENBOX_LITE_SECCOMP_LOCALHOST` 并重新渲染、部署和检查新 Pod。
+先用新版工具安装并验证节点与 SCC，再同步更新各项目的
+`JIUWENBOX_LITE_SELINUX_TYPE` 和 `JIUWENBOX_LITE_SECCOMP_LOCALHOST` 并重新渲染、部署和检查新 Pod。
 未迁移的旧模板在创建或重建 Pod 时可能被拒。安装脚本不删除旧 JSON，
 确认没有引用后由管理员清理。回退时先用旧包恢复节点配置及 SCC，
 再恢复旧变量和模板，最后用旧版验证脚本核对。
@@ -57,7 +59,7 @@ cd ocp-lite-security
 ```bash
 CLUSTER_TYPE=openshift
 SANDBOX_TYPE=jiuwenbox-lite
-JIUWENBOX_LITE_SELINUX_TYPE=jiuwenbox_lite.process
+JIUWENBOX_LITE_SELINUX_TYPE=jiuwenbox_lite_selinux.process
 JIUWENBOX_LITE_SECCOMP_LOCALHOST=jiuwenbox-lite-seccomp.json
 ```
 
@@ -76,7 +78,7 @@ JIUWENBOX_LITE_SECCOMP_LOCALHOST=jiuwenbox-lite-seccomp.json
 
 验证内容包括：专用 SCC 是否存在、SCC 是否放行 `localhost/jiuwenbox-lite-seccomp.json`、RoleBinding 是否把 SCC 使用权限授予 Runtime 服务账号和 Lite 服务账号、每个 Worker 导出的 `jiuwenbox_lite` CIL 和节点 seccomp profile 的 SHA-256 是否分别与仓库文件一致。
 
-集群侧验证通过后，再用真实业务链路新建会话并执行工具命令，确认会话 Pod 使用专用 SCC、sidecar 使用 `jiuwenbox_lite.process` 和 `Localhost` seccomp。
+集群侧验证通过后，再用真实业务链路新建会话并执行工具命令，确认会话 Pod 使用专用 SCC、sidecar 使用 `jiuwenbox_lite_selinux.process` 和 `Localhost` seccomp。
 
 ## 回退
 
@@ -89,7 +91,7 @@ JIUWENBOX_LITE_SECCOMP_LOCALHOST=jiuwenbox-lite-seccomp.json
 
 ## 策略内容说明
 
-- SELinux 模块定义一个专用抽象基础域（含 `domain`、`container_domain`、`svirt_sandbox_domain`、`mcs_constrained_type` 属性及 socket/proc/cpu_online/key 基础权限），再补充 bwrap / Enclio 实测需要的 tmpfs remount、devpts mount/open、oldroot unmount、loopback netlink 配置，以及本地代理和外向连接的端口权限。该模块以实测通过的 `suite-fixed.cil` 为准，额外允许专用域对 NFS 工作区执行 filesystem remount，block 名为 `jiuwenbox_lite`。
+- SELinux 模块定义一个专用抽象基础域（含 `domain`、`container_domain`、`svirt_sandbox_domain`、`mcs_constrained_type` 属性及 socket/proc/cpu_online/key 基础权限），再补充 bwrap / Enclio 实测需要的 tmpfs remount、devpts mount/open、oldroot unmount、loopback netlink 配置，以及本地代理和外向连接的端口权限。该模块以实测通过的 `suite-fixed.cil` 为准，额外允许专用域对 NFS 工作区执行 filesystem remount，block 名为 `jiuwenbox_lite_selinux`。
 - seccomp profile 以该 worker 的 `RuntimeDefault` 为基线，默认动作为 `SCMP_ACT_ERRNO`（errno 38），包含 30 条规则组：显式拒绝一组危险系统调用、放行常规系统调用白名单，并精确放行 bwrap 创建 user namespace 所需的 `clone` 参数、`unshare(CLONE_NEWUSER)`、`personality`、`prctl(PR_SET_NO_NEW_PRIVS)` 和 socket 规则。该 profile 指定 `SCMP_ARCH_AARCH64` / `SCMP_ARCH_ARM`，仅适用于 ARM64 节点。
 - 该 profile 与实测 worker 节点文件 SHA-256 一致；如有替换，请保持文件名 `jiuwenbox-lite-seccomp.json` 不变，或同时修改应用侧 `JIUWENBOX_LITE_SECCOMP_LOCALHOST` 与本目录脚本中的路径。若目标节点不是 ARM64，需按该架构重新导出 `RuntimeDefault` 并复核参数级规则。
 
@@ -99,8 +101,8 @@ JIUWENBOX_LITE_SECCOMP_LOCALHOST=jiuwenbox-lite-seccomp.json
 
 **SELinux CIL（`jiuwenbox-lite-selinux.cil`）**
 
-- **基线/域定义部分**：`jiuwenbox_lite_base` 抽象块（第 6–19 行）来自实测模块的专用域基础定义，声明 `process`、`socket` 类型，`system_r` 角色，以及 `domain`、`container_domain`、`svirt_sandbox_domain`、`mcs_constrained_type`、`file_type` 属性，并给出 socket、proc、cpu_online、container_runtime key 的基础权限。它没有继承 `container` 域，权限面比通用容器域更小。
-- **新增规则**：`jiuwenbox_lite` 块内（第 23–35 行）的 `typetransition` / `allow process …` 规则，是 bwrap 在 OCP 上实测需要的增量：tmpfs 下新建目录/文件选用 `container_file_t`、tmpfs remount、旧根 unmount、devpts mount/open、loopback netlink 配置、本地代理端口与出站连接权限。另有 NFS PVC 的只读绑定重挂载，未加入 device_t 放权。
+- **基线/域定义部分**：`jiuwenbox_lite_base` 抽象块来自实测模块的专用域基础定义，声明 `process`、`socket` 类型，`system_r` 角色，以及 `domain`、`container_domain`、`svirt_sandbox_domain`、`mcs_constrained_type`、`file_type` 属性，并给出 socket、proc、cpu_online、container_runtime key 的基础权限。它没有继承 `container` 域，权限面比通用容器域更小。
+- **新增规则**：`jiuwenbox_lite_selinux` 块内的 `typetransition` / `allow process …` 规则，是 bwrap 在 OCP 上实测需要的增量：tmpfs 下新建目录/文件选用 `container_file_t`、tmpfs remount、旧根 unmount、devpts mount/open、loopback netlink 配置、本地代理端口与出站连接权限。另有 NFS PVC 的只读绑定重挂载，未加入 device_t 放权。
 
 **seccomp（`jiuwenbox-lite-seccomp.json`）**
 

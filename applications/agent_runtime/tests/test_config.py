@@ -122,11 +122,11 @@ def test_lite_security_default_disabled(monkeypatch):
 
 def test_lite_security_stage_a_and_b_parse(monkeypatch):
     _clear_lite_env(monkeypatch)
-    monkeypatch.setenv("AGENT_RUNTIME_LITE_SELINUX_TYPE", "jiuwenbox_lite.process")
+    monkeypatch.setenv("AGENT_RUNTIME_LITE_SELINUX_TYPE", "jiuwenbox_lite_selinux.process")
     monkeypatch.setenv("AGENT_RUNTIME_LITE_APPROVED_IMAGE", "sandbox:0.0.1@sha256:abc")
     cfg = AgentRuntimeConfig.from_env().lite_security
     assert cfg is not None
-    assert cfg.selinux_type == "jiuwenbox_lite.process"
+    assert cfg.selinux_type == "jiuwenbox_lite_selinux.process"
     assert cfg.seccomp_localhost_profile is None
     assert cfg.approved_image == "sandbox:0.0.1@sha256:abc"
 
@@ -136,7 +136,7 @@ def test_lite_security_stage_a_and_b_parse(monkeypatch):
 
 
 @pytest.mark.parametrize("env,match", [
-    ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "jiuwenbox_lite.process"},
+    ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "jiuwenbox_lite_selinux.process"},
      r"APPROVED_IMAGE is required"),
     ({"AGENT_RUNTIME_LITE_APPROVED_IMAGE": "sandbox:1"},
      r"SELINUX_TYPE is required"),
@@ -144,10 +144,10 @@ def test_lite_security_stage_a_and_b_parse(monkeypatch):
       "AGENT_RUNTIME_LITE_APPROVED_IMAGE": "sandbox:1"}, r"reserved type"),
     ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "bad type",
       "AGENT_RUNTIME_LITE_APPROVED_IMAGE": "sandbox:1"}, r"dot-separated"),
-    ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "jiuwenbox_lite.process",
+    ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "jiuwenbox_lite_selinux.process",
       "AGENT_RUNTIME_LITE_APPROVED_IMAGE": "sandbox:1",
       "AGENT_RUNTIME_LITE_SECCOMP_LOCALHOST": "../evil.json"}, r"relative JSON basename"),
-    ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "jiuwenbox_lite.process",
+    ({"AGENT_RUNTIME_LITE_SELINUX_TYPE": "jiuwenbox_lite_selinux.process",
       "AGENT_RUNTIME_LITE_APPROVED_IMAGE": "bad image"}, r"whitespace"),
 ])
 def test_lite_security_invalid_env_raises(monkeypatch, env, match):

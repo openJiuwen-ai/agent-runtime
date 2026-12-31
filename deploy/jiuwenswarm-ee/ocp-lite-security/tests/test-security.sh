@@ -2,6 +2,10 @@
 # Offline smoke test. Never contact a cluster or change host policy.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+# The concrete CIL namespace determines the type requested by the sidecar.
+block=$(awk '$1 == "(block" && $2 !~ /_base$/ {print $2}' jiuwenbox-lite-selinux.cil)
+[[ $block == jiuwenbox_lite_selinux ]]
+grep -Fq "JIUWENBOX_LITE_SELINUX_TYPE=\"$block.process\"" ../.env.example
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export LOG="$tmp/log"
