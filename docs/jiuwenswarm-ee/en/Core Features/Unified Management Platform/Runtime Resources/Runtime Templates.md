@@ -57,7 +57,7 @@ Select **New Runtime Template**, fill in the fields, and select **Save**. The fo
 | **Gateway Ready Probe Timeout (s)** | 1–2147483647 | 300 | Maximum wait for a new pod to become ready. Exceeding it fails the launch |
 | **Gateway Ready Probe Poll Interval (s)** | 1–2147483647 | 2 | Polling interval while waiting for a new pod. Smaller values detect readiness sooner |
 
-**Deployment and storage**: advanced settings. All fields are optional, and in most cases you can keep the defaults.
+**Deployment and storage**: advanced settings. In most cases you can keep the defaults. **Periodic AgentServer rebuild** is cleared by default. Once you select it, **Timezone** and **Trigger times** below it become required. The other fields are optional.
 
 ![New Runtime Template (deployment and storage)](../../../assets/Core%20Features/Unified%20Management%20Platform/Runtime%20Resources/Runtime%20Templates/runtime-template-04-create-3.png)
 
@@ -70,6 +70,11 @@ Select **New Runtime Template**, fill in the fields, and select **Save**. The fo
 | **K8s Kubeconfig Path** | Up to 512 characters | Path to the kubeconfig used to manage pods. Follow your deployment convention; it is usually left empty |
 | **Volumes (JSON array)** | JSON array of objects | Pod-level volumes, e.g. `[{"name":"data","persistentVolumeClaim":{"claimName":"jiuwenswarm-pvc"}}]`. Each volume must be mounted by name in a main or Sandbox volumeMount, otherwise the template cannot be saved |
 | **Pod Labels** | One Label Key / Label Value pair per row | Custom Kubernetes Pod labels. Select **+ Add label** to add rows. The system always sets `jiuwenswarm-component=agentserver` and `app=<podId>` (not configurable). The prefixes `kubernetes.io/` and `k8s.io/` are forbidden |
+| **Periodic AgentServer rebuild** | Checkbox, cleared by default | Rebuilds the AgentServer pods of this template at the trigger times entered below. See below |
+| **Timezone** | IANA timezone name | Required once periodic rebuild is selected. It is prefilled with `Asia/Shanghai`, and even if you clear it, the template is saved with `Asia/Shanghai`. Trigger times are read in this timezone. Pick one from the drop-down list of common zones |
+| **Trigger times** | `HH:MM`, 00:00–23:59 | Required once periodic rebuild is selected. Enter at least one. Select **+ Add time** to enter more; duplicate times are merged. **Remove** is disabled while only one row is left |
+
+Once periodic rebuild is selected, the cluster rebuilds the AgentServer pods of this template at each trigger time. Pods of other runtime templates are not affected, and each trigger time starts its own round. The rebuild works the same way as editing a delivered runtime template (see Notes): starting new sessions may be slower while it runs, so choose off-peak times. If a round cannot run within one hour after the trigger time (for example, the runtime service is restarting or busy), it is skipped for that day.
 
 For what the pool parameters mean and how to tune them, see [Resource Elasticity](../../Resource%20Elasticity.md).
 
